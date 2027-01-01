@@ -33,6 +33,7 @@ mod ride;
 mod riders;
 mod signal;
 mod track;
+mod utilities;
 mod wheel;
 mod wheel_parties;
 
@@ -50,5 +51,6 @@ pub use ride::{Ride, RideRun, TrainRules};
 pub use riders::{Townsperson, TownspersonAt, riders_share};
 pub use signal::{Masts, SignalRules};
 pub use track::{Bearing, Track, TrackError, TrackLook, TrackShape, Train};
+pub use utilities::{Cause, Fault, Utilities, UtilityRules};
 pub use wheel::{BigWheel, WheelRules, WheelShape, WheelState};
 pub use wheel_parties::{PartyChange, WheelParties};

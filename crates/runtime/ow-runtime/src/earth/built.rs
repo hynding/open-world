@@ -36,15 +36,15 @@ use ow_built::{
     barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
     dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
     hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
-    is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, parasols, paved_areas,
-    paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts, street_lights_in,
-    street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
-    trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    is_large, is_of_a_line, kerb_bins_in, lay_supplies, lit_billboards, lost_piles, parasols,
+    paved_areas, paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts,
+    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
+    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{InnerWall, Stage};
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
-use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
+use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, Quarter, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, MeshPacker,
@@ -266,6 +266,8 @@ impl Walls<'_> {
 
 /// One built tile held by the renderer.
 pub(crate) struct DrawnBuilt {
+    /// Where its power comes from.
+    quarter: Quarter,
     parts: Vec<DrawnPart>,
     /// What players have changed of it.
     changed: Changed,
@@ -400,8 +402,9 @@ pub(crate) struct BuiltContent {
     pools: Option<MaterialHandle>,
     shade: Option<MaterialHandle>,
     boards: Option<MaterialHandle>,
-    /// Whether the street lights are on.
+    /// Whether the street lights are on, but for the quarters that have no power.
     lit: bool,
+    dark: BTreeSet<Quarter>,
     /// How wet the streets look, 0 to 1.
     wet: f32,
     /// The day of the year, as trees and gardens show it.
@@ -1276,6 +1279,11 @@ impl BuiltContent {
         Ok(handle)
     }
 
+    /// Whether the lamps and windows of a quarter shine.
+    fn is_lit(&self, quarter: Quarter) -> bool {
+        self.lit && !self.dark.contains(&quarter)
+    }
+
     fn material(
         &mut self,
         render: &mut dyn RenderPort,
@@ -1488,7 +1496,7 @@ impl BuiltContent {
         }
         if shown {
             for part in drawn.parts.iter().filter(|drawn| drawn.part == which) {
-                part.show(render, true, self.lit);
+                part.show(render, true, self.is_lit(drawn.quarter));
             }
         }
         Ok(())
@@ -2529,6 +2537,7 @@ fn begin(
         return Err("the tile's own address does not match its file".to_owned());
     }
     begin_sites(&mut tile);
+    let _ = lay_supplies(&mut tile);
     make_room(&mut tile, cleared);
     tile.change(changes);
     let buildings = BuiltMesh::new(&tile);
@@ -2771,6 +2780,7 @@ fn made_of(making: Making) -> MadeBuilt {
     } = found;
     MadeBuilt {
         drawn: DrawnBuilt {
+            quarter: Quarter::of(tile.id),
             parts: Vec::new(),
             afloat: dock_things(&tile).into(),
             changed: tile.changed,
@@ -2998,7 +3008,7 @@ impl TileContent for BuiltContent {
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnBuilt, visible: bool) {
         for part in &drawn.parts {
-            part.show(render, visible, self.lit);
+            part.show(render, visible, self.is_lit(drawn.quarter));
         }
     }
 
@@ -3342,7 +3352,7 @@ impl BuiltLayer {
             {
                 let render = ports.render.as_mut();
                 placed = content.place_look(render, drawn, shown, look).ok();
-                let found = if content.lit {
+                let found = if content.is_lit(drawn.quarter) {
                     content.lit_material(render)
                 } else {
                     content.material(render, Part::Buildings)
@@ -3512,12 +3522,18 @@ impl BuiltLayer {
     }
 
     /// Turns the street lights and the windows on or off, in the tiles held now and in
-    /// those built later.
-    pub fn light_streets(&mut self, render: &mut dyn RenderPort, on: bool) {
+    /// those built later. Those of the quarters in `dark` stay off.
+    pub fn light_streets(
+        &mut self,
+        render: &mut dyn RenderPort,
+        on: bool,
+        dark: &BTreeSet<Quarter>,
+    ) {
         let mut changed = false;
         self.tiles.rework_content(|content| {
-            changed = content.lit != on;
+            changed = content.lit != on || content.dark != *dark;
             content.lit = on;
+            content.dark.clone_from(dark);
         });
         if !changed {
             return;
@@ -3525,7 +3541,7 @@ impl BuiltLayer {
         self.tiles.rework(|content, _, drawn, shown| {
             for part in &drawn.parts {
                 if part.part.needs_power() || part.lit.is_some() {
-                    part.show(render, shown, content.lit);
+                    part.show(render, shown, content.is_lit(drawn.quarter));
                 }
             }
         });
@@ -3577,8 +3593,16 @@ impl BuiltLayer {
     /// Where the light that falls out of the windows of the shops nearest `eye` comes from, at
     /// most `most` of them and none farther than `within_m` metres, nearest first, as places in
     /// Earth-centred metres.
-    pub(crate) fn shops_shine_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+    /// None shines in the quarters in `dark`.
+    pub(crate) fn shops_shine_near(
+        &self,
+        eye: DVec3,
+        within_m: f64,
+        most: usize,
+        dark: &BTreeSet<Quarter>,
+    ) -> Vec<DVec3> {
         let held = self.tiles.held().filter(|(_, _, shown)| *shown);
+        let held = held.filter(|(_, drawn, _)| !dark.contains(&drawn.quarter));
         let mut near: Vec<(f64, DVec3)> = held
             .flat_map(|(_, drawn, _)| {
                 let rooms = drawn.rooms.iter();
@@ -3625,15 +3649,18 @@ impl BuiltLayer {
     /// and none farther than `within_m` metres, nearest first, as places in
     /// Earth-centred metres.
     pub fn lamps_near(&mut self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
-        let mut lit = false;
-        self.tiles.rework_content(|content| lit = content.lit);
+        let (mut lit, mut dark) = (false, BTreeSet::new());
+        self.tiles.rework_content(|content| {
+            lit = content.lit;
+            dark.clone_from(&content.dark);
+        });
         if !lit || most == 0 {
             return Vec::new();
         }
         let mut near: Vec<(f64, DVec3)> = self
             .tiles
             .held()
-            .filter(|(_, _, shown)| *shown)
+            .filter(|(_, drawn, shown)| *shown && !dark.contains(&drawn.quarter))
             .flat_map(|(_, drawn, _)| {
                 drawn.lights.iter().filter(|light| {
                     !drawn.lights_down.contains(&light.number)

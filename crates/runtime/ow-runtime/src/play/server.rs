@@ -106,6 +106,7 @@ mod stands;
 mod struck;
 mod stuck;
 mod stunts;
+mod supply;
 mod surf;
 mod surge;
 mod surprises;
@@ -250,6 +251,7 @@ pub use slide::{SlideWatch, Slip};
 pub use sling::SlingWatch;
 pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
+pub use supply::{FailSupply, SupplyWatch};
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use surprises::{Surprise, SurpriseWatch};
@@ -1525,8 +1527,6 @@ pub struct PlayServer {
     signal_rules: ow_assembly::SignalRules,
     /// When phones warn of the weather.
     warning_rules: ow_weather::WarningRules,
-    /// The masts the phones talk to.
-    masts: ow_assembly::Masts,
     houses: town::Houses,
     households: town::Households,
     /// The doors, taps and beds in those that stand open.
@@ -1555,6 +1555,8 @@ pub struct PlayServer {
     /// The boats on the berths of harbours.
     berths: berths::Berths,
     power: power::Power,
+    /// The power, the water and the telephone of each quarter.
+    supplies: supply::Supplies,
     /// The burglar and fire alarms of buildings.
     bells: bells::Bells,
     surges: surge::Surges,
@@ -1744,6 +1746,12 @@ impl PlayServer {
             .as_mut()
             .map(|save| std::mem::take(&mut save.taken))
             .unwrap_or_default();
+        let kept_faults = config
+            .load
+            .as_mut()
+            .map(|save| std::mem::take(&mut save.faults))
+            .unwrap_or_default();
+        let weather_seed = config.weather_seed;
         let mut made = laws::Models::preset(config.arcade);
         let mut cars_due = config
             .load
@@ -1886,6 +1894,7 @@ impl PlayServer {
         let mut rip_rules = ow_ocean::RipRules::default();
         let mut stream_rules = ow_ocean::StreamRules::default();
         let mut signal_rules = ow_assembly::SignalRules::default();
+        let mut utility_rules = ow_assembly::UtilityRules::default();
         let mut warning_rules = ow_weather::WarningRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
         let mut grunion_rules = ow_wildlife::GrunionRules::default();
@@ -2031,6 +2040,7 @@ impl PlayServer {
             .and_then(|()| stream_rules.apply(&rules))
             .and_then(|()| tsunami_rules.apply(&rules))
             .and_then(|()| signal_rules.apply(&rules))
+            .and_then(|()| utility_rules.apply(&rules))
             .and_then(|()| warning_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
             .and_then(|()| tide_rules.apply(&rules))
@@ -2066,6 +2076,7 @@ impl PlayServer {
             (holiday_rules, beach_rules, find_rules, march_rules),
             config.weather_seed,
         );
+        let supplies = supply::Supplies::new(utility_rules, weather_seed, &kept_faults);
         let surprises = surprises::Surprises::new(surprise_rules, config.weather_seed);
         let courts = volley::Courts::new(volley_rules, &config.courts, config.weather_seed);
         Self {
@@ -2197,7 +2208,6 @@ impl PlayServer {
             cabs_sent: 0,
             signal_rules,
             warning_rules,
-            masts: ow_assembly::Masts::default(),
             houses: town::Houses::new(property_rules),
             households: town::Households::new(visit_rules),
             fixtures: town::Fixtures::default(),
@@ -2224,6 +2234,7 @@ impl PlayServer {
             surprises,
             berths: berths::Berths::default(),
             power: power::Power::new(power_rules),
+            supplies,
             bells: bells::Bells::new(bell_rules),
             surges: surge::Surges::new(
                 surge_rules,
@@ -2381,6 +2392,7 @@ impl PlayServer {
             self.surges.inflow.stream.rule_set(),
             self.warmth_rules.rule_set(),
             self.signal_rules.rule_set(),
+            self.supplies.rules.rule_set(),
             self.warning_rules.rule_set(),
             self.swell.rules.rule_set(),
             self.swell.tide.rule_set(),
@@ -3842,6 +3854,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && !panel_open && self.use_surprise(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_supply(peer, context) {
+            return;
+        }
         // What lies at their feet comes before who stands about.
         if !in_a_car && !car_in_reach && !panel_open && self.pick_up(peer, context) {
             return;
@@ -4341,6 +4356,7 @@ impl PlayServer {
                 .or_else(|| self.breakdown_prompt(peer, player))
                 .or_else(|| self.occasion_prompt(peer, player))
                 .or_else(|| self.surprise_prompt(player))
+                .or_else(|| self.supply_prompt(peer, player))
                 .or_else(|| self.lying_prompt(player))
                 .or_else(|| self.mod_prompt(player))
                 .or_else(|| self.placed_person_prompt(player))
@@ -4403,6 +4419,7 @@ impl PlayServer {
         let mut others_bodies: Vec<BodyId> = self.players.values().filter_map(|p| p.body).collect();
         let nudging = self.nudging();
         let stems: Vec<ladders::Stem> = self.damage.stems().collect();
+        let grid = self.grid();
         let conflict = self.town.conflict;
         let strike = self.town.strike;
         let people_in_the_way = self.town.people_standing();
@@ -4510,7 +4527,7 @@ impl PlayServer {
                     })
                     .flatten()
                     .unwrap_or(DVec3::ZERO);
-                let escalators_m_s = self.escalator_rules.goes_m_s(self.power.is_on());
+                let escalators_m_s = self.escalator_rules.goes_m_s(grid.is_on_at(player.place));
                 let around = Around {
                     frame,
                     ground: &self.ground,
@@ -5048,7 +5065,7 @@ impl PlayServer {
                 sea_level_m: self.config.ocean.level_m() as f32,
                 grunion: self.grunion() as f32,
                 sea_glow: self.sea_glow(player.place, context.clock.simulated_seconds()) as f32,
-                power_on: self.power.is_on(),
+                power_on: self.has_power_at(player.place),
                 bins_out: self
                     .traffic
                     .collection()

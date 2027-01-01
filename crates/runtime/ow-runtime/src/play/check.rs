@@ -168,6 +168,7 @@ mod pool;
 mod poor_lines;
 mod pursuit;
 mod quake;
+mod quarters;
 mod race;
 mod ragdoll;
 mod railway;
@@ -395,6 +396,7 @@ pub use pursuit::{
     BlockReport, PatrolReport, PursuitReport, check_block, check_patrol, check_pursuit,
 };
 pub use quake::{QuakeReport, check_quake};
+pub use quarters::{QuartersReport, check_quarters};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use railway::{RailwayReport, check_railway};
@@ -731,6 +733,9 @@ pub(super) struct Coast {
     /// How far north of the start a power pole stands in the car's way, in
     /// metres.
     pole_north_m: Option<f64>,
+    /// What stands about to bring a quarter its power, water and telephone, each so many
+    /// metres east and north of the start.
+    supplied_at_m: Vec<(ow_built::OutdoorKind, (f64, f64))>,
     /// How far north of the start a fence runs across the car's way, in
     /// metres, with a hedge behind it.
     fence_north_m: Option<f64>,
@@ -902,6 +907,7 @@ impl Coast {
             bridge: false,
             lit_road_north_m: None,
             pole_north_m: None,
+            supplied_at_m: Vec::new(),
             fence_north_m: None,
             barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
@@ -1959,6 +1965,20 @@ impl Coast {
                 });
             }
         }
+        for (kind, (east_m, north_m)) in self.supplied_at_m.iter().copied() {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.standing.push(Standing {
+                    kind: FittingKind::Outdoor(kind),
+                    point: GeoPoint::new(
+                        at.longitude_rad.to_degrees(),
+                        at.latitude_rad.to_degrees(),
+                    ),
+                    base_m: coast_height_m(north_m) as f32,
+                    heading_rad: Some(0.0),
+                });
+            }
+        }
         if let Some(north_m) = self.fence_north_m {
             let at = self.place(SAPLINGS_EAST_M, north_m);
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
@@ -2212,6 +2232,8 @@ struct Shared {
     keepers: usize,
     /// What the server has said is not as built.
     damage: DamageBook,
+    /// Where it has said there is no power or water.
+    supply: ow_session::SupplyNews,
     /// Every noise the server has told of, in order.
     noises: Vec<Noise>,
     /// What the server has said of its mods.
@@ -2244,6 +2266,9 @@ impl ClientModule for Scripted {
         let input = shared.input;
         context.send_input(&input);
         shared.status = context.status.cloned();
+        if shared.supply != context.session.supply {
+            shared.supply = context.session.supply.clone();
+        }
         if shared.damage != *context.damage.0 {
             shared.damage = context.damage.0.clone();
         }

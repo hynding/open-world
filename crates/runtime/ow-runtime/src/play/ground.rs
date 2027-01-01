@@ -20,8 +20,8 @@ use ow_built::{
     Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, ShopWindow, StreetLight, StreetRoom,
     barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
     drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks, house_doors,
-    is_fallen, kerb_bins_in, lifts, manholes, potholes, reach_of, shop_windows, solid_as,
-    street_lights_in,
+    is_fallen, kerb_bins_in, lay_supplies, lifts, manholes, potholes, reach_of, shop_windows,
+    solid_as, street_lights_in,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -246,6 +246,7 @@ impl Collidable for BuiltTile {
     fn decode(bytes: &[u8]) -> Result<Self, String> {
         let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
         begin_sites(&mut tile);
+        let _ = lay_supplies(&mut tile);
         Ok(tile)
     }
 

@@ -391,9 +391,11 @@ impl PlayServer {
             return;
         }
         let seconds = context.clock.simulated_seconds();
-        let powered = self.power.is_on();
-        self.trains.powered = powered;
+        let grid = self.grid();
+        let mut all_powered = true;
         for running in &mut self.trains.running {
+            let powered = grid.is_on_at(running.placed.foot);
+            all_powered &= powered;
             running.broken = self.landmarks.is_broken(running.landmark);
             if let Some(ride) = running.placed.model.rides.get(running.index) {
                 let before = running.gone;
@@ -405,6 +407,7 @@ impl PlayServer {
                 };
             }
         }
+        self.trains.powered = all_powered;
         for player in self.players.values_mut() {
             let Some(berth) = player.berth else {
                 carry_round(&self.trains.running, player);

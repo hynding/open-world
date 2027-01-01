@@ -517,7 +517,7 @@ impl PlayServer {
         let outdoors = weather.outdoor_share();
         let goes = self.procession(seconds, outdoors);
         for (is_so, what) in [
-            (!self.power.is_on(), Happening::PowerOut),
+            (!self.has_power_at(from), Happening::PowerOut),
             (goes == Some(Procession::Parade), Happening::Parade),
             (matches!(goes, Some(Procession::March(_))), Happening::March),
             (self.has_air_show(seconds, &weather), Happening::AirShow),

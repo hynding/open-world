@@ -28,8 +28,6 @@ const SECONDS_PER_DAY: f64 = 86_400.0;
 /// How near lightning strikes for the lines it hits to be the ones that
 /// feed the players' streets, in metres.
 const STRIKES_LINES_WITHIN_M: f64 = 1_500.0;
-/// How long the power is out after that, in seconds.
-const STRUCK_LINES_OUT_S: f64 = 75.0;
 /// How often it is looked what weather is on its way to a player, in ticks.
 const HORIZON_EVERY_TICKS: u64 = 60;
 /// Whoever is higher than this over the ground has other weather than there is below them, in
@@ -175,36 +173,35 @@ impl PlayServer {
         self.weather_model.at(time, site)
     }
 
-    /// Has the lightning of this tick put the power out where it strikes a line near players.
-    /// The mains are one for all, so that a stroke counts by the share of the players it is
-    /// near: a storm is no longer a night in the dark for being seen from more places.
+    /// Has the lightning of this tick put the power out in the quarter where it strikes a line
+    /// near a player.
     fn watch_for_strikes(&mut self, context: &mut ServerContext<'_>) {
-        let share = self.weather_model.rules().strike_cuts_power.min(1.0);
-        if share <= 0.0 {
+        let share = self.weather_model.rules().strike_cuts_power;
+        if share <= 0.0 || self.scenario_brings_its_own() {
             return;
         }
         let now_s = context.clock.simulated_seconds();
-        let span_s = (now_s - context.clock.scaled_step_seconds(), now_s);
-        let mut near: BTreeMap<u64, u32> = BTreeMap::new();
-        for player in self.players.values() {
+        let step = (now_s - context.clock.scaled_step_seconds(), now_s);
+        let storms = self.players.values();
+        let storms = storms.filter(|player| player.below.lightning_per_min > 0.0);
+        // Two players who are near each other see the same.
+        let mut struck: BTreeMap<u64, Geodetic> = BTreeMap::new();
+        for player in storms {
+            let here = (player.place.latitude_rad, player.place.longitude_rad);
             let per_min = player.below.lightning_per_min;
-            if per_min <= 0.0 {
-                continue;
-            }
-            let at = (player.place.latitude_rad, player.place.longitude_rad);
-            for strike in strikes(at, STRIKES_LINES_WITHIN_M, per_min, span_s) {
-                *near.entry(strike.seed).or_default() += 1;
+            for strike in strikes(here, STRIKES_LINES_WITHIN_M, per_min, step) {
+                let (latitude_rad, longitude_rad) = (strike.latitude_rad, strike.longitude_rad);
+                let at = Geodetic::new(latitude_rad, longitude_rad, player.place.height_m);
+                struck.insert(strike.seed, at);
             }
         }
-        let many = self.players.len().max(1) as f64;
-        let struck = near.into_iter().any(|(seed, by)| {
-            SeededRng::new(seed ^ LINES_SALT).chance(share * f64::from(by) / many)
-        });
-        if struck && self.power.ask(STRUCK_LINES_OUT_S) {
-            context
-                .ports
-                .telemetry
-                .log(Severity::Info, "play", "lightning struck a power line");
+        for (seed, at) in struck {
+            if SeededRng::new(seed ^ LINES_SALT).chance(share.min(1.0))
+                && self.strikes_supply(at, context)
+            {
+                let line = "lightning struck a power line";
+                context.ports.telemetry.log(Severity::Info, "play", line);
+            }
         }
     }
 

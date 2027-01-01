@@ -14,6 +14,7 @@ use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
 use crate::structure::{KeptStructure, read_structures, write_structures};
+use crate::supply::{KeptFault, read_faults, write_faults};
 use crate::taken::{KeptTaken, read_taken, write_taken};
 use crate::trade::{KeptWork, read_work, write_work};
 use ow_destruction::{DamageBook, DamageError};
@@ -21,7 +22,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 19;
+pub const SAVE_FORMAT_VERSION: u32 = 20;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -156,6 +157,9 @@ pub struct SaveGame {
     /// What was taken lately from places that have more another day. Empty in a save from
     /// before that was kept.
     pub taken: Vec<KeptTaken>,
+    /// What quarters were without, and what was wrong there. Empty in a save from before that
+    /// was kept.
+    pub faults: Vec<KeptFault>,
 }
 
 /// Why a save could not be read.
@@ -279,6 +283,7 @@ impl SaveGame {
             to.u32(*life);
         }
         write_taken(&mut to, &self.taken);
+        write_faults(&mut to, &self.faults);
         to.into_bytes()
     }
 
@@ -477,6 +482,12 @@ impl SaveGame {
         } else {
             Vec::new()
         };
+        let faults = if version >= 20 {
+            const CANNOT_BE: SaveError = SaveError::BadValue("a fault that cannot be");
+            read_faults(&mut from)?.ok_or(CANNOT_BE)?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -518,6 +529,7 @@ impl SaveGame {
             work,
             life,
             ended_lives,
+            faults,
             stunts,
             taken,
         })
@@ -695,6 +707,7 @@ mod tests {
             is_a_servers: false,
             bearing: KeptBearing::default(),
             stunts: crate::KeptStunts::default(),
+            faults: Vec::new(),
             life: 0,
             ended_lives: Vec::new(),
             players: Vec::new(),
@@ -848,6 +861,7 @@ mod tests {
             last_here_s: 1_707_110_000.0,
         }];
         (save.life, save.ended_lives) = (3, vec![1, 2]);
+        save.faults = crate::supply::example();
         save
     }
 
@@ -870,14 +884,22 @@ mod tests {
             |save: &mut SaveGame| save.pets[1].trust = 1.5,
             |save: &mut SaveGame| save.marks[0].since_s = f64::INFINITY,
             |save: &mut SaveGame| save.players[0].work.shops[0].paid_cents = -1,
+            |save: &mut SaveGame| save.faults[0].fault.left_s = f64::NAN,
+            |save: &mut SaveGame| save.faults[0].dark_s = -1.0,
             |save: &mut SaveGame| save.marks[0].stands = Some((9.0, 0.0)),
         ] {
             let mut odd = save.clone();
             spoil(&mut odd);
             assert!(SaveGame::decode(&odd.encode()).is_err(), "{odd:?}");
         }
-        // One of version 17 knows of nobody who died, neither the player nor anybody else.
+        // One of version 18 knows of nothing that had failed.
         let mut before = save.clone();
+        before.faults.clear();
+        let mut bytes = before.encode();
+        bytes.truncate(bytes.len() - FAULTS_BYTES);
+        bytes[4..8].copy_from_slice(&18_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
+        // One of version 17 knows of nobody who died, neither the player nor anybody else.
         before.players[0].bearing.somebody = 0;
         before.players[0].bearing.is_over = false;
         (before.life, before.ended_lives) = (0, Vec::new());
@@ -957,7 +979,9 @@ mod tests {
     /// The bytes what has become of one player takes, and the number of a life with none that
     /// ended, which both came with version 18.
     const FATE_BYTES: usize = 9;
-    const LIVES_BYTES: usize = 4 + 1;
+    const LIVES_BYTES: usize = 4 + 1 + FAULTS_BYTES;
+    /// The byte no faults take, which came with version 33.
+    const FAULTS_BYTES: usize = 1;
     /// What nothing built leaves, which came with version 12: how many structures there are.
     const BUILT_BYTES: usize = 1;
     /// The bytes no missions take, which came with version 11, and all that has come since.

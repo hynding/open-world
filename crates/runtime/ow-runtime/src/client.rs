@@ -24,7 +24,7 @@ use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Guise, GuiseAsk, Hello,
     LineReport, MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity,
     PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S, Refusal, ReplicatedEntity, Roster, ShopLets,
-    Snapshot, Speech, StandIn, Update, Wanted, Welcome, WorldLaws, message_kind,
+    Snapshot, Speech, StandIn, SupplyNews, Update, Wanted, Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_speed::{Measured, Recent};
@@ -97,6 +97,8 @@ pub struct SessionNews {
     pub nature: NatureRules,
     /// How the water runs by its beaches, and how its tide goes.
     pub sea: SeaLaws,
+    /// Which quarters are without power or water.
+    pub supply: SupplyNews,
 }
 
 /// What a client has to know of a world's sea to show its currents as they are.
@@ -1215,6 +1217,7 @@ impl Client {
         self.session.mods.lets = None;
         self.session.nature = NatureRules::default();
         self.session.sea = SeaLaws::default();
+        self.session.supply = SupplyNews::default();
         self.laws_asked = None;
         self.look_asked = None;
     }
@@ -1435,6 +1438,9 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Lets) => ShopLets::decode(&bytes)
                     .map(|told| self.session.mods.let_shops(told))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Supply) => SupplyNews::decode(&bytes)
+                    .map(|told| self.session.supply = told)
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Laws) => WorldLaws::decode(&bytes)
                     .map(|laws| match laws {

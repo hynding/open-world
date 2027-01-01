@@ -40,6 +40,7 @@ mod safe_places;
 mod save;
 mod snapshot;
 mod structure;
+mod supply;
 mod taken;
 mod trade;
 mod view;
@@ -110,6 +111,7 @@ pub use safe_places::{SAFE_WITHIN_M, SafePlace, SafePlaceError, SafePlaces};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
 pub use structure::KeptStructure;
+pub use supply::{KeptFault, MAX_QUARTERS_OUT, SUPPLY_FORMAT_VERSION, SUPPLY_MAGIC, SupplyNews};
 pub use taken::{KeptTaken, MAX_KEPT_TAKEN, TakenFrom, TakenPlace};
 pub use trade::{KeptOrder, KeptRound, KeptShop, KeptWork};
 pub use view::{

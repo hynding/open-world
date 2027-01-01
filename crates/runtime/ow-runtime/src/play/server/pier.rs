@@ -598,7 +598,7 @@ impl PlayServer {
         let is_busy = is_taken || set_up.regular.as_ref().is_some_and(|one| one.is_playing);
         Some(if !is_open {
             format!("{name}. It opens at {opens:.0} o'clock")
-        } else if !kind.is_stall() && !self.power.is_on() {
+        } else if !kind.is_stall() && !self.has_power_at(player.place) {
             format!("{name}. It has no power")
         } else if is_busy {
             format!("{name}. Somebody plays: wait for your turn")
@@ -662,7 +662,7 @@ impl PlayServer {
             || (self.pier.out.get(&index))
                 .and_then(|set_up| set_up.regular.as_ref())
                 .is_some_and(|one| one.is_playing);
-        if !is_open || is_busy || (!kind.is_stall() && !self.power.is_on()) {
+        if !is_open || is_busy || (!kind.is_stall() && !self.has_power_at(player.place)) {
             return true;
         }
         if self.pays_for_game(peer, index, kind, context)
@@ -953,7 +953,7 @@ impl PlayServer {
         }
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
-        let is_powered = self.power.is_on();
+        let grid = self.grid();
         let mut hands: BTreeMap<usize, (PeerId, PierHands)> = BTreeMap::new();
         let mut off = Vec::new();
         for (peer, player) in &mut self.players {
@@ -966,7 +966,8 @@ impl PlayServer {
                 off.push(*peer);
                 continue;
             };
-            let is_dead = place.game().is_none_or(|kind| !kind.is_stall()) && !is_powered;
+            let is_dead =
+                place.game().is_none_or(|kind| !kind.is_stall()) && !grid.is_on_at(player.place);
             if is_dead || player.composure.is_down() || !player.character.is_alive() {
                 off.push(*peer);
                 continue;
@@ -1020,6 +1021,7 @@ impl PlayServer {
                 continue;
             };
             let kind = game.kind();
+            let is_powered = grid.is_on_at(Geodetic::from_ecef(place.at(DVec3::ZERO)));
             let works = open.contains(index) && (is_powered || kind.is_stall());
             let by_player = hands.get(index).copied();
             let mut played = by_player.map(|(_, played)| played);
@@ -1082,6 +1084,7 @@ impl PlayServer {
                     None => {}
                 }
             }
+            let is_powered = grid.is_on_at(Geodetic::from_ecef(place.at(DVec3::ZERO)));
             set_up.show(place, is_powered, context.world);
         }
         for (peer, at, winnings, pick) in ended {

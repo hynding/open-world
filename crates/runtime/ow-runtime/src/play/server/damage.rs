@@ -1068,7 +1068,7 @@ impl Damage {
         &mut self,
         push: &dyn Fn(DVec3) -> (f64, Vec3),
         context: &mut ServerContext<'_>,
-    ) -> (u32, bool) {
+    ) -> u32 {
         let reached: Vec<(StandingKey, f64, Vec3)> = self
             .trunks
             .iter()
@@ -1078,7 +1078,6 @@ impl Damage {
                 (share >= BLOWN_LEAST).then_some((*key, share, velocity))
             })
             .collect();
-        let poles_down = self.poles_down;
         let mut down = 0;
         for (key, share, velocity) in reached {
             let mut condition: Condition = self.book.condition(key.0, key.1);
@@ -1089,7 +1088,7 @@ impl Damage {
                 down += 1;
             }
         }
-        (down, self.poles_down > poles_down)
+        down
     }
 
     /// Has a building of a tile, with its windows, be as it was built.
@@ -1701,7 +1700,6 @@ impl PlayServer {
         }
 
         // Blows from the cars.
-        let poles_down = self.damage.poles_down;
         self.damage.car_velocity.resize(self.cars.len(), Vec3::ZERO);
         // Each car's loss of speed this tick and the speed it had, in
         // metres per second.
@@ -1866,10 +1864,6 @@ impl PlayServer {
             }
         }
 
-        if self.damage.poles_down > poles_down {
-            // The lines it carried are cut.
-            let _ = self.power.ask(self.power.rules.pole_cut_s);
-        }
         self.strike_landmarks(&moving, &mut crashes, &mut from, context);
         self.step_walls(dt, &moving, context);
         self.strike_panels(dt, &moving, context);

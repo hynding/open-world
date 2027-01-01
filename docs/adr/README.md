@@ -683,3 +683,6 @@ core crate, and any exception to the engineering standards.
 | [1623](1623-what-a-player-has-done-is-kept-with-their-settings.md) | What a player has done is kept with their settings |
 | [1630](1630-the-longest-frames-are-kept-with-what-took-them.md) | The longest frames are kept with what took them |
 | [1631](1631-a-step-of-a-job-takes-a-page-a-few-milliseconds.md) | A step of a job takes a page a few milliseconds |
+| [1690](1690-quarters-follow-from-the-tiles.md) | Quarters, their yards and their masts are worked out on both sides |
+| [1691](1691-a-quarter-loses-what-is-broken-in-it.md) | A quarter loses what is broken in it until somebody mends it |
+| [1692](1692-faults-are-kept-with-the-world.md) | Faults of a quarter are kept with the world |

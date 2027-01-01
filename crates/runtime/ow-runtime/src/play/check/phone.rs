@@ -50,6 +50,9 @@ pub(super) fn start(physics: Box<dyn PhysicsPort>, dollars: f64) -> Result<Sessi
         let _ = config.rules.set("economy.starting_money", dollars);
         let _ = config.rules.set("ecology.plants", 0.0);
         let _ = config.rules.set("signal.jammed_s", JAMMED_S);
+        // The lines hold, and only the masts are jammed.
+        let _ = config.rules.set("utilities.quake_m_s", 100.0);
+        let _ = config.rules.set("utilities.quake_certain_m_s", 200.0);
         // A breath of wind is a danger to whoever set the rules so.
         let _ = config.rules.set("warnings.gust_m_s", 1.0);
     })?;

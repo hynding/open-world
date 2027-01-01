@@ -98,7 +98,13 @@ impl PlayServer {
     /// What the use control would do with a fountain or a machine.
     pub(super) fn drink_prompt(&self, player: &Player) -> Option<String> {
         if self.drink_near(player)? == FittingKind::Fountain {
+            if !self.has_water_at(player.place) {
+                return Some("The fountain is dry: there is no water".to_owned());
+            }
             return Some("Press E to drink".to_owned());
+        }
+        if !self.has_power_at(player.place) {
+            return Some("The machine is dark: there is no power".to_owned());
         }
         let price = money_text(self.bottle_cents());
         Some(if player.inventory.money_cents < self.bottle_cents() {
@@ -119,6 +125,14 @@ impl PlayServer {
         else {
             return false;
         };
+        let place = self.players.get(&peer).map(|player| player.place);
+        let works = place.is_some_and(|place| match kind {
+            FittingKind::Fountain => self.has_water_at(place),
+            _ => self.has_power_at(place),
+        });
+        if !works {
+            return true;
+        }
         let price_cents = self.bottle_cents();
         if kind == FittingKind::Fountain {
             self.drinks_up(peer);

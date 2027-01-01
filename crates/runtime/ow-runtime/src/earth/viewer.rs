@@ -626,6 +626,12 @@ const CUT_OFF: &str = "Parts of the map cannot be loaded. Trying again...";
 const LINE_TOLD_EVERY_S: f64 = 10.0;
 
 /// The names of those heard speaking now.
+/// Whether the pumps of a fountain at a place in Earth-centred metres have power and water.
+fn runs_at(supply: &ow_session::SupplyNews, at: DVec3) -> bool {
+    let place = Geodetic::from_ecef(at);
+    supply.has_power_at(place) && supply.has_water_at(place)
+}
+
 fn speaking_now(voice: &VoiceChat, session: &crate::SessionNews) -> Vec<String> {
     voice
         .speaking()
@@ -2450,10 +2456,11 @@ impl EarthViewer {
             .filter(|at| at.distance(ear.translation) < WHIRL_HEARD_M)
             .collect();
         around.fountains = match &self.terrain {
-            Some(terrain) if status.power_on => terrain
+            Some(terrain) => terrain
                 .fountains_near(place.to_ecef(), FOUNTAIN_HEARD_M)
                 .into_iter()
                 .map(|(at, _)| at)
+                .filter(|at| runs_at(&context.session.supply, *at))
                 .collect(),
             _ => Vec::new(),
         };
@@ -2863,7 +2870,10 @@ impl EarthViewer {
             self.holidays
                 .look(eye, (holiday, share), tiles, near, &ground_m);
         }
-        let power_on = status.is_none_or(|status| status.power_on);
+        let power_on = context
+            .session
+            .supply
+            .has_power_at(Geodetic::from_ecef(eye));
         self.holidays.update(context.ports, sun_rad, power_on);
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("street.dressed", self.holidays.count() as f64);
@@ -4983,16 +4993,16 @@ impl ClientModule for EarthViewer {
             .ports
             .telemetry
             .gauge("fire.blasts", self.flames.fireballs() as f64);
+        let supply = &context.session.supply;
         let mut sprays: Vec<(DVec3, Spray)> = self
             .sprinklers_near(context.status, eye)
             .into_iter()
+            .filter(|at| supply.has_water_at(Geodetic::from_ecef(*at)))
             .map(|at| (at, Spray::Sprinkler))
             .collect();
-        if let Some(status) = context.status
-            && let Some(terrain) = &self.terrain
-            && status.power_on
-        {
+        if let Some(terrain) = &self.terrain {
             let near = terrain.fountains_near(eye, FOUNTAIN_SEEN_M).into_iter();
+            let near = near.filter(|(at, _)| runs_at(supply, *at));
             sprays.extend(near.map(|(at, room_m)| (at, Spray::Fountain(room_m))));
         }
         self.hoses.update(
@@ -5127,14 +5137,16 @@ impl ClientModule for EarthViewer {
         let seconds = context.play_seconds();
         self.wheels
             .update(context.ports, eye, &wheels, by_light_rad);
-        let power = context.status.is_none_or(|status| status.power_on);
+        let supply = context.session.supply.clone();
+        let power = supply.has_power_at(Geodetic::from_ecef(eye));
         self.viewed_seconds += elapsed;
         let moment = Moment {
             eye,
             seconds: seconds.unwrap_or(self.viewed_seconds),
             sun_rad: by_light_rad,
-            powered: power,
+            powered: !supply.is_all_dark,
         };
+        self.landmarks.show_supply(&supply);
         self.landmarks
             .take_mods(context.ports, &context.session.mods);
         self.landmarks.show_damage(context.damage);
@@ -5266,7 +5278,7 @@ impl ClientModule for EarthViewer {
             },
             eye,
             &light,
-            power,
+            &supply,
         );
         context.ports.end_spans(&mut part);
         let under = if self.indoors(eye) {

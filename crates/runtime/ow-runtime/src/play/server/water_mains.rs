@@ -126,6 +126,7 @@ impl PlayServer {
         );
         self.hydrants
             .run(Jet::new(vec![hole, wet], place, rules.jet_m, rules.runs_s).in_the_road());
+        self.bursts_supply(place, rules.runs_s, context);
         self.is_washed_out(place, now_s);
         self.tell_everyone("A water main has burst under the road.", now_s + TOLD_FOR_S);
         context.ports.telemetry.log(

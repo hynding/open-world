@@ -308,6 +308,7 @@ impl PlayServer {
             life: self.life_number,
             ended_lives: Vec::new(),
             taken: self.takings.kept(self.days(seconds).floor() as i64),
+            faults: self.supplies.kept(),
         })
     }
 

@@ -675,7 +675,7 @@ impl PlayServer {
 
     /// One tick of the lift of a building: its doors, and its rides.
     fn step_lift(&mut self, block: &mut Block, dt: f64, context: &mut ServerContext<'_>) {
-        let is_dark = !self.power.is_on();
+        let is_dark = !self.has_power_at(block.street.0);
         if is_dark {
             // Nobody has called it once the light is back.
             let here = Stop::Storey(block.lift.at);
@@ -889,7 +889,7 @@ impl PlayServer {
         if is_there && lift.open > 0.5 {
             return None;
         }
-        let words = if !self.power.is_on() && !is_there {
+        let words = if !self.has_power_at(block.street.0) && !is_there {
             DARK
         } else if lift.called.contains(&Stop::Storey(storey))
             || (lift.ride).is_some_and(|ride| ride.to == Stop::Storey(storey))
@@ -942,10 +942,11 @@ impl PlayServer {
     /// Has the lift of a building come or go to a stop. Without power it goes nowhere, but its
     /// doors open where it is. Returns whether it does.
     fn call_lift(&mut self, key: BuildingKey, stop: Stop) -> bool {
-        let is_on = self.power.is_on();
+        let grid = self.grid();
         let Some(block) = self.blocks.known.get_mut(&key) else {
             return false;
         };
+        let is_on = grid.is_on_at(block.street.0);
         let lift = &mut block.lift;
         let is_here = stop == Stop::Storey(lift.at) && lift.ride.is_none();
         if !is_on && !is_here {
