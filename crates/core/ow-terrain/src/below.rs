@@ -102,7 +102,7 @@ pub struct Below {
 const DEEP_M: f64 = 6.0;
 /// The soil over rock on level ground is as deep as [`Formation::mantle_m`] says times the
 /// first, and gets less by the second for each metre that the ground rises for each metre.
-const MANTLE: (f64, f64) = (1.4, 1.35);
+const MANTLE: (f64, f64) = (1.15, 1.1);
 /// How much of it there is from place to place, as the least and the most, both as shares.
 const MANTLE_VARIES: (f64, f64) = (0.55, 1.45);
 /// How much deeper soil has gathered for each metre that a place lies below what is round it,
@@ -450,7 +450,7 @@ mod tests {
         assert_eq!(below.at(0.0), Layer::Soil(Soil::Loam));
         assert_eq!(below.at(from_m - 0.01), Layer::Soil(Soil::Clay));
         assert_eq!(below.at(from_m), Layer::Rock(rock));
-        assert_eq!(below.tell(), "0.4 m of earth, clay, mudstone from 0.8 m");
+        assert_eq!(below.tell(), "0.3 m of earth, clay, mudstone from 0.7 m");
         assert_eq!(Below::sand().tell(), "sand");
     }
 

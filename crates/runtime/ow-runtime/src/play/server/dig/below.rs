@@ -9,7 +9,7 @@ use ow_vehicles::MachineRules;
 /// Sand, dark earth, clay and earth full of stones, as linear red, green, blue and alpha.
 const SAND: [f32; 4] = [0.6, 0.52, 0.36, 1.0];
 const LOAM: [f32; 4] = [0.17, 0.11, 0.065, 1.0];
-const CLAY: [f32; 4] = [0.27, 0.115, 0.055, 1.0];
+const CLAY: [f32; 4] = [0.23, 0.11, 0.058, 1.0];
 const RUBBLE: [f32; 4] = [0.3, 0.235, 0.155, 1.0];
 /// What a bank of which nothing is known looks like once it has come down: its earth, its mud
 /// and its stones.

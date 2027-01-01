@@ -1576,6 +1576,15 @@ impl GroundTiles {
         Some(tile.sample_height_m(u, v))
     }
 
+    /// The height of the ground as it is drawn, in metres above the ellipsoid: what lies flat on
+    /// it lies on this. On a slope that bends it is some centimetres from
+    /// [`GroundTiles::height_m`].
+    pub(crate) fn drawn_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        let smooth_m = self.height_m(latitude_rad, longitude_rad)?;
+        Some(smooth_m + tile.mesh_height_m(u, v) - tile.sample_height_m(u, v))
+    }
+
     /// What lies below the surface at a place, if a geologic map has something there.
     pub(crate) fn below(&self, latitude_rad: f64, longitude_rad: f64) -> Option<Below> {
         let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;

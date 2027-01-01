@@ -684,13 +684,14 @@ impl PlayServer {
         self.holes.dug.len() - 1
     }
 
-    /// Something flat at a place, tilted as the ground is there and turned to a heading.
+    /// Something flat on the ground at a place, tilted as that is drawn there and turned to a
+    /// heading.
     pub(super) fn as_the_ground_lies(&self, at: Geodetic, heading_rad: f64) -> Transform {
         let frame = LocalFrame::at(at);
         let height_m = |out: DVec3| {
             let there = Geodetic::from_ecef(frame.to_world(out));
             self.ground
-                .height_m(there.latitude_rad, there.longitude_rad)
+                .drawn_m(there.latitude_rad, there.longitude_rad)
                 .unwrap_or(at.height_m)
         };
         let rise = |way: DVec3| {
@@ -701,7 +702,8 @@ impl PlayServer {
         let ahead = ow_character::heading_vector(heading_rad);
         let ahead = (ahead - up * ahead.dot(up)).normalize_or(-DVec3::Z);
         let turn = DQuat::look_to(ahead, up);
-        Transform::from_translation(frame.origin)
+        let over_m = height_m(DVec3::ZERO) - at.height_m;
+        Transform::from_translation(frame.origin + frame.up * over_m)
             .with_rotation((frame.orientation() * turn).as_quat())
     }
 

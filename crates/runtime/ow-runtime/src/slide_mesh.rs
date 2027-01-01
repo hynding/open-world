@@ -148,7 +148,11 @@ pub(crate) fn push_hole(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32
 /// shares of its rim, and how much more light both get than the earth there.
 const FLOOR_OVER: f32 = 0.1;
 const ROCK_JUTS: f32 = 0.35;
-const FLOOR_LIT: (f32, f32) = (1.5, 2.6);
+const FLOOR_LIT: (f32, f32) = (1.1, 2.0);
+/// How far from the middle of a floor of rock its faces meet, as shares of its radius, and how
+/// much darker some of it is than the rest.
+const ROCK_ASIDE: (f32, f32) = (0.22, -0.3);
+const ROCK_DULL: f32 = 0.35;
 /// The rings of the floor of a hole, as shares of how far across it is.
 const FLOOR: [f32; 4] = [1.0, 0.94, 0.55, 0.0];
 
@@ -175,24 +179,31 @@ pub(crate) fn push_hole_floor(
 ) {
     let share = (size.z / size.x.max(1e-3)).clamp(0.0, 1.0);
     let mut rng = SeededRng::new(0x66_6c6f_6f72);
-    let (juts, lit) = if is_rock {
-        (ROCK_JUTS, FLOOR_LIT.1)
+    let (juts, lit, dull) = if is_rock {
+        (ROCK_JUTS, FLOOR_LIT.1, ROCK_DULL)
     } else {
-        (0.0, FLOOR_LIT.0)
+        (0.0, FLOOR_LIT.0, 0.0)
     };
     let rings: Vec<Vec<(Vec3, [f32; 4])>> = FLOOR
         .into_iter()
         .enumerate()
         .map(|(ring, out)| {
             let middle = rng.next_f64() as f32;
+            // The point that all its faces meet at is not in the middle of rock.
+            let aside = if is_rock && out <= 0.0 {
+                (ROCK_ASIDE.0 * share, ROCK_ASIDE.1 * share)
+            } else {
+                (0.0, 0.0)
+            };
             (0..HOLE_SIDES)
                 .map(|side| {
                     let turn = side as f32 / HOLE_SIDES as f32 * std::f32::consts::TAU;
                     let uneven = 1.0 - (rng.next_f64() * HOLE_UNEVEN * 2.0) as f32;
-                    let reach = if ring < 2 {
-                        out * share * uneven
-                    } else {
-                        out * share
+                    let reach = match ring {
+                        0 | 1 => out * share * uneven,
+                        // Rock breaks along lines of its own.
+                        2 if is_rock => out * share * rng.range(0.5, 1.35) as f32,
+                        _ => out * share,
                     };
                     let (up, light) = bowl_at(reach);
                     let jut = if out > 0.0 {
@@ -207,11 +218,12 @@ pub(crate) fn push_hole_floor(
                         up + FLOOR_OVER + jut * juts
                     };
                     let at = Vec3::new(
-                        turn.sin() * reach * size.x * 0.5,
+                        (turn.sin() * reach + aside.0) * size.x * 0.5,
                         floor + up * size.y,
-                        turn.cos() * reach * size.x * 0.5,
+                        (turn.cos() * reach + aside.1) * size.x * 0.5,
                     );
-                    (at, shade(color, (light * lit).min(1.0)))
+                    let light = light * lit * (1.0 - jut * dull);
+                    (at, shade(color, light.min(1.0)))
                 })
                 .collect()
         })
