@@ -1,5 +1,6 @@
 //! Rigid body descriptions and state.
 
+use crate::PhysicsError;
 use ow_math::{DVec3, Transform, Vec3};
 
 /// How a body moves.
@@ -51,6 +52,23 @@ impl BodyDesc {
             continuous_collision: false,
             lock_rotation: false,
         }
+    }
+
+    /// Refuses a description that holds a number that is not finite. Every adapter asks this
+    /// before it makes a body.
+    pub fn check(&self) -> Result<(), PhysicsError> {
+        let is_usable = self.transform.translation.is_finite()
+            && self.linear_velocity.is_finite()
+            && self.angular_velocity.is_finite()
+            && self.linear_damping.is_finite()
+            && self.angular_damping.is_finite()
+            && self.gravity_scale.is_finite();
+        if is_usable {
+            return Ok(());
+        }
+        Err(PhysicsError::InvalidData(
+            "a body description holds a number that is not finite".to_owned(),
+        ))
     }
 }
 

@@ -71,11 +71,7 @@ pub struct DayReport {
 }
 
 fn model() -> WeatherModel {
-    WeatherModel::new(
-        Climate::santa_monica(),
-        WEATHER_SEED,
-        WeatherRules::default(),
-    )
+    WeatherModel::new(Climate::sample(), WEATHER_SEED, WeatherRules::default())
 }
 
 /// A local midnight that starts a day with rain through part of the

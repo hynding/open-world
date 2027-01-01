@@ -44,21 +44,11 @@ pub struct LawReport {
 }
 
 fn law(session: &Session) -> LawWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<LawWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn people(session: &Session) -> ConflictWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<ConflictWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Walks at whoever on the street is nearest and on their feet, and

@@ -3149,33 +3149,14 @@ impl PlayServer {
         self.town.shop_doors()
     }
 
-    /// Where each shopkeeper stands.
-    pub fn shop_counters(&self) -> Vec<Geodetic> {
-        self.town.counters()
-    }
-
     /// Where everyone on the streets is.
     pub fn people_places(&self) -> Vec<Geodetic> {
         self.town.people_places()
     }
 
-    /// The money a player has, in cents.
-    pub fn player_money_cents(&self, peer: PeerId) -> Option<i64> {
-        self.players
-            .get(&peer)
-            .map(|player| player.inventory.money_cents)
-    }
-
     /// The rules of thieves.
     pub(super) fn theft_rules(&self) -> ow_rules::RuleSet {
         self.town.thieves.rules.rule_set()
-    }
-
-    /// How many of an item a player carries.
-    pub fn player_carries(&self, peer: PeerId, item: &str) -> Option<u32> {
-        self.players
-            .get(&peer)
-            .map(|player| player.inventory.count(item))
     }
 }
 

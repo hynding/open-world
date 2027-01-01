@@ -41,12 +41,7 @@ pub struct WheelReport {
 }
 
 pub(super) fn watch(session: &Session) -> WheelWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<WheelWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 pub(super) fn put_wheel(config: &mut PlayConfig, coast: &Coast) {

@@ -55,12 +55,7 @@ pub struct SurgeReport {
 }
 
 fn watch(session: &Session) -> SurgeWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<SurgeWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn ask(session: &mut Session, metres: f64) -> Result<(), String> {

@@ -57,12 +57,7 @@ pub struct JunctionReport {
 }
 
 fn traffic(session: &Session) -> TrafficWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<TrafficWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Runs the junctions with the rule `traffic.junctions` as given.

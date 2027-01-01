@@ -1498,12 +1498,6 @@ impl PlayServer {
         &self.damage.book
     }
 
-    /// How many trees near the players have trunks to run into, and how
-    /// many loose pieces of broken things are in the world.
-    pub fn trunks_and_pieces(&self) -> (usize, usize) {
-        (self.damage.trunk_count(), self.damage.piece_count())
-    }
-
     /// Notes the speed a car was put down with, in metres per second,
     /// so that being put down moving is not taken for a crash.
     pub(super) fn car_put_down_going(&mut self, index: usize, velocity: Vec3) {

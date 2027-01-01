@@ -347,11 +347,4 @@ impl PlayServer {
         );
         format!("Sold for {back}.")
     }
-
-    /// How many shops a player owns.
-    pub fn player_owns_shops(&self, peer: PeerId) -> usize {
-        self.players
-            .get(&peer)
-            .map_or(0, |player| player.work.shops.len())
-    }
 }

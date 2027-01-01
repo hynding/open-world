@@ -187,6 +187,8 @@ pub struct Roam {
     finder: Option<Finder>,
     keys_shown: bool,
     style: MapStyle,
+    /// What the weather is like where the world is.
+    climate: Climate,
     /// Which of [`WEATHERS`] there is.
     weather: usize,
     start_time: WorldTime,
@@ -198,8 +200,13 @@ pub struct Roam {
 
 /// The weather of a moment, of a kind that is held or of the day, for an eye in Earth-centred
 /// metres.
-fn weather_at(time: WorldTime, kind: Option<WeatherKind>, eye: DVec3) -> ow_weather::Weather {
-    let mut model = WeatherModel::new(Climate::santa_monica(), 0, WeatherRules::default());
+fn weather_at(
+    climate: &Climate,
+    time: WorldTime,
+    kind: Option<WeatherKind>,
+    eye: DVec3,
+) -> ow_weather::Weather {
+    let mut model = WeatherModel::new(climate.clone(), 0, WeatherRules::default());
     model.hold(kind);
     let place = Geodetic::from_ecef(eye);
     let site = model.site(place.latitude_rad, place.longitude_rad, place.height_m);
@@ -233,13 +240,14 @@ fn far(distance_m: f64) -> String {
 }
 
 impl Roam {
-    /// Looking round from `time` on, on a map of a kind.
-    pub fn new(time: WorldTime, style: MapStyle) -> Self {
+    /// Looking round from `time` on, on a map of a kind, at a world with a climate.
+    pub fn new(time: WorldTime, style: MapStyle, climate: Climate) -> Self {
         Self {
             explore: Explore::default(),
             finder: None,
             keys_shown: false,
             style,
+            climate,
             weather: 0,
             start_time: time,
             said: (HINT.to_owned(), HINT_S),
@@ -293,7 +301,7 @@ impl Roam {
         // The moment stays as it was in the world, and the weather is again the one chosen
         // out here, so that a mist down there does not hide the ground from above.
         let kind = self.held_weather();
-        sky.set_weather(kind.map(|_| weather_at(sky.time(), kind, at.to_ecef())));
+        sky.set_weather(kind.map(|_| weather_at(&self.climate, sky.time(), kind, at.to_ecef())));
         let to = look_at(at, LEAVES_TO_M, from.heading_rad, sight);
         self.explore.fly(from, to, sight.ground_m);
         self.say("You look at the world from outside. Enter steps in again");
@@ -411,7 +419,12 @@ impl Roam {
         }
         // The weather is that of where the eye has come to: over low cloud it is clear.
         if let Some(kind) = self.held_weather() {
-            sky.set_weather(Some(weather_at(sky.time(), Some(kind), camera.eye())));
+            sky.set_weather(Some(weather_at(
+                &self.climate,
+                sky.time(),
+                Some(kind),
+                camera.eye(),
+            )));
         }
         if self.seen.1 > LOOK_EVERY_S {
             self.seen = (Self::about(camera, atlas, sight), 0.0);
@@ -430,7 +443,7 @@ impl Roam {
         sky.set_time(time);
         let kind = self.held_weather();
         if kind.is_some() {
-            sky.set_weather(Some(weather_at(time, kind, camera.eye())));
+            sky.set_weather(Some(weather_at(&self.climate, time, kind, camera.eye())));
         }
         self.say(&moment_words(time, camera.pose().position.longitude_deg()));
     }
@@ -634,8 +647,9 @@ mod tests {
     fn rain_is_wet_and_the_weather_of_the_day_follows_the_climate() {
         let time = WorldTime::from_utc(2024, 9, 4, 20, 30, 0.0);
         let pier = Geodetic::from_degrees(34.0086, -118.4986, 5.0).to_ecef();
-        assert!(weather_at(time, Some(WeatherKind::Rain), pier).rain_mm_h > 0.5);
-        assert_eq!(weather_at(time, None, pier).rain_mm_h, 0.0);
+        let climate = Climate::sample();
+        assert!(weather_at(&climate, time, Some(WeatherKind::Rain), pier).rain_mm_h > 0.5);
+        assert_eq!(weather_at(&climate, time, None, pier).rain_mm_h, 0.0);
     }
 
     #[test]

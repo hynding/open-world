@@ -3045,11 +3045,6 @@ impl BuiltLayer {
         self.tiles.index().map(|index| index.attribution.as_str())
     }
 
-    /// True when the tileset has no built layer.
-    pub fn is_absent(&self) -> bool {
-        self.tiles.has_failed()
-    }
-
     /// True once nothing more will change for the current view.
     pub fn is_settled(&self) -> bool {
         self.tiles.is_settled() && self.has_every_change()
