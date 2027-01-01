@@ -60,6 +60,7 @@ mod footing;
 mod friends;
 mod garage;
 mod grunion;
+mod guessing;
 mod handover;
 mod haul;
 mod haulout;
@@ -243,8 +244,9 @@ pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
     FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
-    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch,
-    StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
+    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SiteWatch,
+    SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch,
+    VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -1690,6 +1692,7 @@ impl PlayServer {
         let mut round_rules = ow_economy::RoundRules::default();
         let mut till_rules = ow_economy::TillRules::default();
         let mut tenancy_rules = ow_economy::TenancyRules::default();
+        let mut rebuild_rules = ow_economy::RebuildRules::default();
         let mut festival_rules = ow_agents::FestivalRules::default();
         let mut supply_rules = ow_economy::SupplyRules::default();
         let mut trade_rules = ow_economy::TradeRules::default();
@@ -1820,6 +1823,7 @@ impl PlayServer {
             .and_then(|()| till_rules.apply(&rules))
             .and_then(|()| trade_rules.apply(&rules))
             .and_then(|()| tenancy_rules.apply(&rules))
+            .and_then(|()| rebuild_rules.apply(&rules))
             .and_then(|()| supply_rules.apply(&rules))
             .and_then(|()| festival_rules.apply(&rules))
             .and_then(|()| mission_rules.apply(&rules))
@@ -2002,7 +2006,7 @@ impl PlayServer {
                 ),
             )
             .with_halls(hall_rules)
-            .with_turnover((tenancy_rules, supply_rules), festival_rules),
+            .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
             traffic: {
                 let mut traffic = traffic::Traffic::new(
                     traffic_rules,
@@ -3744,6 +3748,14 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_ice_cream(peer, context) {
             return;
         }
+        // At the booths of a festival there is a crowd as well.
+        let at_booth = self
+            .players
+            .get(&peer)
+            .is_some_and(|it| self.is_at_booth(it));
+        if !in_a_car && !panel_open && at_booth && self.use_pier(peer, context) {
+            return;
+        }
         // A car within reach comes before a passer-by, as the prompt
         // says it does: whoever stands by a car door means the car. An
         // open panel is closed first all the same.
@@ -4216,6 +4228,10 @@ impl PlayServer {
                 .or_else(|| self.placed_person_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
+                .or_else(|| {
+                    let at_booth = player.panel == Panel::Closed && self.is_at_booth(player);
+                    at_booth.then(|| self.pier_prompt(player, hour)).flatten()
+                })
                 .or_else(|| self.town_prompt(peer, player, (hour, seconds)))
                 .or_else(|| self.pet_prompt(player, peer))
                 .or_else(|| self.court_prompt(player))
@@ -4825,6 +4841,7 @@ impl PlayServer {
             let craft = self.ridden(player);
             let along = player.along.map(|along| along.vehicle);
             let dressed_for = self.dressed_for(seconds);
+            let fireworks = self.fireworks_of(context.clock.simulated_seconds());
             let status = PlayerStatus {
                 tick,
                 follow: along.or(Some(craft.map_or_else(
@@ -4896,7 +4913,8 @@ impl PlayServer {
                 dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
                 close_up: self.close_up(player),
-                has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
+                has_fireworks: fireworks.is_some(),
+                fireworks_of: fireworks.unwrap_or_default(),
                 has_air_show: self.has_air_show(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
@@ -5062,6 +5080,7 @@ impl ServerModule for PlayServer {
 
         self.settle_renewed(context);
         self.settle_records(context);
+        self.step_builders(has_time_to_look, step_s, context);
 
         // Gravity points at the middle of the Earth from where play is, and
         // the physics origin stays near it.

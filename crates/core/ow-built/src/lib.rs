@@ -68,6 +68,7 @@ mod parking;
 mod piles;
 mod playground;
 mod prune;
+mod rebuilding;
 mod rings;
 mod roof;
 mod room;
@@ -198,6 +199,7 @@ pub use playground::{
     SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M, SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M,
     SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M, playthings,
 };
+pub use rebuilding::{HouseNow, HouseSite, HouseStage, Rebuilding, Rebuilt, SitePost};
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use runoff::runoff_mesh;

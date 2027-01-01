@@ -5,6 +5,7 @@
 //! goes is `ow_games::PierGame`, which knows only itself. This module has players and people of
 //! the town play them, shows what moves, takes the money and hands out what is won.
 
+use super::guessing::{self, Question};
 use super::town::Panel;
 use super::{PlayServer, Player};
 use crate::pier_stands::{PartLook, SCREEN_M, look_of};
@@ -23,7 +24,7 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CloseUp, Dents, SCREEN_BYTES, StandIn};
 use ow_sound::NoiseKind;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How near a player a game is set up, and beyond which it is taken away, in metres.
 const SET_UP_WITHIN_M: f64 = 50.0;
@@ -52,6 +53,8 @@ const THROWS_FOR_S: f64 = 0.4;
 /// Where whoever minds a stall and the prize counter stands, as the game is seen, in metres.
 const KEEPER_M: DVec3 = DVec3::new(1.02, 0.0, -0.8);
 const PRIZES_KEEPER_M: DVec3 = DVec3::new(0.0, 0.0, -1.1);
+/// How far off a booth somebody may look who means to play there, in radians.
+const LOOKS_AT_BOOTH_RAD: f64 = 1.0;
 /// A stand something is gone from this near does not work, in metres.
 const BROKEN_WITHIN_M: f32 = 1.9;
 /// How long what came of a game is told, in seconds.
@@ -113,6 +116,8 @@ pub struct PierWatch {
     pub games: Vec<(PierGameKind, bool)>,
     /// Where whoever plays each of them stands, in the same order.
     pub places: Vec<Geodetic>,
+    /// Where one stands to guess at each booth of a festival that is set up.
+    pub guesses: Vec<Geodetic>,
     /// How many players play.
     pub playing: usize,
     /// How many games players have played to the end, and how many others have.
@@ -129,7 +134,10 @@ pub struct PierWatch {
 
 /// A stand of a landmark, in the world.
 struct Place {
-    landmark: usize,
+    /// Which landmark it is of; `None` for a booth on a street.
+    landmark: Option<usize>,
+    /// Whether it has been taken down.
+    is_gone: bool,
     spot: GameSpot,
     /// The frame the game is seen in: its zero in Earth-centred metres, and how it is turned.
     seen: Transform,
@@ -145,7 +153,7 @@ impl Place {
     fn game(&self) -> Option<PierGameKind> {
         match self.spot.stand {
             GameStand::Game(kind) => Some(kind),
-            GameStand::Prizes => None,
+            GameStand::Prizes | GameStand::Guess(_) => None,
         }
     }
 
@@ -197,6 +205,8 @@ struct SetUp {
     given: bool,
     parts: Vec<Shown>,
     screen: Option<(Entity, Option<Screen>)>,
+    /// What is asked there, and what lies there to guess from.
+    question: Option<(Question, Vec<Entity>)>,
     keeper: Option<Entity>,
     regular: Option<Regular>,
 }
@@ -224,7 +234,8 @@ impl Pier {
                 let frame = LocalFrame::at(Geodetic::from_ecef(seen.translation));
                 let ahead = frame.direction_to_local(seen.rotation.rotate(-Vec3::Z).as_dvec3());
                 places.push(Place {
-                    landmark,
+                    landmark: Some(landmark),
+                    is_gone: false,
                     spot: *spot,
                     seen,
                     faces_rad: ahead.x.atan2(-ahead.z),
@@ -249,8 +260,51 @@ impl Pier {
         (dollars * 100.0).round() as i64
     }
 
-    fn is_open(&self, hour: f64) -> bool {
-        self.rules.enabled >= 0.5 && (self.rules.from_hour..self.rules.until_hour).contains(&hour)
+    /// Whether there are games at all.
+    pub(super) fn has_games(&self) -> bool {
+        self.rules.enabled >= 0.5
+    }
+
+    /// Whether a stand is open at an hour of the day. A booth on a street is for as long as it
+    /// stands there.
+    fn is_open(&self, place: &Place, hour: f64) -> bool {
+        let hours = self.rules.from_hour..self.rules.until_hour;
+        self.has_games() && (place.landmark.is_none() || hours.contains(&hour))
+    }
+
+    /// Adds a booth on a street, seen from `seen` by whoever plays there, who looks along a
+    /// compass direction. Returns which place it has.
+    pub(super) fn put_up(&mut self, spot: GameSpot, seen: Transform, faces_rad: f64) -> usize {
+        let place = Place {
+            landmark: None,
+            is_gone: false,
+            spot,
+            seen,
+            faces_rad,
+        };
+        // Those who play know a place by its number, so that none moves up.
+        let free = (self.places.iter().enumerate())
+            .position(|(index, place)| place.is_gone && !self.out.contains_key(&index));
+        match free.and_then(|index| Some((index, self.places.get_mut(index)?))) {
+            Some((index, old)) => {
+                *old = place;
+                index
+            }
+            None => {
+                self.places.push(place);
+                self.places.len() - 1
+            }
+        }
+    }
+
+    /// Takes a booth on a street away.
+    pub(super) fn take_down(&mut self, index: usize, world: &mut World) {
+        if let Some(place) = self.places.get_mut(index) {
+            place.is_gone = true;
+        }
+        if let Some(set_up) = self.out.remove(&index) {
+            set_up.vanish(world);
+        }
     }
 
     /// What prizes of a size cost, in tickets.
@@ -285,6 +339,8 @@ impl SetUp {
         let parts = self.parts.into_iter().map(|part| part.entity);
         let screen = self.screen.map(|(entity, _)| entity);
         let regular = self.regular.map(|one| one.entity);
+        let shown = self.question.into_iter().flat_map(|(_, shown)| shown);
+        let parts = parts.chain(shown);
         for entity in parts.chain(screen).chain(self.keeper).chain(regular) {
             world.despawn(entity);
         }
@@ -459,6 +515,17 @@ impl PlayServer {
         Some((index, self.player_at_stand(index).is_some()))
     }
 
+    /// Whether a player looks at a booth on a street from where one plays. There are always
+    /// others about then, who do not come first.
+    pub(super) fn is_at_booth(&self, player: &Player) -> bool {
+        let stand = self.stand_near(player);
+        let place = stand.and_then(|(index, _)| self.pier.places.get(index));
+        place.is_some_and(|place| {
+            let off_rad = wrap_angle(player.character.facing_rad - place.faces_rad);
+            place.landmark.is_none() && off_rad.abs() < LOOKS_AT_BOOTH_RAD
+        })
+    }
+
     fn player_at_stand(&self, index: usize) -> Option<PeerId> {
         self.players
             .iter()
@@ -470,8 +537,10 @@ impl PlayServer {
     fn is_stand_broken(&self, index: usize) -> bool {
         self.pier.places.get(index).is_some_and(|place| {
             let middle = place.spot.place(Vec3::new(0.0, 1.0, -0.9));
-            self.landmarks
-                .has_lost_near(place.landmark, middle, BROKEN_WITHIN_M)
+            (place.landmark).is_some_and(|landmark| {
+                self.landmarks
+                    .has_lost_near(landmark, middle, BROKEN_WITHIN_M)
+            })
         })
     }
 
@@ -506,8 +575,12 @@ impl PlayServer {
         }
         let place = self.pier.places.get(index)?;
         let opens = self.pier.rules.from_hour;
+        let is_open = self.pier.is_open(place, hour);
+        if matches!(place.spot.stand, GameStand::Guess(_)) {
+            return Some("Press E to guess for a prize".to_owned());
+        }
         let Some(kind) = place.game() else {
-            return Some(if self.pier.is_open(hour) {
+            return Some(if is_open {
                 "Press E to change tickets for prizes".to_owned()
             } else {
                 format!("The prize counter opens at {opens:.0} o'clock")
@@ -517,7 +590,7 @@ impl PlayServer {
         let price = self.pier.price_cents(kind);
         let set_up = self.pier.out.get(&index)?;
         let is_busy = is_taken || set_up.regular.as_ref().is_some_and(|one| one.is_playing);
-        Some(if !self.pier.is_open(hour) {
+        Some(if !is_open {
             format!("{name}. It opens at {opens:.0} o'clock")
         } else if !kind.is_stall() && !self.power.is_on() {
             format!("{name}. It has no power")
@@ -548,13 +621,18 @@ impl PlayServer {
         if self.is_stand_broken(index) {
             return false;
         }
-        let is_open = self.pier.is_open(hour);
-        let Some(kind) = self.pier.places.get(index).and_then(Place::game) else {
+        let Some(place) = self.pier.places.get(index) else {
+            return false;
+        };
+        let is_open = self.pier.is_open(place, hour);
+        let Some(kind) = place.game() else {
+            let (counter, said) = (index, String::new());
+            let panel = match place.spot.stand {
+                GameStand::Guess(_) => Panel::Guess { counter, said },
+                _ => Panel::Prizes { counter, said },
+            };
             if let Some(player) = self.players.get_mut(&peer).filter(|_| is_open) {
-                player.panel = Panel::Prizes {
-                    counter: index,
-                    said: String::new(),
-                };
+                player.panel = panel;
             }
             return true;
         };
@@ -651,7 +729,84 @@ impl PlayServer {
         self.pier
             .places
             .get(counter)
-            .is_some_and(|place| place.is_reached(player.place.to_ecef()))
+            .is_some_and(|place| !place.is_gone && place.is_reached(player.place.to_ecef()))
+    }
+
+    /// The lines of a guessing booth: what came of the last guess, what is asked and the answers
+    /// to choose from.
+    pub(super) fn guess_lines(&self, counter: usize, said: &str) -> Vec<String> {
+        let set_up = self.pier.out.get(&counter);
+        let Some((question, _)) = set_up.and_then(|set_up| set_up.question.as_ref()) else {
+            return Vec::new();
+        };
+        let mut lines = vec![if said.is_empty() {
+            format!("One try costs {}", dollars(self.guess_cents()))
+        } else {
+            said.to_owned()
+        }];
+        lines.push(question.asks.clone());
+        let answers = question.answers.iter().enumerate();
+        lines.extend(answers.map(|(number, answer)| format!("{} {answer}", number + 1)));
+        lines.push("0 Close".to_owned());
+        lines
+    }
+
+    fn guess_cents(&self) -> i64 {
+        (self.town.festival.guess_price.max(0.0) * 100.0).round() as i64
+    }
+
+    /// Has a player guess the answer on a line. Whoever is right is given a small prize, and
+    /// something else is asked next.
+    pub(super) fn guess(
+        &mut self,
+        peer: PeerId,
+        counter: usize,
+        line: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        let price = self.guess_cents();
+        let Some(place) = self.pier.places.get(counter) else {
+            return;
+        };
+        let at = place.at(DVec3::new(0.0, 1.2, -0.8));
+        let (set_up, player) = (self.pier.out.get_mut(&counter), self.players.get_mut(&peer));
+        let (Some(set_up), Some(player)) = (set_up, player) else {
+            return;
+        };
+        let Some((question, _)) = &set_up.question else {
+            return;
+        };
+        let Some(answer) = question.answers.get(line) else {
+            return;
+        };
+        if price > 0 && player.inventory.pay(price).is_err() {
+            let said = "You cannot pay for that".to_owned();
+            player.panel = Panel::Guess { counter, said };
+            return;
+        }
+        let is_right = line == question.right;
+        let said = if is_right {
+            let prize = SMALL[set_up.games as usize % SMALL.len()];
+            let name = name_of(&self.town.catalogue, prize);
+            self.noise.make(NoiseKind::PrizeBell, at, 0.0);
+            if player.inventory.add(prize, 1, &self.town.catalogue).is_ok() {
+                self.pier.watch.prizes += 1;
+                format!("That is right! {name}: yours")
+            } else {
+                format!("That is right! {name}: too much to carry")
+            }
+        } else {
+            self.noise.make(NoiseKind::GameLost, at, 0.0);
+            let right = question.answers.get(question.right);
+            format!("No, it was this: {}", right.unwrap_or(answer))
+        };
+        player.panel = Panel::Guess { counter, said };
+        self.pier.watch.finished += 1;
+        set_up.games += 1;
+        let words = if is_right { "right" } else { "wrong" };
+        let line = format!("a player guessed {words} at a festival");
+        context.ports.telemetry.log(Severity::Info, "play", &line);
+        set_up.ask(place, &self.town.catalogue, context.world);
     }
 
     /// The lines of the prize counter.
@@ -765,7 +920,7 @@ impl PlayServer {
             self.set_games_up(context);
         }
         let seconds = context.clock.simulated_seconds();
-        let is_open = self.pier.is_open(self.hour(seconds));
+        let hour = self.hour(seconds);
         let is_powered = self.power.is_on();
         let mut hands: BTreeMap<usize, (PeerId, PierHands)> = BTreeMap::new();
         let mut off = Vec::new();
@@ -811,6 +966,12 @@ impl PlayServer {
         let nearest = self.watchers();
         let person_m = self.person_size();
         self.pier.watch.score = (0, 0);
+        let open: BTreeSet<usize> = (self.pier.out.keys().copied())
+            .filter(|index| {
+                let place = self.pier.places.get(*index);
+                place.is_some_and(|place| self.pier.is_open(place, hour))
+            })
+            .collect();
         let mut ended: Vec<(PeerId, DVec3, Winnings, u64)> = Vec::new();
         let mut again: Vec<(PeerId, usize, PierGameKind)> = Vec::new();
         for (index, set_up) in &mut self.pier.out {
@@ -827,7 +988,7 @@ impl PlayServer {
                 continue;
             };
             let kind = game.kind();
-            let works = is_open && (is_powered || kind.is_stall());
+            let works = open.contains(index) && (is_powered || kind.is_stall());
             let by_player = hands.get(index).copied();
             let mut played = by_player.map(|(_, played)| played);
             if let Some(regular) = &mut set_up.regular {
@@ -903,7 +1064,7 @@ impl PlayServer {
             self.hand_out(peer, at, winnings, pick, seconds);
         }
         for (peer, index, kind) in again {
-            if is_open {
+            if open.contains(&index) {
                 self.pays_for_game(peer, index, kind, context);
             }
         }
@@ -911,6 +1072,11 @@ impl PlayServer {
         watch.playing = hands.len();
         watch.games.clear();
         watch.places.clear();
+        let guessed = (self.pier.out.keys())
+            .filter_map(|index| self.pier.places.get(*index))
+            .filter(|place| matches!(place.spot.stand, GameStand::Guess(_)))
+            .map(|place| Geodetic::from_ecef(place.player_at(0.0)));
+        watch.guesses = guessed.collect();
         for (index, set_up) in &self.pier.out {
             let Some((place, kind)) =
                 (self.pier.places.get(*index)).and_then(|place| Some((place, place.game()?)))
@@ -927,9 +1093,7 @@ impl PlayServer {
     /// Sets up the games near players, and takes the others away.
     fn set_games_up(&mut self, context: &mut ServerContext<'_>) {
         let watchers = self.watchers();
-        let is_open = self
-            .pier
-            .is_open(self.hour(context.clock.simulated_seconds()));
+        let hour = self.hour(context.clock.simulated_seconds());
         let away_m = |place: &Place| {
             let at = place.seen.translation;
             watchers
@@ -956,13 +1120,15 @@ impl PlayServer {
         }
         let seed = self.config.weather_seed ^ PIER_SALT;
         for (index, place) in pier.places.iter().enumerate() {
-            if pier.rules.enabled < 0.5
+            if !pier.has_games()
+                || place.is_gone
                 || pier.out.contains_key(&index)
                 || away_m(place) > SET_UP_WITHIN_M
                 || Self::is_ceded(&self.ceded, place.seen.translation)
             {
                 continue;
             }
+            let is_open = pier.is_open(place, hour);
             let mut rng = SeededRng::new(seed)
                 .fork(index as u64)
                 .fork(context.clock.tick().0);
@@ -992,6 +1158,7 @@ impl PlayServer {
             });
             let keeps = match place.game() {
                 Some(kind) => kind.is_stall().then_some(KEEPER_M),
+                None if matches!(place.spot.stand, GameStand::Guess(_)) => Some(KEEPER_M),
                 None => Some(PRIZES_KEEPER_M),
             };
             let keeper = keeps.filter(|_| is_open).map(|at| {
@@ -1020,26 +1187,53 @@ impl PlayServer {
                     throws_s: 0.0,
                 }
             });
-            pier.out.insert(
-                index,
-                SetUp {
-                    game,
-                    games: 0,
-                    best: 0,
-                    rests_s: 0.0,
-                    played_s: 0.0,
-                    given: false,
-                    parts,
-                    screen,
-                    keeper,
-                    regular,
-                },
-            );
+            // What is asked at a booth is not the same each time it is set up.
+            let games = rng.next_u64() >> 1;
+            let is_guessed = matches!(place.spot.stand, GameStand::Guess(_));
+            let mut set_up = SetUp {
+                game,
+                games: if is_guessed { games } else { 0 },
+                best: 0,
+                rests_s: 0.0,
+                played_s: 0.0,
+                given: false,
+                parts,
+                screen,
+                question: None,
+                keeper,
+                regular,
+            };
+            set_up.ask(place, &self.town.catalogue, context.world);
+            pier.out.insert(index, set_up);
         }
     }
 }
 
 impl SetUp {
+    /// Asks something else at a guessing booth, and puts out what it is about.
+    fn ask(&mut self, place: &Place, catalogue: &Catalogue, world: &mut World) {
+        let GameStand::Guess(festival) = place.spot.stand else {
+            return;
+        };
+        for entity in self
+            .question
+            .take()
+            .into_iter()
+            .flat_map(|(_, shown)| shown)
+        {
+            world.despawn(entity);
+        }
+        let question = guessing::question(festival, self.games, catalogue);
+        let shown = (question.shows.iter())
+            .map(|(at, look)| {
+                let at = Transform::from_translation(place.at(at.as_dvec3()))
+                    .with_rotation(place.seen.rotation * look.turned);
+                spawn_replicated(world, at, appearance(*look)).0
+            })
+            .collect();
+        self.question = Some((question, shown));
+    }
+
     /// Begins another game for a player.
     fn begin(&mut self) {
         self.games += 1;

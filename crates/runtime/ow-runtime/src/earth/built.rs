@@ -1561,7 +1561,7 @@ impl BuiltContent {
         if breached == drawn.breached {
             return Ok(());
         }
-        let tile = tile_of(
+        let mut tile = tile_of(
             id,
             with_ruins(&drawn.buildings, &breached),
             &drawn.places,
@@ -1569,6 +1569,8 @@ impl BuiltContent {
             &drawn.standing,
             &drawn.areas,
         );
+        // What stands about houses that are being built is drawn with the buildings.
+        tile.changed.rebuilt.sites = drawn.changed.rebuilt.sites.clone();
         drawn.home_rooms = home_rooms(&tile, &breached);
         drawn.machines = machines_of(&tile, &breached);
         if drawn.near {
@@ -1631,11 +1633,13 @@ impl DrawnBuilt {
         let has_changed = self.wanted.is_some();
         let breached = self.wanted.clone().unwrap_or_else(|| was.clone());
         let is_replanted = near != self.near;
+        let sites = self.changed.rebuilt.sites.clone();
         Box::new(move || {
             let trees =
                 is_replanted.then(|| trees_of(id, (&trees, &buildings), &felled, (near, day)));
             let buildings = with_ruins(&buildings, &breached);
-            let tile = tile_of(id, buildings, &places, &roads, &standing, &areas);
+            let mut tile = tile_of(id, buildings, &places, &roads, &standing, &areas);
+            tile.changed.rebuilt.sites = sites;
             let look = MadeLook {
                 near,
                 day,

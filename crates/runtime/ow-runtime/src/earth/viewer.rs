@@ -4592,12 +4592,13 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
         if let Some(from) = self.config.fireworks_from {
-            let is_on = context
+            let is_seen = self.under_sea_m.is_none() && !context.settings.calm_lights;
+            let on = context
                 .status
-                .is_some_and(|status| status.has_fireworks && self.under_sea_m.is_none())
-                && !context.settings.calm_lights;
+                .filter(|status| status.has_fireworks && is_seen)
+                .map(|status| status.fireworks_of);
             let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
-            self.sparks.update(context.ports, from, is_on, eye, seconds);
+            self.sparks.update(context.ports, from, on, eye, seconds);
             context
                 .ports
                 .telemetry

@@ -42,6 +42,12 @@ pub fn month_and_day(day: i64) -> (u32, u32) {
 }
 
 impl ShowRules {
+    /// Whether any are let off in so much rain, in millimetres an hour, and wind, in metres per
+    /// second.
+    pub fn weather_allows(&self, rain_mm_h: f64, wind_m_s: f64) -> bool {
+        rain_mm_h <= self.rain_most_mm_h && wind_m_s <= self.wind_most_m_s
+    }
+
     /// Whether fireworks are let off at a moment of local time, counted in hours since 1
     /// January 1970, in so much rain, in millimetres an hour, and wind, in metres per
     /// second.
@@ -53,8 +59,7 @@ impl ShowRules {
         let is_evening =
             self.every_evening >= 0.5 || (self.independence_day >= 0.5 && date == (7, 4));
         let is_new_year = self.new_year >= 0.5 && date == (1, 1);
-        rain_mm_h <= self.rain_most_mm_h
-            && wind_m_s <= self.wind_most_m_s
+        self.weather_allows(rain_mm_h, wind_m_s)
             && ((is_evening && since(self.evening_hour)) || (is_new_year && since(0.0)))
     }
 }

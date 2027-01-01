@@ -597,3 +597,6 @@ core crate, and any exception to the engineering standards.
 | [1334](1334-a-phone-has-no-signal-under-the-ground.md) | A phone has no signal under the ground or in a storm |
 | [1335](1335-dust-devils-are-the-same-for-the-server.md) | Dust devils are worked out by the server as well |
 | [1336](1336-solar-tables-lie-on-wide-flat-roofs.md) | Solar tables lie on wide flat roofs |
+| [1370](1370-old-houses-come-down-and-new-ones-go-up.md) | Old houses come down and new ones go up over the years, following from the day |
+| [1371](1371-each-festival-has-its-own-food-and-games.md) | Each festival has its own food, throwing booths and something to guess |
+| [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |
