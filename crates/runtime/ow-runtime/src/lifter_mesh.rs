@@ -85,7 +85,7 @@ pub(crate) fn push_balloon(mesh: &mut MeshData, size: Vec3, color: [f32; 4]) {
         // The rings stand closer where the cloth bends most.
         let share = ring as f32 / RINGS as f32;
         let up = share + 0.06 * (share * TAU).sin();
-        let between = side % ACROSS != 0;
+        let between = !side.is_multiple_of(ACROSS);
         let out = 1.0 + if between { BULGES } else { -BULGES };
         let (sin, cos) = (side as f32 / sides as f32 * TAU).sin_cos();
         let radius = profile(up.clamp(0.0, 1.0)) * half * out.min(1.0 + BULGES);
