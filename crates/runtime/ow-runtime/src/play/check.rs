@@ -88,6 +88,7 @@ mod fire;
 mod fishing;
 mod fixtures;
 mod flats;
+mod flats_together;
 mod flowers;
 mod followed_in;
 mod friends;
@@ -167,6 +168,7 @@ mod replay;
 mod rescue;
 mod rewind;
 mod riders;
+mod rides_together;
 #[cfg(test)]
 mod rings;
 mod rip;
@@ -301,6 +303,7 @@ pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use fixtures::{FixturesReport, check_fixtures};
 pub use flats::{FlatsReport, check_flats};
+pub use flats_together::{FlatsTogetherReport, check_flats_together};
 pub use flowers::{FlowerReport, check_flowers};
 pub use followed_in::{FollowedInReport, check_followed_in};
 pub use friends::{FriendsReport, check_friends};
@@ -376,6 +379,7 @@ pub use replay::{ReplayReport, STORM_RUN, check_replay, check_replay_of};
 pub use rescue::{RescueReport, check_rescue};
 pub use rewind::{RewindReport, check_rewind};
 pub use riders::{RidersReport, check_riders};
+pub use rides_together::{RidesTogetherReport, check_rides_together};
 pub use rip::{RipReport, check_rip};
 pub use roadside::{RoadsideReport, TowInReport, check_roadside, check_tow_in};
 pub use rough_street::{RoughStreetReport, check_rough_street};
@@ -1201,6 +1205,7 @@ impl Coast {
             kind: FittingKind::BusStop,
             point: point(beside_m, north_m),
             base_m: coast_height_m(north_m) as f32,
+            heading_rad: None,
         });
         (road, stops)
     }
@@ -1240,6 +1245,7 @@ impl Coast {
                 kind: FittingKind::TramStop,
                 point: point(at),
                 base_m: coast_height_m(south) as f32,
+                heading_rad: None,
             });
         (tracks, stops)
     }
@@ -1321,6 +1327,7 @@ impl Coast {
                     kind: FittingKind::TrainStop,
                     point: point(at, north_m),
                     base_m: height_m,
+                    heading_rad: None,
                 }));
             }
         }
@@ -1334,6 +1341,7 @@ impl Coast {
                     kind: FittingKind::CrossingGate,
                     point: point(along(east_m), north_m),
                     base_m: height_m,
+                    heading_rad: None,
                 });
             }
         }
@@ -1347,6 +1355,7 @@ impl Coast {
             kind: FittingKind::Helipad,
             point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
             base_m: coast_height_m(HELIPADS_NORTH_M) as f32,
+            heading_rad: None,
         }
     }
 
@@ -1966,6 +1975,7 @@ impl Coast {
                         at.latitude_rad.to_degrees(),
                     ),
                     base_m: coast_height_m(north_m) as f32,
+                    heading_rad: None,
                 });
             }
         }

@@ -15,6 +15,7 @@ use ow_geo::Geodetic;
 use ow_math::Transform;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, StandIn};
+use ow_sound::NoiseKind;
 
 /// How far north of the start the station is, in metres: it looks south at the back road.
 const STATION_NORTH_M: f64 = 164.0;
@@ -137,6 +138,12 @@ pub fn check_station_bays(physics: Box<dyn PhysicsPort>) -> Result<StationBaysRe
     session.run("the door coming down", SHUTS_IN_S)?;
     expect(doors(&session) == [0.0, 0.0], || {
         format!("a door stays open: {:?}", doors(&session))
+    })?;
+    // Nobody drives out without being called, and no door goes up without being heard.
+    let said = |kind: NoiseKind| super::sound::said(&session, kind);
+    let (called, moved) = (said(NoiseKind::StationTones), said(NoiseKind::BayDoor));
+    expect(called == 1 && moved == 2, || {
+        format!("{called} calls were heard in the station and {moved} doors that moved")
     })?;
     let roads: TrafficWatch = resource(&session);
     expect(roads.inside == 1, || format!("{} are inside", roads.inside))?;

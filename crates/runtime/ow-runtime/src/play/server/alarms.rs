@@ -140,7 +140,11 @@ impl PlayServer {
         let Some(number) = near else {
             return false;
         };
-        self.alarms.sounding.swap_remove(number);
+        let stopped = self.alarms.sounding.swap_remove(number);
+        if let Some(unit) = self.cars.get(stopped.index) {
+            self.noise
+                .make(NoiseKind::AlarmOff, unit.place.to_ecef(), 0.0);
+        }
         context.ports.telemetry.log(
             Severity::Info,
             "play",

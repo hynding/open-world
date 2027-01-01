@@ -70,7 +70,7 @@ pub(crate) fn color_of(festival: Festival) -> [f32; 4] {
 }
 
 /// The festival whose colour is most like one.
-fn festival_of(color: [f32; 4]) -> Festival {
+pub(crate) fn festival_of(color: [f32; 4]) -> Festival {
     let off = |festival: &Festival| {
         let own = color_of(*festival);
         let parts = own.iter().zip(&color);

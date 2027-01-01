@@ -60,6 +60,15 @@ pub enum Spelling {
     Naming,
     /// Something that somebody of the player's own says.
     Telling,
+    /// What a thing to put down is called.
+    Seeking,
+}
+
+impl Spelling {
+    /// Whether it is written in the player's own language, and not in the letters of the map.
+    pub fn is_in_own_language(self) -> bool {
+        matches!(self, Self::Saying | Self::Seeking)
+    }
 }
 
 /// What sticks and drags ask for in one frame, beside any keys.

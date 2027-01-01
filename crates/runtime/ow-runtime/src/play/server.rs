@@ -31,6 +31,7 @@ mod adrift;
 mod alarms;
 mod balls;
 mod beast;
+mod behind_walls;
 mod bells;
 mod bench;
 mod berths;
@@ -137,6 +138,7 @@ mod laps;
 mod occasions;
 mod orchard;
 mod sandcastle;
+mod set_down;
 mod sport;
 mod stations;
 mod telescopes;
@@ -721,6 +723,9 @@ struct Player {
     script_step: Option<usize>,
     /// Something the script said, and the second of play it is shown until.
     said: Option<(String, f64)>,
+    /// Where a rip current took hold of them, and when it last carried them out, in seconds of
+    /// play, until they are told that they are out of it.
+    pulled: Option<(Geodetic, f64)>,
     /// The wave the player is riding, if they are on one.
     surf: Option<ow_ocean::Ride>,
     /// The car of a big wheel they are in, if they are in one.
@@ -757,6 +762,8 @@ struct Player {
     sprinting: bool,
     /// How warm and how wet they are.
     warmth: ow_character::Warmth,
+    /// The cars and craft near them that a wall keeps them from.
+    behind_walls: behind_walls::BehindWalls,
     /// What they stand on that is not the ground.
     stands: stands::Stands,
     /// Whether the player is on their feet or knocked down.
@@ -1772,6 +1779,7 @@ impl PlayServer {
         let mut tsunami_rules = ow_ocean::TsunamiRules::default();
         let mut current_rules = ow_ocean::CurrentRules::default();
         let mut rip_rules = ow_ocean::RipRules::default();
+        let mut stream_rules = ow_ocean::StreamRules::default();
         let mut signal_rules = ow_assembly::SignalRules::default();
         let mut warning_rules = ow_weather::WarningRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
@@ -1900,6 +1908,7 @@ impl PlayServer {
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| current_rules.apply(&rules))
             .and_then(|()| rip_rules.apply(&rules))
+            .and_then(|()| stream_rules.apply(&rules))
             .and_then(|()| tsunami_rules.apply(&rules))
             .and_then(|()| signal_rules.apply(&rules))
             .and_then(|()| warning_rules.apply(&rules))
@@ -2088,7 +2097,7 @@ impl PlayServer {
                 surge_rules,
                 tsunami_rules,
                 current_rules,
-                rip_rules,
+                (rip_rules, stream_rules),
                 surf_rules,
             ),
             eclipse: None,
@@ -2227,6 +2236,7 @@ impl PlayServer {
             self.surges.tsunami_rules.rule_set(),
             self.surges.inflow.rules.rule_set(),
             self.surges.inflow.rips.rule_set(),
+            self.surges.inflow.stream.rule_set(),
             self.warmth_rules.rule_set(),
             self.signal_rules.rule_set(),
             self.warning_rules.rule_set(),
@@ -2651,6 +2661,7 @@ impl PlayServer {
                 script_done: false,
                 script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
                 said: None,
+                pulled: None,
                 surf: None,
                 seat: None,
                 berth: None,
@@ -2673,6 +2684,7 @@ impl PlayServer {
                 ragdoll: None,
                 sprinting: false,
                 warmth: ow_character::Warmth::default(),
+                behind_walls: behind_walls::BehindWalls::default(),
                 stands: stands::Stands::default(),
             },
         );
@@ -2732,6 +2744,7 @@ impl PlayServer {
             ragdoll.end(context.ports.physics.as_mut(), context.world);
         }
         self.leave_props(peer);
+        let place = self.kept_place(&player);
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             eyes.forget(peer);
@@ -2756,8 +2769,8 @@ impl PlayServer {
             self.parked.insert(
                 token,
                 Parked {
-                    place: player.stood_at(),
-                    deck_m: player.world_known.then_some(player.stood_at().height_m),
+                    place,
+                    deck_m: player.world_known.then_some(place.height_m),
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
                     injuries: player.fighter.injuries,
@@ -3500,6 +3513,9 @@ impl PlayServer {
             });
             if let Some(energy_j) = unit.underfoot.knocks_j(deepest_m, forward_speed) {
                 self.noise.make(underfoot::KNOCKS_AS, center, energy_j);
+                if self.weather.wetness > underfoot::FULL_FROM {
+                    self.noise.make(ow_sound::NoiseKind::Puddle, center, 0.0);
+                }
             }
             let view = CarView {
                 rotation,
@@ -3796,7 +3812,10 @@ impl PlayServer {
             .iter()
             .enumerate()
             .filter(|(_, unit)| {
-                !unit.gone && unit.driver.is_none() && !is_sunk(ground, sea_m, unit.place)
+                !unit.gone
+                    && unit.driver.is_none()
+                    && !player.behind_walls.has(unit.net_id)
+                    && !is_sunk(ground, sea_m, unit.place)
             })
             .map(|(index, unit)| (index, unit.away_m(here)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -3976,15 +3995,17 @@ impl PlayServer {
 
     /// Whether a car that nobody drives stands within a player's reach.
     fn has_car_near(&self, player: &Player) -> bool {
-        self.free_car_m(player.place.to_ecef()) <= CAR_REACH_M
+        self.free_car_m(player) <= CAR_REACH_M
     }
 
     /// How far it is to the nearest car with nobody at its wheel, in metres, or infinity
     /// where there is none.
-    fn free_car_m(&self, here: DVec3) -> f64 {
+    fn free_car_m(&self, player: &Player) -> f64 {
+        let here = player.place.to_ecef();
         self.cars
             .iter()
             .filter(|unit| !unit.gone && unit.driver.is_none())
+            .filter(|unit| !player.behind_walls.has(unit.net_id))
             .map(|unit| unit.away_m(here))
             .fold(f64::INFINITY, f64::min)
     }
@@ -4147,6 +4168,7 @@ impl PlayServer {
             !unit.gone
                 && unit.driver.is_none()
                 && unit.away_m(here) <= CAR_REACH_M
+                && !player.behind_walls.has(unit.net_id)
                 && !is_sunk(ground, sea_m, unit.place)
         }) {
             if self.car_tow_near(player).is_some() {
@@ -4191,7 +4213,7 @@ impl PlayServer {
                 .or_else(|| self.flower_prompt(peer, player))
                 .or_else(|| self.friend_prompt(peer, player))
                 .or_else(|| self.company_prompt(peer, player))
-                .or_else(|| self.kerb_prompt(here))
+                .or_else(|| self.kerb_prompt(player))
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.own_pet_prompt(player, peer, true))
                 .or_else(|| self.hand_prompt(peer, player))
@@ -4239,12 +4261,15 @@ impl PlayServer {
                 .players
                 .get(&peer)
                 .is_some_and(|player| !player.world_known);
-            let deck_wait_ticks =
-                if is_new && (self.is_in_a_home(peer) || self.is_in_open_flats(peer)) {
-                    FLOOR_WAIT_TICKS
-                } else {
-                    DECK_WAIT_TICKS
-                };
+            let deck_wait_ticks = if is_new
+                && (self.is_in_a_home(peer)
+                    || self.is_in_open_flats(peer)
+                    || self.opens_halls_for(peer))
+            {
+                FLOOR_WAIT_TICKS
+            } else {
+                DECK_WAIT_TICKS
+            };
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
@@ -5183,6 +5208,7 @@ impl ServerModule for PlayServer {
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);
             self.step_warmth(dt, context);
+            self.step_behind_walls(context);
             self.step_trains(dt, context);
             self.step_landmarks(how, finished, context);
             self.step_bus_riders(&inputs, context);
@@ -5239,6 +5265,7 @@ impl ServerModule for PlayServer {
             self.step_voyages(context.clock.simulated_seconds(), context);
             self.step_snakes(dt, context);
             self.step_skunks(dt, context);
+            self.step_rips(context);
             self.step_rescues(dt, context);
             self.step_far_rescues(dt, context);
             self.step_phones(dt, context);

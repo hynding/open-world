@@ -314,6 +314,7 @@ core crate, and any exception to the engineering standards.
 | [0357](0357-a-flood-is-the-sea-itself.md) | A flood is the sea itself |
 | [0358](0358-dust-devils-follow-from-place-and-clock.md) | Dust devils follow from the place and the clock |
 | [0359](0359-harbour-seals-where-sea-lions-might-be.md) | Harbour seals where sea lions might be |
+| [0360](0360-what-is-in-view-is-sent-again-by-turns.md) | What is in view is sent again by turns |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -573,6 +574,19 @@ core crate, and any exception to the engineering standards.
 | [1270](1270-shops-close-down-and-others-open.md) | Shops close down, stand empty and others open, following from the day |
 | [1271](1271-what-runs-short-costs-more.md) | What runs short costs more in all shops, and people say why |
 | [1272](1272-four-festivals-a-year.md) | Four festivals a year, with garlands and gates over the streets without cars |
+| [1280](1280-rip-currents-go-by-the-tide.md) | Rip currents are strong at low water and weak at high water, and take townspeople too |
+| [1281](1281-the-tide-runs-along-the-coast.md) | The tide runs up the coast while it rises and down while it falls |
+| [1282](1282-rip-currents-are-seen.md) | Sandy water, foam, signs and flags show a rip current |
+| [1290](1290-a-fourth-library-of-models-and-a-second-page-of-themes.md) | A fourth library of models, and a second page of themes |
+| [1291](1291-yards-have-things-of-their-own.md) | Yards have things of their own |
+| [1292](1292-building-sites-rooms-and-the-tide-line-hold-more.md) | Building sites, rooms and the tide line hold more |
+| [1300](1300-nobody-reaches-through-a-wall.md) | Nobody reaches through a wall to what stands outside |
+| [1301](1301-what-is-at-hand-comes-before-an-aircraft.md) | What is at hand comes before an aircraft some metres away |
+| [1310](1310-festivals-playgrounds-and-rips-are-heard.md) | Stations, playgrounds, festivals, coast sirens and rip currents have sounds |
+| [1340](1340-a-lift-lets-people-out-before-it-goes-on.md) | A lift lets people out before it goes on |
+| [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
+| [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |
+| [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |
 | [1370](1370-old-houses-come-down-and-new-ones-go-up.md) | Old houses come down and new ones go up over the years, following from the day |
 | [1371](1371-each-festival-has-its-own-food-and-games.md) | Each festival has its own food, throwing booths and something to guess |
 | [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |

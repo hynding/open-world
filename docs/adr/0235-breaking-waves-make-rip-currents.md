@@ -1,6 +1,6 @@
 # 0235: Breaking waves make currents along and out from the beach
 
-Date: 2026-12-27. Status: accepted.
+Date: 2026-12-27. Status: accepted. 1280 has them go by the tide, 1282 shows them.
 
 ## Context
 

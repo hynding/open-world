@@ -19,7 +19,8 @@ const HAIR_UNDER: f32 = 0.9;
 /// How much a helmet stands out from the skull.
 const HELMET_OUT: f32 = 1.3;
 /// How fine hair is made, and a head and what is worn close round it.
-const HAIR_FINE: (usize, usize) = (44, 24);
+const HAIR_FINE: (usize, usize) = (88, 24);
+const TRESSES_FINE: (usize, usize) = (60, 5);
 const HEAD_SIDES: usize = 16;
 const HEAD_LAYERS: usize = 12;
 
@@ -535,8 +536,18 @@ fn hair_ends(way: Vec3, ends: &[(f32, f32)]) -> f32 {
 /// all run back and down from the crown.
 fn strand(way: Vec3) -> f32 {
     let turned = way.x.atan2(way.z + 0.2);
-    let lies = way.y * 2.1;
-    (turned * 13.0 + lies).sin() * 0.6 + (turned * 29.0 - lies * 1.7).sin() * 0.4
+    locks(turned, way.y * 2.1)
+}
+
+/// How hair lies so far round the head, in radians, and so far down it, from -1 to 1: thin
+/// strands in locks of different widths, of which no two are alike.
+fn locks(turned: f32, lies: f32) -> f32 {
+    let drawn = (turned * 3.0 + 1.3 + lies * 0.4).sin() * 0.11
+        + (turned * 5.0 - lies * 0.7).sin() * 0.06
+        + (turned * 8.0 + 0.6).sin() * 0.03;
+    let at = turned + drawn;
+    let lock = (at * 7.0 + lies * 0.5).sin() * 0.2 + (at * 12.0 - lies * 0.6 + 2.0).sin() * 0.18;
+    lock + (at * 23.0 + lies).sin() * 0.3 + (at * 36.0 - lies * 1.3).sin() * 0.32
 }
 
 /// How a curl lies that goes one way from the middle of the skull, from -1 to 1.
@@ -563,25 +574,29 @@ fn push_shell(
     });
     smooth(mesh, first_vertex, first_index);
     shade(mesh, first_vertex, |at| {
-        1.05 + light * lies((at - SKULL).normalize_or(Vec3::Y))
+        let way = (at - SKULL).normalize_or(Vec3::Y);
+        // Smooth hair has a bright band round the crown, and is darker where it hangs.
+        let sleek = (light - 0.3).max(0.0) * 10.0;
+        let band = (-((way.y - 0.55) / 0.16).powi(2)).exp();
+        let hangs = eased((0.1 - way.y) / 0.9);
+        (1.05 + light * lies(way)) * (1.0 + sleek * (0.22 * band - 0.2 * hangs))
     });
 }
 
 /// Adds hair that hangs down behind, through rings from the top down, in waves so many metres
 /// deep.
 fn push_tresses(mesh: &mut MeshData, rings: &[Ring], waves_m: f32) {
-    push_form(mesh, (26, 4), rings, WHITE, |place: Place| {
+    push_form(mesh, TRESSES_FINE, rings, WHITE, |place: Place| {
         let turned = place.turned_rad();
-        let lock = (turned * 9.0 + place.up_m * 6.0).sin() * 0.6
-            + (turned * 17.0 - place.up_m * 9.0).sin() * 0.4;
+        let lock = locks(turned, place.up_m * 8.0);
         let wave = (place.up_m * 75.0 + turned * 2.0).sin();
         let bright = 1.0 + 0.28 * lock + if waves_m > 0.0 { 0.2 * wave } else { 0.0 };
-        (lock * 0.0026 + wave * waves_m, bright)
+        (lock * 0.002 + wave * waves_m, bright)
     });
 }
 
 pub(super) fn push_hair(mesh: &mut MeshData, hair: Hair) {
-    let short = |way: Vec3| HAIR_OUT + strand(way) * 0.022;
+    let short = |way: Vec3| HAIR_OUT + strand(way) * 0.014;
     // Drawn back flat.
     let tied = |way: Vec3| 1.055 + strand(way) * 0.01;
     match hair {
@@ -632,9 +647,11 @@ pub(super) fn push_hair(mesh: &mut MeshData, hair: Hair) {
             &HANGING_ENDS,
             |way| {
                 // It falls straight from the widest place of the head.
-                let ring = way.x.hypot(way.z).max(0.62);
+                let ring = way.x.hypot(way.z).max(0.64 + strand(way) * 0.06);
                 let falls = if way.y < 0.0 { 1.15 / ring } else { 1.15 };
-                falls - 0.05 * eased((way.y - 0.2) / 0.6) + strand(way) * 0.02
+                // Its ends turn in to the neck.
+                let falls = falls * (1.0 - 0.1 * eased((-way.y - 0.5) / 0.3));
+                falls - 0.05 * eased((way.y - 0.2) / 0.6) + strand(way) * 0.013
             },
             strand,
             0.4,
@@ -648,7 +665,7 @@ pub(super) fn push_hair(mesh: &mut MeshData, hair: Hair) {
                 |way| {
                     let ring = way.x.hypot(way.z).max(0.7);
                     let falls = if way.y < 0.0 { 1.1 / ring } else { 1.1 };
-                    falls + strand(way) * 0.02 + if is_wavy { curl(way) * 0.012 } else { 0.0 }
+                    falls + strand(way) * 0.013 + if is_wavy { curl(way) * 0.012 } else { 0.0 }
                 },
                 strand,
                 0.4,

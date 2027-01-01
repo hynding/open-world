@@ -1032,6 +1032,45 @@ impl Hud {
         }
     }
 
+    /// Lifts the small map, with the speed over it, off the bars of health and stamina in a
+    /// window `wide_px` logical pixels wide, where it stands in the bottom right corner of one
+    /// so narrow that the bars reach under it: a phone held upright with a list open.
+    pub fn clear_bars(widgets: &mut [PlacedWidget], wide_px: f32, text_scale: f32) {
+        let bars = widgets
+            .iter()
+            .filter(|placed| {
+                placed.anchor == Anchor::BottomCenter
+                    && matches!(placed.widget, Widget::Progress { .. })
+            })
+            .map(|placed| {
+                let [x, y] = placed.offset_px;
+                let right_px = wide_px * 0.5 + x + BAR_WIDE_PX * text_scale;
+                (right_px, y - size_of_bar_px(text_scale))
+            })
+            .reduce(|a, b| (a.0.max(b.0), a.1.min(b.1)));
+        let map = widgets
+            .iter()
+            .find_map(|placed| match (placed.anchor, &placed.widget) {
+                (Anchor::BottomRight, Widget::Image { width_px, .. }) => Some((
+                    wide_px + placed.offset_px[0] - *width_px as f32,
+                    placed.offset_px[1],
+                )),
+                _ => None,
+            });
+        let (Some((right_px, top_px)), Some((left_px, bottom_px))) = (bars, map) else {
+            return;
+        };
+        let lift_px = bottom_px - (top_px - BESIDE_MAP_PX);
+        if left_px >= right_px + BESIDE_MAP_PX || lift_px <= 0.0 {
+            return;
+        }
+        for placed in widgets {
+            if placed.anchor == Anchor::BottomRight && placed.offset_px[1] <= bottom_px {
+                placed.offset_px[1] -= lift_px;
+            }
+        }
+    }
+
     /// Moves what the player is told, at the top of a window `wide_px` logical pixels wide,
     /// left until it is clear of what is at the right, such as the time and the weather, and
     /// down until it lies over no text that begins at the left, such as a long task. What is
@@ -2331,6 +2370,37 @@ mod tests {
         );
         let short = "Time left: 29 s. Points: 0. Walk to choose a hole. Tap Play to strike";
         assert_eq!(packed(prompt_lines(short)).len(), 2);
+    }
+
+    #[test]
+    fn the_map_stands_over_the_bars_where_a_phone_is_held_upright() {
+        let status = PlayerStatus {
+            activity: PlayerActivity::OnFoot,
+            ..PlayerStatus::default()
+        };
+        let usual = Hud::new().widgets(&status, None, "");
+        let map = |widgets: &[PlacedWidget]| {
+            let is_it = |placed: &&PlacedWidget| matches!(placed.widget, Widget::Image { .. });
+            widgets.iter().find(is_it).unwrap().offset_px[1]
+        };
+        let speed = |widgets: &[PlacedWidget]| {
+            let is_it = |placed: &&PlacedWidget| matches!(&placed.widget, Widget::Text { text, .. } if text.contains("m/s"));
+            widgets.iter().find(is_it).unwrap().offset_px[1]
+        };
+        let fitted = |wide_px| {
+            let mut widgets = usual.clone();
+            Hud::clear_bars(&mut widgets, wide_px, 1.0);
+            widgets
+        };
+        assert_eq!(fitted(1280.0), usual);
+        let narrow = fitted(390.0);
+        assert!(
+            map(&narrow) < -64.0 - size_of_bar_px(1.0),
+            "{}",
+            map(&narrow)
+        );
+        let over_px = map(&usual) - speed(&usual);
+        assert!((map(&narrow) - speed(&narrow) - over_px).abs() < 0.01);
     }
 
     #[test]
