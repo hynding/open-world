@@ -86,11 +86,13 @@ impl Visit {
     }
 }
 
-/// What people carry away from a kind of shop.
-fn bought_at(kind: ShopKind) -> Bought {
+/// What people carry away from a kind of shop, if anything.
+fn bought_at(kind: ShopKind) -> Option<Bought> {
     match kind {
-        ShopKind::Cafe => Bought::Cup,
-        _ => Bought::Bag,
+        ShopKind::Cafe => Some(Bought::Cup),
+        // What is drunk in a bar stays there.
+        ShopKind::Bar => None,
+        _ => Some(Bought::Bag),
     }
 }
 
@@ -345,7 +347,7 @@ impl Town {
                 let kind = unit.shop.kind;
                 let appeal = match kind {
                     ShopKind::Food | ShopKind::Cafe => meal_appeal(hour),
-                    ShopKind::Grocery => 1.0,
+                    ShopKind::Grocery | ShopKind::Bar => 1.0,
                     _ => 0.6,
                 };
                 let visit = if hides {
@@ -354,7 +356,7 @@ impl Town {
                     let visit = rules.visits_shop(person.id, number, appeal);
                     visit
                         .filter(|_| away_m < rules.shopper_within_m)
-                        .map(|visit| (visit.for_s, visit.buys.then(|| bought_at(kind))))
+                        .map(|visit| (visit.for_s, visit.buys.then(|| bought_at(kind)).flatten()))
                 };
                 let Some((left_s, buys)) = visit else {
                     continue;

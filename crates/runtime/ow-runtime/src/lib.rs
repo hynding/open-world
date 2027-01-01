@@ -25,6 +25,7 @@ mod cleaners_mesh;
 mod client;
 mod cone_mesh;
 mod dates;
+mod deeds;
 mod dents;
 mod devices;
 mod dirt_bike_mesh;

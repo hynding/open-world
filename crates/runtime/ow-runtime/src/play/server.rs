@@ -256,11 +256,11 @@ pub use thicket::ThicketWatch;
 pub use town::CampWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
-    FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
-    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, ShutterWatch,
-    SiteWatch, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch,
-    VisitWatch, VisitedHome,
+    AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, DeliveryWatch,
+    FareWatch, FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom,
+    MissionState, MissionWatch, NightWatch, OpenFlats, QuarrelWatch, RiderWatch, RoundWatch,
+    RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch, SleepWatch, StreetWatch, StrikeWatch,
+    TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 use town::{Panel, Town};
@@ -779,6 +779,8 @@ struct Player {
     at_chess: Option<(usize, usize)>,
     /// The game of a pier they play, and what they do there.
     at_pier: Option<pier::AtPier>,
+    /// The number of the shop the box of goods is for that they carry.
+    brings_goods_to: Option<u64>,
     /// How they hang from a row of rings.
     on_rings: Option<rings::OnRings>,
     /// The swing, slide, seesaw or branch they are on.
@@ -1758,6 +1760,9 @@ impl PlayServer {
         let mut run_rules = ow_agents::RunRules::default();
         let mut daily_rules = ow_agents::DailyRules::default();
         let mut group_rules = ow_agents::GroupRules::default();
+        let mut night_rules = ow_agents::NightRules::default();
+        let mut quarrel_rules = ow_agents::QuarrelRules::default();
+        let mut delivery_rules = ow_economy::DeliveryRules::default();
         let mut life_rules = ow_agents::LifeRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
         let mut holiday_rules = ow_agents::HolidayRules::default();
@@ -1894,6 +1899,9 @@ impl PlayServer {
             .and_then(|()| run_rules.apply(&rules))
             .and_then(|()| daily_rules.apply(&rules))
             .and_then(|()| group_rules.apply(&rules))
+            .and_then(|()| night_rules.apply(&rules))
+            .and_then(|()| quarrel_rules.apply(&rules))
+            .and_then(|()| delivery_rules.apply(&rules))
             .and_then(|()| life_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| holiday_rules.apply(&rules))
@@ -2075,6 +2083,7 @@ impl PlayServer {
                 ),
             )
             .with_halls(hall_rules)
+            .with_street_life(night_rules, delivery_rules, quarrel_rules)
             .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
             traffic: {
                 let mut traffic = traffic::Traffic::new(
@@ -2355,6 +2364,7 @@ impl PlayServer {
         ]
         .into_iter()
         .chain(self.town.turnover_rules())
+        .chain(self.town.street_life_rules())
         {
             rules.overlay(&part);
         }
@@ -2752,6 +2762,7 @@ impl PlayServer {
                 looks: None,
                 at_chess: None,
                 at_pier: None,
+                brings_goods_to: None,
                 on_rings: None,
                 at_play: None,
                 bus: None,

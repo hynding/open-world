@@ -656,3 +656,7 @@ core crate, and any exception to the engineering standards.
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
+| [1620](1620-bars-are-shops-that-open-late.md) | Bars are shops that open when the others shut |
+| [1621](1621-goods-come-by-truck-in-the-morning.md) | Goods come to shops by truck in the morning |
+| [1622](1622-two-people-may-fall-out.md) | Two people may fall out, and a player can step in |
+| [1623](1623-what-a-player-has-done-is-kept-with-their-settings.md) | What a player has done is kept with their settings |

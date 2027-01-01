@@ -2,11 +2,15 @@
 //!
 //! They stand to either side of the counter where the room is wide enough. While the place is
 //! open some of the chairs are taken by people from the town, and players sit down on the rest.
+//!
+//! A bar has a jukebox too, which plays while it is open and is heard out in the street, and
+//! many have a floor to dance on where a restaurant has its other tables.
 
 use super::super::bench::{Bench, BenchWay};
 use super::super::damage::StandingKey;
+use super::buskers::number_of;
 use super::halls::{HallKey, Seated};
-use super::{Premises, inside, offset};
+use super::{Premises, guises, identity, inside, offset, on_the_street};
 use crate::play::server::PlayServer;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{BuiltTile, Place, door_of};
@@ -17,7 +21,7 @@ use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_props::Prop;
 
-use ow_session::{Appearance, PrimitiveShape};
+use ow_session::{Appearance, PrimitiveShape, StandIn};
 
 /// How near a player is to the door of a place to eat before its tables are put out, and how
 /// near they stay there, in metres.
@@ -35,6 +39,26 @@ const SPOTS_M: [(f64, f64); 6] = [
 /// How much room there has to be from the middle of a table to the walls, to either side and to
 /// the front and back, in metres: for its chairs, for whoever goes by, and for the shelves.
 const ROOM_M: (f64, f64) = (1.9, 0.95);
+/// Where the middle of the floor to dance on is in the same way, how far from it they dance, and
+/// how much room that takes to every side, in metres.
+const FLOOR_M: (f64, f64) = (-2.5, 3.1);
+const DANCES_M: f64 = 0.85;
+const FLOOR_ROOM_M: f64 = 1.35;
+/// Where a jukebox stands if there is room, the first choice first, how much it needs to every
+/// side, and how far it stays from the middle of a table and of the floor, in metres.
+const JUKEBOX_M: [(f64, f64); 6] = [
+    (-2.6, 5.2),
+    (2.6, 5.9),
+    (2.0, 4.6),
+    (-1.9, 1.0),
+    (1.9, 1.0),
+    (0.0, 4.2),
+];
+const JUKEBOX_ROOM_M: f64 = 0.5;
+const JUKEBOX_CLEAR_M: f64 = 1.45;
+const JUKEBOX_COLOR: [f32; 4] = [0.42, 0.1, 0.07, 1.0];
+/// Mixed into the number of a bar for who dances there.
+const DANCER_SALT: u64 = 0x6461_6e63;
 /// How far the middle of a chair is from that of its table, and how far from it somebody stands
 /// who gets up, in metres.
 const CHAIR_M: f64 = 0.66;
@@ -54,13 +78,37 @@ pub(super) struct Dining {
     /// Whether people from the town have come in.
     is_busy: bool,
     seed: u32,
+    bar: Option<BarRoom>,
 }
 
-/// Where the tables of a place to eat stand on its floor, and the compass direction from the door
-/// into it, in radians, which each of them looks along.
-fn table_places(tile: &BuiltTile, place: &Place) -> Option<(Vec<Geodetic>, f64)> {
+/// What a bar has besides.
+struct BarRoom {
+    /// The number it is known by.
+    shop: u64,
+    /// Where its jukebox stands and the compass direction it faces, in radians.
+    jukebox: Option<(Geodetic, f64)>,
+    /// The middle of the floor people dance on.
+    floor: Option<Geodetic>,
+    /// What is there only while it is open, and who dances.
+    plays: Vec<Entity>,
+    dancers: Vec<Entity>,
+}
+
+/// Where things go in a room.
+struct Laid {
+    tables: Vec<Geodetic>,
+    /// The compass direction from the door into it, in radians.
+    inward_rad: f64,
+    jukebox: Option<Geodetic>,
+    floor: Option<Geodetic>,
+}
+
+/// What stands where on the floor of a place to eat or of a bar, which has people dance if
+/// `dances` says so.
+fn lay_out(tile: &BuiltTile, place: &Place, is_bar: bool, dances: bool) -> Option<Laid> {
     let mut in_the_building = tile.places.iter();
-    if in_the_building.any(|other| other.building == place.building && other != place) {
+    let shares = in_the_building.any(|other| other.building == place.building && other != place);
+    if shares && !is_bar {
         // They share the room.
         return None;
     }
@@ -86,7 +134,7 @@ fn table_places(tile: &BuiltTile, place: &Place) -> Option<(Vec<Geodetic>, f64)>
             -east * right_m + north * in_m,
         )
     };
-    let has_room = |(right_m, in_m): &(f64, f64)| {
+    let has_room = |(right_m, in_m): (f64, f64), (aside_m, deep_m): (f64, f64)| {
         [
             (-1.0, -1.0),
             (1.0, -1.0),
@@ -95,14 +143,34 @@ fn table_places(tile: &BuiltTile, place: &Place) -> Option<(Vec<Geodetic>, f64)>
             (0.0, 1.0),
         ]
         .iter()
-        .all(|(x, y)| inside(&corners, spot(right_m + x * ROOM_M.0, in_m + y * ROOM_M.1)))
+        .all(|(x, y)| inside(&corners, spot(right_m + x * aside_m, in_m + y * deep_m)))
     };
-    let spots = SPOTS_M.iter().filter(|spot| has_room(spot));
-    let places = spots.map(|(right_m, in_m)| {
-        let (east_m, north_m) = spot(*right_m, *in_m);
+    let on_floor = |(right_m, in_m): (f64, f64)| {
+        let (east_m, north_m) = spot(right_m, in_m);
         offset(&frame, east_m, north_m, floor_m)
-    });
-    Some((places.collect(), door.inward_rad))
+    };
+    let floor =
+        Some(FLOOR_M).filter(|at| dances && !shares && has_room(*at, (FLOOR_ROOM_M, FLOOR_ROOM_M)));
+    let tables: Vec<(f64, f64)> = SPOTS_M
+        .into_iter()
+        .filter(|at| !shares && has_room(*at, ROOM_M))
+        // The side with the floor is kept free.
+        .filter(|(right_m, _)| floor.is_none() || *right_m > 0.0)
+        .collect();
+    let is_clear = |at: &(f64, f64)| {
+        let mut taken = tables.iter().chain(&floor);
+        taken.all(|it| (it.0 - at.0).hypot(it.1 - at.1) > JUKEBOX_CLEAR_M)
+    };
+    let jukebox = JUKEBOX_M
+        .into_iter()
+        .filter(|at| is_bar && has_room(*at, (JUKEBOX_ROOM_M, JUKEBOX_ROOM_M)))
+        .find(is_clear);
+    Some(Laid {
+        inward_rad: door.inward_rad,
+        jukebox: jukebox.map(on_floor),
+        floor: floor.map(on_floor),
+        tables: tables.into_iter().map(on_floor).collect(),
+    })
 }
 
 /// The two chairs of a table.
@@ -123,11 +191,16 @@ fn chairs(table: Geodetic, heading_rad: f64) -> [(Geodetic, f64, Geodetic); 2] {
     })
 }
 
-fn solid(physics: &mut dyn PhysicsPort, table: Geodetic, heading_rad: f64) -> Option<BodyId> {
+fn solid(
+    physics: &mut dyn PhysicsPort,
+    prop: Prop,
+    table: Geodetic,
+    heading_rad: f64,
+) -> Option<BodyId> {
     if !physics.capabilities().collisions {
         return None;
     }
-    let size = Prop::TableForTwo.size_m();
+    let size = prop.size_m();
     let at = PlayServer::person_transform(table, heading_rad);
     let body = physics
         .create_body(BodyDesc::new(BodyKind::Static, at))
@@ -141,6 +214,77 @@ fn solid(physics: &mut dyn PhysicsPort, table: Geodetic, heading_rad: f64) -> Op
         return None;
     }
     Some(body)
+}
+
+/// Shows a thing that stands on the floor.
+fn stands(
+    world: &mut ow_entity::World,
+    prop: Prop,
+    (foot, heading_rad): (Geodetic, f64),
+    color: [f32; 4],
+) -> Entity {
+    let size = prop.size_m();
+    let middle = Geodetic {
+        height_m: foot.height_m + f64::from(size.y) * 0.5,
+        ..foot
+    };
+    let look = Appearance::Primitive {
+        shape: PrimitiveShape::Prop(prop),
+        size,
+        color,
+    };
+    spawn_replicated(
+        world,
+        PlayServer::person_transform(middle, heading_rad),
+        look,
+    )
+    .0
+}
+
+impl BarRoom {
+    /// Has the music play while the bar is open and as many dance as `many`.
+    fn keep(&mut self, is_open: bool, many: usize, world: &mut ow_entity::World, size: Vec3) {
+        if is_open && self.plays.is_empty() {
+            let jukebox = self.jukebox;
+            self.plays
+                .extend(jukebox.map(|at| stands(world, Prop::Jukebox, at, JUKEBOX_COLOR)));
+        } else if !is_open {
+            self.clear(world);
+        }
+        let Some(floor) = self.floor.filter(|_| is_open) else {
+            return;
+        };
+        while self.dancers.len() > many {
+            if let Some(dancer) = self.dancers.pop() {
+                world.despawn(dancer);
+            }
+        }
+        for number in self.dancers.len()..many {
+            let way = (number as f64 + 0.3) / 5.0 * std::f64::consts::TAU;
+            let frame = LocalFrame::at(floor);
+            let (east, north) = (way.sin() * DANCES_M, way.cos() * DANCES_M);
+            let at = offset(&frame, east, north, floor.height_m);
+            let id = SeededRng::new(self.shop ^ DANCER_SALT)
+                .fork(number as u64)
+                .next_u64();
+            let mut look = on_the_street(id, size);
+            if let Appearance::Figure { kind, .. } = &mut look {
+                *kind = StandIn::Dancing;
+            }
+            // They face the middle.
+            let faces_rad = way + std::f64::consts::PI;
+            let place = PlayServer::person_transform(at, faces_rad);
+            let (entity, _) = spawn_replicated(world, place, look);
+            guises::put_on(world, entity, guises::guise_of(&identity(id)));
+            self.dancers.push(entity);
+        }
+    }
+
+    fn clear(&mut self, world: &mut ow_entity::World) {
+        for entity in self.plays.drain(..).chain(self.dancers.drain(..)) {
+            world.despawn(entity);
+        }
+    }
 }
 
 impl PlayServer {
@@ -159,13 +303,16 @@ impl PlayServer {
         };
         let size = self.person_size();
         let mut wanted: Vec<HallKey> = Vec::new();
-        let mut found = Vec::new();
+        let mut found: Vec<(HallKey, u32, Option<u64>, Laid)> = Vec::new();
         for tile in self.ground.built_tiles() {
             let units = self.town.shops.iter().filter(|unit| {
                 unit.tile == tile.id
                     && unit.premises == Premises::Room
                     && unit.is_set_up()
-                    && matches!(unit.shop.kind, ShopKind::Food | ShopKind::Cafe)
+                    && matches!(
+                        unit.shop.kind,
+                        ShopKind::Food | ShopKind::Cafe | ShopKind::Bar
+                    )
                     && is_near(unit.door.to_ecef(), NEAR_M.1)
             });
             for unit in units {
@@ -177,11 +324,24 @@ impl PlayServer {
                 let is_open = unit.shop.is_open(hour, &self.town.economy);
                 let known = self.town.halls.dining.get_mut(&key);
                 let Some(dining) = known else {
-                    if is_near(unit.door.to_ecef(), NEAR_M.0) {
-                        found.extend(table_places(tile, place).map(|at| (key, unit.seed, at)));
+                    let is_bar = unit.shop.kind == ShopKind::Bar;
+                    let shop = number_of(unit);
+                    let is_known = (found.iter()).any(|(other, ..)| *other == key);
+                    if is_near(unit.door.to_ecef(), NEAR_M.0) && !is_known {
+                        // Busy enough or not, the floor is there on every night.
+                        let dances = is_bar && self.town.nights.rules.dancers(shop, 1.0) > 0;
+                        let laid = lay_out(tile, place, is_bar, dances);
+                        found.extend(
+                            laid.map(|laid| (key, unit.seed, is_bar.then_some(shop), laid)),
+                        );
                     }
                     continue;
                 };
+                if let Some(bar) = &mut dining.bar {
+                    let nights = &self.town.nights;
+                    let many = nights.rules.dancers(bar.shop, nights.busy);
+                    bar.keep(is_open, many, context.world, size);
+                }
                 if is_open && !dining.is_busy {
                     let seed = u64::from(dining.seed);
                     dining
@@ -200,6 +360,9 @@ impl PlayServer {
                 continue;
             };
             dining.seated.empty(context.world);
+            if let Some(bar) = &mut dining.bar {
+                bar.clear(context.world);
+            }
             for table in dining.tables {
                 context.world.despawn(table);
             }
@@ -207,7 +370,14 @@ impl PlayServer {
                 let _ = context.ports.physics.remove_body(body);
             }
         }
-        for (key, seed, (places, inward_rad)) in found {
+        let mut dancing = 0;
+        for dining in self.town.halls.dining.values() {
+            dancing += dining.bar.as_ref().map_or(0, |bar| bar.dancers.len());
+        }
+        self.town.nights.watch.dancing = dancing;
+        for (key, seed, bar, laid) in found {
+            let inward_rad = laid.inward_rad;
+            let faces_door_rad = inward_rad + std::f64::consts::PI;
             let mut rng = SeededRng::new(u64::from(seed));
             let color = TOPS[rng.index(TOPS.len())];
             let mut dining = Dining {
@@ -216,24 +386,29 @@ impl PlayServer {
                 bodies: Vec::new(),
                 is_busy: false,
                 seed,
+                bar: bar.map(|shop| BarRoom {
+                    shop,
+                    jukebox: laid.jukebox.map(|at| (at, faces_door_rad)),
+                    floor: laid.floor,
+                    plays: Vec::new(),
+                    dancers: Vec::new(),
+                }),
             };
-            for table in places {
-                let table_m = Prop::TableForTwo.size_m();
-                let middle = Geodetic {
-                    height_m: table.height_m + f64::from(table_m.y) * 0.5,
-                    ..table
-                };
-                let (entity, _) = spawn_replicated(
-                    context.world,
-                    Self::person_transform(middle, inward_rad),
-                    Appearance::Primitive {
-                        shape: PrimitiveShape::Prop(Prop::TableForTwo),
-                        size: table_m,
-                        color,
-                    },
-                );
+            if let Some(at) = laid.jukebox {
+                let physics = context.ports.physics.as_mut();
+                dining
+                    .bodies
+                    .extend(solid(physics, Prop::Jukebox, at, faces_door_rad));
+            }
+            for table in laid.tables {
+                let entity = stands(context.world, Prop::TableForTwo, (table, inward_rad), color);
                 dining.tables.push(entity);
-                let body = solid(context.ports.physics.as_mut(), table, inward_rad);
+                let body = solid(
+                    context.ports.physics.as_mut(),
+                    Prop::TableForTwo,
+                    table,
+                    inward_rad,
+                );
                 dining.bodies.extend(body);
                 for (foot, heading_rad, beside) in chairs(table, inward_rad) {
                     let number = dining.seated.seats.len() as u32;

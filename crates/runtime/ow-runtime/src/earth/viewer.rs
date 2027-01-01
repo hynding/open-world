@@ -5,6 +5,7 @@ use super::globe_clouds::GlobeClouds;
 use crate::airliners::AirRoute;
 use crate::body::Fineness;
 use crate::dates::moment_text;
+use crate::deeds::Tally;
 use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::air_show::{AirShowLayer, ShowSite};
 use crate::earth::airliners::AirlinerLayer;
@@ -420,6 +421,10 @@ pub struct EarthViewer {
     friends: FriendLayer,
     /// Receiving the player, if they have just come.
     welcome: Welcome,
+    /// What the player does, until it is put with what they have done before.
+    tally: Tally,
+    /// Whether the menu was open in the frame before.
+    reads_menu: bool,
     config: EarthViewerConfig,
     camera: FlyCamera,
     /// The units the player reads.
@@ -954,6 +959,8 @@ impl EarthViewer {
             menu: None,
             hints: Hints::default(),
             welcome: Welcome::default(),
+            tally: Tally::default(),
+            reads_menu: false,
             credits_aside: false,
             spells: None,
             camera: FlyCamera::new(config.start),
@@ -3440,10 +3447,36 @@ impl EarthViewer {
         self.enter_world(context, entry);
     }
 
+    /// Counts what the player does, puts it with what they have done before now and then and as
+    /// they open the menu, and tells them of a milestone they have come to.
+    fn count_deeds(&mut self, context: &mut ClientContext<'_>) {
+        let reads = std::mem::replace(&mut self.reads_menu, self.menu.is_some());
+        let opens = self.menu.is_some() && !reads;
+        let Some(play) = &mut self.play else {
+            self.tally.keep(&mut context.settings.deeds);
+            return;
+        };
+        if let Some(status) = context.status {
+            self.tally.look(context.elapsed_seconds, status);
+        }
+        if !self.tally.is_due() && !opens {
+            return;
+        }
+        if let Some(reached) = self.tally.keep(&mut context.settings.deeds).pop() {
+            play.notice = (format!("Milestone: {reached}"), NOTICE_S);
+            let line = format!("play: milestone: {reached}");
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "earth_viewer", &line);
+        }
+    }
+
     /// Watches the player take their first steps, and shows them the way where one has to go
     /// somewhere for them.
     fn step_welcome(&mut self, context: &mut ClientContext<'_>) {
         let menu_open = self.menu.as_ref().is_some_and(Menu::is_at_game);
+        self.count_deeds(context);
         let Some(play) = &mut self.play else {
             return;
         };
