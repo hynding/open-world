@@ -3,7 +3,7 @@
 use super::bits::{drum, gay, knob, orb, ring, slab, wheel};
 use super::parts::strewn;
 use super::{STEEL, at};
-use crate::solid::{Color, Solid, shade};
+use crate::solid::{Color, Solid, round, shade};
 use ow_math::Vec3;
 
 /// What is thinner than this has sharp edges: nobody sees that they are broken.
@@ -53,6 +53,43 @@ pub(crate) fn rods(it: &mut Solid, radius: f32, color: Color, all: &[[f32; 6]]) 
 pub(crate) fn orbs(it: &mut Solid, color: Color, all: &[[f32; 6]]) {
     for &[x, y, z, wide, high, deep] in all {
         orb(it, at(x, y, z), at(wide, high, deep), 9, color);
+    }
+}
+
+/// Boxes with sharp edges, for what there is a lot of: each by the middle of its foot and its
+/// size.
+pub(crate) fn plain(it: &mut Solid, color: Color, all: &[[f32; 6]]) {
+    for &[x, foot, z, wide, high, deep] in all {
+        it.block(at(x, foot + high * 0.5, z), at(wide, high, deep), color);
+    }
+}
+
+/// Upright round blocks with few sides, for what there is a lot of.
+pub(crate) fn pegs(it: &mut Solid, color: Color, all: &[[f32; 5]]) {
+    for &[x, foot, z, radius, high] in all {
+        let rims = [(0.0, radius), (high, radius)];
+        it.turned((at(x, foot, z), Vec3::Y), &rims, 7, color);
+    }
+}
+
+/// Round lumps with few sides, for what there is a lot of.
+pub(crate) fn beads(it: &mut Solid, color: Color, all: &[[f32; 6]]) {
+    for &[x, y, z, wide, high, deep] in all {
+        orb(it, at(x, y, z), at(wide, high, deep), 6, color);
+    }
+}
+
+/// Rings with few corners, for what there is a lot of.
+pub(crate) fn hoops(
+    it: &mut Solid,
+    along: Vec3,
+    (radius, thick): (f32, f32),
+    color: Color,
+    all: &[[f32; 3]],
+) {
+    for &[x, y, z] in all {
+        let path = round(at(x, y, z), along, (radius, radius), 10);
+        it.hoop(&path, thick, 4, color);
     }
 }
 
