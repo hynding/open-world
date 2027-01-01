@@ -16,9 +16,11 @@ use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
 use crate::garbage_truck_mesh::{Arm, push_garbage_truck};
 use crate::garland_mesh::{push_festival_gate, push_garland};
+use crate::heavy_helicopter_mesh::{heavy_rotor_mesh, push_heavy_helicopter};
 use crate::helicopter_mesh::{hub, push_helicopter, rotor_mesh};
 use crate::horse_mesh::push_horse;
 use crate::ice_cream_truck_mesh::push_ice_cream_truck;
+use crate::jet_mesh::push_jet;
 use crate::jet_ski_mesh::push_jet_ski;
 use crate::kayak_mesh::push_kayak;
 use crate::occasion_mesh::{push_clean_up, push_float, push_litter, push_wallet, push_wedding};
@@ -1115,6 +1117,9 @@ pub(crate) fn part_in_place(
     if (build, part) == (Build::Helicopter, helicopter_part::ROTOR) {
         return (rotor_mesh(size.x), hub(size, ground_drop));
     }
+    if (build, part) == (Build::HeavyHelicopter, helicopter_part::ROTOR) {
+        return (heavy_rotor_mesh(size.x), hub(size, ground_drop));
+    }
     let mut marks = Marks::new(Parts::WHOLE.with(part, Held::Off));
     let floor = -ground_drop;
     match build {
@@ -1127,6 +1132,10 @@ pub(crate) fn part_in_place(
         Build::Aeroplane => push_plane(&mut mesh, size, floor, color, false, &mut marks),
         Build::Seaplane => push_plane(&mut mesh, size, floor, color, true, &mut marks),
         Build::Helicopter => push_helicopter(&mut mesh, size, floor, color, &mut marks),
+        Build::Jet => push_jet(&mut mesh, size, floor, color, true, &mut marks),
+        Build::HeavyHelicopter => {
+            push_heavy_helicopter(&mut mesh, size, floor, color, &mut marks);
+        }
     }
     let middle = marks.only(&mut mesh, part);
     (mesh, middle)
@@ -1251,7 +1260,9 @@ pub(crate) fn figure_mesh_of(
         | StandIn::BoatPart
         | StandIn::PlanePart
         | StandIn::SeaplanePart
-        | StandIn::HelicopterPart => {}
+        | StandIn::HelicopterPart
+        | StandIn::JetPart
+        | StandIn::HeavyHelicopterPart => {}
         StandIn::OpenHood => push_open_hood(&mut mesh, size, floor, color),
         StandIn::Bus => push_bus(&mut mesh, size, floor, color),
         StandIn::CleaningRopes => push_ropes(&mut mesh, size, floor),
@@ -1295,6 +1306,13 @@ pub(crate) fn figure_mesh_of(
         StandIn::CrossingArm => crate::train_mesh::push_crossing_arm(&mut mesh, size),
         StandIn::Helicopter | StandIn::HelicopterRunning => {
             push_helicopter(&mut mesh, size, floor, color, &mut marks);
+        }
+        StandIn::HeavyHelicopter | StandIn::HeavyHelicopterRunning => {
+            push_heavy_helicopter(&mut mesh, size, floor, color, &mut marks);
+        }
+        StandIn::Jet => {
+            let wheels = !dents.rigged().wheels_up;
+            push_jet(&mut mesh, size, floor, color, wheels, &mut marks);
         }
         StandIn::Plane | StandIn::TroubledPlane | StandIn::Seaplane => {
             let floats = kind == StandIn::Seaplane;
@@ -1635,6 +1653,13 @@ mod figure_tests {
             (StandIn::Plane, Vec3::new(11.0, 2.64, 8.3), 1.2, 1.0),
             (StandIn::Seaplane, Vec3::new(11.0, 3.54, 8.3), 2.1, 1.0),
             (StandIn::Helicopter, Vec3::new(10.0, 3.3, 9.0), 1.25, 1.0),
+            (StandIn::Jet, Vec3::new(14.0, 4.3, 14.4), 1.5, 1.0),
+            (
+                StandIn::HeavyHelicopter,
+                Vec3::new(16.4, 4.9, 15.6),
+                2.0,
+                1.0,
+            ),
             // The height of a boat is that of its hull, and the backs of its seats and its
             // motor stand over that.
             (StandIn::Boat, Vec3::new(2.2, 1.3, 6.0), 0.45, 1.38),

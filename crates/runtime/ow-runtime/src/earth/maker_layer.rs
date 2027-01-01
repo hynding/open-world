@@ -53,7 +53,12 @@ fn vehicle_of(activity: PlayerActivity, followed: &Appearance) -> Option<PropKin
     match (activity, kind) {
         (PlayerActivity::Driving, _) => Some(PropKind::Car),
         (PlayerActivity::Flying, StandIn::Seaplane) => Some(PropKind::Seaplane),
+        (PlayerActivity::Flying, StandIn::Jet) => Some(PropKind::Jet),
         (PlayerActivity::Flying, _) => Some(PropKind::Aeroplane),
+        (
+            PlayerActivity::Helicopter,
+            StandIn::HeavyHelicopterRunning | StandIn::HeavyHelicopter,
+        ) => Some(PropKind::HeavyHelicopter),
         (PlayerActivity::Helicopter, _) => Some(PropKind::Helicopter),
         (PlayerActivity::Boating, _) => Some(PropKind::Boat),
         (PlayerActivity::Sailing, _) => Some(PropKind::Dinghy),

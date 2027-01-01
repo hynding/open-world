@@ -92,7 +92,113 @@ rule_struct! {
         length_m: 9.0,
         /// 1 when one stands near where players start, else 0.
         present: 1.0,
+        /// The heaviest thing it lifts on its line, in kilograms.
+        lifts_kg: 260.0,
     }
+}
+
+rule_struct! {
+    /// A heavy helicopter on wheels, for lifting. The defaults are one with two turbines and
+    /// four blades, for a crew of two and ten passengers.
+    pub struct HeavyHelicopterRules under "heavy_helicopter" {
+        /// Mass with a pilot and fuel, in kilograms.
+        mass_kg: 7_600.0,
+        /// Radius of the main rotor, in metres.
+        rotor_radius_m: 8.2,
+        /// Speed of the blade tips, in metres per second.
+        tip_speed_m_s: 220.0,
+        /// The most power the engines give at sea level, in watts.
+        power_w: 2_700_000.0,
+        /// The power it takes only to turn the blades, in watts.
+        profile_power_w: 330_000.0,
+        /// Drag area met nose first, in square metres.
+        drag_area_m2: 3.2,
+        /// Drag area met side on or from above, in square metres.
+        side_drag_area_m2: 16.0,
+        /// The speed held with the stick right forward, in metres per second.
+        cruise_speed_m_s: 72.0,
+        /// The climb or descent asked for by the collective, in metres per second.
+        climb_speed_m_s: 7.0,
+        /// The furthest it leans forward or back, in radians.
+        max_tilt_rad: 0.3,
+        /// How fast the pedals turn it in a hover, in radians per second.
+        turn_rate_rad_s: 0.6,
+        /// How long the rotor takes to come up to speed, in seconds.
+        spin_up_s: 11.0,
+        /// How long the rotor takes to stop, in seconds.
+        run_down_s: 24.0,
+        /// The fastest the wheels can meet the ground without harm, in metres per second
+        /// downward.
+        safe_touchdown_m_s: 3.6,
+        /// Height of the balance point above the ground at rest, in metres.
+        gear_height_m: 2.0,
+        /// Width of the cabin, in metres.
+        width_m: 2.4,
+        /// Height from the wheels to the top of the rotor, in metres.
+        height_m: 4.9,
+        /// Length from the nose to the end of the tail, in metres.
+        length_m: 15.6,
+        /// The heaviest thing it lifts on its line, in kilograms.
+        lifts_kg: 3_600.0,
+    }
+}
+
+impl HeavyHelicopterRules {
+    /// A heavy helicopter, in real units.
+    pub fn realistic() -> Self {
+        Self::default()
+    }
+
+    /// More power, quicker turns and tougher wheels.
+    pub fn arcade() -> Self {
+        Self {
+            power_w: 5_500_000.0,
+            cruise_speed_m_s: 90.0,
+            climb_speed_m_s: 12.0,
+            max_tilt_rad: 0.45,
+            turn_rate_rad_s: 1.1,
+            spin_up_s: 3.0,
+            safe_touchdown_m_s: 8.0,
+            lifts_kg: 8_000.0,
+            ..Self::default()
+        }
+    }
+
+    /// It as something [`Helicopter`] can move.
+    pub fn moving(&self) -> HelicopterRules {
+        HelicopterRules {
+            mass_kg: self.mass_kg,
+            rotor_radius_m: self.rotor_radius_m,
+            tip_speed_m_s: self.tip_speed_m_s,
+            power_w: self.power_w,
+            profile_power_w: self.profile_power_w,
+            drag_area_m2: self.drag_area_m2,
+            side_drag_area_m2: self.side_drag_area_m2,
+            cruise_speed_m_s: self.cruise_speed_m_s,
+            climb_speed_m_s: self.climb_speed_m_s,
+            max_tilt_rad: self.max_tilt_rad,
+            turn_rate_rad_s: self.turn_rate_rad_s,
+            spin_up_s: self.spin_up_s,
+            run_down_s: self.run_down_s,
+            safe_touchdown_m_s: self.safe_touchdown_m_s,
+            gear_height_m: self.gear_height_m,
+            width_m: self.width_m,
+            height_m: self.height_m,
+            length_m: self.length_m,
+            lifts_kg: self.lifts_kg,
+            ..HelicopterRules::default()
+        }
+    }
+}
+
+/// Which helicopter it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum HelicopterMake {
+    /// A light one on skids.
+    #[default]
+    Light,
+    /// A heavy one on wheels.
+    Heavy,
 }
 
 impl HelicopterRules {
@@ -457,6 +563,22 @@ mod tests {
         let report = fly(&mut craft, &rules, STILL, 20.0, ground);
         assert!(craft.flyer.position.distance(before) < 0.5, "{craft:?}");
         assert!((0.5..0.95).contains(&report.power_share), "{report:?}");
+    }
+
+    #[test]
+    fn a_heavy_one_hovers_with_a_van_under_it_and_not_with_twice_that() {
+        let heavy = HeavyHelicopterRules::realistic();
+        let holds = |load_kg| {
+            let rules = HelicopterRules {
+                mass_kg: heavy.mass_kg + load_kg,
+                ..heavy.moving()
+            };
+            let mut craft = aloft(200.0);
+            fly(&mut craft, &rules, STILL, 20.0, None);
+            craft.flyer.position.y > 198.0
+        };
+        assert!(holds(0.0) && holds(heavy.lifts_kg));
+        assert!(!holds(heavy.lifts_kg * 2.0));
     }
 
     #[test]

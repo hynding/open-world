@@ -38,7 +38,11 @@ pub struct BucketReport {
 }
 
 /// Flies to so many metres east and north of the start at a height in metres.
-fn fly_to(session: &mut Session, (east_m, north_m): (f64, f64), high_m: f64) -> Result<(), String> {
+pub(super) fn fly_to(
+    session: &mut Session,
+    (east_m, north_m): (f64, f64),
+    high_m: f64,
+) -> Result<(), String> {
     let rules = HelicopterRules::realistic();
     for _ in 0..1200 {
         let now = session.run("flying with the bucket", 0.05)?;

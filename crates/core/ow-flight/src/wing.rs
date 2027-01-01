@@ -8,6 +8,15 @@ use ow_rules::rule_struct;
 /// The density of air that is thick enough to steer in as usual, in kilograms per cubic
 /// metre: that of about 10 km up.
 const STEERS_FROM_KG_M3: f64 = 0.38;
+/// A craft banks as it is told from this high over where it would stand, in metres, and less
+/// below.
+const BANKS_FROM_M: f64 = 4.0;
+/// How far the wheels follow ground that falls away under them, in metres, as long as the wing
+/// carries less than this share of the weight and the craft goes up or down no faster than this,
+/// in metres per second.
+const WHEELS_FOLLOW_M: f64 = 0.3;
+const FOLLOW_BELOW_SHARE: f64 = 0.6;
+const FOLLOW_SLOWER_THAN_M_S: f64 = 1.5;
 /// How quickly the nose swings to face the way the wing is going, per second.
 const WEATHERCOCK_PER_S: f64 = 3.0;
 /// How quickly a stalled wing's nose drops, in radians per second.
@@ -374,6 +383,23 @@ impl Flyer {
         }
     }
 
+    /// Whether the wheels keep to ground that falls away a little under them, because the wing
+    /// does not carry the craft yet.
+    fn stays_down(&self, wing: &Wing, air: &Aloft, ground_m: f64) -> bool {
+        let gap_m = self.position.y - ground_m;
+        if !(0.0..=WHEELS_FOLLOW_M).contains(&gap_m)
+            || self.velocity.y.abs() > FOLLOW_SLOWER_THAN_M_S
+        {
+            return false;
+        }
+        let (nose, top, _) = self.axes();
+        let through_air = self.velocity - air.wind;
+        let along = through_air.normalize_or(nose);
+        let (lift, _) = Self::lift(wing, (-along.dot(top)).atan2(along.dot(nose)));
+        let pressure = 0.5 * air.density_kg_m3 * through_air.length_squared() * wing.area_m2;
+        pressure * lift < wing.mass_kg * air.pull().length() * FOLLOW_BELOW_SHARE
+    }
+
     /// Advances the flight by `dt_seconds` in the `air` around it.
     ///
     /// `ground_m` is the height at which the craft's balance point rests
@@ -396,6 +422,12 @@ impl Flyer {
         let area = wing.area_m2.max(1e-3);
         // Air this thin still turns a craft as told; thinner air does less and less.
         let thickness = (air.density_kg_m3 / STEERS_FROM_KG_M3).clamp(0.0, 1.0);
+        if let Some(ground) = ground_m
+            && self.stays_down(wing, air, ground)
+        {
+            self.position.y = ground;
+            self.velocity.y = 0.0;
+        }
         let mut report = FlightReport {
             on_ground: ground_m.is_some_and(|ground| self.position.y <= ground + 1e-3),
             ..FlightReport::default()
@@ -485,6 +517,9 @@ impl Flyer {
                     self.heading_rad + roll * wing.steer_rate_rad_s * (rolling / 5.0).min(1.0) * dt,
                 );
             } else {
+                // On a hop over uneven ground the wheel under the hand steers and does not bank.
+                let clear_m = ground_m.map_or(f64::INFINITY, |ground| self.position.y - ground);
+                let roll = roll * (clear_m / BANKS_FROM_M).clamp(0.0, 1.0);
                 self.bank_rad += (roll * wing.roll_rate_rad_s * authority
                     - wing.levelling_per_s * self.bank_rad * (1.0 - roll.abs()))
                     * dt;
@@ -597,6 +632,38 @@ mod tests {
         };
         let slow = fly(&mut flare, &wing, nose_up, 4.0, None);
         assert!(slow.airspeed_m_s < level.airspeed_m_s, "{slow:?} {level:?}");
+    }
+
+    #[test]
+    fn a_hop_on_the_way_to_take_off_does_not_bank() {
+        let wing = crate::JetRules::realistic().wing();
+        let mut plane = Flyer::new(DVec3::Y * 0.5, DVec3::new(0.0, 0.0, -35.0), 0.0);
+        let controls = FlightControls {
+            roll: 1.0,
+            ..FlightControls::default()
+        };
+        fly(&mut plane, &wing, controls, 0.5, Some(0.0));
+        assert!(plane.bank_rad < 0.05, "{}", plane.bank_rad);
+    }
+
+    #[test]
+    fn wheels_follow_a_runway_that_dips() {
+        let wing = crate::JetRules::realistic().wing();
+        let mut plane = Flyer::new(DVec3::ZERO, DVec3::new(0.0, 0.0, -35.0), 0.0);
+        for dip in 1..5 {
+            let ground_m = -0.1 * f64::from(dip);
+            let report = fly(
+                &mut plane,
+                &wing,
+                FlightControls::default(),
+                DT,
+                Some(ground_m),
+            );
+            assert!(
+                report.on_ground && report.touchdown_m_s.is_none(),
+                "{report:?}"
+            );
+        }
     }
 
     #[test]

@@ -85,6 +85,11 @@ impl Buckets {
         }
     }
 
+    /// Whether one hangs under a helicopter.
+    pub(super) fn hangs_under(&self, helicopter: Entity) -> bool {
+        self.hanging.iter().any(|one| one.under == helicopter)
+    }
+
     /// What a pilot is told of the bucket of a flying helicopter, or nothing where there
     /// are none.
     pub(super) fn prompt(&self, helicopter: Entity) -> Option<&'static str> {
@@ -130,6 +135,14 @@ impl PlayServer {
         let rules = self.buckets.rules;
         if rules.enabled < 0.5 {
             return false;
+        }
+        if self.slings.carries(helicopter) {
+            let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+            if let Some(player) = self.players.get_mut(&peer) {
+                let words = "Let go of what hangs on the line first.".to_owned();
+                player.said = Some((words, until_s));
+            }
+            return true;
         }
         let hangs = |one: &Bucket| one.under == helicopter;
         if let Some(index) = self.buckets.hanging.iter().position(hangs) {

@@ -6,6 +6,7 @@
 //! - [`Flyer`]: anything with a wing. Lift and drag come from airspeed and
 //!   the angle the wing meets the air at; an aeroplane and a wingsuit are
 //!   the same model with different [`Wing`] numbers.
+//! - [`Rigging`]: the flaps and the wheels of an aeroplane, and how hard its engines run.
 //! - [`Freefall`]: a falling body with drag from the area it shows the air.
 //! - [`Canopy`]: an open parachute, settling to the speed and glide its
 //!   area and loading give.
@@ -28,6 +29,7 @@ mod canopy;
 mod fall;
 mod forced_landing;
 mod jetpack;
+mod rigging;
 mod rotor;
 mod shot;
 mod slung;
@@ -41,7 +43,11 @@ pub use canopy::{Canopy, CanopyControls, CanopyRules};
 pub use fall::{Freefall, FreefallControls, FreefallRules};
 pub use forced_landing::{Descent, ForcedLandingRules};
 pub use jetpack::{Jetpack, JetpackControls, JetpackRules};
-pub use rotor::{Helicopter, HelicopterControls, HelicopterReport, HelicopterRules};
+pub use rigging::{Aeroplanes, FLAPS_FULL, FlapRules, JetRules, PlaneMake, Rigging};
+pub use rotor::{
+    HeavyHelicopterRules, Helicopter, HelicopterControls, HelicopterMake, HelicopterReport,
+    HelicopterRules,
+};
 pub use shot::{Shot, ShotRules, hits_person};
-pub use slung::{BucketRules, SlungLoad};
+pub use slung::{BucketRules, SlingRules, SlungLoad};
 pub use wing::{FlightControls, FlightReport, FloatRules, Flyer, PlaneRules, Wing, WingsuitRules};

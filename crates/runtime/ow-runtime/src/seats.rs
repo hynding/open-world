@@ -49,15 +49,18 @@ const HELM_BACK_SHARE: f32 = 0.24;
 /// The body of an aircraft of `size` that stands `ground_drop` over the ground, as a box: its
 /// middle from the origin and its size, in metres.
 pub(crate) fn aircraft_body(kind: StandIn, size: Vec3, ground_drop: f32) -> (Vec3, Vec3) {
-    if kind == StandIn::Helicopter {
-        let (tall, long) = (size.y, size.z);
-        (
+    let (tall, long) = (size.y, size.z);
+    match kind {
+        StandIn::Helicopter => (
             Vec3::new(0.0, tall * 0.45 - ground_drop, long * -0.04),
             Vec3::new(long * HELICOPTER_WIDE_SHARE, tall * 0.6, long * 0.32),
-        )
-    } else {
-        // Of an aeroplane there is one, and it is drawn in metres.
-        (Vec3::new(0.0, 0.2, -0.9), Vec3::new(0.95, 1.3, 6.0))
+        ),
+        StandIn::HeavyHelicopter | StandIn::HeavyHelicopterRunning => {
+            crate::heavy_helicopter_mesh::body(size, ground_drop)
+        }
+        StandIn::Jet => crate::jet_mesh::body(size),
+        // Of a light aeroplane there is one, and it is drawn in metres.
+        _ => (Vec3::new(0.0, 0.2, -0.9), Vec3::new(0.95, 1.3, 6.0)),
     }
 }
 

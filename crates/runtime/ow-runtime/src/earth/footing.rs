@@ -42,6 +42,8 @@ const LIES_M: f32 = 0.015;
 const DEPTH_BIAS_FRACTION: f32 = 0.006;
 /// How wide an aeroplane or a helicopter is taken to be, in metres: its wings are too high.
 const FUSELAGE_M: f32 = 1.4;
+/// The same for a jet and a heavy helicopter.
+const LARGE_FUSELAGE_M: f32 = 2.2;
 /// How many corners the edge of one has, and of how many one goes on to the next where it is
 /// under feet farther off than so many metres.
 const CORNERS: usize = 16;
@@ -80,6 +82,7 @@ fn foot_of(kind: StandIn, size: Vec3, ground_drop: f32) -> Option<((f32, f32), f
     let wide = match kind {
         StandIn::Hole | StandIn::Head | StandIn::Bird | StandIn::Dolphin => return None,
         StandIn::Plane | StandIn::Seaplane | StandIn::Helicopter => FUSELAGE_M,
+        StandIn::Jet | StandIn::HeavyHelicopter => LARGE_FUSELAGE_M,
         _ => size.x,
     };
     let is_wide = wide >= WIDE_FROM_M && size.z >= WIDE_FROM_M;

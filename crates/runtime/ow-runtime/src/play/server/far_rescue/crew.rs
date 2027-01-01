@@ -7,6 +7,7 @@ use super::super::town::apart;
 use crate::seats::{aboard, seat};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
+use ow_flight::HelicopterMake;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, Vec3, hypot, wrap_angle};
 use ow_session::{Appearance, Dents, PrimitiveShape, StandIn};
@@ -234,7 +235,7 @@ impl PlayServer {
     ) -> Crew {
         let look = match kind {
             Kind::Helicopter => {
-                let mut look = self.helicopter_look(true);
+                let mut look = self.helicopter_look(HelicopterMake::Light, true);
                 if let Appearance::Figure { color, .. } = &mut look {
                     *color = HELICOPTER_PAINT;
                 }

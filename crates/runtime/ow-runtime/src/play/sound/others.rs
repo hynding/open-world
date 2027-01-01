@@ -445,6 +445,8 @@ impl Others {
                     | StandIn::Seaplane
                     | StandIn::Jetpacker
                     | StandIn::HelicopterRunning
+                    | StandIn::HeavyHelicopterRunning
+                    | StandIn::Jet
                     | StandIn::Locomotive
                     | StandIn::FreightLocomotive
             );
@@ -888,6 +890,14 @@ pub(super) fn hoof_beat(underfoot: Underfoot, speed_m_s: f32) -> Sounding {
     Sounding::here(recipe).louder(4.0 + fast_db).pitched(pitch)
 }
 
+/// The engines of a jet that run so hard, 0 to 1.
+pub(super) fn turbofan(runs: f32) -> Sounding {
+    let runs = runs.clamp(0.0, 1.0);
+    Sounding::here(Recipe::Turbofan)
+        .louder(-14.0 * (1.0 - runs))
+        .pitched(0.55 + 0.45 * runs)
+}
+
 /// The wheels of a skateboard or a pair of roller skates of a size in metres that goes so fast,
 /// in metres per second.
 pub(super) fn board(size: Vec3, speed_m_s: f32) -> Option<Sounding> {
@@ -902,6 +912,11 @@ pub(super) fn board(size: Vec3, speed_m_s: f32) -> Option<Sounding> {
         .louder(with_speed(recipe, speed_m_s, 24.0) + more_db)
         .pitched(pitch * (speed_m_s / recipe.made_at()).powf(0.6).clamp(0.4, 1.8));
     (speed_m_s > 0.4).then_some(sounding)
+}
+
+/// Whether the engines of an aeroplane are seen to run.
+fn engines_run(entity: &ReplicatedEntity) -> bool {
+    matches!(&entity.appearance, Appearance::Figure { dents, .. } if dents.rigged().runs)
 }
 
 /// Whether a kind of car has a diesel engine.
@@ -1171,7 +1186,14 @@ fn vehicle(
             let pitch = 0.75 + 0.35 * (speed / 50.0).min(1.0);
             hold("engine", Sounding::here(Recipe::Propeller).pitched(pitch));
         }
+        // It is towed or parked with its engines off, and pushed by them otherwise.
+        StandIn::Jet if runs || engines_run(entity) => {
+            hold("engine", turbofan((speed / 120.0).min(1.0)));
+        }
         StandIn::HelicopterRunning => hold("engine", Sounding::here(Recipe::Rotor)),
+        StandIn::HeavyHelicopterRunning => {
+            hold("engine", Sounding::here(Recipe::HeavyRotor));
+        }
         StandIn::Bees => hold("bees", Sounding::here(Recipe::Bees)),
         StandIn::BeesRestless => hold(
             "bees",

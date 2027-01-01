@@ -622,3 +622,5 @@ core crate, and any exception to the engineering standards.
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |
 | [1430](1430-what-is-out-of-reach-is-passed-over-first.md) | What is surely out of reach is passed over before it is measured |
 | [1431](1431-what-dies-away-in-a-note-is-multiplied-on.md) | What dies away in a note is multiplied on |
+| [1440](1440-wheels-fold-and-flaps-come-down.md) | A jet, a heavy helicopter, wheels that fold and flaps |
+| [1441](1441-loads-on-a-line-stay-bodies.md) | What a helicopter lifts stays a body in the physics |

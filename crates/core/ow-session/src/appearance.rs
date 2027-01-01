@@ -482,11 +482,22 @@ pub enum StandIn {
     /// A small tent somebody has pitched, as wide, high and long as its size, with its way in
     /// toward -Z. The origin is on the ground in the middle.
     Tent,
+    /// A light jet with two engines at its tail. [`Dents::rigged`] says how its flaps and its
+    /// wheels are.
+    Jet,
+    /// A part that has come off a jet, given as one of a car is.
+    JetPart,
+    /// A heavy helicopter on wheels, its rotor still.
+    HeavyHelicopter,
+    /// The same with its rotor turning.
+    HeavyHelicopterRunning,
+    /// A part that has come off a heavy helicopter, given as one of a car is.
+    HeavyHelicopterPart,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 162] = [
+    pub const ALL: [Self; 167] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -649,6 +660,11 @@ impl StandIn {
         Self::DrainChamber,
         Self::OpenManhole,
         Self::Tent,
+        Self::Jet,
+        Self::JetPart,
+        Self::HeavyHelicopter,
+        Self::HeavyHelicopterRunning,
+        Self::HeavyHelicopterPart,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.
@@ -736,6 +752,8 @@ impl StandIn {
             Self::Plane => Build::Aeroplane,
             Self::Seaplane => Build::Seaplane,
             Self::Helicopter | Self::HelicopterRunning => Build::Helicopter,
+            Self::Jet => Build::Jet,
+            Self::HeavyHelicopter | Self::HeavyHelicopterRunning => Build::HeavyHelicopter,
             _ => return None,
         })
     }
@@ -749,6 +767,8 @@ impl StandIn {
             Build::Aeroplane => Self::PlanePart,
             Build::Seaplane => Self::SeaplanePart,
             Build::Helicopter => Self::HelicopterPart,
+            Build::Jet => Self::JetPart,
+            Build::HeavyHelicopter => Self::HeavyHelicopterPart,
         }
     }
 
@@ -761,6 +781,8 @@ impl StandIn {
             Self::PlanePart => Build::Aeroplane,
             Self::SeaplanePart => Build::Seaplane,
             Self::HelicopterPart => Build::Helicopter,
+            Self::JetPart => Build::Jet,
+            Self::HeavyHelicopterPart => Build::HeavyHelicopter,
             _ => return None,
         })
     }
@@ -797,10 +819,38 @@ impl CarriedAt {
     ];
 }
 
-/// How knocked in the four sides of a car are, each 0 for whole to 3 for crushed, and which
-/// parts of a vehicle hang loose or are gone.
+/// How the levers of an aeroplane are set, for it to be drawn and heard by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct Rigged {
+    /// The notch its flaps are in: 0 for in, 1 for taking off, 2 for landing.
+    pub flaps: u8,
+    /// Whether its wheels are folded away, or on their way there.
+    pub wheels_up: bool,
+    /// Whether its engines run.
+    pub runs: bool,
+}
+
+impl Rigged {
+    /// As one byte.
+    pub fn to_byte(self) -> u8 {
+        self.flaps.min(2) | u8::from(self.wheels_up) << 2 | u8::from(self.runs) << 3
+    }
+
+    /// What such a byte says. What it cannot say is taken for the nearest it can.
+    pub fn from_byte(byte: u8) -> Self {
+        Self {
+            flaps: (byte & 3).min(2),
+            wheels_up: byte & 4 != 0,
+            runs: byte & 8 != 0,
+        }
+    }
+}
+
+/// How knocked in the four sides of a car are, each 0 for whole to 3 for crushed, or how an
+/// aeroplane is rigged, and which parts of a vehicle hang loose or are gone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Dents {
+    /// Two bits for each side of a car, or the byte of a [`Rigged`].
     sides: u8,
     parts: Parts,
 }
@@ -843,6 +893,19 @@ impl Dents {
     /// The same on a vehicle whose parts are like this.
     pub fn with_parts(self, parts: Parts) -> Self {
         Self { parts, ..self }
+    }
+
+    /// The same on an aeroplane that is rigged so. It has no sides that are dented.
+    pub fn with_rigged(self, rigged: Rigged) -> Self {
+        Self {
+            sides: rigged.to_byte(),
+            ..self
+        }
+    }
+
+    /// How an aeroplane is rigged. Of anything else it means nothing.
+    pub fn rigged(self) -> Rigged {
+        Rigged::from_byte(self.sides)
     }
 
     /// Which parts hang loose or are gone.
@@ -1181,6 +1244,17 @@ mod tests {
     }
 
     #[test]
+    fn how_an_aeroplane_is_rigged_goes_beside_its_parts() {
+        for byte in 0..16 {
+            let rigged = Rigged::from_byte(byte);
+            let parts = Parts::WHOLE.with(3, Held::Off);
+            let dents = Dents::NONE.with_parts(parts).with_rigged(rigged);
+            assert_eq!((dents.rigged(), dents.parts()), (rigged, parts));
+            assert!(rigged.flaps <= 2);
+        }
+    }
+
+    #[test]
     fn every_vehicle_that_comes_apart_has_a_figure_for_its_parts() {
         let mut seen = 0;
         for kind in StandIn::ALL {
@@ -1190,7 +1264,7 @@ mod tests {
                 seen += 1;
             }
         }
-        assert_eq!(seen, 10);
+        assert_eq!(seen, 13);
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! The solids of boats and of aircraft that stand: a deck, a wing or a float to climb onto, to
 //! stand on and to be carried along by.
 
-use super::craft::{Craft, GearRules};
+use super::craft::{Craft, GearRules, running};
+use crate::jet_mesh::{JET_WING_DEEP_M, JET_WING_UP_M};
 use crate::plane_mesh::FLOAT_OUT_M;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE, aircraft_body};
+use ow_flight::PlaneMake;
 use ow_math::{Transform, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::StandIn;
@@ -42,10 +44,25 @@ fn solid_parts(craft: &Craft, gear: &GearRules) -> Vec<(Vec3, Vec3)> {
             .map(|(back, size)| (Vec3::new(0.0, top - tall * 0.5, back * long), size))
             .to_vec()
         }
-        Craft::Plane { floats, .. } => {
+        Craft::Plane {
+            make: PlaneMake::Jet,
+            ..
+        } => {
+            // The body, and the wing low across it.
+            let (wide, long) = (gear.jet.span_m as f32, gear.jet.length_m as f32);
+            let size = Vec3::new(wide, gear.jet.height_m as f32, long);
+            vec![
+                aircraft_body(StandIn::Jet, size, gear.jet.gear_height_m as f32),
+                (
+                    Vec3::new(0.0, JET_WING_UP_M, 0.3),
+                    Vec3::new(wide, 0.2, JET_WING_DEEP_M),
+                ),
+            ]
+        }
+        Craft::Plane { make, .. } => {
             let mut parts = plane_parts(gear);
-            if *floats {
-                let floor = -(gear.plane_on(true).gear_height_m as f32);
+            if make.floats() {
+                let floor = -(gear.plane_of(*make).gear_height_m as f32);
                 parts.extend([-1.0, 1.0].map(|side| {
                     (
                         Vec3::new(side * FLOAT_OUT_M, floor + FLOAT_TOP_M * 0.5, -0.4),
@@ -55,14 +72,14 @@ fn solid_parts(craft: &Craft, gear: &GearRules) -> Vec<(Vec3, Vec3)> {
             }
             parts
         }
-        Craft::Helicopter { .. } => {
-            let rules = &gear.helicopter;
+        Craft::Helicopter { make, .. } => {
+            let rules = gear.helicopter_of(*make);
             let (tall, long) = (rules.height_m as f32, rules.length_m as f32);
             let stands_m = rules.gear_height_m as f32;
             let size = Vec3::new(0.0, tall, long);
             // The cabin and the boom of the tail.
             vec![
-                aircraft_body(StandIn::Helicopter, size, stands_m),
+                aircraft_body(running(*make, false), size, stands_m),
                 (
                     Vec3::new(0.0, tall * 0.57 - stands_m, long * 0.41),
                     Vec3::new(0.2, tall * 0.1, long * 0.58),
@@ -135,11 +152,10 @@ pub(super) fn beside_the_helm(gear: &GearRules) -> Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_math::DVec3;
 
     #[test]
     fn an_aeroplane_is_solid_only_while_it_stands_empty() {
-        let mut plane = Craft::moored_seaplane(DVec3::ZERO, 1.0, 0.0);
+        let mut plane = Craft::parked_plane(PlaneMake::Seaplane, 1.0, 0.0);
         assert!(is_solid(&plane, false) && !is_solid(&plane, true));
         let gear = GearRules::preset(true);
         // A body, a tail, a wing and two floats.

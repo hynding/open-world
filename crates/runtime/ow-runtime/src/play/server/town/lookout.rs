@@ -13,6 +13,7 @@ use crate::{ServerContext, spawn_replicated};
 use ow_agents::Standing;
 use ow_character::LooksOut;
 use ow_entity::Entity;
+use ow_flight::HelicopterMake;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, hypot, wrap_angle};
 use ow_port_net::PeerId;
@@ -204,7 +205,7 @@ impl PlayServer {
             over.height_m + HIGH_M * 1.5,
         );
         let heading_rad = wrap_angle(from_rad + std::f64::consts::PI);
-        let mut look = self.helicopter_look(true);
+        let mut look = self.helicopter_look(HelicopterMake::Light, true);
         if let Appearance::Figure { color, .. } = &mut look {
             *color = POLICE_HELICOPTER_COLOR;
         }

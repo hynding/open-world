@@ -1751,3 +1751,20 @@ fn an_ambulance_that_backs_beeps() {
     }
     assert!(listener.goes_on(Recipe::Backing));
 }
+
+#[test]
+fn each_make_of_aircraft_has_its_own_engine() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let size = Vec3::new(16.0, 4.9, 15.6);
+    listener.put(5, StandIn::Jet, size, aside(30.0));
+    listener.put(6, StandIn::HeavyHelicopter, size, aside(50.0));
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Turbofan) && !listener.goes_on(Recipe::HeavyRotor));
+    listener.put(6, StandIn::HeavyHelicopterRunning, size, aside(50.0));
+    for step in 0..60 {
+        let along_m = 30.0 + f64::from(step) * 20.0 * FRAME_S;
+        listener.put(5, StandIn::Jet, size, aside(along_m));
+        listener.frame();
+    }
+    assert!(listener.goes_on(Recipe::Turbofan) && listener.goes_on(Recipe::HeavyRotor));
+}

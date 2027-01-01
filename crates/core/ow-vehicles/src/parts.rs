@@ -33,8 +33,12 @@ pub enum Build {
     Aeroplane,
     /// The same on floats.
     Seaplane,
-    /// A helicopter.
+    /// A light helicopter on skids.
     Helicopter,
+    /// A light jet with two engines at its tail.
+    Jet,
+    /// A heavy helicopter on wheels.
+    HeavyHelicopter,
 }
 
 /// How a part is held.
@@ -144,7 +148,7 @@ pub mod plane_part {
     pub const RIGHT_TAIL: usize = 3;
     /// The fin.
     pub const FIN: usize = 4;
-    /// The propeller.
+    /// The propeller, or the left engine of a jet.
     pub const PROPELLER: usize = 5;
     /// The left wheel, or the left float.
     pub const LEFT_GEAR: usize = 6;
@@ -152,6 +156,8 @@ pub mod plane_part {
     pub const RIGHT_GEAR: usize = 7;
     /// The nose wheel. One on floats has none.
     pub const NOSE_GEAR: usize = 8;
+    /// The right engine of a jet. Others have none.
+    pub const RIGHT_ENGINE: usize = 9;
 }
 
 /// The parts of a helicopter by their numbers.
@@ -162,9 +168,9 @@ pub mod helicopter_part {
     pub const TAIL_ROTOR: usize = 1;
     /// The fins of the tail.
     pub const FINS: usize = 2;
-    /// The left skid.
+    /// The left skid, or the left wheel of a heavy one.
     pub const LEFT_SKID: usize = 3;
-    /// The right skid.
+    /// The right skid, or the right wheel of a heavy one.
     pub const RIGHT_SKID: usize = 4;
 }
 
@@ -434,6 +440,111 @@ const HELICOPTER: [PartKind; 5] = [
     ),
 ];
 
+const JET: [PartKind; 10] = [
+    part(
+        "left wing tip",
+        130.0,
+        (0.2, 0.55),
+        [0.8, 0.0, 1.0, 0.1, 0.5],
+        38000.0,
+    ),
+    part(
+        "right wing tip",
+        130.0,
+        (0.2, 0.55),
+        [0.8, 0.0, 0.1, 1.0, 0.5],
+        38000.0,
+    ),
+    part(
+        "left tailplane",
+        36.0,
+        (0.25, 0.65),
+        [0.4, 1.0, 0.8, 0.0, 0.5],
+        14000.0,
+    ),
+    part(
+        "right tailplane",
+        36.0,
+        (0.25, 0.65),
+        [0.4, 1.0, 0.0, 0.8, 0.5],
+        14000.0,
+    ),
+    part("fin", 48.0, (0.3, 0.75), [0.4, 1.0, 0.6, 0.6, 0.3], 16000.0),
+    part(
+        "left engine",
+        290.0,
+        (0.3, 0.6),
+        [0.3, 1.0, 0.9, 0.1, 0.3],
+        90000.0,
+    ),
+    part(
+        "left main wheel",
+        62.0,
+        (0.15, 0.4),
+        [0.5, 0.2, 1.0, 0.3, 1.0],
+        8000.0,
+    ),
+    part(
+        "right main wheel",
+        62.0,
+        (0.15, 0.4),
+        [0.5, 0.2, 0.3, 1.0, 1.0],
+        8000.0,
+    ),
+    part(
+        "nose wheel",
+        34.0,
+        (0.12, 0.32),
+        [1.0, 0.0, 0.3, 0.3, 1.0],
+        6500.0,
+    ),
+    part(
+        "right engine",
+        290.0,
+        (0.3, 0.6),
+        [0.3, 1.0, 0.1, 0.9, 0.3],
+        90000.0,
+    ),
+];
+
+const HEAVY_HELICOPTER: [PartKind; 5] = [
+    part(
+        "main rotor",
+        420.0,
+        (0.15, 0.3),
+        [1.0, 0.8, 1.0, 1.0, 0.7],
+        60000.0,
+    ),
+    part(
+        "tail rotor",
+        42.0,
+        (0.15, 0.4),
+        [0.5, 1.0, 0.8, 0.5, 0.7],
+        14000.0,
+    ),
+    part(
+        "tail fins",
+        38.0,
+        (0.25, 0.6),
+        [0.5, 1.0, 0.6, 0.6, 0.6],
+        7000.0,
+    ),
+    part(
+        "left main wheel",
+        70.0,
+        (0.18, 0.5),
+        [0.5, 0.2, 1.0, 0.0, 1.0],
+        5000.0,
+    ),
+    part(
+        "right main wheel",
+        70.0,
+        (0.18, 0.5),
+        [0.5, 0.2, 0.0, 1.0, 1.0],
+        5000.0,
+    ),
+];
+
 impl Build {
     /// The parts it has, by their numbers.
     pub fn parts(self) -> &'static [PartKind] {
@@ -444,6 +555,8 @@ impl Build {
             Self::Aeroplane => &AEROPLANE,
             Self::Seaplane => &AEROPLANE[..plane_part::NOSE_GEAR],
             Self::Helicopter => &HELICOPTER,
+            Self::Jet => &JET,
+            Self::HeavyHelicopter => &HEAVY_HELICOPTER,
         }
     }
 
@@ -571,13 +684,17 @@ impl Parts {
                 left.steering = of(boat_part::MOTOR, 0.6, 0.35);
                 left.drag = of(boat_part::FOREDECK, 1.15, 1.3);
             }
-            Build::Aeroplane | Build::Seaplane => {
+            Build::Aeroplane | Build::Seaplane | Build::Jet => {
                 use plane_part::*;
                 let wings = [LEFT_WING, RIGHT_WING].map(|wing| of(wing, 0.93, 0.62));
                 left.lift = (wings[0] + wings[1]) * 0.5;
                 // It falls towards the wing that is the shorter.
                 left.rolls = ((wings[1] - wings[0]) * -ROLLS_FOR_LIFT).clamp(-1.0, 1.0);
-                left.power = of(PROPELLER, 0.55, 0.0);
+                left.power = if build == Build::Jet {
+                    (of(PROPELLER, 0.55, 0.0) + of(RIGHT_ENGINE, 0.55, 0.0)) * 0.5
+                } else {
+                    of(PROPELLER, 0.55, 0.0)
+                };
                 left.steering = (of(LEFT_TAIL, 0.8, 0.45) + of(RIGHT_TAIL, 0.8, 0.45)) * 0.5;
                 left.tracks = of(FIN, 0.8, 0.25);
                 for number in [LEFT_WING, RIGHT_WING, LEFT_GEAR, RIGHT_GEAR] {
@@ -586,7 +703,7 @@ impl Parts {
                 let gear = [LEFT_GEAR, RIGHT_GEAR, NOSE_GEAR].map(|gear| of(gear, 0.97, 0.7));
                 left.scrapes = 1.0 - gear.into_iter().fold(1.0, f64::min);
             }
-            Build::Helicopter => {
+            Build::Helicopter | Build::HeavyHelicopter => {
                 use helicopter_part::{FINS, ROTOR, TAIL_ROTOR};
                 left.lift = of(ROTOR, 0.85, 0.0);
                 left.power = of(ROTOR, 0.85, 0.0);
@@ -826,13 +943,15 @@ impl Ord for Held {
 mod tests {
     use super::*;
 
-    const BUILDS: [Build; 6] = [
+    const BUILDS: [Build; 8] = [
         Build::Car,
         Build::Motorcycle,
         Build::Boat,
         Build::Aeroplane,
         Build::Seaplane,
         Build::Helicopter,
+        Build::Jet,
+        Build::HeavyHelicopter,
     ];
     const AHEAD: Vec3 = Vec3::new(0.0, 0.0, -1.0);
 
@@ -948,6 +1067,9 @@ mod tests {
                 .rolls,
             1.0
         );
+        // A jet flies on with one of its engines.
+        let jet = off(plane_part::RIGHT_ENGINE).handling(Build::Jet);
+        assert_eq!(jet.power, 0.5);
         assert!(off(car_part::HOOD).handling(Build::Car).drag > 1.0);
     }
 }

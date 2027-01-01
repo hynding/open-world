@@ -1,6 +1,7 @@
-//! How the aeroplane and the seaplane move, and what becomes of them when they hit something.
+//! How the aeroplane, the seaplane and the jet move, and what becomes of them when they hit something.
 
 use super::kind::Craft;
+use super::rigging::{show, shown};
 use super::step::{Placed, Tick, Toll};
 use super::walls::{Hull, against_walls_but};
 use super::{
@@ -11,9 +12,11 @@ use crate::play::server::Around;
 use crate::play::server::parts::Wear;
 use crate::play::server::weather::wind_of;
 use ow_character::Surroundings;
-use ow_flight::{FlightControls, FlightReport, Flyer, PlaneRules};
+use ow_entity::{Entity, World};
+use ow_flight::{FlightControls, FlightReport, Flyer, PlaneMake, PlaneRules, Rigging};
 use ow_math::{DVec3, Vec3};
 use ow_port_physics::Shape;
+use ow_session::Rigged;
 use ow_vehicles::{Parts, plane_part};
 
 /// A bank steeper than this wrecks an aeroplane that lands with it, in radians.
@@ -34,7 +37,16 @@ const TIP_SLOWS: f64 = 0.15;
 /// point it is, in metres, and half its size, in metres.
 const TIP_OUT_SHARE: f64 = 0.8;
 const TIP_UP_M: f64 = 1.05;
+const JET_TIP_UP_M: f64 = -0.2;
 const TIP_HALF_M: Vec3 = Vec3::new(1.0, 0.08, 0.5);
+/// What the nose of a jet is taken for when it runs into something: where its middle is, as a
+/// share of the length ahead of the balance point, and half its size, in metres.
+const JET_NOSE_AHEAD_SHARE: f64 = 0.4;
+const JET_NOSE_HALF_M: Vec3 = Vec3::new(0.55, 0.45, 0.8);
+/// How much what it meets may face up or down to be a wall.
+const WALL_LEANS: f32 = 0.7;
+/// The share of a car's strength that coming down on its belly costs a jet.
+const BELLY_COSTS: f64 = 0.08;
 /// Below this speed an aeroplane that nobody flies stands, in metres per second.
 const STANDS_BELOW_M_S: f64 = 0.5;
 /// How far an aeroplane without its nose wheel stands on its nose, in radians.
@@ -54,7 +66,11 @@ struct Flown<'a> {
     /// The upward part of what the ground faces: 1 for level ground.
     level: f32,
     is_on_water: bool,
-    floats: bool,
+    make: PlaneMake,
+    /// How high it stands on its wheels as they are, in metres.
+    stands_m: f64,
+    /// Whether its wheels were down far enough to stand on.
+    on_wheels: bool,
 }
 
 /// Moves an aeroplane by one tick. Nothing where the world under it has not arrived.
@@ -62,11 +78,13 @@ pub(super) fn step(
     craft: &mut Craft,
     tick: &Tick<'_>,
     wear: &mut Wear,
+    (world, entity): (&mut World, Entity),
     toll: &mut Toll,
 ) -> Option<Placed> {
     let Craft::Plane {
         flyer,
-        floats,
+        make,
+        rigging,
         throttle,
         on_ground,
         wrecked,
@@ -81,7 +99,8 @@ pub(super) fn step(
         height_m,
         ..
     } = tick;
-    let plane = gear.plane_on(*floats);
+    let make = *make;
+    let plane = gear.plane_of(make);
     flyer.position = DVec3::new(0.0, height_m, 0.0);
     let under = surface(around, 0.0, 0.0, height_m + 2.0);
     if under.is_none() && *on_ground {
@@ -93,12 +112,7 @@ pub(super) fn step(
     let level = around
         .ground(0.0, 0.0, height_m + 2.0)
         .map_or(1.0, |ground| ground.normal.y);
-    let rest = under.map(|(ground, water)| water.unwrap_or(ground) + plane.gear_height_m);
     let wind_aloft = wind_of(tick.weather, height_above(under, height_m));
-    let mut wing = plane.wing();
-    if *floats && water.is_some() {
-        wing = gear.floats.in_water(wing);
-    }
     let mut controls = FlightControls::default();
     match tick.input {
         Some(input) if !*wrecked => {
@@ -111,8 +125,20 @@ pub(super) fn step(
             controls.brake = 1.0;
         }
     }
+    let airspeed_m_s = (flyer.velocity - wind_aloft).length();
+    gear.rig(rigging, make, (airspeed_m_s, controls.throttle), dt);
+    controls.throttle = rigging.runs;
+    let stands_m = gear.stands_m(make, rigging);
+    let rest = under.map(|(ground, water)| water.unwrap_or(ground) + stands_m);
+    let mut wing = gear.wing_of(make, rigging, water.is_some());
+    let is_flown = tick.input.is_some() && !*wrecked && !tick.is_dry;
+    let rigged = Rigged {
+        runs: make == PlaneMake::Jet && is_flown,
+        ..shown(rigging, make)
+    };
+    show(world, entity, rigged);
     gear.wear_wing(&mut wing, &mut controls, *on_ground);
-    toll.power_w = *throttle * wing.power_w;
+    toll.power_w = rigging.runs * wing.power_w;
     let banked_rad = flyer.bank_rad.abs();
     let was_flying = !*on_ground;
     // A parked aeroplane is held by its brakes; the
@@ -129,15 +155,18 @@ pub(super) fn step(
         was_flying,
         level,
         is_on_water: water.is_some(),
-        floats: *floats,
+        make,
+        stands_m,
+        on_wheels: rigging.carries(),
     };
-    meet(flyer, wrecked, &flown, tick, toll);
+    meet(flyer, rigging, wrecked, &flown, tick, toll);
     if tick.rider.is_some() && flyer.velocity.length() > TIP_FROM_M_S {
         strike_wings(flyer, &flown, tick, wear, toll);
     }
     let is_left = tick.rider.is_none()
         && *on_ground
-        && !*floats
+        && !make.floats()
+        && rigging.carries()
         && flyer.velocity.length() < STANDS_BELOW_M_S;
     let (dips, leans) = if is_left {
         stands_on(wear.parts())
@@ -158,6 +187,7 @@ pub(super) fn step(
 /// Stops an aeroplane at a wall or sets it down, and wrecks it when that is more than it bears.
 fn meet(
     flyer: &mut Flyer,
+    rigging: &mut Rigging,
     wrecked: &mut bool,
     flown: &Flown<'_>,
     tick: &Tick<'_>,
@@ -166,9 +196,13 @@ fn meet(
     let (plane, from, report) = (flown.rules, flown.from, &flown.report);
     // A person's body where the cabin is stands for the
     // whole aeroplane.
-    let feet = from - DVec3::new(0.0, plane.gear_height_m, 0.0);
-    if let Some(met) = against_walls_but(tick.around, feet, flyer.position - from, tick.light) {
-        flyer.position = from + met.moved;
+    let feet = from - DVec3::new(0.0, flown.stands_m, 0.0);
+    let motion = flyer.position - from;
+    let stopped = against_walls_but(tick.around, feet, motion, tick.light)
+        .map(|met| met.moved)
+        .or_else(|| nose_strikes(flyer, flown, tick, motion).then_some(DVec3::ZERO));
+    if let Some(moved) = stopped {
+        flyer.position = from + moved;
         let speed = flyer.velocity.length();
         let towards = in_own_axes(flyer.heading_rad, flyer.velocity);
         toll.blows.push((towards, tick.crash(speed)));
@@ -192,7 +226,19 @@ fn meet(
     let hard = report
         .touchdown_m_s
         .is_some_and(|sink| sink > plane.safe_touchdown_m_s * BREAKS_UP_TIMES);
-    let ditched = flown.is_on_water && !flown.floats;
+    let ditched = flown.is_on_water && !flown.make.floats();
+    let sink = report.touchdown_m_s.unwrap_or(0.0);
+    let speed = flyer.velocity.length();
+    if !(flown.on_wheels || hard || ditched) {
+        // It slides on its belly until it lies still, and whoever is in it is none the worse.
+        *wrecked = true;
+        rigging.wheels = false;
+        toll.blows.push((-Vec3::Y, BELLY_COSTS));
+        toll.told.push(format!(
+            "an aeroplane came down on its belly at {speed:.0} m/s"
+        ));
+        return;
+    }
     // The bed of the sea is not what floats come down on.
     let level = if flown.is_on_water { 1.0 } else { flown.level };
     let bad_ground =
@@ -201,8 +247,6 @@ fn meet(
         return;
     }
     *wrecked = true;
-    let speed = flyer.velocity.length();
-    let sink = report.touchdown_m_s.unwrap_or(0.0);
     toll.told.push(if ditched {
         format!("an aeroplane ran into the water at {speed:.0} m/s")
     } else if hard {
@@ -233,7 +277,7 @@ fn strike_wings(
     let motion = flyer.position - from;
     for (part, side) in [(plane_part::LEFT_WING, -1.0), (plane_part::RIGHT_WING, 1.0)] {
         let is_on = !wear.parts().is_off(part);
-        if is_on && tip_strikes(tick.around, flown.rules, flyer, from, side, motion) {
+        if is_on && tip_strikes(tick.around, flown, flyer, side, motion) {
             wear.torn(part, &tick.gear.parts, &mut toll.off);
             // It is swung round and held back by that wing.
             flyer.heading_rad += side * TIP_SWINGS_RAD;
@@ -248,14 +292,19 @@ fn strike_wings(
 /// -1, meets something solid as the aeroplane moves by `motion`.
 fn tip_strikes(
     around: &Around<'_>,
-    plane: &PlaneRules,
+    flown: &Flown<'_>,
     flyer: &Flyer,
-    from: DVec3,
     side: f64,
     motion: DVec3,
 ) -> bool {
     let (_, top, right) = flyer.axes();
-    let tip = from + right * (side * plane.span_m * 0.5 * TIP_OUT_SHARE) + top * TIP_UP_M;
+    let up_m = if flown.make == PlaneMake::Jet {
+        JET_TIP_UP_M
+    } else {
+        TIP_UP_M
+    };
+    let out_m = flown.rules.span_m * 0.5 * TIP_OUT_SHARE;
+    let tip = flown.from + right * (side * out_m) + top * up_m;
     let shape = Shape::Cuboid {
         half_extents_m: TIP_HALF_M,
     };
@@ -263,6 +312,26 @@ fn tip_strikes(
     around
         .sweep_shape(&shape, tip, rotation, motion)
         .is_some_and(|(met, _)| motion.dot(met.normal.as_dvec3()) < 0.0)
+}
+
+/// Whether the nose of a jet, which is far ahead of the rest of it, meets something solid.
+fn nose_strikes(flyer: &Flyer, flown: &Flown<'_>, tick: &Tick<'_>, motion: DVec3) -> bool {
+    if flown.make != PlaneMake::Jet || motion.length() < tick.dt {
+        return false;
+    }
+    let (ahead, ..) = flyer.axes();
+    let nose = flown.from + ahead * (flown.rules.length_m * JET_NOSE_AHEAD_SHARE);
+    let shape = Shape::Cuboid {
+        half_extents_m: JET_NOSE_HALF_M,
+    };
+    let rotation = Hull::rotation(&tick.around.frame, flyer.heading_rad);
+    tick.around
+        .sweep_shape(&shape, nose, rotation, motion)
+        .is_some_and(|(met, body)| {
+            !tick.light.contains(&body)
+                && motion.dot(met.normal.as_dvec3()) < 0.0
+                && met.normal.y.abs() < WALL_LEANS
+        })
 }
 
 /// How far an aeroplane that stands on what is left of its wheels is pitched and banked, in

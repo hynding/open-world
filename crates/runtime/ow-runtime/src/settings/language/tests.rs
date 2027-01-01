@@ -948,3 +948,29 @@ fn what_somebody_types_stays_as_it_is_in_a_line_of_their_language() {
         .collect();
     assert_eq!(texts, ["قل: Sound_", "مفتاح Alt الأيسر: abc"]);
 }
+
+#[test]
+fn jets_and_loads_on_a_line_are_told() {
+    for (text, said) in [
+        (
+            "power 80%   flaps for landing   wheels up",
+            "potencia 80%   flaps de aterrizaje   tren arriba",
+        ),
+        (
+            "Your wheels are up. Press G to lower them before you land",
+            "Llevas el tren arriba. Pulsa G para bajarlo antes de aterrizar",
+        ),
+        (
+            "Press G to lift the car below on a line",
+            "Pulsa G para izar con un cable el coche de abajo",
+        ),
+        ("Hooked up. Climb slowly.", "Enganchado. Sube despacio."),
+        (
+            "That is too heavy for this helicopter.",
+            "Pesa demasiado para este helicóptero.",
+        ),
+        ("Get in the jet", "Sube al reactor"),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}

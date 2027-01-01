@@ -5,9 +5,12 @@ use ow_built::{Road, RoadKind};
 use ow_geo::{GeoRect, Geodetic};
 use ow_port_platform::Viewport;
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
-use ow_session::{PlayerActivity, PlayerStatus, Police};
+use ow_session::{FlownRigging, PlayerActivity, PlayerStatus, Police};
 use std::sync::Arc;
 
+/// How far the line of how an aeroplane is rigged is from the one of its speed, or from the
+/// map, in logical pixels.
+const RIGGED_APART_PX: f32 = 30.0;
 /// Soreness below this, of 255, is not worth a word.
 const WORTH_SAYING: u8 = 20;
 /// Soreness from this, of 255, is a bad hurt.
@@ -1713,6 +1716,18 @@ impl Hud {
                 [-MARGIN_PX, -(MARGIN_PX + 24.0)],
             )
         };
+        // How an aeroplane is rigged stands in a line of its own, out of the way of the craft.
+        let rigged = (status.rigging.as_ref())
+            .map(rigged)
+            .filter(|line| !line.is_empty());
+        if let Some(line) = rigged {
+            let at_px = if self.crowded {
+                [MARGIN_PX, map_px[1] + side + RIGGED_APART_PX]
+            } else {
+                [speed_px[0], speed_px[1] - RIGGED_APART_PX]
+            };
+            widgets.push(text(anchor, at_px, line, TEXT_PX, WHITE));
+        }
         widgets.push(text(anchor, speed_px, speed, TEXT_PX, WHITE));
         widgets.push(PlacedWidget {
             anchor,
@@ -1721,6 +1736,32 @@ impl Hud {
         });
         widgets
     }
+}
+
+/// How an aeroplane is rigged: how hard a jet's engines run, its flaps and its wheels.
+fn rigged(rigging: &FlownRigging) -> String {
+    let mut words = Vec::new();
+    if rigging.folds {
+        let percent = rigging.runs.clamp(0.0, 1.0) * 100.0;
+        words.push(format!("power {percent:.0}%"));
+    }
+    match rigging.flaps {
+        0 => {}
+        1 => words.push("flaps for take-off".to_owned()),
+        _ => words.push("flaps for landing".to_owned()),
+    }
+    if rigging.folds {
+        let to = f32::from(u8::from(rigging.wheels));
+        let word = if (rigging.wheels_out - to).abs() > 0.02 {
+            "wheels moving"
+        } else if rigging.wheels {
+            "wheels down"
+        } else {
+            "wheels up"
+        };
+        words.push(word.to_owned());
+    }
+    words.join("   ")
 }
 
 /// How fast somebody goes with a sail, `how` they do it, and what wind they have to go by.
