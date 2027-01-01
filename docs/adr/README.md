@@ -583,3 +583,7 @@ core crate, and any exception to the engineering standards.
 | [1300](1300-nobody-reaches-through-a-wall.md) | Nobody reaches through a wall to what stands outside |
 | [1301](1301-what-is-at-hand-comes-before-an-aircraft.md) | What is at hand comes before an aircraft some metres away |
 | [1310](1310-festivals-playgrounds-and-rips-are-heard.md) | Stations, playgrounds, festivals, coast sirens and rip currents have sounds |
+| [1340](1340-a-lift-lets-people-out-before-it-goes-on.md) | A lift lets people out before it goes on |
+| [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
+| [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |
+| [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |

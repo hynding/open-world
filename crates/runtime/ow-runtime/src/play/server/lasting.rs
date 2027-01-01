@@ -101,7 +101,7 @@ impl PlayServer {
 
     /// Someone who is in the world, as they are kept.
     fn kept_player(&self, peer: PeerId, player: &Player, token: u64, seconds: f64) -> KeptPlayer {
-        let place = player.stood_at();
+        let place = self.kept_place(player);
         KeptPlayer {
             token,
             latitude_rad: place.latitude_rad,

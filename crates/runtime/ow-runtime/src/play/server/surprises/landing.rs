@@ -163,13 +163,14 @@ impl PlayServer {
             return;
         }
         let sea_m = self.config.ocean.level_m();
-        let near = self
+        let near: Vec<Geodetic> = self
             .players
             .values()
             .filter(|player| Self::is_about(player))
             .map(|player| player.place)
-            .find(|at| (at.height_m - sea_m).abs() < SEES_FROM_M);
-        let Some(near) = near else {
+            .filter(|at| (at.height_m - sea_m).abs() < SEES_FROM_M)
+            .collect();
+        let Some(near) = self.place_among(&near) else {
             return;
         };
         let rules = self.surprises.rules.landing;
@@ -183,10 +184,8 @@ impl PlayServer {
             _ => self.surprises.rng.chance(rules.ditch_share.clamp(0.0, 1.0)),
         };
         self.surprises.landing.due.in_s = Some(20.0);
-        let wind_m_s = self
-            .weather
-            .wind_east_m_s
-            .hypot(self.weather.wind_north_m_s);
+        let weather = self.weather_near(near.to_ecef());
+        let wind_m_s = weather.wind_east_m_s.hypot(weather.wind_north_m_s);
         if wind_m_s > rules.wind_most_m_s && asked.is_none() {
             return;
         }

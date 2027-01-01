@@ -119,6 +119,18 @@ impl PlayServer {
             .map_or(self.weather, |player| player.weather)
     }
 
+    /// The weather of this tick at a place, in Earth-centred metres, as whichever player is
+    /// nearest to it has it: what goes on there is for their eyes.
+    pub(super) fn weather_near(&self, at: DVec3) -> Weather {
+        let away_m = |player: &super::Player| player.place.to_ecef().distance(at);
+        let nearest = (self.players.values().enumerate())
+            .min_by(|(_, a), (_, b)| away_m(a).total_cmp(&away_m(b)));
+        match nearest {
+            Some((index, player)) if index > 0 => player.weather,
+            _ => self.weather,
+        }
+    }
+
     /// The weather at a place at a moment.
     pub(super) fn weather_at(&self, time: WorldTime, place: Geodetic) -> Weather {
         let (latitude_rad, longitude_rad) = (place.latitude_rad, place.longitude_rad);

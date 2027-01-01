@@ -26,6 +26,8 @@ pub(super) const HOLDS_OVER_M: f64 = 1.1;
 const SITS_FROM_M: f64 = 0.35;
 /// How far under the top of the branch their feet hang, in metres.
 const FEET_UNDER_M: f64 = 0.42;
+/// How far round the trunk from each other people sit in one tree, in radians.
+const SITS_APART_RAD: f64 = 1.25;
 /// How thick the limb is where they sit, as a share of its model.
 const LIMB_THICK: f32 = 1.0;
 /// How near a trunk somebody stands who can take hold of it, in metres from its bark, and
@@ -103,6 +105,11 @@ impl Seat {
         Geodetic::from_ecef(frame.to_world(way))
     }
 
+    /// The ground under somebody on it.
+    pub(super) fn under(&self) -> Geodetic {
+        self.at(0.0, self.perch.out_m)
+    }
+
     /// Which way somebody on it looks: across the branch, in radians.
     fn looks_rad(&self) -> f64 {
         self.out_rad + FRAC_PI_2
@@ -128,6 +135,25 @@ impl Seat {
     }
 }
 
+/// The side of a trunk nearest to one, as a compass direction in radians, on which nobody sits
+/// who would be in the way. `None` when they sit all round it.
+fn free_side(wanted_rad: f64, taken: &[f64]) -> Option<f64> {
+    let is_free = |side_rad: f64| {
+        let mut others = taken.iter();
+        others.all(|other| (other - side_rad).cos() < SITS_APART_RAD.cos() + 1e-9)
+    };
+    let beside = taken
+        .iter()
+        .flat_map(|other| [other - SITS_APART_RAD, other + SITS_APART_RAD]);
+    std::iter::once(wanted_rad)
+        .chain(beside)
+        .filter(|side_rad| is_free(*side_rad))
+        .max_by(|a, b| {
+            let near = |side_rad: f64| (side_rad - wanted_rad).cos();
+            near(*a).total_cmp(&near(*b))
+        })
+}
+
 impl PlayServer {
     /// The branch a player who has climbed a trunk could sit down on.
     fn branch_near(&self, player: &Player, seconds: f64) -> Option<Seat> {
@@ -148,10 +174,18 @@ impl PlayServer {
         let tree = tiles
             .find(|tile| tile.id == crown.key.0)
             .and_then(|tile| tile.trees.get(crown.key.1.index as usize));
+        let taken =
+            self.players
+                .values()
+                .filter_map(|other| match other.at_play.map(|play| play.on) {
+                    Some(On::Branch(seat)) if seat.tree == crown.key => Some(seat.out_rad),
+                    _ => None,
+                });
+        let taken: Vec<f64> = taken.collect();
         Some(Seat {
             tree: crown.key,
             foot: crown.foot,
-            out_rad: from.x.atan2(-from.z),
+            out_rad: free_side(from.x.atan2(-from.z), &taken)?,
             perch: crown.perch,
             is_hidden: tree.is_none_or(|tree| ow_built::hides_climbers(tree.species, day)),
         })
@@ -313,7 +347,22 @@ impl PlayServer {
 
 #[cfg(test)]
 mod tests {
+    use super::{SITS_APART_RAD, free_side};
     use crate::settings::Language;
+
+    #[test]
+    fn friends_in_one_tree_sit_side_by_side_until_it_is_full() {
+        let mut taken = Vec::new();
+        while let Some(side_rad) = free_side(0.3, &taken) {
+            for other in &taken {
+                let apart_rad = (side_rad - other).cos().acos();
+                assert!(apart_rad > SITS_APART_RAD - 1e-6, "{taken:?} {side_rad}");
+            }
+            taken.push(side_rad);
+        }
+        assert_eq!(taken.first(), Some(&0.3));
+        assert_eq!(taken.len(), 5, "{taken:?}");
+    }
 
     #[test]
     fn what_is_called_up_a_tree_is_in_every_book() {
