@@ -210,6 +210,7 @@ fn sold_at(goal: Goal) -> &'static [ShopKind] {
             ShopKind::Sport,
             ShopKind::Hardware,
             ShopKind::General,
+            ShopKind::Bar,
         ],
         _ => &[],
     }
@@ -489,7 +490,7 @@ impl PlayServer {
             StageKind::Film => Some(Happening::Film),
             StageKind::IceCream => Some(Happening::IceCream),
             // Nobody has to be told of that.
-            StageKind::Gate => None,
+            StageKind::Gate | StageKind::Bar => None,
             StageKind::Sight(off_m) => Some(match seen_from(off_m) {
                 Seen::Fire => Happening::Fire,
                 Seen::Water => Happening::Water,

@@ -456,27 +456,11 @@ impl Town {
     /// now when it is 0. Returns where that person stands and their number.
     fn push(&mut self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<(Geodetic, u64)> {
         let rules = self.conflict;
-        let (ahead_east, ahead_north) = heading_rad.sin_cos();
         let index = self.in_front(from, heading_rad, seen)?;
         let person = self.people.get_mut(index)?;
-        if !person.composure.push(&rules) {
-            return None;
-        }
-        let (east, north) = person.local();
-        person.thrown = Some(Thrown::pushed(
-            (east, north, person.place.height_m),
-            heading_rad,
-            &rules,
-        ));
-        let along = DVec3::new(ahead_east, 0.0, -ahead_north);
-        person.fall = Some(Fall {
-            velocity: person.frame.direction_to_world(along).as_vec3()
-                * rules.push_m_s.max(0.0) as f32,
-            topple: PUSHED_HIGH,
-            facing_rad: person.heading_rad,
-        });
-        person.heading_rad = heading_rad;
-        Some((person.place, person.id))
+        person
+            .is_pushed_over(heading_rad, &rules)
+            .then_some((person.place, person.id))
     }
 
     /// A place on a road about `from_m` metres from `player`, for an
@@ -508,6 +492,34 @@ impl Town {
                 )
             }
         }
+    }
+}
+
+impl super::Person {
+    /// Goes over from a push towards a compass direction, in radians. Returns whether they did.
+    pub(super) fn is_pushed_over(
+        &mut self,
+        heading_rad: f64,
+        rules: &ow_agents::ConflictRules,
+    ) -> bool {
+        if !self.composure.push(rules) {
+            return false;
+        }
+        let (east, north) = self.local();
+        self.thrown = Some(Thrown::pushed(
+            (east, north, self.place.height_m),
+            heading_rad,
+            rules,
+        ));
+        let along = DVec3::new(heading_rad.sin(), 0.0, -heading_rad.cos());
+        self.fall = Some(Fall {
+            velocity: self.frame.direction_to_world(along).as_vec3()
+                * rules.push_m_s.max(0.0) as f32,
+            topple: PUSHED_HIGH,
+            facing_rad: self.heading_rad,
+        });
+        self.heading_rad = heading_rad;
+        true
     }
 }
 

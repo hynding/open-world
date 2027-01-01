@@ -39,6 +39,11 @@ impl StreetTurns {
         self.each.iter().map(|(_, turn)| turn).chain(otherwise)
     }
 
+    /// How many the weather lets out where it lets out most, from 0 to 1.
+    pub(super) fn most_outdoors(&self) -> f64 {
+        self.all().map(|turn| turn.outdoors).fold(0.0, f64::max)
+    }
+
     /// Whether something is so of what goes on round anybody.
     pub(super) fn any(&self, is_so: impl Fn(&Turn) -> bool) -> bool {
         self.all().any(is_so)

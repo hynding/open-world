@@ -28,11 +28,13 @@ pub enum Wares {
     Tools,
     /// Books, toys, things for a home and whatever else is sold.
     General,
+    /// Bottles and glasses on shelves behind a bar.
+    Drinks,
 }
 
 impl Wares {
     /// Every kind.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::Clothes,
         Self::Groceries,
         Self::Bakery,
@@ -40,6 +42,7 @@ impl Wares {
         Self::Sport,
         Self::Tools,
         Self::General,
+        Self::Drinks,
     ];
 
     /// What they look like from across the street.
@@ -49,7 +52,7 @@ impl Wares {
             Self::Groceries => Goods::Fruit,
             Self::Bakery | Self::Kitchen => Goods::Food,
             Self::Sport => Goods::Boards,
-            Self::Tools | Self::General => Goods::Shelves,
+            Self::Tools | Self::General | Self::Drinks => Goods::Shelves,
         }
     }
 }
@@ -263,6 +266,15 @@ const TABLEWARE: [Ware; 11] = [
 const BOTTLES: [Ware; 3] = [
     ware(Prop::WineRack),
     ware(Prop::Vase),
+    ware(Prop::WineBottle),
+];
+const BEHIND_THE_BAR: [Ware; 7] = [
+    ware(Prop::WineBottle),
+    tinted(Prop::JuiceBottle, &FRUIT),
+    ware(Prop::WineGlasses),
+    tinted(Prop::Champagne, &METAL),
+    ware(Prop::OliveOil),
+    tinted(Prop::BeerGlass, &YELLOW),
     ware(Prop::WineBottle),
 ];
 const BOARDS: [Ware; 1] = [ware(Prop::BoardRack)];
@@ -546,6 +558,11 @@ impl Wares {
                 Stand::Pieces(0.0, &COLOURS),
                 Stand::Pieces(0.0, &KEYS),
             ],
+            Self::Drinks => &[
+                Stand::Shelves(0.46, &BEHIND_THE_BAR),
+                Stand::Shelves(0.62, &BOTTLES),
+                Stand::Shelves(0.62, &TABLEWARE),
+            ],
             Self::General => &[
                 Stand::Shelves(0.37, &BOOKS),
                 Stand::Shelves(0.92, &SCREENS),
@@ -584,6 +601,7 @@ impl Wares {
                 Stand::Shelves(0.46, &SPORTS),
             ],
             Self::Tools => &[Stand::Shelves(0.46, &SMALL_TOOLS)],
+            Self::Drinks => &[Stand::Shelves(0.46, &BEHIND_THE_BAR)],
             Self::General => &[
                 Stand::Shelves(0.46, &BOOKS),
                 Stand::Shelves(0.46, &DEVICES),

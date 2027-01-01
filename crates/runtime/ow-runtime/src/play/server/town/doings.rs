@@ -247,6 +247,11 @@ impl PlayServer {
         );
         self.town.look_for_shoppers(hour, &self.ground);
         self.town.look_for_chats(&busy, &self.ground);
+        if let Some(at) = (self.town).look_for_quarrels(dt, &busy, players, &self.ground) {
+            let (latitude_deg, longitude_deg) = (at.latitude_deg(), at.longitude_deg());
+            let line = format!("two people quarrel at {latitude_deg:.6}, {longitude_deg:.6}");
+            context.ports.telemetry.log(Severity::Info, "play", &line);
+        }
         self.town
             .look_after_parties(&busy, &self.ground, context.world);
         self.town.find_room_beside(&self.ground);

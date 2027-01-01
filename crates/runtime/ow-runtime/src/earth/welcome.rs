@@ -350,8 +350,8 @@ mod tests {
             "The sea",
             "Rides",
             "Chess",
-            "Shops",
             "Horses",
+            "Shops",
             "Rings",
             "Aeroplane",
         ];
