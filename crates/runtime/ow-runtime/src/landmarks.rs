@@ -120,9 +120,33 @@ impl Cleared {
     }
 }
 
+/// Fewer metres than there are to a degree, north or east, anywhere that people build.
+const LEAST_METRES_PER_DEGREE: f64 = 20_000.0;
+
 /// Leaves blocks out of a tile.
 pub(crate) fn make_room(tile: &mut BuiltTile, cleared: &[Cleared]) {
-    for block in cleared {
+    // Most are of other tiles, and to look for each among all the buildings takes long.
+    let walls = tile.buildings.iter().flat_map(|one| &one.footprint);
+    let fences = tile.barriers.iter().flat_map(|one| &one.points);
+    let (mut low, mut high) = ([f64::MAX; 2], [f64::MIN; 2]);
+    for point in walls.chain(fences.map(|point| &point.point)) {
+        low = [
+            low[0].min(point.longitude_deg),
+            low[1].min(point.latitude_deg),
+        ];
+        high = [
+            high[0].max(point.longitude_deg),
+            high[1].max(point.latitude_deg),
+        ];
+    }
+    let may_be_here = |block: &Cleared| {
+        // Its fences may stand in the tile where it does not.
+        let aside_deg = block.fences_m / LEAST_METRES_PER_DEGREE;
+        let (east, north) = (block.at.longitude_deg, block.at.latitude_deg);
+        (low[0] - aside_deg..=high[0] + aside_deg).contains(&east)
+            && (low[1] - aside_deg..=high[1] + aside_deg).contains(&north)
+    };
+    for block in cleared.iter().filter(|block| may_be_here(block)) {
         tile.leave_out_building(block.at, block.most_m2);
         if block.fences_m > 0.0 {
             tile.leave_out_fences(block.at, block.fences_m);
@@ -312,6 +336,62 @@ mod tests {
             at,
             connection: Connection::Fixed,
             pieces: vec![Piece::block(Vec3::Y, Vec3::ONE, [1.0; 4])],
+        }
+    }
+
+    #[test]
+    fn blocks_of_other_tiles_are_passed_over_and_none_of_this_one() {
+        let id = ow_geo::TileId::containing(15, 34.0_f64.to_radians(), -118.5_f64.to_radians());
+        let point = |east: f64, north: f64| GeoPoint {
+            longitude_deg: -118.5 + east * 1e-4,
+            latitude_deg: 34.0 + north * 1e-4,
+        };
+        let square = |east: f64, north: f64| -> Vec<GeoPoint> {
+            [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
+                .map(|(aside, on)| point(east + aside, north + on))
+                .to_vec()
+        };
+        let mut tile = BuiltTile::empty(id);
+        tile.buildings.extend((0..6).map(|n| ow_built::Building {
+            footprint: square(f64::from(n) * 2.0, f64::from(n)),
+            base_m: 0.0,
+            height_m: 5.0,
+            roof: ow_built::Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200; 3],
+            roof_color: [90; 3],
+            purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::Plain,
+            ground_m: Vec::new(),
+        }));
+        tile.barriers.push(ow_built::Barrier {
+            kind: ow_built::BarrierKind::Fence,
+            points: [point(0.0, 8.0), point(1.0, 8.0)]
+                .map(|point| ow_built::RoadPoint {
+                    point,
+                    height_m: 0.0,
+                })
+                .to_vec(),
+            height_m: 1.5,
+        });
+        for (east, north, fences_m) in [
+            (0.5, 0.5, 0.0),
+            (10.5, 5.5, 0.0),
+            (0.5, 9.0, 40.0),
+            (400.0, 0.0, 40.0),
+            (0.0, -400.0, 40.0),
+        ] {
+            let block = Cleared {
+                at: point(east, north),
+                most_m2: 1e6,
+                fences_m,
+            };
+            let (mut ours, mut each) = (tile.clone(), tile.clone());
+            make_room(&mut ours, &[block]);
+            each.leave_out_building(block.at, block.most_m2);
+            each.leave_out_fences(block.at, block.fences_m);
+            assert!(ours == each, "{block:?}");
+            assert_eq!(ours == tile, east.abs().max(north.abs()) > 100.0);
         }
     }
 

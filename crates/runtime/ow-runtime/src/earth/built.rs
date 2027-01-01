@@ -11,13 +11,13 @@ use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
 use crate::earth::small::Host;
 use crate::earth::split_mesh::{
-    Cutting, Packing, ReadyPiece, ReadySurfaces, in_pieces, in_pieces_about,
+    Cutting, Packing, ReadyPiece, ReadySurfaces, in_pieces, in_pieces_about, rough_m,
 };
 use crate::earth::sprinklers::HouseFront;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
 };
-use crate::errands::{self, Pictures};
+use crate::errands::{self, BroughtMesh, Pictures};
 use crate::landmarks::make_room;
 use crate::opening::{Opening, Skin, open_in};
 use crate::paving::{Flat, is_road_at, laid_at_m};
@@ -46,7 +46,7 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, MeshPacker,
-    Relief, RenderError, RenderPort, Slabs, TextureFormat, TextureHandle,
+    MeshSender, Relief, RenderError, RenderPort, Slabs, TextureData, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_props::Prop;
@@ -354,6 +354,10 @@ struct Drawings {
     walls: Pictures,
     leaves: Pictures,
     boards: Pictures,
+    /// Those of walls while the renderer is given one in a frame: what is left, the next last,
+    /// and what it has. They are by far the largest.
+    walls_left: Vec<TextureData>,
+    walls_given: Vec<TextureHandle>,
 }
 
 impl Default for Drawings {
@@ -362,6 +366,8 @@ impl Default for Drawings {
             walls: Pictures::of(errands::WALLS),
             leaves: Pictures::of(errands::LEAVES),
             boards: Pictures::of(errands::CLADDING),
+            walls_left: Vec::new(),
+            walls_given: Vec::new(),
         }
     }
 }
@@ -1166,22 +1172,37 @@ impl BuiltContent {
     /// The pictures of walls: their colour, the light of their windows, and how rough
     /// each place is.
     fn facade(&mut self, render: &mut dyn RenderPort) -> Result<[TextureHandle; 3], RenderError> {
-        if let Some(handles) = self.facade {
-            return Ok(handles);
+        loop {
+            if let Some(handles) = self.facade {
+                return Ok(handles);
+            }
+            self.give_wall_picture(render)?;
         }
-        let formats = [
+    }
+
+    /// Gives the renderer the next of the pictures of walls: what they are made of, how they
+    /// are lit and how rough they are.
+    fn give_wall_picture(&mut self, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+        const FORMATS: [TextureFormat; 3] = [
             TextureFormat::Rgba8Srgb,
             TextureFormat::Rgba8Srgb,
             TextureFormat::Rgba8Linear,
         ];
-        let [color, light, rough] = drawn(self.pictures.walls.take(formats))?;
-        let handles = [
-            render.create_texture(color)?,
-            render.create_texture(light)?,
-            render.create_texture(rough)?,
-        ];
-        self.facade = Some(handles);
-        Ok(handles)
+        let Drawings {
+            walls,
+            walls_left,
+            walls_given,
+            ..
+        } = &mut self.pictures;
+        if walls_left.is_empty() {
+            walls_given.clear();
+            *walls_left = drawn(walls.take(FORMATS))?.into_iter().rev().collect();
+        }
+        if let Some(next) = walls_left.pop() {
+            walls_given.push(render.create_texture(next)?);
+        }
+        self.facade = walls_given.as_slice().try_into().ok();
+        Ok(())
     }
 
     /// The picture of leaves, with gaps between them.
@@ -2405,15 +2426,8 @@ fn begin(
     })
 }
 
-/// What [`town_errand`] goes by.
-fn town_input(
-    id: TileId,
-    bytes: &[u8],
-    (cleared, changes): (&[Cleared], &Changes),
-    damaged: &Damaged,
-) -> Vec<u8> {
-    let mut writer = ByteWriter::new();
-    errands::put_tile_id(&mut writer, id);
+/// Writes which blocks a tile is to be without.
+pub(crate) fn put_cleared(writer: &mut ByteWriter, cleared: &[Cleared]) {
     writer.varint(cleared.len() as u64);
     for block in cleared {
         writer.f64(block.at.longitude_deg);
@@ -2421,6 +2435,34 @@ fn town_input(
         writer.f64(block.most_m2);
         writer.f64(block.fences_m);
     }
+}
+
+/// Reads what [`put_cleared`] wrote.
+pub(crate) fn read_cleared(reader: &mut ByteReader<'_>) -> Result<Vec<Cleared>, WireError> {
+    let mut cleared = Vec::new();
+    for _ in 0..reader.count(32)? {
+        let (longitude_deg, latitude_deg) = (reader.f64()?, reader.f64()?);
+        cleared.push(Cleared {
+            at: GeoPoint::new(longitude_deg, latitude_deg),
+            most_m2: reader.f64()?,
+            fences_m: reader.f64()?,
+        });
+    }
+    Ok(cleared)
+}
+
+/// What [`town_errand`] goes by.
+fn town_input(
+    id: TileId,
+    bytes: &[u8],
+    (cleared, changes): (&[Cleared], &Changes),
+    damaged: &Damaged,
+    readies: bool,
+) -> Vec<u8> {
+    let mut writer = ByteWriter::new();
+    errands::put_tile_id(&mut writer, id);
+    writer.bool(readies);
+    put_cleared(&mut writer, cleared);
     changes.write(&mut writer);
     writer.f64(damaged.day);
     writer.varint(damaged.felled.len() as u64);
@@ -2475,15 +2517,7 @@ const PARTS_SENT: [Part; 8] = [
 
 /// Reads what [`town_input`] wrote, as far as the bytes of the tile.
 fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Changes, Damaged), BadChanges> {
-    let mut cleared = Vec::new();
-    for _ in 0..reader.count(32)? {
-        let (longitude_deg, latitude_deg) = (reader.f64()?, reader.f64()?);
-        cleared.push(Cleared {
-            at: GeoPoint::new(longitude_deg, latitude_deg),
-            most_m2: reader.f64()?,
-            fences_m: reader.f64()?,
-        });
-    }
+    let cleared = read_cleared(reader)?;
     let changes = Changes::read(reader)?;
     let day = reader.f64()?;
     let mut felled = Vec::new();
@@ -2517,9 +2551,11 @@ fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Changes, Dam
 
 /// Makes the meshes of a built tile, as the errand that its maker leaves them
 /// to.
-pub(crate) fn town_errand(input: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn town_errand(input: &[u8], meshes: Option<&errands::Meshes>) -> Option<Vec<u8>> {
     let mut reader = ByteReader::new(input);
     let id = errands::tile_id(&mut reader)?;
+    let readies = reader.bool().ok()?;
+    let meshes = meshes.filter(|_| readies);
     let (cleared, changes, damaged) = town_asked(&mut reader).ok()?;
     let mut making = begin(id, reader.own_bytes().ok()?, (&cleared, &changes), damaged).ok()?;
     for act in LOOKING.iter().chain(&DRAWING) {
@@ -2527,9 +2563,10 @@ pub(crate) fn town_errand(input: &[u8]) -> Option<Vec<u8>> {
     }
     let mut writer = ByteWriter::new();
     for (part, mesh) in meshes_of(making.buildings, making.meshes) {
+        let ready = meshes.map(|meshes| (meshes, rough_m(id.level)));
         writer.u8(PARTS_SENT.iter().position(|one| *one == part)? as u8);
         let (center, mesh) = errands::plain(mesh);
-        errands::put_mesh(&mut writer, center, &mesh);
+        errands::put_for_renderer(&mut writer, (center, mesh), ready);
     }
     Some(writer.into_bytes())
 }
@@ -2542,23 +2579,31 @@ fn meshes_of(buildings: BuiltMesh, others: Vec<(Part, BuiltMesh)>) -> Vec<(Part,
         .collect()
 }
 
-/// Reads the meshes that [`town_errand`] brought.
-fn town_brought(brought: &[u8]) -> Result<Vec<(Part, BuiltMesh)>, String> {
+/// The meshes that [`town_errand`] brought: as they were built, and ready for the renderer.
+type TownMeshes = (Vec<(Part, BuiltMesh)>, ReadySurfaces<Part>);
+
+/// Reads the meshes that [`town_errand`] brought: those that are to be made ready, and those
+/// that are.
+fn town_brought(brought: &[u8], sender: Option<MeshSender>) -> Result<TownMeshes, String> {
     let mut reader = ByteReader::new(brought);
-    let mut meshes = Vec::new();
+    let (mut meshes, mut ready) = (Vec::new(), Vec::new());
     while !reader.is_finished() {
         let failed = |error: WireError| format!("its meshes did not come: {error}");
         let number = usize::from(reader.u8().map_err(failed)?);
         let part = *PARTS_SENT
             .get(number)
             .ok_or("a mesh came of nothing known")?;
-        let mesh = errands::mesh(&mut reader).map_err(failed)?;
-        meshes.push((part, errands::built(mesh)));
+        let (center, mesh) = errands::for_renderer(&mut reader, sender)
+            .map_err(|error| format!("its meshes did not come: {error}"))?;
+        match mesh {
+            BroughtMesh::Plain(mesh) => meshes.push((part, errands::built((center, mesh)))),
+            BroughtMesh::Ready(mesh) => ready.push((part, vec![ReadyPiece { center, mesh }])),
+        }
     }
-    if meshes.is_empty() {
+    if meshes.is_empty() && ready.is_empty() {
         return Err("its meshes did not come".to_owned());
     }
-    Ok(meshes)
+    Ok((meshes, ready))
 }
 
 /// The tile as it will be held, once its meshes are made.
@@ -2685,13 +2730,18 @@ impl TileContent for BuiltContent {
         })
     }
 
-    fn errand(&self, id: TileId, bytes: &[u8]) -> (&'static str, Vec<u8>) {
-        let input = town_input(id, bytes, (&self.cleared, &self.changes), &self.damaged(id));
+    fn errand(&self, id: TileId, bytes: &[u8], readies: bool) -> (&'static str, Vec<u8>) {
+        let world = (&*self.cleared, &*self.changes);
+        let input = town_input(id, bytes, world, &self.damaged(id), readies);
         (errands::TOWN, input)
     }
 
-    fn join(made: &mut MadeBuilt, brought: &[u8]) -> Result<(), String> {
-        made.meshes = town_brought(brought)?;
+    fn join(
+        made: &mut MadeBuilt,
+        brought: &[u8],
+        sender: Option<MeshSender>,
+    ) -> Result<(), String> {
+        (made.meshes, made.ready) = town_brought(brought, sender)?;
         Ok(())
     }
 
@@ -2721,7 +2771,8 @@ impl TileContent for BuiltContent {
             .map(|(part, mesh)| (part, Cutting::of(mesh, Vec::new())))
             .collect();
         Packing::of(packer, id.level).ready_all(cut, move |ready| {
-            made.ready = ready;
+            // After those that came ready.
+            made.ready.extend(ready);
             Step::Done(made)
         })
     }
@@ -2733,9 +2784,15 @@ impl TileContent for BuiltContent {
             &mut self.pictures.leaves,
             &mut self.pictures.boards,
         ];
-        all.map(|pictures| pictures.are_here(ports, inbox))
-            .into_iter()
-            .all(|is_here| is_here)
+        let are_here = (all
+            .map(|pictures| pictures.are_here(ports, inbox))
+            .into_iter())
+        .all(|is_here| is_here);
+        if !are_here || self.facade.is_some() || ports.task.capabilities().runs_inline {
+            return are_here;
+        }
+        // The first tile with buildings needs them, and says so if there is something wrong.
+        self.give_wall_picture(ports.render.as_mut()).is_err()
     }
 
     fn place(
@@ -4298,15 +4355,32 @@ mod tests {
             made.finish().unwrap()
         };
         let mut apart = made(true);
-        let input = town_input(tile.id, &bytes, (&cleared, &changes), &damaged());
-        let brought = town_errand(&input).unwrap();
-        BuiltContent::join(&mut apart, &brought).unwrap();
+        let input = town_input(tile.id, &bytes, (&cleared, &changes), &damaged(), false);
+        let render = ow_null::NullRender::new();
+        let meshes = (render.mesh_packer(), render.mesh_sender().unwrap());
+        let brought = town_errand(&input, Some(&meshes)).unwrap();
+        BuiltContent::join(&mut apart, &brought, None).unwrap();
         assert!(!apart.meshes.is_empty());
         assert!(apart.meshes == made(false).meshes);
+        // The same again, made ready for the renderer there and here.
+        let input = town_input(tile.id, &bytes, (&cleared, &changes), &damaged(), true);
+        let ready = town_errand(&input, Some(&meshes)).unwrap();
+        let [there, here] = [&ready, &brought].map(|brought| {
+            let mut made = made(true);
+            BuiltContent::join(&mut made, brought, Some(meshes.1)).unwrap();
+            let is_ready = made.meshes.iter().all(|(_, mesh)| mesh.is_empty());
+            let made = BuiltContent::pack(tile.id, made, Vec::new(), meshes.0).finish();
+            let sizes: Vec<(Part, u64)> = (made.ready.iter())
+                .flat_map(|(part, pieces)| pieces.iter().map(|one| (*part, one.mesh.bytes())))
+                .collect();
+            (is_ready, sizes)
+        });
+        assert!(there.0 && !here.0 && !here.1.is_empty());
+        assert!(there.1 == here.1);
         // What broke on the way is no tile.
-        assert!(town_errand(&input[..input.len() - 1]).is_none());
-        assert!(BuiltContent::join(&mut apart, &[]).is_err());
-        assert!(BuiltContent::join(&mut apart, &brought[..40]).is_err());
+        assert!(town_errand(&input[..input.len() - 1], None).is_none());
+        assert!(BuiltContent::join(&mut apart, &[], None).is_err());
+        assert!(BuiltContent::join(&mut apart, &brought[..40], None).is_err());
     }
 
     #[test]

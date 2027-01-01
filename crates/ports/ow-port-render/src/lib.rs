@@ -14,7 +14,7 @@ mod surface;
 
 pub use capabilities::{RenderCapabilities, RenderStats};
 pub use packing::{ColorPacking, MeshPacking, ten_bits};
-pub use ready::{MeshPacker, ReadyMesh};
+pub use ready::{MeshPacker, MeshSender, ReadyMesh};
 pub use scene::{
     CameraDesc, EnvironmentDesc, Focus, InstanceDesc, LightDesc, LightKind, LightMask, MAX_PLUMES,
     Plume, Projection, SeaDesc, Shimmer,
@@ -123,6 +123,12 @@ pub trait RenderPort: Send {
     /// the renderer and on any thread. An adapter that has nothing to gain leaves this alone.
     fn mesh_packer(&self) -> MeshPacker {
         ReadyMesh::plain
+    }
+    /// How to send what the [`RenderPort::mesh_packer`] makes to another copy of this program. An
+    /// adapter that cannot leaves this alone, and its meshes are made ready where they are
+    /// needed.
+    fn mesh_sender(&self) -> Option<MeshSender> {
+        None
     }
     /// Uploads a mesh that this renderer's [`RenderPort::mesh_packer`] has made ready, or a
     /// plain one. It is the same mesh that [`RenderPort::create_rough_mesh`] would have made.

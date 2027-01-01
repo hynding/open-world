@@ -148,6 +148,34 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
         must(port.destroy_mesh(other), "destroy_mesh of a plain one")
     });
 
+    report.check("a mesh made ready comes back from its bytes", || {
+        let Some(sender) = port.mesh_sender() else {
+            return Ok(());
+        };
+        let ready = port.mesh_packer()(triangle(), 0.01);
+        let bytes = (sender.pack)(&ready).ok_or("a mesh made ready has no bytes")?;
+        let back = (sender.unpack)(&bytes).ok_or("its bytes are of nothing")?;
+        ensure_eq(back.bytes(), ready.bytes(), "bytes of what came back")?;
+        ensure((sender.pack)(&back).as_ref() == Some(&bytes), || {
+            "it came back as another".to_owned()
+        })?;
+        ensure((sender.unpack)(&bytes[..bytes.len() / 2]).is_none(), || {
+            "half of the bytes passed for a mesh".to_owned()
+        })?;
+        ensure(
+            (sender.pack)(&ReadyMesh::plain(triangle(), 0.01)).is_none(),
+            || "a plain mesh was sent as a ready one".to_owned(),
+        )?;
+        let before = port.stats();
+        let mesh = must(port.create_ready_mesh(back), "create what came back")?;
+        ensure_eq(
+            port.stats().mesh_triangles,
+            before.mesh_triangles + 1,
+            "triangles with what came back",
+        )?;
+        must(port.destroy_mesh(mesh), "destroy_mesh of what came back")
+    });
+
     report.check(
         "pictures in blocks are taken where the adapter says so",
         || {

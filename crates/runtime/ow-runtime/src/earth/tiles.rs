@@ -13,7 +13,7 @@ use crate::opening::Opening;
 use crate::steps::{self, Rest, Step};
 use ow_geo::TileId;
 use ow_port_geodata::{GeodataError, IndexResponse, TileAddress, TileRequestId, TileResponse};
-use ow_port_render::{MeshPacker, RenderPort};
+use ow_port_render::{MeshPacker, MeshSender, RenderPort};
 use ow_port_task::{TaskId, TaskOutput};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_world::{QualitySettings, TileStreamer, TilesetIndex, View};
@@ -180,11 +180,17 @@ pub(crate) trait TileContent {
     ) -> Maker<Self::Made>;
 
     /// The part of making a tile that is worth sending off as an errand: its
-    /// name and what it goes by.
-    fn errand(&self, id: TileId, bytes: &[u8]) -> (&'static str, Vec<u8>);
+    /// name and what it goes by. `readies` has it make the meshes ready for the renderer too,
+    /// if it can.
+    fn errand(&self, id: TileId, bytes: &[u8], readies: bool) -> (&'static str, Vec<u8>);
 
-    /// Adds what an errand brought to what was made here.
-    fn join(made: &mut Self::Made, brought: &[u8]) -> Result<(), String>;
+    /// Adds what an errand brought to what was made here. `sender` reads the meshes that are
+    /// ready.
+    fn join(
+        made: &mut Self::Made,
+        brought: &[u8],
+        sender: Option<MeshSender>,
+    ) -> Result<(), String>;
 
     /// Makes the meshes of a whole tile ready for the renderer, with openings in the ground
     /// cut out of them.
@@ -756,7 +762,11 @@ impl<C: TileContent> TileLayer<C> {
             begun_bytes = begun_bytes.saturating_add(bytes.len());
             let errand_sent = ports.task.runs_errands_apart();
             if errand_sent {
-                let (name, input) = self.content.errand(id, &bytes);
+                // Openings are cut out of a mesh that is not ready yet. One that opens while the
+                // errand is out has the tile made again.
+                let readies = ports.render.mesh_sender().is_some()
+                    && openings_in(&self.openings, id).is_empty();
+                let (name, input) = self.content.errand(id, &bytes, readies);
                 let task = ports.task.as_mut();
                 let errand = errands::send(task, &ports.codec, priority, name, input);
                 self.fetching.insert(errand, id);
@@ -807,9 +817,10 @@ impl<C: TileContent> TileLayer<C> {
                 continue;
             };
             let packer = (openings_in(&self.openings, id), ports.render.mesh_packer());
+            let sender = ports.render.mesh_sender();
             let rest: Rest<Result<C::Made, String>> = Box::new(move || {
                 let made = made.and_then(|mut made| {
-                    C::join(&mut made, &brought)?;
+                    C::join(&mut made, &brought, sender)?;
                     Ok(made)
                 });
                 Step::more(move || packed::<C>(id, made, packer))
@@ -976,10 +987,10 @@ mod tests {
                 })
             })
         }
-        fn errand(&self, _: TileId, _: &[u8]) -> (&'static str, Vec<u8>) {
+        fn errand(&self, _: TileId, _: &[u8], _: bool) -> (&'static str, Vec<u8>) {
             ("none", Vec::new())
         }
-        fn join(_: &mut (), _: &[u8]) -> Result<(), String> {
+        fn join(_: &mut (), _: &[u8], _: Option<MeshSender>) -> Result<(), String> {
             Ok(())
         }
         fn pack(_: TileId, (): (), _: Vec<Opening>, _: MeshPacker) -> Step<()> {

@@ -4449,8 +4449,9 @@ impl ClientModule for EarthViewer {
         self.curtains
             .update(context.ports, eye, world_s, weather, &light);
         let cloud = weather.map(|weather| weather.cloud_cover);
+        let time = self.sky.time();
         self.wisps
-            .update(context.ports, eye, self.sky.time(), cloud, &light);
+            .update(context.ports, &mut self.inbox, eye, time, cloud, &light);
         let falling = weather.filter(|_| !self.in_tunnel(eye));
         self.rain.update(context.ports, eye, elapsed, falling);
         self.rainbow.update(context.ports, eye, &light, weather);

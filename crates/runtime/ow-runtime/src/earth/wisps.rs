@@ -1,13 +1,15 @@
 //! High thin cloud: streaks of ice far above the weather, that are white by day and catch
 //! the red of the sun after it has set on the ground.
 
+use super::TileInbox;
 use super::clouds::{PIXELS, noise, noise_at};
 use crate::ClientPorts;
+use crate::errands::{self, Pictures};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, smoothstep};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderError,
-    RenderPort, TextureData, TextureFormat, TextureHandle,
+    RenderPort, TextureFormat, TextureHandle,
 };
 use ow_port_telemetry::Severity;
 use ow_sky::{SkyLight, WorldTime};
@@ -58,13 +60,27 @@ const ROUGH: f32 = 1.0;
 const SEEN_BELOW_M: f64 = 8_000.0;
 
 /// The wisps over the eye.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Wisps {
     mesh: Option<MeshHandle>,
+    pictures: Pictures,
     texture: Option<TextureHandle>,
     surface: Option<([i32; 4], MaterialHandle, InstanceHandle)>,
     frame: Option<LocalFrame>,
     failed: bool,
+}
+
+impl Default for Wisps {
+    fn default() -> Self {
+        Self {
+            mesh: None,
+            pictures: Pictures::of(errands::WISPS),
+            texture: None,
+            surface: None,
+            frame: None,
+            failed: false,
+        }
+    }
 }
 
 /// Their colour with the sun at a height in radians over the ground.
@@ -90,7 +106,10 @@ fn shows(there_is: f64, cloud: f64, sun_rad: f64) -> f64 {
     there_is.sqrt() * most * (1.0 - smoothstep(0.6, 0.98, cloud))
 }
 
-fn pattern(noise: &[f32]) -> TextureData {
+/// The picture of them, as dots of red, green, blue and how solid they are: its side in dots
+/// and the dots.
+pub(crate) fn wisps_picture() -> (u32, Vec<u8>) {
+    let noise = &noise();
     let mut pixels = Vec::with_capacity(PIXELS * PIXELS * 4);
     let across = super::clouds::REPEAT_M / PIXELS as f64;
     for y in 0..PIXELS {
@@ -106,13 +125,7 @@ fn pattern(noise: &[f32]) -> TextureData {
             pixels.extend([255, 255, 255, (solid * 255.0) as u8]);
         }
     }
-    TextureData {
-        width: PIXELS as u32,
-        height: PIXELS as u32,
-        format: TextureFormat::Rgba8Srgb,
-        pixels,
-        repeat: true,
-    }
+    (PIXELS as u32, pixels)
 }
 
 /// The disc they lie on, its middle at the origin.
@@ -148,12 +161,14 @@ impl Wisps {
     pub(super) fn update(
         &mut self,
         ports: &mut ClientPorts,
+        inbox: &mut TileInbox,
         eye: DVec3,
         time: WorldTime,
         cloud: Option<f64>,
         light: &SkyLight,
     ) {
-        if self.failed {
+        // Nobody waits for their picture: they come when it does.
+        if self.failed || !self.pictures.are_here(ports, inbox) {
             return;
         }
         if let Err(error) = self.draw(ports.render.as_mut(), eye, time, cloud, light) {
@@ -201,9 +216,13 @@ impl Wisps {
         };
         let texture = match self.texture {
             Some(texture) => texture,
-            None => *self
-                .texture
-                .insert(render.create_texture(pattern(&noise()))?),
+            None => {
+                let pictures = self.pictures.take([TextureFormat::Rgba8Srgb]);
+                let [picture] = pictures.ok_or_else(|| {
+                    RenderError::InvalidData("the picture of them is none".to_owned())
+                })?;
+                *self.texture.insert(render.create_texture(picture)?)
+            }
         };
         let frame = match self.frame {
             Some(frame) if frame.to_local(eye).length() < REPEAT_M => frame,
@@ -268,15 +287,16 @@ mod tests {
         assert_eq!(shows(0.0, 0.0, 0.0), 0.0);
         let mut ports = ClientPorts::null();
         let mut wisps = Wisps::default();
+        let mut inbox = TileInbox::new();
         let eye = Geodetic::from_degrees(34.0, -118.5, 30.0).to_ecef();
         let mut seen = 0;
         for hour in 0..200 {
             let time =
                 WorldTime::from_utc(2024, 9, 4, 0, 0, 0.0).plus_seconds(f64::from(hour) * 3_600.0);
             let light = sky_light(time, eye);
-            wisps.update(&mut ports, eye, time, Some(0.1), &light);
+            wisps.update(&mut ports, &mut inbox, eye, time, Some(0.1), &light);
             seen += ports.render.stats().instances;
-            wisps.update(&mut ports, eye, time, None, &light);
+            wisps.update(&mut ports, &mut inbox, eye, time, None, &light);
             assert_eq!(ports.render.stats().instances, 0);
         }
         assert!((40..180).contains(&seen), "{seen} hours of 200");
@@ -286,10 +306,10 @@ mod tests {
     #[test]
     fn the_pattern_and_the_disc_are_sound() {
         assert!(disc().validate().is_ok());
-        let pattern = pattern(&noise());
-        assert!(pattern.validate().is_ok());
+        let (side, pixels) = wisps_picture();
+        assert_eq!((side as usize).pow(2) * 4, pixels.len());
         let solid = |pixel: &[u8]| f64::from(pixel[3]) / 255.0;
-        let share = pattern.pixels.chunks(4).map(solid).sum::<f64>() / (PIXELS * PIXELS) as f64;
+        let share = pixels.chunks(4).map(solid).sum::<f64>() / (PIXELS * PIXELS) as f64;
         assert!((0.08..0.45).contains(&share), "{share}");
     }
 }

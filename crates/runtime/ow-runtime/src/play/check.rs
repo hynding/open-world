@@ -971,7 +971,7 @@ impl Coast {
 
     /// The tile of the house as it is read, with all that is built on it: the house is its first
     /// building.
-    fn house_tile(&self) -> Result<BuiltTile, String> {
+    pub(super) fn house_tile(&self) -> Result<BuiltTile, String> {
         let at = self.place(HOUSE_EAST_M, HOUSE_NORTH_M);
         let id = TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad);
         BuiltTile::decode(&self.built_on(id).encode()).map_err(|error| error.to_string())
