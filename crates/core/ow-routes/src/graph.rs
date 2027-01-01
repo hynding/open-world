@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap};
+use std::f64::consts::SQRT_2;
 
 /// Points nearer than this are one junction, in metres.
 const JOIN_WITHIN_M: f64 = 1.5;
@@ -11,6 +12,9 @@ const CELL_M: f64 = 40.0;
 /// Ways further apart than this in height where they cross do not meet, in
 /// metres.
 const OVER_OR_UNDER_M: f64 = 2.5;
+/// How much further off a junction counts for each metre it is higher or lower than wanted, beyond
+/// what lies between two ways that do not meet.
+const PER_METRE_UP: f64 = 20.0;
 /// How fast a person walks a route, in metres per second.
 const WALKING_M_S: f64 = 1.4;
 
@@ -260,7 +264,9 @@ impl RoadGraph {
                     .get(&(home.0 + dx, home.1 + dy))
                     .and_then(|nodes| {
                         nodes.iter().copied().find(|node| {
-                            distance(self.nodes[*node as usize], point) <= JOIN_WITHIN_M
+                            let index = *node as usize;
+                            distance(self.nodes[index], point) <= JOIN_WITHIN_M
+                                && (self.heights[index] - height_m).abs() < OVER_OR_UNDER_M
                         })
                     })
                 {
@@ -354,8 +360,9 @@ impl RoadGraph {
         self.built = true;
     }
 
-    /// The junction or bend nearest a point that `travel` can leave by.
-    fn nearest(&self, point: (f64, f64), travel: Travel) -> Option<u32> {
+    /// The junction or bend nearest a point that `travel` can leave by. Where the height of the
+    /// point is known, one that is as high goes before one over or under it.
+    fn nearest(&self, point: (f64, f64), height_m: Option<f64>, travel: Travel) -> Option<u32> {
         let home = cell(point);
         let usable = |node: u32| {
             self.links[node as usize]
@@ -381,14 +388,20 @@ impl RoadGraph {
                         .into_iter()
                         .flatten()
                     {
-                        let d = distance(self.nodes[*node as usize], point);
+                        let index = *node as usize;
+                        let off_m = height_m.map_or(0.0, |height_m| {
+                            ((self.heights[index] - height_m).abs() - OVER_OR_UNDER_M).max(0.0)
+                        });
+                        let d = distance(self.nodes[index], point) + off_m * PER_METRE_UP;
                         if usable(*node) && best.is_none_or(|(least, _)| d < least) {
                             best = Some((d, *node));
                         }
                     }
                 }
             }
-            if best.is_some() && found_at.is_none() {
+            // One that is too high or too low is only taken when none as near fits better.
+            let is_near = |(least, _): (f64, u32)| least <= (ring + 1) as f64 * CELL_M * SQRT_2;
+            if best.is_some_and(is_near) && found_at.is_none() {
                 found_at = Some(ring);
             }
         }
@@ -400,11 +413,22 @@ impl RoadGraph {
     /// starts and ends on the graph; getting to it from `from`, and from
     /// it to `to`, is left to the traveller.
     pub fn route(&mut self, from: (f64, f64), to: (f64, f64), travel: Travel) -> Option<Route> {
+        self.route_at((from, None), (to, None), travel)
+    }
+
+    /// The same between two places whose heights in metres may be known, so that a place on a
+    /// deck or a bridge is not taken for the one under it.
+    pub fn route_at(
+        &mut self,
+        (from, from_m): ((f64, f64), Option<f64>),
+        (to, to_m): ((f64, f64), Option<f64>),
+        travel: Travel,
+    ) -> Option<Route> {
         if !self.built {
             self.build();
         }
-        let start = self.nearest(from, travel)?;
-        let goal = self.nearest(to, travel)?;
+        let start = self.nearest(from, from_m, travel)?;
+        let goal = self.nearest(to, to_m, travel)?;
         // Where the ways known stop short, one-way roads may lead nowhere:
         // a way against one is better than none.
         let with_the_traffic = travel == Travel::Drive;
@@ -560,6 +584,24 @@ mod tests {
         let route = graph.route(from, to, Travel::Walk).unwrap();
         assert_eq!(route.heights.len(), route.points.len());
         assert!((route.length_m - 200.0).abs() < 0.5, "{route:?}");
+    }
+
+    #[test]
+    fn a_place_on_a_deck_is_reached_up_its_ramp_and_not_from_under_it() {
+        let mut graph = RoadGraph::new();
+        // A path along the sand, right under one along the deck, and a ramp at the far end.
+        graph.add_way_at(&[(0.0, 0.0), (300.0, 0.0)], &[3.0, 3.0], WayClass::path());
+        graph.add_way_at(&[(0.0, 0.0), (300.0, 0.0)], &[7.5, 7.5], WayClass::path());
+        let ramp = [(300.0, 0.0), (300.0, 60.0), (290.0, 60.0), (290.0, 0.0)];
+        graph.add_way_at(&ramp, &[7.5, 5.0, 5.0, 3.0], WayClass::path());
+        let (from, to) = ((10.0, 1.0), (0.0, 1.0));
+        let under = graph.route(from, to, Travel::Walk).unwrap();
+        assert!(under.length_m < 12.0, "{under:?}");
+        let up = graph
+            .route_at((from, Some(3.0)), (to, Some(7.5)), Travel::Walk)
+            .unwrap();
+        assert!(up.length_m > 580.0, "{up:?}");
+        assert!((up.heights.last().unwrap() - 7.5).abs() < 1e-9);
     }
 
     #[test]

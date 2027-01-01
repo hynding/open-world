@@ -408,7 +408,9 @@ fn playing_words(game: &PierGame, played_s: f64) -> String {
         PierGameKind::Worm => format!("{done}: {}", standing.score),
         _ => format!("{left}. {done}: {}", standing.score),
     };
-    if standing.waits || played_s > TOLD_HOW_FOR_S {
+    // A thrower has all the time in the world, and may have looked about since the last throw.
+    let is_known = !kind.is_stall() && kind != PierGameKind::Roller && played_s > TOLD_HOW_FOR_S;
+    if standing.waits || is_known {
         return so_far;
     }
     let how = match kind {

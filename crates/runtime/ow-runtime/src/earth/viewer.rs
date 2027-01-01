@@ -2084,7 +2084,7 @@ impl EarthViewer {
         }
         play.guide_age += 1;
         if let Some(guide) = &play.guide {
-            if flat_distance_m(place, guide.target) <= ARRIVED_WITHIN_M {
+            if guide.is_reached(place, ARRIVED_WITHIN_M) {
                 play.notice = (format!("You have arrived at {}", guide.name), NOTICE_S);
                 context.ports.telemetry.log(
                     Severity::Info,
@@ -3084,6 +3084,13 @@ impl EarthViewer {
             Some(status) => f64::from(status.sea_level_m),
             None => TideRules::default().level_at_julian_day_m(self.sky.time().julian_day()),
         }
+    }
+
+    /// How far a surge or a tsunami has the sea over its tides, in metres: less than nothing
+    /// when it has drawn back.
+    fn flood_m(&self) -> f64 {
+        let day = self.sky.time().julian_day();
+        TideRules::default().beyond_m(self.sea_level_m, day)
     }
 
     /// Has the scene drawn with as many of the screen's dots as the device can.
@@ -4512,6 +4519,7 @@ impl ClientModule for EarthViewer {
                     air_c: weather.temperature_c,
                     rain_mm_h: weather.rain_mm_h,
                     wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
+                    flood_m: self.flood_m(),
                 };
                 let built = self.built.as_ref();
                 let fine_m = |latitude, longitude| {
@@ -4794,6 +4802,7 @@ impl ClientModule for EarthViewer {
         let air = Air {
             wind_m_s: self.wind_m_s(),
             waves_m: context.status.map_or(0.0, |status| status.wave_height_m),
+            is_sea_unsafe: bathers::is_sea_unsafe(self.flood_m()),
             sun_rad: by_light_rad as f32,
             seconds: self.viewed_seconds,
         };

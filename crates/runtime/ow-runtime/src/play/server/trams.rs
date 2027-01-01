@@ -48,6 +48,13 @@ const LOOKS_M: f64 = 260.0;
 const STOPS_APART_M: f64 = 40.0;
 /// How near a stop a tram that stands counts as at it, in metres.
 const AT_STOP_M: f64 = 1.5;
+/// Whoever stands so near where trams stop, as high as their floors to within so much, and as
+/// near a track, waits on the platform, in metres.
+const ON_PLATFORM_M: f64 = 60.0;
+const FLOOR_WITHIN_M: f64 = 0.8;
+const BY_TRACK_M: f64 = 7.0;
+/// How far along the track a tram is looked for that comes to a platform, in metres.
+const FORESEEN_M: f64 = 8_000.0;
 /// The slowest speed that counts as moving, in metres per second.
 const STANDS_BELOW_M_S: f64 = 0.15;
 /// The end of the track is the end of the line if there is a stop no farther
@@ -465,6 +472,82 @@ impl Trams {
     /// Where people may wait for trams.
     pub(super) fn waiting_places(&self) -> &[Geodetic] {
         &self.waits
+    }
+
+    /// How long until a tram stops at the platform somebody stands on or at another beside it,
+    /// in seconds, nothing for one that is in, and whether it is at another. `None` away from
+    /// the stops, and `Some(None)` when none is known to come.
+    pub(super) fn comes_in_s(&self, here: Geodetic) -> Option<Option<(f64, bool)>> {
+        if self.rules.running <= 0.0 {
+            return None;
+        }
+        let at = here.to_ecef();
+        let is_near = |place: DVec3| place.distance(at) < ON_PLATFORM_M;
+        let is_on_platform = self.waits.iter().any(|place| {
+            (place.height_m - here.height_m).abs() < FLOOR_WITHIN_M && is_near(place.to_ecef())
+        });
+        let is_by_track = || {
+            let mut pieces = self.pieces();
+            pieces.any(|(a, b)| off_line(at, a, b) < BY_TRACK_M)
+        };
+        if !is_on_platform || !is_by_track() {
+            return None;
+        }
+        // The track before the other platforms is farther to the side.
+        let is_beside = |(place, way): (DVec3, DVec3)| {
+            let reach = way * ON_PLATFORM_M;
+            off_line(at, place - reach, place + reach) < BY_TRACK_M
+        };
+        let stops_at = |stop: (DVec3, DVec3)| is_near(stop.0).then(|| !is_beside(stop));
+        let on_the_way = self
+            .trams
+            .iter()
+            .filter(|tram| tram.driver.is_none())
+            .filter_map(|tram| {
+                let middle = tram.consist.at(&self.rails, length_m() * 0.5);
+                let is_in = middle.filter(|_| tram.is_at_stop()).and_then(stops_at);
+                is_in.map(|elsewhere| (0.0, elsewhere)).or_else(|| {
+                    let (in_s, elsewhere) = self.reaches_in_s(&tram.consist, &stops_at)?;
+                    Some((in_s.max(1.0), elsewhere))
+                })
+            });
+        let to_come = self.due.iter().filter_map(|(leg, due_s)| {
+            let consist = Consist::new(*leg, 0.5, length_m());
+            let (way_s, elsewhere) = self.reaches_in_s(&consist, &stops_at)?;
+            Some((due_s.max(0.0) + way_s, elsewhere))
+        });
+        Some(on_the_way.chain(to_come).min_by(|a, b| a.0.total_cmp(&b.0)))
+    }
+
+    /// How long a tram takes to the first stop that `stops_at` has something to say of, in
+    /// seconds, with that, if its track leads there.
+    fn reaches_in_s(
+        &self,
+        consist: &Consist<TileId>,
+        stops_at: &dyn Fn((DVec3, DVec3)) -> Option<bool>,
+    ) -> Option<(f64, bool)> {
+        let rules = &self.rules;
+        let pace_m_s = rules.speed_m_s.max(1.0);
+        // What a stop on the way costs: to stand there, to slow down and to get going.
+        let stop_s = rules.stands_s
+            + pace_m_s * 0.5 / rules.braking_m_s2.max(0.1)
+            + pace_m_s * 0.5 / rules.acceleration_m_s2.max(0.1);
+        let half_m = length_m() * 0.5;
+        let mut stops = 0.0;
+        for (leg, start_m) in consist.ahead(&self.rails, FORESEEN_M).0 {
+            for along_m in self.rails.stops(leg) {
+                // One that stands at a stop has it under its middle.
+                let ahead_m = start_m + along_m + half_m;
+                if ahead_m < -AT_STOP_M * 2.0 {
+                    continue;
+                }
+                if let Some(elsewhere) = stops_at(self.rails.at(leg, along_m)?) {
+                    return Some((ahead_m.max(0.0) / pace_m_s + stops * stop_s, elsewhere));
+                }
+                stops += 1.0;
+            }
+        }
+        None
     }
 
     /// The doors of the trams that stand at a stop now.
@@ -1092,5 +1175,72 @@ impl PlayServer {
         }
         self.trams.watch.met_cars += met.difference(&self.trams.met).count() as u32;
         self.trams.met = met;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How far apart the two tracks are, how long, and where along the first the stop is, in
+    /// metres.
+    const TRACKS_M: (f64, f64, f64) = (14.0, 900.0, 600.0);
+
+    /// Two straight tracks with a stop on the first, on the way north, and none on the other,
+    /// and somewhere on the platform of the first, as high as the floors of trams.
+    fn platform() -> (Trams, Geodetic) {
+        let start = Geodetic::from_degrees(34.0, -118.5, 20.0);
+        let on = |aside_m: f64, along_m: f64| moved(start, 0.0, along_m, aside_m).to_ecef();
+        let line = |from: DVec3, to: DVec3| TrackLine {
+            points: vec![from, to],
+            one_way: true,
+            main: false,
+        };
+        let (aside_m, length_m, stop_m) = TRACKS_M;
+        let lines = vec![
+            line(on(0.0, 0.0), on(0.0, length_m)),
+            line(on(aside_m, length_m), on(aside_m, 0.0)),
+        ];
+        let stops = vec![on(0.0, stop_m)];
+        let mut trams = Trams::new(TramRules::default());
+        let tile = TileId::new(1, 0, 0).unwrap();
+        trams.rails.lay(tile, &lines, &stops);
+        trams.laid.insert(tile, (lines, stops));
+        trams.waits = trams.beside_the_stops();
+        (
+            trams,
+            on_the_floor(moved(start, 0.0, stop_m - 20.0, aside_m * 0.25)),
+        )
+    }
+
+    #[test]
+    fn a_platform_tells_when_the_next_tram_comes() {
+        let (mut trams, here) = platform();
+        assert_eq!(trams.comes_in_s(here), Some(None), "none is due yet");
+        for leg in trams.rails.entries() {
+            trams.due.insert(leg, 100.0);
+        }
+        let (in_s, elsewhere) = trams.comes_in_s(here).flatten().unwrap();
+        assert!(!elsewhere, "it stops on this side");
+        // It is due in 100 s, and has 600 m to go at its usual speed.
+        let way_s = TRACKS_M.2 / trams.rules.speed_m_s;
+        assert!((in_s - 100.0 - way_s).abs() < 5.0, "{in_s} s");
+        let across = moved(here, 0.0, 0.0, TRACKS_M.0 * 0.75);
+        let (_, elsewhere) = trams.comes_in_s(across).flatten().unwrap();
+        assert!(elsewhere, "from the other platform it is over there");
+    }
+
+    #[test]
+    fn only_somebody_on_the_platform_is_told() {
+        let (mut trams, here) = platform();
+        let below = Geodetic {
+            height_m: here.height_m - 5.0,
+            ..here
+        };
+        assert_eq!(trams.comes_in_s(below), None, "in the street below");
+        let far = moved(here, 0.0, -200.0, 0.0);
+        assert_eq!(trams.comes_in_s(far), None, "farther down the track");
+        trams.rules.running = 0.0;
+        assert_eq!(trams.comes_in_s(here), None, "when no trams run");
     }
 }

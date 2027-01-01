@@ -479,7 +479,19 @@ impl PlayServer {
         if let Some(seat) = player.bus {
             let goes = self.goes_of(seat.bus);
             let stop = goes.next.as_deref().unwrap_or("the next stop");
-            return Some(if seat.leaving {
+            // With its doors open one gets off right here, and not where it goes next.
+            let stands_open = self
+                .carriers()
+                .any(|carrier| carrier.id == seat.bus && carrier.is_open);
+            return Some(if stands_open {
+                match (goes.line, goes.next.as_deref()) {
+                    (Some((number, end)), _) => {
+                        format!("{number} to {end}. Press E to get off here")
+                    }
+                    (None, Some(stop)) => format!("Next stop {stop}. Press E to get off here"),
+                    (None, None) => "Press E to get off here".to_owned(),
+                }
+            } else if seat.leaving {
                 format!("You get off at {stop}")
             } else if let Some((number, end)) = goes.line {
                 format!("{number} to {end}. Press E to get off at {stop}")
