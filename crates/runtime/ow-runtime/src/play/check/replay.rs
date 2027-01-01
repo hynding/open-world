@@ -100,6 +100,24 @@ pub(super) fn replay(
     physics: Box<dyn PhysicsPort>,
     script: Box<dyn ScriptPort>,
 ) -> Result<ReplayOutcome, String> {
+    let (outcome, troubles) = replay_and_listen(recording, coast, physics, script)?;
+    // That it came to another world is warned of too, and is for the caller to judge.
+    match troubles.first() {
+        Some(trouble) if outcome.first_difference.is_none() => {
+            Err(format!("the replay warned of this: {trouble}"))
+        }
+        _ => Ok(outcome),
+    }
+}
+
+/// Plays a recording back as [`replay`] does, and gives each warning on the way beside what it
+/// found: for play in which something is meant to go wrong, which then goes wrong again.
+pub(super) fn replay_and_listen(
+    recording: &Recording,
+    coast: &Coast,
+    physics: Box<dyn PhysicsPort>,
+    script: Box<dyn ScriptPort>,
+) -> Result<(ReplayOutcome, Vec<String>), String> {
     let mut ports = ServerPorts::null();
     ports.physics = physics;
     ports.script = script;
@@ -114,13 +132,7 @@ pub(super) fn replay(
     let outcome = (server.world().resource::<ReplayOutcome>())
         .cloned()
         .ok_or_else(|| "the replay left no outcome".to_owned())?;
-    // That it came to another world is warned of too, and is for the caller to judge.
-    match heard.try_recv() {
-        Ok(trouble) if outcome.first_difference.is_none() => {
-            Err(format!("the replay warned of this: {trouble}"))
-        }
-        _ => Ok(outcome),
-    }
+    Ok((outcome, heard.try_iter().collect()))
 }
 
 /// Records a session of [`STORM_RUN`] in the made-up town on `physics`
