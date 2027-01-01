@@ -93,12 +93,24 @@ const LUMPY: f64 = 0.26;
 /// its foot is, as a share of its half height: flat, so that it is no point from below.
 const BALL_SHARE: f64 = 0.86;
 const FOOT: f64 = 0.55;
-/// How many sprays stand out from a clump, how far from its middle they are and how far they
-/// reach to each side, the least and the most, as shares of its radius, and how far from the
-/// trunk they may be, as a share of the crown's.
+/// How many sprays stand out from a clump.
 const CLUMP_SPRAYS: usize = 4;
-const SPRAY_OUT: f64 = 0.8;
-const SPRAY_SHARE: (f64, f64) = (0.8, 1.05);
+/// How far from the middle of its clump a spray is and how far it reaches to each side, the
+/// least and the most, as shares of the clump's radius.
+struct Spray {
+    out: f64,
+    share: (f64, f64),
+}
+const LEAFY: Spray = Spray {
+    out: 0.8,
+    share: (0.8, 1.05),
+};
+/// A tuft of flowers before the leaves.
+const TUFT: Spray = Spray {
+    out: 0.85,
+    share: (0.38, 0.58),
+};
+/// How far from the trunk a spray may be, as a share of the crown's radius.
 const TWIGS_WITHIN: f64 = 1.18;
 /// The turn from one of them to the next that never brings two over one another, in radians.
 const GOLDEN_RAD: f64 = 2.399_963;
@@ -365,6 +377,9 @@ impl Growing<'_> {
         // Fruit hangs among the leaves, where flowers stand in place of them.
         let bears = self.species.bears_fruit();
         let in_flower = if bears { 0.0 } else { self.dress.blooming.0 };
+        // Flowers all over the crown take the place of leaves. Fewer stand in tufts before them:
+        // a spray of leaves is so large that two red ones would paint a whole clump.
+        let is_covered = in_flower > fullness * MOSTLY;
         for number in 0..CLUMP_SPRAYS {
             // Each has its own draws, so that the tree keeps its shape through the year.
             let mut own = self.rng.fork(number as u64);
@@ -377,7 +392,12 @@ impl Growing<'_> {
                     color
                 };
                 let kept = std::mem::replace(&mut self.rng, own);
-                self.spray(at, (wide, high), number, (color, tone), crown_m);
+                let sprays = if flowers && !is_covered {
+                    &TUFT
+                } else {
+                    &LEAFY
+                };
+                self.spray(at, (wide, high), (number, sprays), (color, tone), crown_m);
                 self.rng = kept;
             }
         }
@@ -386,7 +406,7 @@ impl Growing<'_> {
         }
         // What shows between the sprays is leaf, and flowers stand out before it, unless nearly all
         // of the crown is in flower: a whole ball of red among green ones looks painted.
-        let color = if in_flower > fullness * MOSTLY {
+        let color = if is_covered {
             self.dress.blooming.1
         } else {
             color
@@ -504,7 +524,7 @@ impl Growing<'_> {
         &mut self,
         at: (f64, f64, f64),
         (wide, high): (f64, f64),
-        number: usize,
+        (number, kind): (usize, &Spray),
         (color, tone): ([u8; 3], f64),
         crown_m: (f64, f64),
     ) {
@@ -524,11 +544,11 @@ impl Growing<'_> {
         let faces = (out + lean * 0.7).normalize_or(DVec3::Z);
         let right = faces.cross(DVec3::Z).normalize_or(DVec3::X);
         let rise = right.cross(faces);
-        let half = wide.min(self.radius * 0.6) * self.rng.range(SPRAY_SHARE.0, SPRAY_SHARE.1);
+        let half = wide.min(self.radius * 0.6) * self.rng.range(kind.share.0, kind.share.1);
         let middle = DVec3::new(
-            at.0 + out.x * wide * SPRAY_OUT,
-            at.1 + out.y * wide * SPRAY_OUT,
-            at.2 + out.z * high * SPRAY_OUT,
+            at.0 + out.x * wide * kind.out,
+            at.1 + out.y * wide * kind.out,
+            at.2 + out.z * high * kind.out,
         );
         let picture = self.rng.index(SPRAYS);
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(across, high)| {
