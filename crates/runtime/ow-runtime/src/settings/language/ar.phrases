@@ -4998,6 +4998,7 @@ Y: all of that as a list = Y: كل ذلك في قائمة
 L: names and borders    K: put a pin in    P: pins and heights = L: الأسماء والحدود    K: ضع دبوسًا    P: الدبابيس والارتفاعات
 Pins and heights = الدبابيس والارتفاعات
 Pins = دبابيس
+Time = الوقت
 Put a pin in the middle of the view = ضع دبوسًا في وسط المشهد
 Take the last pin out = انزع الدبوس الأخير
 Take all pins out = انزع كل الدبابيس

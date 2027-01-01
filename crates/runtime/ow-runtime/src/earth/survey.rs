@@ -2,6 +2,7 @@
 //! without a mouse.
 
 use crate::earth::pins::{Pins, far};
+use crate::play::text_width_px;
 use ow_geo::{Geodetic, great_circle_distance_m};
 use ow_port_platform::Key;
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
@@ -32,6 +33,12 @@ const AT_PIN: [u8; 4] = [255, 115, 102, 255];
 const WORDS: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// What the picture is known by, clear of those of other things.
 const REVISION: u64 = 7 << 40;
+/// A lower window than this is that of a phone, in logical pixels.
+const LOW_PX: f32 = 520.0;
+/// The size of what is told at the top, in logical pixels, and how much longer it may be in
+/// another language.
+const TOLD_PX: f32 = 18.0;
+const LONGER: f32 = 1.3;
 
 /// The first line of the list.
 pub const SURVEY_HEADING: &str = "Pins and heights";
@@ -328,7 +335,8 @@ impl Survey {
     }
 
     /// The picture of the heights with what there is to say of them, if there are two pins.
-    pub fn widgets(&self) -> Vec<PlacedWidget> {
+    /// In a low window there is room for only one line over it.
+    pub fn widgets(&self, high_px: f32) -> Vec<PlacedWidget> {
         let Some((wide, rgba)) = self.picture.as_ref().filter(|_| self.draws) else {
             return Vec::new();
         };
@@ -346,6 +354,9 @@ impl Survey {
         let long_m = self.profile.pins_m.last().copied().unwrap_or(0.0);
         let mut lines = self.profile.words();
         lines.insert(0, format!("Along the way {}", far(long_m)));
+        if is_low(high_px) {
+            lines = self.profile.words().into_iter().skip(1).take(1).collect();
+        }
         let count = lines.len() as f32;
         // What stands at the bottom is told where its own bottom is.
         let over = bottom - HIGH_PX as f32 + WORDS_PX;
@@ -364,6 +375,23 @@ impl Survey {
     }
 }
 
+/// Whether a window so high, in logical pixels, is as low as that of a phone on its side.
+pub(super) fn is_low(high_px: f32) -> bool {
+    high_px < LOW_PX
+}
+
+/// As many of the sentences of what is told as a window so wide has room for, in logical
+/// pixels: the first at least. Other languages take more room than this one.
+pub(super) fn fitting(words: &str, wide_px: f32) -> &str {
+    let mut fits = words;
+    while text_width_px(fits, TOLD_PX) * LONGER > wide_px
+        && let Some((fewer, _)) = fits.rsplit_once(". ")
+    {
+        fits = fewer;
+    }
+    fits
+}
+
 /// What the list and the picture say of a hill with a building on it, for the phrase books.
 #[cfg(test)]
 pub(crate) fn survey_lines() -> Vec<String> {
@@ -376,7 +404,7 @@ pub(crate) fn survey_lines() -> Vec<String> {
     let mut lines = survey.lines(&pins);
     lines.extend(
         survey
-            .widgets()
+            .widgets(720.0)
             .iter()
             .filter_map(|placed| match &placed.widget {
                 Widget::Text { text, .. } => Some(text.clone()),
@@ -389,6 +417,14 @@ pub(crate) fn survey_lines() -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_narrow_window_is_told_as_much_as_it_has_room_for() {
+        let said = "Pin 3 is in the map. Pin 2 to pin 3: 7.34 km, 13 m down. All 3: 7.59 km";
+        assert_eq!(fitting(said, 1_280.0), said);
+        assert_eq!(fitting(said, 500.0), "Pin 3 is in the map");
+        assert_eq!(fitting("Pin 1 is in the map", 20.0), "Pin 1 is in the map");
+    }
 
     fn pins(count: usize) -> Pins {
         let mut pins = Pins::default();
@@ -419,7 +455,10 @@ mod tests {
     fn a_hill_between_pins_is_measured_though_both_are_as_high() {
         let mut survey = Survey::default();
         survey.follow(&pins(1), 0.1, &hill_m, &roof_m);
-        assert!(survey.widgets().is_empty(), "one pin has nothing between");
+        assert!(
+            survey.widgets(720.0).is_empty(),
+            "one pin has nothing between"
+        );
         survey.follow(&pins(3), 0.1, &hill_m, &roof_m);
         assert_eq!(
             survey.profile.words(),
@@ -430,7 +469,7 @@ mod tests {
                 "Tallest building 30 m",
             ]
         );
-        let widgets = survey.widgets();
+        let widgets = survey.widgets(720.0);
         assert_eq!(widgets.len(), 6);
         let Widget::Image { rgba, .. } = &widgets[0].widget else {
             panic!("the picture comes first");
@@ -448,12 +487,12 @@ mod tests {
     fn nothing_is_told_of_ground_that_has_not_come() {
         let mut survey = Survey::default();
         survey.follow(&pins(2), 0.1, &|_| None, &|_| None);
-        assert!(survey.widgets().is_empty() && survey.profile.words().is_empty());
+        assert!(survey.widgets(720.0).is_empty() && survey.profile.words().is_empty());
         // It is read again after a while.
         survey.follow(&pins(2), 0.1, &hill_m, &|_| None);
-        assert!(survey.widgets().is_empty());
+        assert!(survey.widgets(720.0).is_empty());
         survey.follow(&pins(2), KEPT_S, &hill_m, &|_| None);
-        assert_eq!(survey.widgets().len(), 5);
+        assert_eq!(survey.widgets(720.0).len(), 5);
     }
 
     #[test]
@@ -468,7 +507,7 @@ mod tests {
         survey.follow(&pins(3), 0.1, &hill_m, &roof_m);
         assert_eq!(survey.profile.words().len(), 3);
         survey.press(Key::Digit4);
-        assert!(survey.widgets().is_empty());
+        assert!(survey.widgets(720.0).is_empty());
         assert_eq!(survey.press(Key::Digit0), Some(Surveyed::Close));
         assert!(!survey.is_open());
     }

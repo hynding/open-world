@@ -352,12 +352,13 @@ impl PlayServer {
         self.leaves_all_behind(peer, 0, context);
         self.looks_like_somebody(peer, 0, context);
         let (start, heading_rad) = (self.config.start, self.config.heading_rad);
-        let (deck_m, aloft_m) = (self.config.deck_m, self.config.aloft_m);
+        let deck_m = self.config.deck_m;
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         if let Some(player) = self.players.get_mut(&peer) {
             player.inventory = fresh;
             player.deck_m = deck_m;
-            player.aloft_m = aloft_m;
+            // On the ground, even where the first life began in the air.
+            player.aloft_m = None;
             player.said = Some(("Another life begins.".to_owned(), until_s));
         }
         if self.host == Some(peer) {

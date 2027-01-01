@@ -4998,6 +4998,7 @@ Y: all of that as a list = Y: todo eso en una lista
 L: names and borders    K: put a pin in    P: pins and heights = L: nombres y fronteras    K: poner un alfiler    P: alfileres y alturas
 Pins and heights = Alfileres y alturas
 Pins = Alfileres
+Time = Hora
 Put a pin in the middle of the view = Poner un alfiler en el centro de la vista
 Take the last pin out = Quitar el último alfiler
 Take all pins out = Quitar todos los alfileres

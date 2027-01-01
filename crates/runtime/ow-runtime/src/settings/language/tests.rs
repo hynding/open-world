@@ -972,6 +972,8 @@ fn the_lists_of_the_globe_the_wheel_and_the_end_of_a_life_are_in_every_book() {
             "Only 120 MB are left to save to. Make room soon, or the game cannot be saved",
             "There is no room left, so the game was not saved. Make room and save it again",
             "There is no ground there",
+            "Time",
+            "Pins",
             "D-pad up",
         ]
         .map(str::to_owned),

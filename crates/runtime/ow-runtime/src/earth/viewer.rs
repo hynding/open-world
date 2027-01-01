@@ -80,7 +80,7 @@ use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
 use crate::earth::studio::{Ask, Studio};
 use crate::earth::surprises::SurpriseLayer;
-use crate::earth::survey::{Survey, Surveyed};
+use crate::earth::survey::{self, Survey, Surveyed};
 use crate::earth::swash::SwashLayer;
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
@@ -1457,20 +1457,31 @@ impl EarthViewer {
             put_before(&mut placed, signs);
         }
         if self.play.is_none() {
-            // While someone plays it is among what they are told.
-            let words = if self.pins_said.1 > 0.0 {
-                self.pins_said.0.clone()
+            let scale = viewport.scale_factor.max(0.1);
+            let wide_px = viewport.width_px as f32 / scale;
+            let high_px = viewport.height_px as f32 / scale;
+            // While someone plays it is among what they are told, and the list has it as well.
+            let words = if self.survey.is_open() {
+                String::new()
+            } else if self.pins_said.1 > 0.0 {
+                survey::fitting(&self.pins_said.0, wide_px).to_owned()
             } else if self.map_on {
-                self.pins.measure()
+                survey::fitting(&self.pins.measure(), wide_px).to_owned()
             } else {
                 String::new()
             };
             widgets.extend((!words.is_empty()).then(|| Hud::told(words)));
             let is_listing = self.survey.is_open() || self.roam.is_busy() || self.menu.is_some();
-            if !is_listing {
-                widgets.extend(self.survey.widgets());
-            }
-            widgets.extend(self.roam.widgets(self.menu.is_some()));
+            let heights = if is_listing {
+                Vec::new()
+            } else {
+                self.survey.widgets(high_px)
+            };
+            let is_over = survey::is_low(high_px) && !heights.is_empty();
+            let has_bottom = self.survey.is_open() || is_over;
+            widgets.extend(heights);
+            let said = self.roam.widgets(self.menu.is_some()).into_iter();
+            widgets.extend(said.filter(|it| !has_bottom || it.anchor != Anchor::BottomCenter));
         }
         placed.extend(self.credits(viewport));
         if let (Some(play), Some(status)) = (&self.play, status) {

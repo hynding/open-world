@@ -15,7 +15,8 @@ Pins told how far apart they are and not what lies between.
 - `K` puts a pin in the **middle of the view** in the globe and the map, so that no mouse is needed.
 - Heights are read from the **tiles that are loaded**, and read again as finer ones come. Where there
   are none a gap is left, and it is not guessed.
-- Small ups and downs are left out of what is climbed, as they are the grain of the data.
+- The way is read at 240 places, however long it is, and what is climbed is the sum between them.
+- On a phone only the picture and what is climbed are shown; the list has the rest.
 
 ## Consequences
 
