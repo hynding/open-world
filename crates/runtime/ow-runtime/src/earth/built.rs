@@ -3675,6 +3675,22 @@ impl BuiltLayer {
         }
     }
 
+    /// Gives `take` where each thing that stands outdoors away from the streets is, in the
+    /// tiles held that touch an area, and how far it reaches from its middle, in metres.
+    pub(crate) fn outdoor_things_in(&self, area: &GeoRect, take: &mut dyn FnMut(GeoPoint, f64)) {
+        for (id, drawn, _) in self.tiles.held() {
+            if !id.bounds().intersects(area) {
+                continue;
+            }
+            for thing in drawn.fittings.iter() {
+                if let FittingKind::Outdoor(kind) = thing.kind {
+                    let (long_m, deep_m, _) = kind.size_m();
+                    take(thing.point, hypot(long_m, deep_m) * 0.5);
+                }
+            }
+        }
+    }
+
     /// Gives `take` the car parks and aprons of the tiles held that touch an area.
     pub(crate) fn paved_in(&self, area: &GeoRect, take: &mut dyn FnMut(&[PavedArea])) {
         for (id, drawn, _) in self.tiles.held() {

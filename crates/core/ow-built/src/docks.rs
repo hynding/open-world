@@ -8,6 +8,7 @@
 //! level of the sea. A gangway from the shore turns with it.
 
 use crate::car_park::{Laid, each_area, point_at};
+use crate::dock_things::dock_things;
 use crate::grounds::{Kit, KitAt, seed_of};
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
@@ -25,9 +26,9 @@ const PILE_M: (f64, f64, f64) = (1.7, 5.0, 0.3);
 const CAP_M: f64 = 0.12;
 /// How high over its water a dock floats at most, in metres, for it to have a pile: a gangway
 /// has none.
-const AFLOAT_M: f32 = 0.7;
+pub(crate) const AFLOAT_M: f32 = 0.7;
 /// A dock narrower than this, in metres, is one that boats lie at.
-const NARROW_M: f64 = 2.0;
+pub(crate) const NARROW_M: f64 = 2.0;
 /// How high the deck of a dock is over the sea at least, in metres.
 const DECK_M: f64 = 0.5;
 /// The box for power and water at the end of a dock: how wide and how high, in metres.
@@ -256,6 +257,24 @@ fn afloat(tile: &BuiltTile, sea_m: f64, gone: &[u32], is_seen: bool) -> BuiltMes
             _ => {}
         }
     });
+    if !is_seen {
+        for thing in dock_things(tile).iter().filter(|thing| thing.is_solid) {
+            let (sin, cos) = thing.heading_rad.sin_cos();
+            let size = thing.model.size_m().as_dvec3();
+            let deck_m = f64::from(thing.deck_m);
+            let mut kit = Kit {
+                mesh: &mut mesh,
+                site: Site::at(thing.point, sea_m),
+                along: (sin, cos),
+            };
+            let half = (size.z * 0.5, size.x * 0.5);
+            let (low, high) = (
+                (-half.0, -half.1, deck_m),
+                (half.0, half.1, deck_m + size.y),
+            );
+            kit.block(low, high, FLOAT);
+        }
+    }
     mesh
 }
 

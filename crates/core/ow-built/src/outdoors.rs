@@ -197,6 +197,306 @@ outdoors! {
     AdvertTotem = 62, "advertising screen", 240.0, [48, 53, 56], [((0.00, 0.00, 1.20), (1.1, 0.3, 2.8), [48, 53, 56])];
     /// Two bicycles in a dock to borrow.
     BikeShare = 63, "borrowed bicycles", 160.0, [63, 149, 196], [];
+    /// A small crane on a quay.
+    QuayCrane = 64, "quay crane", 1900.0, [229, 181, 56], [((0.00, 0.00, 2.00), (0.4, 0.4, 4.2), [229, 181, 56]), ((0.10, 0.00, 3.70), (0.3, 3.2, 0.3), [229, 181, 56]), ((0.00, 0.00, 0.05), (1.2, 1.2, 0.3), IRON)];
+    /// A hoist that lifts boats out of the water.
+    BoatHoist = 65, "boat hoist", 5200.0, [69, 134, 188], [((-2.10, -2.10, 2.05), (0.3, 0.3, 4.3), [69, 134, 188]), ((2.10, -2.10, 2.05), (0.3, 0.3, 4.3), [69, 134, 188]), ((-2.10, 2.10, 2.05), (0.3, 0.3, 4.3), [69, 134, 188]), ((2.10, 2.10, 2.05), (0.3, 0.3, 4.3), [69, 134, 188]), ((0.00, -2.10, 4.10), (0.35, 4.4, 0.35), [69, 134, 188]), ((0.00, 2.10, 4.10), (0.35, 4.4, 0.35), [69, 134, 188])];
+    /// A stack of lobster traps.
+    LobsterTrapStack = 66, "stack of lobster traps", 90.0, [196, 173, 97], [((0.00, 0.00, 0.58), (1.09, 0.82, 1.35), [196, 173, 97])];
+    /// A heap of net floats.
+    BuoyHeap = 67, "heap of buoys", 40.0, [221, 97, 48], [];
+    /// A large ship's propeller.
+    GiantPropeller = 68, "ship propeller", 3100.0, [188, 153, 85], [((0.00, 0.00, 1.10), (1.5, 0.35, 2.3), [188, 153, 85])];
+    /// A heap of anchor chain.
+    ChainHeap = 69, "heap of chain", 600.0, [85, 69, 63], [];
+    /// A small harbor light.
+    HarborLight = 70, "harbor light", 5200.0, [221, 221, 218], [((0.00, 0.00, 0.20), (2.3, 2.3, 0.6), STONE), ((0.00, 0.00, 2.20), (1.3, 1.3, 4.0), [221, 221, 218]), ((0.00, 0.00, 4.90), (1.1, 1.1, 1.5), IRON)];
+    /// A hut that sells boat trips.
+    TicketHut = 71, "ticket hut", 900.0, [85, 153, 173], [((0.00, 0.00, 1.10), (2.4, 1.9, 2.4), [85, 153, 173]), ((0.00, 0.00, 2.50), (2.7, 2.2, 0.4), IRON)];
+    /// Nets hung up to dry.
+    NetRack = 72, "rack of nets", 70.0, [63, 139, 129], [((0.00, 0.00, 1.00), (2.9, 0.1, 1.8), [63, 139, 129])];
+    /// Sails rolled up on a rack.
+    SailRack = 73, "rack of sails", 80.0, [231, 231, 226], [((0.00, 0.00, 0.60), (2.5, 0.5, 1.4), [231, 231, 226])];
+    /// A board with the tides.
+    TideBoard = 74, "tide board", 70.0, [231, 231, 227], [((0.00, 0.00, 1.50), (1.5, 0.12, 1.6), [231, 231, 227]), ((0.00, -0.60, 0.45), (0.09, 0.09, 1.1), IRON), ((0.00, 0.60, 0.45), (0.09, 0.09, 1.1), IRON)];
+    /// Baskets of oysters.
+    OysterBaskets = 75, "oyster baskets", 60.0, [173, 144, 97], [];
+    /// A barrel full of ropes.
+    RopeBarrel = 76, "barrel of rope", 45.0, [149, 115, 80], [];
+    /// A stone with an iron ring.
+    MooringRingStone = 77, "mooring stone", 900.0, [188, 184, 177], [];
+    /// A bell on a frame.
+    HarborBell = 78, "harbor bell", 350.0, [188, 155, 85], [((0.00, 0.00, 0.10), (1.3, 0.7, 0.4), STONE), ((0.00, 0.00, 1.30), (0.9, 0.5, 1.4), [188, 155, 85])];
+    /// Fish hung up to dry.
+    FishDryingRack = 79, "rack of drying fish", 30.0, [184, 149, 105], [((0.00, 0.00, 1.20), (1.9, 0.4, 0.9), [184, 149, 105])];
+    /// A mast with signal flags.
+    SignalMast = 80, "signal mast", 450.0, [231, 231, 229], [((0.00, 0.00, 2.84), (0.16, 0.16, 5.88), [231, 231, 229]), ((0.00, 0.00, 4.50), (2.9, 0.09, 0.09), [231, 231, 229])];
+    /// A rack of kayaks.
+    KayakRack = 81, "rack of kayaks", 160.0, [188, 153, 108], [((0.00, 0.00, 1.00), (1.0, 2.9, 1.8), [188, 153, 108])];
+    /// A boat on stands under a cover.
+    BoatOnStands = 82, "boat on stands", 1900.0, [63, 89, 129], [((0.00, 0.00, 1.35), (2.2, 4.8, 1.3), [63, 89, 129]), ((0.00, 0.00, 0.35), (1.2, 3.0, 0.9), IRON)];
+    /// A boat trailer.
+    DinghyTrailer = 83, "dinghy on a trailer", 260.0, [196, 197, 200], [((0.00, 0.00, 0.65), (1.4, 3.2, 0.7), [196, 197, 200])];
+    /// A rack of paddles and life vests.
+    PaddleRack = 84, "rack of paddles", 50.0, [179, 144, 101], [((0.00, 0.00, 0.90), (1.5, 0.35, 1.9), [179, 144, 101])];
+    /// A small sailing boat.
+    SailingDinghy = 85, "sailing dinghy", 95.0, [234, 231, 223], [((0.00, 0.00, 0.25), (1.2, 3.5, 0.6), [234, 231, 223]), ((0.30, 0.00, 2.40), (0.08, 0.08, 4.5), IRON)];
+    /// An anchor.
+    ShipAnchor = 86, "ship anchor", 500.0, [69, 75, 80], [];
+    /// A rack of surfboards.
+    SurfboardRack = 87, "rack of surfboards", 90.0, [188, 153, 108], [((0.00, 0.00, 1.15), (2.2, 0.5, 2.5), [188, 153, 108])];
+    /// A rescue board on a stand.
+    RescueBoard = 88, "rescue board", 18.0, [225, 69, 48], [];
+    /// Flags that tell of the surf.
+    WarningFlags = 89, "warning flag", 25.0, [229, 69, 48], [((0.00, 0.00, 1.64), (0.07, 0.07, 3.48), IRON), ((0.00, 0.30, 3.00), (0.55, 0.05, 0.7), [229, 69, 48])];
+    /// A tap to wash sand off feet.
+    FootWash = 90, "foot wash", 260.0, [200, 196, 188], [];
+    /// Two huts to change in.
+    ChangingHut = 91, "changing hut", 450.0, [89, 170, 188], [((0.00, 0.00, 1.10), (2.8, 1.4, 2.4), [89, 170, 188]), ((0.00, 0.00, 2.35), (2.9, 1.5, 0.3), WHITE)];
+    /// A wagon with things for the beach.
+    BeachWagon = 92, "beach wagon", 20.0, [89, 160, 124], [];
+    /// Wetsuits hung up to dry.
+    WetsuitRail = 93, "rail of wetsuits", 45.0, [149, 153, 158], [((0.00, 0.00, 1.10), (1.8, 0.3, 1.4), IRON)];
+    /// A ring of concrete for a beach fire.
+    BeachFireRing = 94, "fire ring", 600.0, [188, 182, 173], [];
+    /// A snack bar on the beach.
+    BeachSnackBar = 95, "snack bar", 1500.0, [89, 179, 184], [((0.00, 0.00, 1.10), (3.2, 2.2, 2.4), [89, 179, 184]), ((0.00, 0.00, 2.80), (3.4, 2.8, 0.7), CRUST)];
+    /// A fence that holds the sand.
+    SandFence = 96, "sand fence", 40.0, [188, 162, 124], [((0.00, 0.00, 0.55), (2.9, 0.05, 1.2), [188, 162, 124])];
+    /// A mat to walk over the sand on.
+    BoardwalkMat = 97, "boardwalk mat", 60.0, [89, 137, 188], [];
+    /// A tractor that cleans the sand.
+    BeachTractor = 98, "beach tractor", 3200.0, [218, 179, 48], [((-0.60, 0.00, 1.30), (1.7, 2.0, 2.3), [218, 179, 48]), ((0.90, 0.00, 0.75), (1.0, 2.0, 1.1), [218, 179, 48])];
+    /// Painted drums for litter.
+    BeachBins = 99, "beach bins", 70.0, [63, 149, 173], [((0.00, 0.00, 0.62), (1.24, 0.51, 1.45), [63, 149, 173])];
+    /// A first aid hut.
+    FirstAidHut = 100, "first aid hut", 800.0, [231, 231, 229], [((0.00, 0.00, 1.10), (2.1, 1.8, 2.4), [231, 231, 229]), ((0.00, 0.00, 2.50), (2.3, 2.0, 0.5), IRON)];
+    /// Lockers for swimmers.
+    BeachLockerWall = 101, "beach lockers", 300.0, [89, 170, 179], [((0.00, 0.00, 0.84), (1.9, 0.65, 1.89), [89, 170, 179])];
+    /// Two loungers under a parasol.
+    LoungerPair = 102, "pair of loungers", 50.0, [63, 153, 170], [((0.00, 0.00, 2.30), (2.2, 2.2, 0.35), [63, 153, 170]), ((0.00, 0.00, 1.20), (0.06, 0.06, 2.4), WHITE), ((0.00, 0.00, 0.30), (2.2, 1.9, 0.12), WHITE)];
+    /// A cabana with curtains.
+    BeachCabana = 103, "beach cabana", 90.0, [231, 229, 221], [((0.00, 0.00, 2.45), (2.1, 1.9, 0.5), [231, 229, 221]), ((0.00, 0.00, 0.30), (1.5, 1.4, 0.5), WHITE), ((-0.85, -0.95, 1.05), (0.08, 0.08, 2.3), WHITE), ((0.85, -0.95, 1.05), (0.08, 0.08, 2.3), WHITE), ((-0.85, 0.95, 1.05), (0.08, 0.08, 2.3), WHITE), ((0.85, 0.95, 1.05), (0.08, 0.08, 2.3), WHITE)];
+    /// A parasol of straw.
+    StrawParasol = 104, "straw parasol", 60.0, [188, 158, 101], [((0.00, 0.00, 2.30), (2.5, 2.5, 0.4), [188, 158, 101]), ((0.00, 0.00, 2.60), (1.2, 1.2, 0.4), [188, 158, 101]), ((0.00, 0.00, 1.10), (0.1, 0.1, 2.4), TIMBER)];
+    /// A wicker beach chair with a hood.
+    HoodedBeachChair = 105, "hooded beach chair", 60.0, [63, 124, 179], [((0.00, 0.00, 0.76), (1.19, 1.04, 1.71), [63, 124, 179])];
+    /// A low beach chair.
+    LowBeachChair = 106, "beach chair", 4.0, [221, 149, 63], [];
+    /// A towel with a bag and a book.
+    TowelAndBag = 107, "towel and bag", 3.0, [63, 158, 170], [];
+    /// A sail for shade on poles.
+    SunShelter = 108, "sun shelter", 12.0, [225, 196, 80], [((0.00, 0.00, 2.00), (4.4, 3.4, 0.12), [225, 196, 80]), ((-1.50, -1.90, 0.90), (0.05, 0.05, 2.0), IRON), ((1.50, -1.90, 0.90), (0.05, 0.05, 2.0), IRON), ((-1.50, 1.90, 0.90), (0.05, 0.05, 2.0), IRON), ((1.50, 1.90, 0.90), (0.05, 0.05, 2.0), IRON)];
+    /// A great castle of sand.
+    SandCastleLarge = 109, "large sand castle", 900.0, [188, 162, 124], [((0.00, 0.00, 0.30), (1.7, 1.7, 0.9), [188, 162, 124]), ((0.00, 0.00, 1.15), (0.7, 0.7, 1.2), [188, 162, 124])];
+    /// Two dolphins of sand.
+    SandDolphins = 110, "dolphins of sand", 500.0, [191, 168, 132], [];
+    /// Boards to throw bean bags at.
+    BeanBagBoards = 111, "bean bag game", 14.0, [63, 118, 173], [];
+    /// A small round net to bounce a ball on.
+    BounceNet = 112, "bounce net game", 5.0, [231, 196, 48], [];
+    /// A goal for beach soccer.
+    BeachGoal = 113, "beach goal", 20.0, [231, 231, 229], [];
+    /// Pegs to throw rings at.
+    RingToss = 114, "ring toss game", 6.0, [203, 89, 63], [];
+    /// Rings to swing along.
+    HangingRings = 115, "hanging rings", 260.0, [63, 129, 179], [((0.00, 0.00, 3.15), (4.0, 0.1, 0.12), [63, 129, 179]), ((-0.60, -1.90, 1.50), (0.09, 0.09, 3.2), IRON), ((0.60, -1.90, 1.50), (0.09, 0.09, 3.2), IRON), ((-0.60, 1.90, 1.50), (0.09, 0.09, 3.2), IRON), ((0.60, 1.90, 1.50), (0.09, 0.09, 3.2), IRON)];
+    /// Parallel bars.
+    ParallelBars = 116, "parallel bars", 90.0, [63, 129, 179], [];
+    /// Three bars to pull up on.
+    HighBars = 117, "pull-up bars", 140.0, [63, 129, 179], [((0.00, -1.75, 1.15), (0.1, 0.1, 2.5), [63, 129, 179]), ((0.00, 0.00, 1.15), (0.1, 0.1, 2.5), [63, 129, 179]), ((0.00, 1.75, 1.15), (0.1, 0.1, 2.5), [63, 129, 179])];
+    /// Ropes to climb.
+    ClimbingRopeFrame = 118, "climbing ropes", 230.0, [179, 144, 101], [((0.00, 0.00, 3.30), (2.6, 0.1, 0.12), [179, 144, 101]), ((-0.60, -1.20, 1.55), (0.09, 0.09, 3.3), IRON), ((0.60, -1.20, 1.55), (0.09, 0.09, 3.3), IRON), ((-0.60, 1.20, 1.55), (0.09, 0.09, 3.3), IRON), ((0.60, 1.20, 1.55), (0.09, 0.09, 3.3), IRON)];
+    /// A low beam to walk along.
+    BalanceBeam = 119, "balance beam", 80.0, [188, 155, 115], [];
+    /// A bench to do sit-ups on.
+    SitUpBench = 120, "sit-up bench", 45.0, [63, 149, 124], [];
+    /// Posts to step from one to the next.
+    StepPosts = 121, "stepping posts", 160.0, [179, 144, 101], [];
+    /// A rowing machine outdoors.
+    OutdoorRower = 122, "rowing machine", 90.0, [218, 173, 48], [];
+    /// A post with wheels to stretch arms.
+    StretchPost = 123, "stretching post", 70.0, [89, 149, 179], [((0.00, 0.00, 1.10), (1.5, 0.1, 1.4), [89, 149, 179])];
+    /// Grass on a small dune.
+    DuneGrass = 124, "dune grass", 15.0, [166, 173, 111], [];
+    /// Ice plant in flower.
+    IcePlant = 125, "ice plant", 12.0, [225, 97, 173], [];
+    /// Leaping dolphins in bronze.
+    DolphinStatue = 126, "dolphin statue", 900.0, [105, 142, 149], [((0.00, 0.00, 0.24), (1.4, 1.6, 0.8800000000000001), STONE), ((0.00, 0.00, 1.47), (1.02, 0.85, 1.58), [105, 142, 149])];
+    /// A sea lion in bronze.
+    SeaLionStatue = 127, "sea lion statue", 1500.0, [101, 105, 111], [((0.00, 0.00, 0.22), (1.38, 1.6, 0.8400000000000001), STONE), ((0.00, 0.00, 1.23), (0.83, 0.93, 1.19), [101, 105, 111])];
+    /// A pelican in bronze.
+    PelicanStatue = 128, "pelican statue", 500.0, [149, 124, 89], [((0.00, 0.00, 0.32), (0.9, 1.27, 1.04), STONE), ((0.00, 0.00, 1.47), (0.54, 0.64, 1.26), [149, 124, 89])];
+    /// A bear in bronze.
+    BearStatue = 129, "bear statue", 1900.0, [129, 101, 75], [((0.00, 0.00, 0.13), (1.4, 1.6, 0.6699999999999999), STONE), ((0.00, 0.00, 1.17), (0.84, 1.27, 1.4), [129, 101, 75])];
+    /// An eagle on a column.
+    EagleStatue = 130, "eagle statue", 900.0, [160, 137, 89], [((0.00, 0.00, 0.72), (1.4, 1.11, 1.8399999999999999), STONE), ((0.00, 0.00, 2.46), (1.34, 0.56, 1.63), [160, 137, 89])];
+    /// A stag in bronze.
+    DeerStatue = 131, "deer statue", 800.0, [111, 134, 124], [((0.00, 0.00, 0.18), (1.1, 1.6, 0.76), STONE), ((0.00, 0.00, 1.69), (0.66, 0.95, 2.25), [111, 134, 124])];
+    /// An elephant of stone.
+    ElephantStatue = 132, "elephant statue", 2600.0, [173, 173, 170], [((0.00, 0.00, 0.05), (1.33, 1.6, 0.51), STONE), ((0.00, 0.00, 1.18), (0.8, 1.27, 1.74), [173, 173, 170])];
+    /// A great tortoise in bronze.
+    TortoiseStatue = 133, "tortoise statue", 900.0, [118, 139, 118], [((0.00, 0.00, 0.02), (1.11, 1.6, 0.45), STONE), ((0.00, 0.00, 0.54), (0.67, 0.84, 0.58), [118, 139, 118])];
+    /// An owl carved from a trunk.
+    OwlPost = 134, "carved owl", 220.0, [170, 137, 93], [((0.00, 0.00, 0.44), (0.71, 0.71, 1.27), STONE), ((0.00, 0.00, 1.51), (0.43, 0.36, 0.88), [170, 137, 93])];
+    /// A statue of a surfer.
+    SurferStatue = 135, "surfer statue", 1100.0, [124, 142, 129], [((0.00, 0.00, 0.22), (1.4, 1.3, 0.8400000000000001), STONE), ((0.00, 0.00, 1.60), (1.37, 0.65, 1.92), [124, 142, 129])];
+    /// A statue of a fisherman.
+    FishermanStatue = 136, "fisherman statue", 1300.0, [144, 124, 89], [((0.00, 0.00, 0.56), (1.3, 1.6, 1.52), STONE), ((0.00, 0.00, 2.31), (0.78, 0.81, 1.99), [144, 124, 89])];
+    /// A bench with somebody reading, in bronze.
+    ReadingStatue = 137, "statue of a reader", 900.0, [149, 124, 89], [((0.00, 0.00, 0.15), (1.4, 1.0, 0.71), STONE), ((0.00, 0.00, 0.98), (1.14, 0.5, 0.94), [149, 124, 89])];
+    /// A statue of a dancer.
+    DancerStatue = 138, "dancer statue", 700.0, [97, 124, 115], [((0.00, 0.00, 0.43), (1.29, 1.35, 1.25), STONE), ((0.00, 0.00, 2.02), (0.77, 0.68, 1.95), [97, 124, 115])];
+    /// An angel of stone.
+    AngelStatue = 139, "angel statue", 1500.0, [212, 209, 200], [((0.00, 0.00, 0.51), (1.4, 1.1, 1.42), STONE), ((0.00, 0.00, 2.13), (1.02, 0.55, 1.83), [212, 209, 200])];
+    /// A statue of a sea captain.
+    ExplorerStatue = 140, "explorer statue", 1600.0, [137, 124, 97], [((0.00, 0.00, 0.53), (1.3, 1.49, 1.46), STONE), ((0.00, 0.00, 2.21), (0.78, 0.74, 1.9), [137, 124, 97])];
+    /// A statue of a guitar player.
+    MusicianStatue = 141, "musician statue", 900.0, [149, 124, 85], [((0.00, 0.00, 0.12), (1.4, 1.5, 0.64), STONE), ((0.00, 0.00, 1.09), (0.92, 0.75, 1.31), [149, 124, 85])];
+    /// A statue of a runner.
+    RunnerStatue = 142, "runner statue", 800.0, [160, 142, 80], [((0.00, 0.00, 0.13), (1.4, 1.1, 0.66), STONE), ((0.00, 0.00, 1.39), (1.08, 0.55, 1.85), [160, 142, 80])];
+    /// A sculpture of three sails.
+    SailSculpture = 143, "sculpture of sails", 1400.0, [225, 226, 226], [((0.00, 0.00, 0.10), (2.0, 1.9, 0.4), STONE), ((0.00, 0.00, 2.50), (1.5, 0.3, 4.0), [225, 226, 226])];
+    /// A sculpture of a wave.
+    WaveSculpture = 144, "sculpture of waves", 1100.0, [63, 137, 170], [((0.00, 0.00, 0.60), (2.3, 0.8, 1.4), [63, 137, 170])];
+    /// A leaning arch of steel.
+    ArchSculpture = 145, "sculpture of an arch", 2400.0, [203, 89, 48], [((0.00, -1.35, 1.40), (0.5, 0.6, 2.9), [203, 89, 48]), ((0.00, 1.35, 1.40), (0.5, 0.6, 2.9), [203, 89, 48]), ((0.00, 0.00, 2.95), (2.6, 0.6, 0.45), [203, 89, 48])];
+    /// A sculpture of stacked cubes.
+    CubeSculpture = 146, "sculpture of cubes", 1700.0, [63, 115, 188], [((0.00, 0.00, 0.50), (1.4, 1.4, 1.2), [63, 115, 188]), ((0.00, 0.00, 1.85), (1.0, 1.0, 1.5), [63, 115, 188])];
+    /// A spiral of steel.
+    SpiralSculpture = 147, "spiral sculpture", 700.0, [196, 166, 89], [((0.00, 0.00, 0.10), (1.7, 1.7, 0.4), STONE), ((0.00, 0.00, 1.90), (0.8, 0.8, 3.3), [196, 166, 89])];
+    /// A knot of stone.
+    KnotSculpture = 148, "sculpture of a knot", 900.0, [206, 203, 197], [((0.00, 0.00, 0.30), (1.3, 1.0, 0.8), STONE), ((0.00, 0.00, 1.50), (1.3, 0.6, 1.6), [206, 203, 197])];
+    /// Great stones, one on another.
+    BalancedStones = 149, "balanced stones", 2200.0, [188, 182, 173], [((0.00, 0.00, 0.40), (1.1, 0.9, 1.0), [188, 182, 173]), ((0.00, 0.00, 1.70), (0.5, 0.5, 1.7), [188, 182, 173])];
+    /// A tall flower of steel.
+    SteelFlower = 150, "steel flower", 350.0, [211, 97, 137], [((0.00, 0.00, 1.20), (0.1, 0.1, 2.6), IRON), ((0.00, 0.00, 2.75), (1.2, 0.8, 1.0), [211, 97, 137])];
+    /// A wheel that turns in the wind.
+    WindSpinner = 151, "wind spinner", 180.0, [218, 160, 80], [((0.00, 0.00, 1.00), (0.1, 0.1, 2.2), IRON), ((0.00, 0.00, 2.45), (1.5, 0.2, 1.5), [218, 160, 80])];
+    /// A fountain with a dolphin.
+    DolphinFountain = 152, "dolphin fountain", 2800.0, [206, 203, 196], [((0.00, 0.00, 0.15), (2.9, 2.9, 0.5), STONE), ((0.00, 0.00, 0.95), (0.9, 0.6, 1.1), [206, 203, 196])];
+    /// Jets of water out of the ground.
+    GroundJets = 153, "water jets", 600.0, [188, 184, 179], [];
+    /// A fountain with a lion's head.
+    WallFountain = 154, "wall fountain", 1500.0, [200, 188, 170], [((-0.30, 0.00, 1.05), (1.7, 0.35, 2.3), [200, 188, 170]), ((0.15, 0.00, 0.20), (1.5, 0.7, 0.6), [200, 188, 170])];
+    /// A ball of stone that water turns.
+    BallFountain = 155, "ball fountain", 1900.0, [89, 89, 93], [((0.00, 0.00, 0.10), (1.8, 1.8, 0.4), [89, 89, 93]), ((0.00, 0.00, 0.85), (0.9, 0.9, 1.1), [89, 89, 93])];
+    /// A wall with names cut in it.
+    MemorialWall = 156, "memorial wall", 4200.0, [80, 80, 85], [((0.00, 0.00, 0.95), (3.0, 0.5, 2.1), [80, 80, 85])];
+    /// A round gate of stone.
+    MoonGate = 157, "moon gate", 3900.0, [203, 199, 188], [((0.00, -1.20, 1.30), (0.6, 0.5, 2.8), [203, 199, 188]), ((0.00, 1.20, 1.30), (0.6, 0.5, 2.8), [203, 199, 188]), ((0.00, 0.00, 2.55), (2.0, 0.5, 0.45), [203, 199, 188])];
+    /// A lantern of stone.
+    StoneLantern = 158, "stone lantern", 420.0, [188, 186, 179], [((0.00, 0.00, 0.45), (0.35, 0.35, 1.1), [188, 186, 179]), ((0.00, 0.00, 1.30), (0.7, 0.6, 0.7), [188, 186, 179])];
+    /// A winding bench in mosaic.
+    MosaicBench = 159, "mosaic bench", 1400.0, [63, 149, 179], [((0.00, 0.00, 0.35), (3.2, 0.9, 0.9), [63, 149, 179])];
+    /// An ice cream cart.
+    IceCreamCart = 160, "ice cream cart", 140.0, [231, 179, 191], [((0.00, 0.00, 0.60), (1.2, 0.7, 0.8), [231, 179, 191]), ((-0.20, 0.00, 2.15), (1.8, 1.8, 0.3), [231, 179, 191]), ((-0.30, 0.00, 1.50), (0.05, 0.05, 1.2), WHITE)];
+    /// A cart of fruit.
+    FruitCart = 161, "fruit cart", 240.0, [89, 153, 97], [((0.00, 0.00, 0.45), (1.7, 0.9, 1.1), [89, 153, 97]), ((0.00, 0.00, 2.15), (1.9, 1.2, 0.3), [89, 153, 97]), ((0.00, -0.80, 0.95), (0.06, 0.06, 2.1), IRON), ((0.00, 0.80, 0.95), (0.06, 0.06, 2.1), IRON)];
+    /// A coffee cart.
+    CoffeeCart = 162, "coffee cart", 260.0, [89, 124, 118], [((0.00, 0.00, 0.45), (1.5, 0.75, 1.1), [89, 124, 118]), ((0.00, 0.00, 2.29), (1.7, 1.1, 0.3), [89, 124, 118]), ((0.00, -0.70, 1.02), (0.06, 0.06, 2.24), IRON), ((0.00, 0.70, 1.02), (0.06, 0.06, 2.24), IRON)];
+    /// A pretzel cart.
+    PretzelCart = 163, "pretzel cart", 150.0, [218, 173, 56], [((0.00, 0.00, 0.55), (1.2, 0.65, 0.8), [218, 173, 56]), ((0.00, 0.00, 1.75), (1.2, 0.7, 0.1), [218, 173, 56]), ((0.00, -0.50, 0.80), (0.05, 0.05, 1.8), IRON), ((0.00, 0.50, 0.80), (0.05, 0.05, 1.8), IRON)];
+    /// A cart that presses oranges.
+    JuiceCart = 164, "juice cart", 190.0, [231, 137, 39], [((0.00, 0.00, 0.50), (1.5, 0.7, 1.1), [231, 137, 39]), ((-0.30, 0.00, 2.05), (1.5, 0.06, 0.35), [231, 137, 39]), ((-0.30, -0.74, 1.00), (0.06, 0.06, 2.2), IRON), ((-0.30, 0.74, 1.00), (0.06, 0.06, 2.2), IRON)];
+    /// A cart of roasted corn.
+    CornCart = 165, "corn cart", 170.0, [218, 184, 48], [((0.00, 0.00, 0.70), (1.3, 0.7, 0.5), [218, 184, 48]), ((-0.30, 0.00, 2.10), (1.7, 1.7, 0.3), [218, 184, 48]), ((-0.30, 0.00, 1.40), (0.05, 0.05, 1.3), TIMBER)];
+    /// A cotton candy cart.
+    CottonCandyCart = 166, "cotton candy cart", 110.0, [229, 173, 196], [((0.00, 0.00, 0.65), (1.0, 0.65, 0.9), [229, 173, 196]), ((-0.10, 0.00, 2.00), (1.1, 0.9, 0.3), [229, 173, 196]), ((-0.30, -0.45, 0.90), (0.05, 0.05, 2.0), IRON), ((-0.30, 0.45, 0.90), (0.05, 0.05, 2.0), IRON)];
+    /// A taco stand.
+    TacoStand = 167, "taco stand", 280.0, [63, 153, 137], [((0.00, 0.00, 0.45), (1.9, 0.75, 1.1), [63, 153, 137]), ((0.00, 0.00, 2.35), (2.2, 1.4, 0.3), [63, 153, 137]), ((0.00, -0.90, 1.05), (0.06, 0.06, 2.3), IRON), ((0.00, 0.90, 1.05), (0.06, 0.06, 2.3), IRON)];
+    /// A lemonade stand.
+    LemonadeStand = 168, "lemonade stand", 60.0, [229, 203, 80], [((0.00, 0.00, 0.40), (1.35, 0.55, 1.0), [229, 203, 80]), ((0.00, 0.00, 1.95), (1.35, 0.06, 0.36), [229, 203, 80]), ((0.00, -0.60, 0.90), (0.07, 0.07, 2.0), TIMBER), ((0.00, 0.60, 0.90), (0.07, 0.07, 2.0), TIMBER)];
+    /// A cart of souvenirs.
+    SouvenirCart = 169, "souvenir cart", 210.0, [188, 89, 80], [((0.00, 0.00, 0.45), (1.5, 0.75, 1.1), [188, 89, 80]), ((0.00, 0.00, 2.20), (1.7, 1.1, 0.3), [188, 89, 80]), ((0.00, -0.70, 0.98), (0.06, 0.06, 2.15), IRON), ((0.00, 0.70, 0.98), (0.06, 0.06, 2.15), IRON)];
+    /// A cart of hats and sunglasses.
+    HatCart = 170, "hat cart", 130.0, [63, 137, 173], [((0.00, 0.00, 0.35), (1.3, 0.65, 0.9), [63, 137, 173]), ((-0.20, 0.00, 1.40), (1.3, 0.08, 1.2), WHITE), ((0.00, 0.00, 2.03), (1.4, 0.6, 0.07), [63, 137, 173])];
+    /// A cart of old books.
+    BookCart = 171, "book cart", 240.0, [137, 105, 69], [((0.00, 0.00, 0.50), (1.55, 0.7, 0.5), [137, 105, 69]), ((-0.17, 0.00, 1.10), (1.55, 0.35, 0.9), [137, 105, 69])];
+    /// The stand of a portrait painter.
+    PaintersStand = 172, "portrait stand", 25.0, [179, 144, 97], [];
+    /// A stand of shirts.
+    ShirtStand = 173, "shirt stand", 90.0, [231, 229, 221], [((0.00, 0.00, 0.45), (1.9, 0.9, 1.1), [231, 229, 221]), ((0.00, 0.00, 2.45), (2.2, 1.4, 0.3), [231, 229, 221]), ((0.00, -0.90, 1.10), (0.06, 0.06, 2.4), IRON), ((0.00, 0.90, 1.10), (0.06, 0.06, 2.4), IRON)];
+    /// A stall of potted plants.
+    PlantStall = 174, "plant stall", 140.0, [149, 118, 80], [((0.00, 0.00, 0.35), (1.7, 0.9, 0.9), [149, 118, 80]), ((-0.20, 0.00, 1.00), (1.7, 0.4, 0.5), LEAF)];
+    /// A bike taxi.
+    Pedicab = 175, "bike taxi", 90.0, [203, 89, 63], [];
+    /// A bike that carries things.
+    CargoBike = 176, "cargo bike", 45.0, [63, 149, 149], [];
+    /// A small robot that brings things.
+    DeliveryRobot = 177, "delivery robot", 35.0, [231, 231, 229], [];
+    /// A curved bench.
+    CurvedBench = 178, "curved bench", 190.0, [173, 142, 101], [];
+    /// A bench that swings from a frame.
+    SwingBench = 179, "swing bench", 130.0, [160, 124, 85], [((0.00, 0.00, 2.10), (2.1, 0.1, 0.1), IRON), ((0.00, 0.00, 0.50), (1.6, 0.5, 0.1), [160, 124, 85]), ((-0.40, -1.08, 1.00), (0.08, 0.08, 2.2), IRON), ((0.40, -1.08, 1.00), (0.08, 0.08, 2.2), IRON), ((-0.40, 1.08, 1.00), (0.08, 0.08, 2.2), IRON), ((0.40, 1.08, 1.00), (0.08, 0.08, 2.2), IRON)];
+    /// A bench with arms of iron.
+    IronBench = 180, "iron bench", 75.0, [48, 93, 75], [];
+    /// A bench that charges phones.
+    ChargingBench = 181, "charging bench", 320.0, [225, 225, 222], [];
+    /// A ping-pong table of stone.
+    StonePingPong = 182, "ping-pong table", 900.0, [63, 137, 124], [((0.00, 0.00, 0.70), (2.7, 1.5, 0.12), [63, 137, 124]), ((0.00, 0.00, 0.30), (1.6, 0.8, 0.7), STONE)];
+    /// A painted piano for everyone.
+    StreetPiano = 183, "street piano", 230.0, [225, 153, 63], [((-0.05, 0.00, 0.55), (1.45, 0.55, 1.3), [225, 153, 63])];
+    /// Round seats of stone.
+    StoneSeats = 184, "stone seats", 1100.0, [196, 188, 173], [];
+    /// A bike pump for everyone.
+    BikePump = 185, "bike pump", 25.0, [39, 129, 188], [];
+    /// A palm in a large pot.
+    PottedPalm = 186, "potted palm", 160.0, [196, 188, 173], [((0.00, 0.00, 0.25), (0.8, 0.8, 0.7), [196, 188, 173]), ((0.00, 0.00, 1.83), (1.6, 1.6, 0.67), LEAF)];
+    /// An olive tree in a pot.
+    PottedOlive = 187, "potted olive tree", 190.0, [184, 121, 85], [((0.00, 0.00, 0.23), (0.75, 0.75, 0.65), [184, 121, 85]), ((0.00, 0.00, 1.71), (1.0, 1.0, 0.82), LEAF)];
+    /// An orange tree in a white tub.
+    PottedOrangeTree = 188, "potted orange tree", 150.0, [231, 229, 221], [((0.00, 0.00, 0.23), (0.6, 0.6, 0.65), [231, 229, 221]), ((0.00, 0.00, 1.54), (0.9, 0.9, 0.88), LEAF)];
+    /// A clipped box tree in a pot.
+    ClippedBoxPot = 189, "clipped box tree", 80.0, [69, 75, 80], [((0.00, 0.00, 0.20), (0.45, 0.45, 0.6), [69, 75, 80]), ((0.00, 0.00, 1.10), (0.42, 0.42, 1.2), LEAF)];
+    /// Bougainvillea in a pot.
+    BougainvilleaPot = 190, "potted bougainvillea", 90.0, [184, 121, 85], [((0.00, 0.00, 0.20), (0.65, 0.65, 0.6), [184, 121, 85]), ((0.00, 0.00, 1.16), (0.7, 0.7, 1.22), [176, 52, 128])];
+    /// Birds of paradise in a pot.
+    ParadiseFlowerPot = 191, "bird of paradise", 95.0, [89, 134, 149], [((0.00, 0.00, 0.19), (0.65, 0.65, 0.58), [89, 134, 149]), ((0.00, 0.00, 1.05), (0.8, 0.8, 0.9), LEAF)];
+    /// A trough of agaves.
+    AgaveTrough = 192, "trough of agaves", 340.0, [166, 164, 160], [((0.00, 0.00, 0.20), (1.5, 0.5, 0.6), [166, 164, 160]), ((0.00, 0.00, 0.70), (1.3, 0.4, 0.4), LEAF)];
+    /// A box of lavender.
+    LavenderBox = 193, "box of lavender", 70.0, [155, 124, 89], [((0.00, 0.00, 0.15), (1.1, 0.42, 0.5), [155, 124, 89]), ((0.00, 0.00, 0.60), (1.0, 0.35, 0.45), [126, 110, 158])];
+    /// A post with hanging flowers.
+    HangingBaskets = 194, "flower post", 110.0, [48, 89, 69], [((0.00, 0.00, 1.50), (0.12, 0.12, 3.2), [48, 89, 69]), ((0.00, -0.55, 2.30), (0.45, 0.45, 0.4), LEAF), ((0.00, 0.55, 2.30), (0.45, 0.45, 0.4), LEAF)];
+    /// A post with banners.
+    BannerPost = 195, "banner post", 120.0, [56, 124, 170], [((0.00, 0.00, 2.08), (0.12, 0.12, 4.36), IRON), ((0.00, -0.39, 3.30), (0.58, 0.04, 1.4), [226, 138, 58]), ((0.00, 0.39, 3.30), (0.58, 0.04, 1.4), [56, 124, 170])];
+    /// Posts with chains between them.
+    ChainedPosts = 196, "posts with chains", 90.0, [63, 66, 69], [];
+    /// A post that fills water bottles.
+    WaterRefillPost = 197, "water bottle filler", 110.0, [56, 149, 179], [((0.00, 0.00, 0.60), (0.4, 0.3, 1.35), [56, 149, 179])];
+    /// Three bins for sorting.
+    SortingBins = 198, "sorting bins", 95.0, [97, 101, 105], [((0.00, 0.00, 0.45), (1.39, 0.43, 1.09), [97, 101, 105])];
+    /// An arch that sprays cool mist.
+    MistArch = 199, "mist arch", 70.0, [63, 153, 179], [((0.00, -1.10, 0.90), (0.1, 0.1, 2.0), [63, 153, 179]), ((0.00, 1.10, 0.90), (0.1, 0.1, 2.0), [63, 153, 179]), ((0.00, 0.00, 2.35), (1.6, 0.1, 0.12), [63, 153, 179])];
+    /// A mirror on a post at a corner.
+    CornerMirror = 200, "corner mirror", 30.0, [225, 124, 48], [((0.00, 0.00, 1.27), (0.07, 0.07, 2.74), IRON), ((0.05, 0.00, 2.35), (0.75, 0.12, 0.75), [225, 124, 48])];
+    /// A sign that shows how fast you go.
+    SpeedDisplay = 201, "speed display", 45.0, [229, 196, 48], [((0.00, 0.00, 1.50), (0.08, 0.08, 3.2), IRON), ((0.00, 0.00, 2.35), (0.75, 0.08, 1.0), [229, 196, 48])];
+    /// A stand for parking cars for guests.
+    ValetStand = 202, "valet stand", 60.0, [111, 63, 48], [((0.00, 0.00, 0.50), (0.62, 0.45, 1.2), [111, 63, 48]), ((0.00, 0.00, 2.15), (1.7, 1.7, 0.3), [168, 48, 62]), ((-0.20, 0.00, 1.60), (0.05, 0.05, 1.1), IRON)];
+    /// A pillar that shows the way.
+    WayPillar = 203, "street map pillar", 260.0, [48, 89, 118], [((0.00, 0.00, 1.07), (0.6, 0.25, 2.35), [48, 89, 118])];
+    /// A sign where cabs wait.
+    CabRankSign = 204, "cab rank sign", 35.0, [231, 196, 48], [((0.00, 0.00, 1.27), (0.07, 0.07, 2.75), IRON), ((0.00, 0.00, 2.35), (0.62, 0.06, 0.7), [231, 196, 48])];
+    /// A metal rail for crowds.
+    CrowdRail = 205, "crowd barrier", 20.0, [196, 199, 200], [];
+    /// A plastic barrier filled with water.
+    WaterBarrier = 206, "water-filled barrier", 60.0, [225, 105, 39], [((0.00, 0.00, 0.40), (1.5, 0.35, 1.0), [225, 105, 39])];
+    /// Steel plates over a trench.
+    RoadPlates = 207, "steel road plates", 900.0, [111, 108, 105], [];
+    /// A guard round an open manhole.
+    HoleGuard = 208, "manhole guard", 25.0, [225, 179, 48], [];
+    /// A striped drum for the road.
+    TrafficDrum = 209, "traffic drum", 18.0, [229, 111, 39], [];
+    /// A sign for a way round.
+    DetourSign = 210, "detour sign", 14.0, [231, 137, 39], [];
+    /// A sign for works ahead.
+    RoadworksSign = 211, "roadworks sign", 16.0, [231, 137, 39], [((0.00, 0.00, 1.45), (1.0, 0.05, 1.0), [231, 137, 39]), ((0.00, 0.00, 0.90), (0.06, 0.06, 2.0), IRON)];
+    /// A traffic light on wheels.
+    RoadLightTrailer = 212, "portable traffic light", 280.0, [229, 188, 48], [((0.00, 0.00, 0.35), (1.0, 0.9, 0.7), [229, 188, 48]), ((-0.10, 0.00, 1.60), (0.1, 0.1, 2.0), [229, 188, 48]), ((0.00, 0.00, 2.50), (0.34, 0.24, 0.95), IRON)];
+    /// A pile of traffic cones.
+    ConePile = 213, "pile of cones", 15.0, [225, 105, 39], [];
 }
 
 /// The colours that some things come in besides their own, as sRGB.

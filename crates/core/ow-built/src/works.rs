@@ -68,12 +68,18 @@ const ON_THE_FLOOR: [OutdoorKind; 7] = [
 ];
 const ON_THE_FLOOR_COUNT: (f64, f64) = (4.0, 8.0);
 /// What stands outside the hoarding, where there is room.
-const OUTSIDE: [OutdoorKind; 5] = [
+const OUTSIDE: [OutdoorKind; 11] = [
     OutdoorKind::SiteSign,
     OutdoorKind::PortableToilet,
     OutdoorKind::SiteCabin,
     OutdoorKind::WasteSkip,
     OutdoorKind::LightTower,
+    OutdoorKind::WaterBarrier,
+    OutdoorKind::ConePile,
+    OutdoorKind::CrowdRail,
+    OutdoorKind::TrafficDrum,
+    OutdoorKind::RoadworksSign,
+    OutdoorKind::DetourSign,
 ];
 /// How many places are tried for each thing.
 const TRIES: usize = 24;

@@ -275,6 +275,9 @@ fn level_of(built: Option<&BuiltLayer>, (latitude, longitude): (f64, f64)) -> Op
     built.and_then(|built| built.level_at(latitude, longitude))
 }
 
+/// How far from what stands on the sand people keep, in metres.
+const BESIDE_M: f64 = 1.0;
+
 /// Adds a flat piece that is seen from both sides.
 fn push_cloth(mesh: &mut MeshData, corners: [Vec3; 4], color: [f32; 4]) {
     let [a, b, c, d] = corners;
@@ -617,6 +620,8 @@ impl Bathers {
                 continue;
             }
             let mut covers = Covers::default();
+            // What stands on the sand, and how far it reaches, in metres.
+            let mut stand: Vec<(GeoPoint, f64)> = Vec::new();
             let area = GeoRect {
                 west_rad: longitude,
                 south_rad: latitude,
@@ -628,11 +633,18 @@ impl Bathers {
                 built.built_in(&area, &mut |buildings, roads| {
                     covers.add(&area, buildings, roads);
                 });
+                built.outdoor_things_in(&area, &mut |at, reach_m| stand.push((at, reach_m)));
             }
             let is_clear = |at: Geodetic| {
                 let flat =
                     GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees());
+                let off_m = |other: &GeoPoint| {
+                    let east = (other.longitude_deg - flat.longitude_deg) * narrow;
+                    let north = other.latitude_deg - flat.latitude_deg;
+                    hypot(east, north).to_radians() * MEAN_RADIUS_M
+                };
                 !covers.hides(flat)
+                    && (stand.iter()).all(|(other, reach_m)| off_m(other) > reach_m + BESIDE_M)
                     && self.clear.iter().all(|(middle, far_m)| {
                         let level = Geodetic {
                             height_m: at.height_m,

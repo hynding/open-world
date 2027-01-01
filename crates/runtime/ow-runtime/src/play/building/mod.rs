@@ -436,8 +436,8 @@ fn plain_words(text: &str) -> Vec<String> {
 }
 
 /// The things of the kit that are called by the words a player typed, in their language or in
-/// English: each word has to begin one of the name, or else to be in one. What is in a group
-/// that is called so counts when nothing else does.
+/// English: each word has to begin one of the name. What else is in a group that is called so
+/// comes after them. When there is neither, it is enough that each word is in one of the name.
 fn found(words: &str, language: Language) -> Vec<&'static str> {
     let asked = plain_words(words);
     if asked.is_empty() {
@@ -449,22 +449,25 @@ fn found(words: &str, language: Language) -> Vec<&'static str> {
             (asked.iter()).all(|asked| words.iter().any(|word| fits(word, asked)))
         })
     };
-    let begins = |word: &str, asked: &str| word.starts_with(asked);
-    let holds = |word: &str, asked: &str| word.contains(asked);
-    for fits in [begins, holds] {
+    let called = |fits: fn(&str, &str) -> bool| -> Vec<&'static str> {
         let models = kit().iter().flat_map(KitTheme::models);
-        let found: Vec<_> = (models.filter(|model| has(model.about, fits)))
+        (models.filter(|model| has(model.about, fits)))
             .map(|model| model.word)
-            .collect();
-        if !found.is_empty() {
-            return found;
+            .collect()
+    };
+    let mut found = called(|word, asked| word.starts_with(asked));
+    let groups = kit().iter().flat_map(|theme| &theme.groups);
+    for group in groups.filter(|group| has(group.title, |word, asked| word.starts_with(asked))) {
+        for model in &group.models {
+            if !found.contains(&model.word) {
+                found.push(model.word);
+            }
         }
     }
-    let groups = kit().iter().flat_map(|theme| &theme.groups);
-    let groups = groups.filter(|group| has(group.title, begins));
-    groups
-        .flat_map(|group| group.models.iter().map(|model| model.word))
-        .collect()
+    if found.is_empty() {
+        found = called(|word, asked| word.contains(asked));
+    }
+    found
 }
 
 /// The lines of a longer list from a number on, with one to go on from there.

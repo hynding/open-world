@@ -602,3 +602,193 @@ pub(crate) fn chain_link(it: &mut Solid, middle: Vec3, along: Vec3, color: Color
     let path = round(middle, along, (0.035, 0.045), 10);
     it.hoop(&path, 0.008, 5, color);
 }
+
+/// Water that runs and falls.
+pub(crate) const SPRAY: Color = [0.6, 0.72, 0.75, 1.0];
+
+/// A wheel with spokes about an axle that goes `along`.
+pub(crate) fn spoked(it: &mut Solid, middle: Vec3, along: Vec3, radius: f32, color: Color) {
+    let path = round(middle, along, (radius * 0.95, radius * 0.95), 20);
+    it.hoop(&path, radius * 0.05, 6, RUBBER);
+    it.bar(
+        middle - along * 0.05,
+        middle + along * 0.05,
+        radius * 0.14,
+        8,
+        color,
+    );
+    for end in round(middle, along, (radius * 0.92, radius * 0.92), 8) {
+        it.bar(middle, end, radius * 0.035, 5, color);
+    }
+}
+
+/// A striped awning with its ridge from side to side and an edge that hangs down all round:
+/// where the middle of its ridge is, how wide and deep it is, and how far it falls.
+pub(crate) fn awning(
+    it: &mut Solid,
+    ridge: Vec3,
+    (wide, deep, falls): (f32, f32, f32),
+    (one, other): (Color, Color),
+) {
+    const STRIPES: u8 = 8;
+    for (x, _, number) in each(STRIPES, 1) {
+        let color = if number % 2 == 0 { one } else { other };
+        let strip = wide / f32::from(STRIPES);
+        let (from, to) = ((x - 0.5) * strip, (x + 0.5) * strip);
+        for side in [-1.0_f32, 1.0] {
+            let low = at(0.0, -falls, side * deep * 0.5);
+            let hem = low - Vec3::Y * 0.14;
+            let [a, b] = [from, to].map(|x| ridge + Vec3::X * x);
+            two_sided(it, &[a, b, b + low, a + low], color);
+            two_sided(it, &[a + low, b + low, b + hem, a + hem], color);
+        }
+    }
+    for side in [-0.5_f32, 0.5] {
+        let end = ridge + Vec3::X * (side * wide);
+        let low = Vec3::Y * -falls;
+        two_sided(
+            it,
+            &[
+                end,
+                end + low + Vec3::Z * (deep * 0.5),
+                end + low - Vec3::Z * (deep * 0.5),
+            ],
+            one,
+        );
+    }
+}
+
+/// A round parasol in panels of two colours by its top: how far it reaches and falls.
+pub(crate) fn parasol(
+    it: &mut Solid,
+    top: Vec3,
+    (reach, falls): (f32, f32),
+    (one, other): (Color, Color),
+) {
+    for (sin, cos, number) in turns(10) {
+        let (next_sin, next_cos) = (TAU * (f32::from(number) + 1.0) / 10.0).sin_cos();
+        let a = top + at(sin * reach, -falls, cos * reach);
+        let b = top + at(next_sin * reach, -falls, -next_cos * reach);
+        let color = if number % 2 == 0 { one } else { other };
+        two_sided(it, &[top, a, b], color);
+        two_sided(it, &[a, a - Vec3::Y * 0.12, b - Vec3::Y * 0.12, b], color);
+    }
+}
+
+/// The stone a statue stands on, with a plate before it: how wide, high and deep it is.
+pub(crate) fn plinth(it: &mut Solid, (wide, high, deep): (f32, f32, f32), color: Color) {
+    slab(
+        it,
+        at(0.0, 0.06, 0.0),
+        at(wide + 0.3, 0.12, deep + 0.3),
+        shade(color, 0.85),
+    );
+    slab(
+        it,
+        at(0.0, high * 0.5 + 0.05, 0.0),
+        at(wide, high - 0.1, deep),
+        color,
+    );
+    slab(
+        it,
+        at(0.0, high - 0.05, 0.0),
+        at(wide + 0.12, 0.1, deep + 0.12),
+        shade(color, 1.08),
+    );
+    label(
+        it,
+        (0.0, high * 0.55),
+        -deep * 0.5 - 0.002,
+        ((wide * 0.5).min(0.6), (high * 0.28).min(0.3)),
+        BRASS,
+    );
+}
+
+/// Somebody cast in metal or cut in stone, by where their joints are, in metres.
+pub(crate) struct Cast {
+    /// The hips, the neck and the middle of the head.
+    pub(crate) spine: [Vec3; 3],
+    /// Shoulder, elbow and hand of each arm.
+    pub(crate) arms: [[Vec3; 3]; 2],
+    /// Hip, knee and ankle of each leg.
+    pub(crate) legs: [[Vec3; 3]; 2],
+}
+
+impl Cast {
+    /// Puts up the body of a grown person in one colour.
+    pub(crate) fn stand(&self, it: &mut Solid, color: Color) {
+        let [hips, neck, head] = self.spine;
+        let way = neck - hips;
+        let long = way.length();
+        let rims = [
+            (-0.06, 0.11),
+            (0.0, 0.16),
+            (long * 0.35, 0.135),
+            (long * 0.78, 0.18),
+            (long * 0.94, 0.13),
+            (long, 0.06),
+        ];
+        it.turned((hips, way), &rims, 12, color);
+        it.bar(
+            neck - way.normalize_or(Vec3::Y) * 0.03,
+            head,
+            0.055,
+            9,
+            color,
+        );
+        orb(it, head, at(0.19, 0.25, 0.22), 12, color);
+        orb(
+            it,
+            head + at(0.0, 0.035, 0.02),
+            at(0.215, 0.22, 0.23),
+            10,
+            shade(color, 0.8),
+        );
+        for [shoulder, elbow, hand] in self.arms {
+            limb(it, [shoulder, elbow, hand], (0.062, 0.05, 0.036), color);
+            orb(it, hand, cube(0.095), 8, color);
+        }
+        for [hip, knee, ankle] in self.legs {
+            limb(it, [hip, knee, ankle], (0.1, 0.07, 0.048), color);
+            let toe = at(0.0, -0.045, -0.06);
+            orb(it, ankle + toe, at(0.1, 0.085, 0.27), 8, color);
+        }
+    }
+}
+
+/// An arm or a leg of two parts that grow thinner, by its three joints and how thick it is at
+/// each.
+pub(crate) fn limb(
+    it: &mut Solid,
+    [from, bend, to]: [Vec3; 3],
+    (thick, middle, thin): (f32, f32, f32),
+    color: Color,
+) {
+    let part = |it: &mut Solid, a: Vec3, b: Vec3, wide: f32, narrow: f32| {
+        let long = (b - a).length();
+        let rims = [(0.0, wide * 0.9), (long * 0.3, wide), (long, narrow)];
+        it.turned((a, b - a), &rims, 9, color);
+    };
+    orb(it, from, cube(thick * 1.95), 8, color);
+    orb(it, bend, cube(middle * 2.05), 8, color);
+    part(it, from, bend, thick, middle);
+    part(it, bend, to, middle, thin);
+}
+
+/// A stream of water out of a nozzle, up and over to where it falls.
+pub(crate) fn jet(it: &mut Solid, from: Vec3, to: Vec3, high: f32, thick: f32) {
+    let path: Vec<Vec3> = (0..7_u8)
+        .map(|step| {
+            let share = f32::from(step) / 6.0;
+            from + (to - from) * share + Vec3::Y * (high * 4.0 * share * (1.0 - share))
+        })
+        .collect();
+    it.pipe(&path, thick, 5, SPRAY);
+}
+
+/// The outline of an oval that reaches so far to the side and so far along.
+pub(crate) fn oval(wide: f32, long: f32) -> Vec<(f32, f32)> {
+    turns(18)
+        .map(|(sin, cos, _)| (sin * wide, cos * long))
+        .collect()
+}

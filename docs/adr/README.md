@@ -604,3 +604,6 @@ core crate, and any exception to the engineering standards.
 | [1352](1352-pictures-may-stay-in-blocks.md) | Pictures in KTX2 files may stay in the blocks a graphics card reads |
 | [1353](1353-files-of-other-programs-come-through-the-import-port.md) | Files of other programs come in through the import port, and only into the tools |
 | [1354](1354-the-mod-maker-works-out-what-is-solid.md) | What is brought in becomes a mod, and its solids are worked out |
+| [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
+| [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
+| [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |

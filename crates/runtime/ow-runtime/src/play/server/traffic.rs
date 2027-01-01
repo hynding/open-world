@@ -2936,7 +2936,8 @@ impl Traffic {
             car.slowed_s = slowed_s;
             if let Some((number, over_m)) = moves_over {
                 car.lane = number;
-                car.aside_m = -over_m;
+                // It stays where it is, also when it had pulled out in its lane.
+                car.aside_m -= over_m;
                 car.next = None;
                 car.slowed_s = 0.0;
                 car.waited_s = 0.0;
