@@ -1210,7 +1210,7 @@ impl Recipe {
             WindsDown => 56.0,
             WindsUp => 57.0,
             WaterPumps => 74.0,
-            MainLeaks => 82.0,
+            MainLeaks => 78.0,
             NoService => 54.0,
             Sows => 58.0,
             Watering => 62.0,
