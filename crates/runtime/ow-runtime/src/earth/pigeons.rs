@@ -5,6 +5,7 @@
 //! where each bird is from the clock, so that players side by side see the same birds
 //! until one of them frightens some.
 
+use super::materials::once;
 use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -619,16 +620,15 @@ impl Pigeons {
     }
 
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    roughness: 0.7,
-                    double_sided: true,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                roughness: 0.7,
+                double_sided: true,
+                ..MaterialDesc::default()
+            },
+        )
     }
 
     fn clear(&mut self, render: &mut dyn RenderPort) {

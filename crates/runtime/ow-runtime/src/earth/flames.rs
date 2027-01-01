@@ -3,6 +3,7 @@
 //! wind and the clock.
 
 use super::fireball::Fireball;
+use super::materials::once;
 use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -354,18 +355,17 @@ fn seen_from(middle: DVec3, eye: DVec3) -> Vec3 {
 impl FlameLayer {
     /// What both flames and smoke are made of, made when first needed.
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    base_color: [1.0; 4],
-                    unlit: true,
-                    double_sided: true,
-                    alpha_blend: true,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                base_color: [1.0; 4],
+                unlit: true,
+                double_sided: true,
+                alpha_blend: true,
+                ..MaterialDesc::default()
+            },
+        )
     }
 
     /// Something went off at a place in Earth-centred metres with so many joules,

@@ -231,8 +231,10 @@ impl PlayServer {
         player: &Player,
         name: &str,
     ) -> Option<String> {
-        self.tree_by(player, false)
-            .map(|_| format!("{name}. R chops at the tree"))
+        self.windfall_prompt(player, name).or_else(|| {
+            self.tree_by(player, false)
+                .map(|_| format!("{name}. R chops at the tree"))
+        })
     }
 
     /// A blow with what is in a player's hand, where it is an axe and a tree stands before them:
@@ -248,7 +250,10 @@ impl PlayServer {
             return;
         }
         let here = player.place;
-        let Some(key) = self.tree_by(player, true) else {
+        if self.chops_windfall(peer, context) {
+            return;
+        }
+        let Some(key) = (self.players.get(&peer)).and_then(|it| self.tree_by(it, true)) else {
             return;
         };
         let Some(trunk) = self.damage.trunks.get(&key) else {
@@ -310,7 +315,7 @@ impl PlayServer {
     }
 
     /// Lays lumber by the stump at `foot`, on the side of whoever stands at `here`.
-    fn leave_lumber(
+    pub(in crate::play::server) fn leave_lumber(
         &mut self,
         count: u32,
         (foot, here): (Geodetic, Geodetic),

@@ -4,6 +4,7 @@
 //! map. Whoever comes against one knocks it over, and each player sees only the ones that
 //! fell while they were near.
 
+use super::materials::once;
 use crate::ClientPorts;
 use crate::bin_mesh::{REST, SORTED, push_wheeled_bin};
 use ow_built::{BINS_APART_M, KerbBins};
@@ -221,15 +222,14 @@ impl BinLayer {
     }
 
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    roughness: 0.55,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                roughness: 0.55,
+                ..MaterialDesc::default()
+            },
+        )
     }
 
     fn clear(&mut self, render: &mut dyn RenderPort) {

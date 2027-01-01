@@ -21,6 +21,7 @@ use crate::errands::{self, BroughtMesh, Pictures};
 use crate::landmarks::make_room;
 use crate::opening::{Opening, Skin, open_in};
 use crate::paving::{Flat, is_road_at, laid_at_m};
+use crate::play::sound::{HouseWork, is_heard};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
@@ -1582,7 +1583,7 @@ impl BuiltContent {
         if breached == drawn.breached {
             return Ok(());
         }
-        let tile = tile_of(
+        let mut tile = tile_of(
             id,
             with_ruins(&drawn.buildings, &breached),
             &drawn.places,
@@ -1590,6 +1591,8 @@ impl BuiltContent {
             &drawn.standing,
             &drawn.areas,
         );
+        // What stands about houses that are being built is drawn with the buildings.
+        tile.changed.rebuilt.sites = drawn.changed.rebuilt.sites.clone();
         drawn.home_rooms = home_rooms(&tile, &breached);
         drawn.machines = machines_of(&tile, &breached);
         if drawn.near {
@@ -1652,11 +1655,13 @@ impl DrawnBuilt {
         let has_changed = self.wanted.is_some();
         let breached = self.wanted.clone().unwrap_or_else(|| was.clone());
         let is_replanted = near != self.near;
+        let sites = self.changed.rebuilt.sites.clone();
         Box::new(move || {
             let trees =
                 is_replanted.then(|| trees_of(id, (&trees, &buildings), &felled, (near, day)));
             let buildings = with_ruins(&buildings, &breached);
-            let tile = tile_of(id, buildings, &places, &roads, &standing, &areas);
+            let mut tile = tile_of(id, buildings, &places, &roads, &standing, &areas);
+            tile.changed.rebuilt.sites = sites;
             let look = MadeLook {
                 near,
                 day,
@@ -3098,11 +3103,6 @@ impl BuiltLayer {
         self.tiles.index().map(|index| index.attribution.as_str())
     }
 
-    /// True when the tileset has no built layer.
-    pub fn is_absent(&self) -> bool {
-        self.tiles.has_failed()
-    }
-
     /// True once nothing more will change for the current view.
     pub fn is_settled(&self) -> bool {
         self.tiles.is_settled() && self.has_every_change()
@@ -3993,6 +3993,51 @@ impl BuiltLayer {
             .flat_map(|(_, drawn, _)| drawn.fitted_out.iter().copied())
             .filter(|shop| shop.distance(at) < within_m)
             .collect()
+    }
+
+    /// The houses nearer to a place in Earth-centred metres than `within_m` that are being taken
+    /// down or built.
+    pub(crate) fn works_near(&self, at: DVec3, within_m: f64) -> Vec<HouseWork> {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown
+            .flat_map(|(_, drawn, _)| drawn.changed.rebuilt.sites.iter())
+            .map(|site| HouseWork {
+                stage: site.stage,
+                posts: (site.posts().iter())
+                    .map(|post| {
+                        let (latitude, longitude) =
+                            (post.point.latitude_deg, post.point.longitude_deg);
+                        Geodetic::from_degrees(latitude, longitude, post.height_m).to_ecef()
+                    })
+                    .collect(),
+            })
+            .filter(|work| work.posts.iter().any(|post| post.distance(at) < within_m))
+            .collect()
+    }
+
+    /// What stands outdoors within so many metres of a place in Earth-centred metres and is
+    /// heard, as [`is_heard`] says: what each is and its middle, in Earth-centred metres.
+    pub(crate) fn sounding_near(&self, at: DVec3, within_m: f64) -> Vec<(Prop, DVec3)> {
+        let mut near = Vec::new();
+        for (_, drawn, _) in self.tiles.held().filter(|(_, _, shown)| *shown) {
+            for fitting in drawn.fittings.iter() {
+                let FittingKind::Outdoor(kind) = fitting.kind else {
+                    continue;
+                };
+                let prop = kind.model();
+                if !is_heard(prop) || drawn.lights_down.contains(&fitting.number) {
+                    continue;
+                }
+                let up_m = f64::from(fitting.base_m) + f64::from(prop.size_m().y) * 0.5;
+                let (latitude, longitude) =
+                    (fitting.point.latitude_deg, fitting.point.longitude_deg);
+                let place = Geodetic::from_degrees(latitude, longitude, up_m).to_ecef();
+                if place.distance(at) < within_m {
+                    near.push((prop, place));
+                }
+            }
+        }
+        near
     }
 
     /// The roads of the tiles being drawn, for a map.

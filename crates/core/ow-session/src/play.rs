@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 114;
+pub const PLAY_FORMAT_VERSION: u32 = 115;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -762,6 +762,9 @@ pub struct PlayerStatus {
     pub dressed_share: f32,
     /// Whether fireworks are let off now.
     pub has_fireworks: bool,
+    /// Whose fireworks they are: the number of a festival, or 0 for those of a holiday. From 0
+    /// to 7.
+    pub fireworks_of: u8,
     /// Whether aeroplanes show figures over the sea now.
     pub has_air_show: bool,
     /// Whether the player looks through a telescope.
@@ -931,7 +934,9 @@ impl PlayerStatus {
             | u8::from(self.looks_through) << 7);
         let dressed = (self.dressed_share.clamp(0.0, 1.0) * DRESSED_STEPS).round() as u8;
         w.u8(self.holiday & 3 | dressed << 2);
-        w.u8(u8::from(self.line.is_some()) | u8::from(self.has_air_show) << 1);
+        w.u8(u8::from(self.line.is_some())
+            | u8::from(self.has_air_show) << 1
+            | (self.fireworks_of & 7) << 2);
         if let Some(line) = self.line {
             w.f32(line.to_hook_m.x);
             w.f32(line.to_hook_m.y);
@@ -1042,6 +1047,7 @@ impl PlayerStatus {
             holiday: 0,
             dressed_share: 0.0,
             has_fireworks: false,
+            fireworks_of: 0,
             has_air_show: false,
             looks_through: false,
             line: None,
@@ -1174,6 +1180,7 @@ impl PlayerStatus {
         status.dressed_share = f32::from(dressed >> 2) / DRESSED_STEPS;
         let flags = r.u8()?;
         status.has_air_show = flags & 2 != 0;
+        status.fireworks_of = flags >> 2 & 7;
         if flags & 1 != 0 {
             let line = HeldLine {
                 to_hook_m: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
@@ -1342,6 +1349,7 @@ mod tests {
             sea_glow: 0.6,
             power_on: false,
             has_fireworks: true,
+            fireworks_of: 3,
             has_air_show: true,
             looks_through: true,
             line: Some(HeldLine {

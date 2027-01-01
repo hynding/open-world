@@ -6,7 +6,7 @@ use crate::earth::BuiltLayer;
 use crate::earth::built::Standing;
 use crate::paving::{Flat, is_by_a_wall, is_road_at};
 use crate::play::inside_footprint;
-use crate::play::sound::{Around, Block, Shut, Underfoot};
+use crate::play::sound::{Around, Block, Harbor, Shut, Underfoot};
 use ow_built::Building;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
@@ -34,6 +34,10 @@ const TOWN_COVER: f64 = 0.28;
 const HALLS_WITHIN_M: f64 = 200.0;
 /// How far off shops that are being fitted out are listened for, in metres.
 const FITTED_OUT_WITHIN_M: f64 = 80.0;
+/// The same for houses that are taken down or built, and for what stands on squares, beaches and
+/// quays and is heard, in metres.
+const WORKS_WITHIN_M: f64 = 160.0;
+const THINGS_WITHIN_M: f64 = 60.0;
 /// How far off trees are listened to, in metres, and the most of them.
 const TREES_WITHIN_M: f64 = 60.0;
 const MOST_TREES: usize = 40;
@@ -344,6 +348,11 @@ impl Surroundings {
             fitted_out: built.map_or_else(Vec::new, |built| {
                 built.fitted_out_near(world, FITTED_OUT_WITHIN_M)
             }),
+            works: built.map_or_else(Vec::new, |built| built.works_near(world, WORKS_WITHIN_M)),
+            things: built.map_or_else(Vec::new, |built| {
+                built.sounding_near(world, THINGS_WITHIN_M)
+            }),
+            harbor: Harbor::default(),
             rip: None,
             underfoot: underfoot(&standing, &flat, ground, deck, sea_m),
             shore,

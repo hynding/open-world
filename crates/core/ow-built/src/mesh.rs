@@ -13,6 +13,7 @@ use crate::leaves::SOLID_UV;
 use crate::pads::add_pads;
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::piles::pile_is_lost;
+use crate::rebuilding::add_house_sites;
 use crate::roof::{Wings, add_slopes};
 use crate::room::{ASIDE_M, Behind, DEEP_M};
 use crate::ruin::{add_bays, add_fallen, clear_ruins, is_fallen};
@@ -1423,6 +1424,7 @@ fn whole_mesh<'a>(tile: &BuiltTile, lost: Broken<'_, 'a>, with_piles: bool) -> B
     add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
     add_grounds(&mut mesh, tile);
+    add_house_sites(&mut mesh, tile);
     add_billboards(&mut mesh, tile, false);
     add_solar_tables(&mut mesh, tile, lost_walls, false);
     mesh.bare_from_here();
@@ -1479,6 +1481,7 @@ pub fn add_buildings_part<'a>(
         add_escalators(mesh, tile);
         clear_ruins(mesh, from_index, tile, lost_walls);
         add_grounds(mesh, tile);
+        add_house_sites(mesh, tile);
         mesh.bare_from_here();
     }
 }

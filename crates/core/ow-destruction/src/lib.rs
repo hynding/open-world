@@ -54,6 +54,7 @@ mod sandcastle;
 mod sinkhole;
 mod slide;
 mod structure;
+mod windfall;
 
 pub use blast::{BlastRules, blast_kpa};
 pub use brigade::BrigadeRules;
@@ -82,3 +83,4 @@ pub use sandcastle::{CASTLE_PARTS, CastlePart, SandcastleRules, castle_part};
 pub use sinkhole::{SINKHOLE_CORNERS, SinkholeRules, sinkhole_edge};
 pub use slide::SlideRules;
 pub use structure::{StructureRules, overborne};
+pub use windfall::{WindfallRules, fallen_share, lies_over};

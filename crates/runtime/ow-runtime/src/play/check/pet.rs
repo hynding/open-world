@@ -35,12 +35,7 @@ pub struct PetReport {
 }
 
 fn pet(session: &Session) -> PetWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<PetWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Where the dog is, in metres east and north of the start.

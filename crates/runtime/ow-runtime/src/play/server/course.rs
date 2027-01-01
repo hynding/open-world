@@ -123,13 +123,6 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
         Craft::Paddleboard(board) | Craft::Kayak(board) => {
             (board.hull.heading_rad, 0.0, board.tips_rad, 0.0, false)
         }
-        Craft::DirtBike { bike, flight } => (
-            bike.heading_rad,
-            flight.nose_rad,
-            bike.lean_rad,
-            0.0,
-            !flight.is_up,
-        ),
         Craft::Windsurfer(Windsurfer { board, .. }) => {
             (board.hull.heading_rad, 0.0, board.heel_rad, 0.0, false)
         }
@@ -139,7 +132,14 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
         | Craft::Scooter(bike)
         | Craft::Skateboard(bike)
         | Craft::Skates(bike)
-        | Craft::Horse { horse: bike, .. } => (bike.heading_rad, 0.0, bike.lean_rad, 0.0, false),
+        | Craft::DirtBike(bike)
+        | Craft::Horse { horse: bike, .. } => (
+            bike.heading_rad,
+            bike.flight.nose_rad,
+            bike.lean_rad,
+            0.0,
+            !bike.flight.is_up,
+        ),
         Craft::Sub(sub) => (sub.heading_rad, 0.0, 0.0, 0.0, false),
     }
 }
@@ -198,18 +198,17 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
         | Craft::Scooter(bike)
         | Craft::Skateboard(bike)
         | Craft::Skates(bike)
-        | Craft::DirtBike { bike, .. }
+        | Craft::DirtBike(bike)
         | Craft::Horse { horse: bike, .. } => {
             bike.heading_rad = mark.heading_rad;
             bike.speed_m_s = ahead_m_s.max(0.0);
             bike.lean_rad = mark.bank_rad;
-            if let Craft::DirtBike { flight, .. } = craft {
-                *flight = Flight {
-                    climb_m_s: mark.velocity.y,
-                    is_up: !mark.on_ground,
-                    nose_rad: mark.pitch_rad,
-                };
-            }
+            bike.flight = Flight {
+                climb_m_s: mark.velocity.y,
+                is_up: !mark.on_ground && mark.velocity.y != 0.0,
+                nose_rad: mark.pitch_rad,
+                ..Flight::default()
+            };
         }
         Craft::Sub(sub) => {
             sub.heading_rad = mark.heading_rad;

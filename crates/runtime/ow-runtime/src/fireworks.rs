@@ -3,6 +3,7 @@
 //! Nothing of them is sent but that they are let off now. What goes up follows from the
 //! time all players share.
 
+use ow_agents::Festival;
 use ow_math::{SeededRng, Vec3};
 use std::f32::consts::TAU;
 
@@ -34,6 +35,55 @@ const COLORS: [[f32; 3]; 7] = [
     [1.0, 0.92, 0.82],
 ];
 const GOLD: [f32; 3] = [1.0, 0.55, 0.16];
+
+/// What the shells of a display are like: their colours, and how many of every eight are balls,
+/// rings, willows and glitter.
+struct Theme {
+    colors: &'static [[f32; 3]],
+    shapes: [usize; 4],
+}
+
+/// The display of a festival by its number, or of a holiday.
+fn theme_of(whose: u8) -> Theme {
+    let Some(festival) = Festival::of_number(whose) else {
+        return Theme {
+            colors: &COLORS,
+            shapes: [4, 1, 1, 2],
+        };
+    };
+    match festival {
+        // Red and gold, much of it hanging down like the lanterns.
+        Festival::Lanterns => Theme {
+            colors: &[[1.0, 0.08, 0.04], [1.0, 0.1, 0.03], GOLD, [1.0, 0.72, 0.22]],
+            shapes: [3, 1, 3, 1],
+        },
+        // Petals: pink and white, with some green.
+        Festival::Blossom => Theme {
+            colors: &[
+                [1.0, 0.25, 0.5],
+                [1.0, 0.5, 0.68],
+                [1.0, 0.9, 0.88],
+                [0.3, 1.0, 0.35],
+            ],
+            shapes: [5, 2, 0, 1],
+        },
+        // The sea and its foam.
+        Festival::Seaside => Theme {
+            colors: &[
+                [0.08, 0.3, 1.0],
+                [0.1, 0.75, 1.0],
+                [0.1, 1.0, 0.85],
+                [0.9, 0.95, 1.0],
+            ],
+            shapes: [3, 3, 0, 2],
+        },
+        // Falling leaves and straw.
+        Festival::Harvest => Theme {
+            colors: &[[1.0, 0.35, 0.04], [1.0, 0.6, 0.1], GOLD, [0.9, 0.12, 0.03]],
+            shapes: [2, 0, 3, 3],
+        },
+    }
+}
 
 /// How the sparks of a shell fly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,8 +126,9 @@ impl Shell {
     }
 }
 
-/// The shells of a turn.
-fn shells_of(turn: u64) -> impl Iterator<Item = Shell> {
+/// The shells of a turn in the display of a festival by its number, or of a holiday.
+fn shells_of(whose: u8, turn: u64) -> impl Iterator<Item = Shell> {
+    let theme = theme_of(whose);
     let is_salvo = turn.is_multiple_of(SALVO_EVERY);
     let many = if is_salvo {
         SHELLS_A_TURN * 2
@@ -100,13 +151,14 @@ fn shells_of(turn: u64) -> impl Iterator<Item = Shell> {
         let from = Vec3::new(aside(&mut rng) as f32, 0.0, aside(&mut rng) as f32);
         let leans = |rng: &mut SeededRng| (up_m * rng.range(-0.16, 0.16)) as f32;
         let at = from + Vec3::new(leans(&mut rng), up_m as f32, leans(&mut rng));
-        let shape = match rng.index(8) {
-            0..=3 => Shape::Ball,
-            4 => Shape::Ring,
-            5 => Shape::Willow,
+        let [balls, rings, willows, _] = theme.shapes;
+        let shape = match rng.index(theme.shapes.iter().sum()) {
+            drawn if drawn < balls => Shape::Ball,
+            drawn if drawn < balls + rings => Shape::Ring,
+            drawn if drawn < balls + rings + willows => Shape::Willow,
             _ => Shape::Glitter,
         };
-        let mut color = || COLORS[rng.index(COLORS.len())];
+        let mut color = || theme.colors[rng.index(theme.colors.len())];
         let (colors, reach_m, glows_s) = match shape {
             Shape::Willow => ([GOLD, GOLD], 62.0, GLOWS_S.1),
             Shape::Ring => ([color(), color()], 58.0, GLOWS_S.0),
@@ -132,12 +184,17 @@ fn shells_of(turn: u64) -> impl Iterator<Item = Shell> {
 pub(crate) struct Display {
     from_s: Option<f64>,
     until_s: f64,
+    /// The number of the festival it is of, or 0.
+    whose: u8,
 }
 
 impl Display {
-    /// Notes whether shells are let off at `seconds`.
-    pub(crate) fn note(&mut self, is_on: bool, seconds: f64) {
-        if is_on {
+    /// Notes whether shells are let off at `seconds`, and whose display that is: the number of a
+    /// festival, or 0.
+    pub(crate) fn note(&mut self, on: Option<u8>, seconds: f64) {
+        let is_on = on.is_some();
+        if let Some(whose) = on {
+            self.whose = whose;
             self.from_s.get_or_insert(seconds);
             self.until_s = seconds;
         }
@@ -163,6 +220,17 @@ impl Display {
             .collect()
     }
 
+    /// Those that are let off after `before_s` and until `now_s`.
+    pub(crate) fn launches(&self, before_s: f64, now_s: f64) -> Vec<Shell> {
+        self.between(before_s, now_s)
+            .into_iter()
+            .filter(|shell| {
+                let let_off_s = shell.bursts_s - shell.rises_for_s;
+                let_off_s > before_s && let_off_s <= now_s
+            })
+            .collect()
+    }
+
     /// All that were let off in the display and might be seen between two times.
     fn between(&self, before_s: f64, now_s: f64) -> Vec<Shell> {
         let Some(from_s) = self.from_s else {
@@ -170,7 +238,7 @@ impl Display {
         };
         let turn = |seconds: f64| (seconds / TURN_S).floor().max(0.0) as u64;
         (turn(before_s - longest_s())..=turn(now_s))
-            .flat_map(shells_of)
+            .flat_map(|turn| shells_of(self.whose, turn))
             .filter(|shell| (from_s..=self.until_s).contains(&(shell.bursts_s - shell.rises_for_s)))
             .collect()
     }
@@ -236,13 +304,13 @@ mod tests {
         let (mut bursts, mut most) = (0, 0);
         for frame in 0..2_400 {
             let seconds = 100.0 + f64::from(frame) * 0.05;
-            display.note(true, seconds);
+            display.note(Some(0), seconds);
             most = most.max(display.shells(seconds).len());
             bursts += display.bursts(seconds - 0.05, seconds).len();
         }
         assert!((70..160).contains(&bursts), "{bursts} in two minutes");
         assert!((5..30).contains(&most), "{most} at once");
-        display.note(false, 220.0);
+        display.note(None, 220.0);
         let left: Vec<usize> = (0..8)
             .map(|half_s| display.shells(220.0 + f64::from(half_s) * 0.5).len())
             .collect();
@@ -250,21 +318,38 @@ mod tests {
             left[0] > 0 && left[7] < left[0],
             "the last burn on: {left:?}"
         );
-        display.note(false, 240.0);
+        display.note(None, 240.0);
         assert!(display.shells(240.0).is_empty());
     }
 
     #[test]
     fn nothing_that_was_let_off_before_it_began_is_seen() {
         let mut display = Display::default();
-        display.note(true, 500.0);
+        display.note(Some(0), 500.0);
         assert!(display.shells(500.0).is_empty());
+    }
+
+    #[test]
+    fn each_festival_has_shells_of_its_own() {
+        let of = |whose: u8| -> Vec<Shell> {
+            (0..200).flat_map(|turn| shells_of(whose, turn)).collect()
+        };
+        let reddish = |shell: &&Shell| shell.colors[0][0] > shell.colors[0][2];
+        for festival in Festival::ALL {
+            let shells = of(festival.number());
+            assert!(shells.len() > 300 && shells != of(0), "{festival:?}");
+            let red = shells.iter().filter(reddish).count();
+            match festival {
+                Festival::Seaside => assert!(red < shells.len() / 3, "{red}"),
+                _ => assert!(red > shells.len() / 2, "{festival:?}: {red}"),
+            }
+        }
     }
 
     #[test]
     fn sparks_fly_out_as_far_as_they_reach_and_sink() {
         let shell = (0..200)
-            .flat_map(shells_of)
+            .flat_map(|turn| shells_of(0, turn))
             .find(|shell| shell.shape == Shape::Ball)
             .unwrap();
         for (way, _) in ways(&shell) {

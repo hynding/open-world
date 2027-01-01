@@ -6,6 +6,7 @@
 
 use super::playground::goes_to;
 use super::strike::resource;
+use super::treetops::with_helicopter;
 use super::{Coast, LEVEL, Session, coast_height_m, expect};
 use crate::play::DrainWatch;
 use ow_built::{BuiltTile, Manhole};
@@ -15,6 +16,9 @@ use ow_session::{PlayerActivity, StandIn};
 
 /// A place, in metres east and north of the start.
 type Spot = (f64, f64);
+
+/// How far from the cover a helicopter stands, in metres.
+const HELICOPTER_OFF_M: f64 = 5.5;
 
 /// What the check of the storm drains measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -65,7 +69,10 @@ fn on_a_cover(
         .filter_map(|(a, b)| Some((covers.get(*a)?.1, covers.get(*b)?.1)))
         .min_by(|a, b| a.0.0.abs().total_cmp(&b.0.0.abs()))
         .ok_or_else(|| format!("no drain between {} covers", covers.len()))?;
+    // Near enough to be got into from the cover, which comes first all the same.
+    let save = with_helicopter(&coast, (from.0, from.1 + HELICOPTER_OFF_M));
     let mut session = Session::start(physics, coast, |config| {
+        config.load = Some(save);
         config.set_local_hour(12.0);
         for (rule, value) in [
             ("traffic.density", 0.0),

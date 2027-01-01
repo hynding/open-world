@@ -28,6 +28,7 @@ mod line;
 mod rails;
 mod refuel;
 mod school;
+mod signal_fault;
 mod works;
 
 pub use breakdown::{BreakdownRules, Fault};
@@ -46,4 +47,5 @@ pub use line::{height_on, length_of, place_on};
 pub use rails::{Consist, Leg, PieceId, PointsAhead, Rails, Route, TrackLine};
 pub use refuel::{RefuelRules, cruising_w};
 pub use school::{SchoolRules, is_school_holiday};
+pub use signal_fault::SignalFaultRules;
 pub use works::WorksRules;

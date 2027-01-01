@@ -46,12 +46,7 @@ pub struct PassReport {
 }
 
 fn traffic(session: &Session) -> TrafficWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<TrafficWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Has a player drive slowly along a street on the adapter `physics` and

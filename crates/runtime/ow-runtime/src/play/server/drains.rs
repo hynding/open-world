@@ -19,7 +19,6 @@ use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, StandIn};
-use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
@@ -315,6 +314,11 @@ impl PlayServer {
         nearest.map(|(_, cover)| cover)
     }
 
+    /// Whether a player stands on an iron cover they could lift.
+    pub(super) fn stands_on_a_cover(&self, player: &Player) -> bool {
+        self.cover_under(player).is_some()
+    }
+
     /// What the use control would do on an iron cover, or below.
     pub(super) fn drain_prompt(&self, player: &Player) -> Option<String> {
         if let Some(On::Drain(below)) = player.at_play.map(|play| play.on) {
@@ -444,7 +448,6 @@ impl PlayServer {
             player.fighter.bout.call_off();
         }
         self.underground.watch.went.0 += 1;
-        self.noise.make(NoiseKind::Clank, top.to_ecef(), 0.0);
         let told = format!(
             "a player climbed down into a storm drain at {:.6}, {:.6}",
             top.latitude_deg(),
@@ -611,7 +614,6 @@ impl PlayServer {
                         player.place = lifted(place, 0.05);
                         (player.climb_m_s, player.above_m) = (0.0, 0.0);
                         self.underground.watch.went.1 += 1;
-                        self.noise.make(NoiseKind::Clank, place.to_ecef(), 0.0);
                         continue;
                     }
                 }

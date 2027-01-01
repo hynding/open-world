@@ -10,7 +10,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first bytes of a [`ShopLets`].
 pub const LETS_MAGIC: [u8; 4] = *b"OWLT";
 /// The version of the message this build writes and reads.
-pub const LETS_FORMAT_VERSION: u32 = 1;
+pub const LETS_FORMAT_VERSION: u32 = 2;
 
 /// Who has the shops from now on.
 #[derive(Debug, Clone, PartialEq, Default)]
