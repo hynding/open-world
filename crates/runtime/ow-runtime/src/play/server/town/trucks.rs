@@ -232,6 +232,7 @@ impl Town {
             entities: Vec::new(),
             busked: None,
             premises: Premises::Truck,
+            stage: Default::default(),
         });
     }
 

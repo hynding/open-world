@@ -12,6 +12,7 @@ ow-geo.workspace = true
 ow-props.workspace = true
 ow-math.workspace = true
 ow-terrain.workspace = true
+ow-built.workspace = true
 ow-wire.workspace = true
 ow-rules.workspace = true
 ow-assembly.workspace = true

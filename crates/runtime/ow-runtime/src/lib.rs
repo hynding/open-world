@@ -37,6 +37,7 @@ mod fire_engine_mesh;
 mod fireworks;
 mod first_steps;
 mod garbage_truck_mesh;
+mod garland_mesh;
 mod golf_cart_mesh;
 mod groups;
 mod guises;

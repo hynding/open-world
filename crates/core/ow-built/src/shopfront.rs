@@ -2,6 +2,7 @@
 //! awning over them.
 
 use crate::facade::{Front as FacadeFront, WallWindows, clear_pane_uv};
+use crate::letting::Stage;
 use crate::mesh::{
     BuiltMesh, DoorInWall, Hole, SHOP_GLASS, Site, door_in_wall, is_knocked_in, linear,
     local_corners, tone_of,
@@ -54,6 +55,9 @@ const CLOTHS: [[u8; 3]; 6] = [
     [92, 48, 74],
     [208, 200, 184],
 ];
+
+/// The cloth over a shop that nobody has, as sRGB.
+const FADED: [u8; 3] = [150, 146, 136];
 
 /// A wall seen from outside: places on it are metres to the right of the
 /// door's middle, metres above the floor and metres out from the wall.
@@ -413,6 +417,9 @@ pub fn shop_awnings(tile: &BuiltTile) -> Vec<Awning> {
 
 /// The colour of the cloth of a shop's awning, as sRGB.
 pub(crate) fn cloth_of(place: &Place) -> [u8; 3] {
+    if place.letting.stage == Stage::Vacant {
+        return FADED;
+    }
     let cloth = SeededRng::new(u64::from(place.seed)).index(CLOTHS.len());
     CLOTHS.get(cloth).copied().unwrap_or(FRAME_COLOR)
 }

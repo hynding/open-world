@@ -20,8 +20,9 @@ impl PlayServer {
     /// Has the map be as the mods of the world and the places that are up have it.
     pub(super) fn change_map(&mut self) {
         let up = self.places.up();
-        self.ground
-            .change(changes_of(self.config.mods.iter().chain(up)));
+        let mut changes = changes_of(self.config.mods.iter().chain(up));
+        changes.lets = self.shop_lets();
+        self.ground.change(changes);
     }
 
     /// Has everybody see to the tiles that have been read again.

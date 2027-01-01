@@ -238,7 +238,7 @@ pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
     FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
     MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch,
-    StreetWatch, StrikeWatch, TheftWatch, TillWatch, VisitWatch, VisitedHome,
+    StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -337,6 +337,8 @@ const LYING_LIFT_M: f64 = 0.2;
 /// How far to the left of a car the player who saved at its wheel wakes,
 /// in metres.
 const WAKE_BESIDE_CAR_M: f64 = 2.5;
+/// How often it is looked at what is short in the shops and who owns one, in ticks.
+const TURNOVER_EVERY_TICKS: u64 = 30;
 /// The distance the physics origin may lag behind the players, in metres.
 const ORIGIN_LAG_M: f64 = 1_500.0;
 /// The distance over which the slope of the terrain is measured, in metres.
@@ -1672,6 +1674,9 @@ impl PlayServer {
         let mut fare_rules = ow_economy::FareRules::default();
         let mut round_rules = ow_economy::RoundRules::default();
         let mut till_rules = ow_economy::TillRules::default();
+        let mut tenancy_rules = ow_economy::TenancyRules::default();
+        let mut festival_rules = ow_agents::FestivalRules::default();
+        let mut supply_rules = ow_economy::SupplyRules::default();
         let mut trade_rules = ow_economy::TradeRules::default();
         let mut mission_rules = ow_scenario::MissionRules::default();
         let mut theft_rules = ow_agents::TheftRules::default();
@@ -1797,6 +1802,9 @@ impl PlayServer {
             .and_then(|()| round_rules.apply(&rules))
             .and_then(|()| till_rules.apply(&rules))
             .and_then(|()| trade_rules.apply(&rules))
+            .and_then(|()| tenancy_rules.apply(&rules))
+            .and_then(|()| supply_rules.apply(&rules))
+            .and_then(|()| festival_rules.apply(&rules))
             .and_then(|()| mission_rules.apply(&rules))
             .and_then(|()| theft_rules.apply(&rules))
             .and_then(|()| alarms.rules.apply(&rules))
@@ -1973,7 +1981,8 @@ impl PlayServer {
                     },
                 ),
             )
-            .with_halls(hall_rules),
+            .with_halls(hall_rules)
+            .with_turnover((tenancy_rules, supply_rules), festival_rules),
             traffic: {
                 let mut traffic = traffic::Traffic::new(
                     traffic_rules,
@@ -2231,7 +2240,10 @@ impl PlayServer {
             self.voice_rules.rule_set(),
             self.ragdoll_rules.rule_set(),
             self.town.strike.rule_set(),
-        ] {
+        ]
+        .into_iter()
+        .chain(self.town.turnover_rules())
+        {
             rules.overlay(&part);
         }
         rules
@@ -4970,6 +4982,8 @@ impl ServerModule for PlayServer {
             MakeTiles::AsTheyCome
         };
         self.ground.set_sea(self.tide_level_m());
+        let has_time_to_look = context.clock.tick().0.is_multiple_of(TURNOVER_EVERY_TICKS);
+        self.step_turnover(has_time_to_look, context);
         let step_s = context.clock.step_seconds();
         let finished = context.timed("play.ground", |context| {
             let ports = &mut *context.ports;

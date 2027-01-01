@@ -7,8 +7,8 @@ use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::{SettingsKeeper, Tilting};
 use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, SaveWish, Settings, StoredGame};
-use ow_built::Changes;
 use ow_built::Escalator;
+use ow_built::{Changes, Lets};
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
@@ -22,8 +22,8 @@ use ow_rules::RuleSet;
 use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Guise, GuiseAsk, Hello,
     LineReport, MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity,
-    PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S, Refusal, ReplicatedEntity, Roster, Snapshot,
-    Speech, StandIn, Update, Wanted, Welcome, WorldLaws, message_kind,
+    PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S, Refusal, ReplicatedEntity, Roster, ShopLets,
+    Snapshot, Speech, StandIn, Update, Wanted, Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::{CarKind, CarRules, HitchRules, Hung};
@@ -139,8 +139,10 @@ pub struct ModsHere {
     /// numbers.
     pub up: BTreeMap<u32, PlaceUp>,
     /// How many times anything of `up` has become known: it goes up with
-    /// each.
+    /// each, and with news of who has the shops.
     pub up_count: u64,
+    /// Who has the shops of the town today; `None` where they are as the map has them.
+    pub lets: Option<Arc<Lets>>,
 }
 
 /// A place that a player put up, as the server told of it.
@@ -160,13 +162,21 @@ impl ModsHere {
     /// them in.
     pub fn map_changes(&self) -> Changes {
         let up = self.up.values().map(|up| &up.put.shown.things);
-        Changes::of_all(
+        let mut changes = Changes::of_all(
             self.mods
                 .iter()
                 .map(|it| &it.things)
                 .chain(up)
                 .map(|it| &it.map),
-        )
+        );
+        changes.lets.clone_from(&self.lets);
+        changes
+    }
+
+    /// Takes in who has the shops from now on.
+    fn let_shops(&mut self, told: ShopLets) {
+        self.up_count += 1;
+        self.lets = told.lets.map(Arc::new);
     }
 
     fn replace(&mut self, mods: Vec<ModShown>) {
@@ -1104,6 +1114,7 @@ impl Client {
         self.session.mods.replace(Vec::new());
         self.session.mods.up.clear();
         self.session.mods.up_count += 1;
+        self.session.mods.lets = None;
         self.session.nature = NatureRules::default();
         self.session.sea = SeaLaws::default();
         self.laws_asked = None;
@@ -1316,6 +1327,9 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Modded) => Modded::decode(&bytes)
                     .map(|modded| self.take_mods(modded))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Lets) => ShopLets::decode(&bytes)
+                    .map(|told| self.session.mods.let_shops(told))
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Laws) => WorldLaws::decode(&bytes)
                     .map(|laws| match laws {

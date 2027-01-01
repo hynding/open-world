@@ -27,8 +27,8 @@ use std::collections::BTreeMap;
 /// How far apart the middles of two stalls beside each other are, how far
 /// they are from the middle of the footpath, and how far from its ends, in
 /// metres.
-const STALL_EVERY_M: f64 = 4.4;
-const FROM_PATH_M: f64 = 3.3;
+pub(super) const STALL_EVERY_M: f64 = 4.4;
+pub(super) const FROM_PATH_M: f64 = 3.3;
 const FROM_ENDS_M: f64 = 6.0;
 /// A stall's width, height and depth, in metres.
 const STALL_M: Vec3 = Vec3::new(3.0, 3.1, 2.6);
@@ -168,10 +168,12 @@ fn is_driven(roads: &[&Stretch], at: Geodetic) -> bool {
 impl Town {
     /// Puts the stalls out in the markets near `players` that are to be held,
     /// and takes them in after it. Nobody sees either happen. Returns how
-    /// many stalls were put out and where, if any were.
+    /// many stalls were put out and where, if any were. None is put where one of `stages` or
+    /// its crowd is.
     pub(super) fn set_markets_out(
         &mut self,
         is_held: bool,
+        stages: &[Stage],
         players: &[DVec3],
         physics: &mut dyn PhysicsPort,
         world: &mut World,
@@ -194,8 +196,8 @@ impl Town {
                 .fold(f64::MAX, f64::min);
             let is_out = self
                 .shops
-                .get(stalls.start)
-                .is_some_and(|unit| !unit.entities.is_empty());
+                .get(stalls.clone())
+                .is_some_and(|units| units.iter().any(|unit| !unit.entities.is_empty()));
             let is_there = self.stretches.contains_key(&market.tile);
             let first_seen = market.seen.is_none();
             let puts_out = is_held
@@ -211,7 +213,7 @@ impl Town {
             if puts_out {
                 let first = self.shops.get(stalls.start).map(|unit| unit.counter);
                 put_out = first.map(|at| (stalls.len(), at));
-                let solid = self.put_stalls_out(stalls, physics, world);
+                let solid = self.put_stalls_out(stalls, stages, physics, world);
                 if let Some(market) = self.markets.get_mut(index) {
                     market.solid = solid;
                 }
@@ -357,6 +359,7 @@ impl Town {
                     entities: Vec::new(),
                     busked: None,
                     premises: Premises::Stall,
+                    stage: Default::default(),
                 });
             }
             self.markets.push(Market {
@@ -487,6 +490,7 @@ impl Town {
     fn put_stalls_out(
         &mut self,
         stalls: std::ops::Range<usize>,
+        stages: &[Stage],
         physics: &mut dyn PhysicsPort,
         world: &mut World,
     ) -> Vec<BodyId> {
@@ -498,6 +502,9 @@ impl Town {
                 continue;
             };
             let (at, front) = (unit.counter, unit.door);
+            if stages.iter().any(|stage| stage.needs(at)) {
+                continue;
+            }
             let frame = LocalFrame::at(at);
             let ahead = frame.to_local(front.to_ecef());
             let faces_rad = ahead.x.atan2(-ahead.z);
