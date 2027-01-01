@@ -616,3 +616,8 @@ core crate, and any exception to the engineering standards.
 | [1410](1410-stunts-come-from-how-a-thing-rides.md) | Stunts come from how a thing rides, and are measured beside it |
 | [1411](1411-trouble-in-the-streets-uses-what-is-there.md) | Trouble in the streets uses the drivers, crews and figures that are there |
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |
+| [1520](1520-car-parks-get-their-roofs-and-arms-from-their-own-shape.md) | Car parks get their solar roofs and barrier arms from their own shape |
+| [1521](1521-grass-is-trampled-where-it-is-drawn.md) | Grass is trampled where it is drawn |
+| [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
+| [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
+| [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |

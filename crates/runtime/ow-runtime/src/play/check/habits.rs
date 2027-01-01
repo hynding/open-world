@@ -86,14 +86,14 @@ fn there_are_cats_in_town_by_day() {
 fn cats_run_off_a_cat_that_strays() {
     let mut session = morning(
         Coast::with_many_houses().unwrap(),
-        (0.0, 80.0),
+        (0.0, 190.0),
         &[("territory.strays_every_s", 2.0)],
     );
     wait_for(&mut session, "rival", |watch| watch.driven_off >= 1);
     // On its own ground each does as it likes.
     let session = morning(
         Coast::with_many_houses().unwrap(),
-        (0.0, 80.0),
+        (0.0, 190.0),
         &[("territory.enabled", 0.0)],
     );
     assert_eq!(resource::<WildlifeWatch>(&session).driven_off, 0);

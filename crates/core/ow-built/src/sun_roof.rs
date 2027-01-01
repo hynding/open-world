@@ -332,7 +332,7 @@ mod tests {
     fn long_rows_are_shared_out_among_roofs_and_short_ones_have_none() {
         let bays = |ranges: &[std::ops::Range<i64>]| ranges.iter().cloned().flatten().collect();
         assert_eq!(stretches(&bays(&[0..3, 10..15])), [(10, 5)]);
-        assert_eq!(stretches(&bays(&[0..25])), [(0, 8), (8, 8), (16, 9)]);
+        assert_eq!(stretches(&bays(&[(0..13), (13..25)])), [(0, 8), (8, 8), (16, 9)]);
     }
 
     #[test]

@@ -58,11 +58,11 @@ const LIES_BRIGHTER: f32 = 0.25;
 /// to a tuft then, how far from it they lie and how long they are at least and at most, in
 /// metres, how far each turns from the way of the others, in radians, and how bright its foot
 /// and its tip are against the ground.
-const LAID_BLADES: usize = 14;
-const LAID_WITHIN_M: f64 = 0.24;
+const LAID_BLADES: usize = 20;
+const LAID_WITHIN_M: f64 = 0.34;
 const LAID_LONG_M: (f64, f64) = (0.1, 0.22);
 const LAID_TURNS: f64 = 0.45;
-const LAID_TONES: (f32, f32) = (1.15, 1.9);
+const LAID_TONES: (f32, f32) = (1.15, 1.7);
 /// How often a patch that is being walked on is made anew, at most, in frames.
 const TRODDEN_EVERY: u32 = 6;
 /// How much of a green picture's red and of its blue the green has to be.
