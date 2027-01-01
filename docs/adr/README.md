@@ -705,3 +705,6 @@ core crate, and any exception to the engineering standards.
 | [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
+| [1800](1800-what-lies-below-follows-from-a-geologic-map.md) | What lies below the ground follows from a geologic map and from how the ground lies |
+| [1801](1801-digging-meets-what-lies-below.md) | Digging meets what lies below |
+| [1802](1802-slides-and-roots-depend-on-soil-and-rock.md) | Landslides and roots depend on soil and rock |
