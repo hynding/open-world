@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 111;
+pub const PLAY_FORMAT_VERSION: u32 = 112;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -470,11 +470,17 @@ pub enum PlayerActivity {
     OnSeesaw,
     /// Sitting on a branch in the crown of a tree.
     InTree,
+    /// In a storm drain under a street, or on the rungs down to it.
+    InDrain,
+    /// Hand over hand along the bars of a playground.
+    OnBars,
+    /// On top of the climbing dome of a playground.
+    OnDome,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 42] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -514,6 +520,9 @@ impl PlayerActivity {
         Self::OnSlide,
         Self::OnSeesaw,
         Self::InTree,
+        Self::InDrain,
+        Self::OnBars,
+        Self::OnDome,
     ];
 
     /// The activity's code on the wire.
@@ -571,6 +580,9 @@ impl PlayerActivity {
             Self::OnSlide => "on a slide",
             Self::OnSeesaw => "on a seesaw",
             Self::InTree => "up a tree",
+            Self::InDrain => "in a storm drain",
+            Self::OnBars => "on the bars",
+            Self::OnDome => "on the climbing dome",
         }
     }
 

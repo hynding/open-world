@@ -101,6 +101,44 @@ pub fn whirl_in(
     })
 }
 
+/// The sides of the squares of land each of which has one or none, in radians of latitude and
+/// of longitude: some 190 metres.
+const SQUARE_RAD: f64 = 3.0e-5;
+/// The mean radius of the Earth, in metres.
+const EARTH_M: f64 = 6_371_008.8;
+
+/// The dust devils within some metres of a place, which is a latitude and a longitude in
+/// radians, with the places of their feet. The rest is as for [`whirl_in`].
+pub fn whirls_near(
+    (latitude_rad, longitude_rad): (f64, f64),
+    within_m: f64,
+    (seconds, wavers): (f64, f64),
+    wind_m_s: (f64, f64),
+) -> Vec<(Whirl, (f64, f64))> {
+    if wavers <= WAVERS_FROM {
+        return Vec::new();
+    }
+    let rows = (within_m.max(0.0) / (SQUARE_RAD * EARTH_M)).ceil() as i64;
+    let narrows = latitude_rad.cos().max(0.1);
+    let columns = (rows as f64 / narrows).ceil() as i64;
+    let square = |rad: f64| (rad / SQUARE_RAD).floor() as i64;
+    let (row, column) = (square(latitude_rad), square(longitude_rad));
+    (row - rows..=row + rows)
+        .flat_map(|row| (column - columns..=column + columns).map(move |east| (row, east)))
+        .filter_map(|(row, column)| {
+            let whirl = whirl_in((row, column), seconds, wavers, wind_m_s)?;
+            let (east, north) = whirl.begins_at;
+            let at = (
+                (row as f64 + north) * SQUARE_RAD + whirl.gone_m.1 / EARTH_M,
+                (column as f64 + east) * SQUARE_RAD + whirl.gone_m.0 / (EARTH_M * narrows),
+            );
+            let north_m = (at.0 - latitude_rad) * EARTH_M;
+            let east_m = (at.1 - longitude_rad) * EARTH_M * narrows;
+            (north_m.hypot(east_m) <= within_m).then_some((whirl, at))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

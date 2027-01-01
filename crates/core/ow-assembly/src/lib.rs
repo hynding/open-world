@@ -22,6 +22,7 @@
 mod assembly;
 mod bells;
 mod carousel;
+mod drains;
 mod drop;
 mod escalator;
 mod holding;
@@ -38,6 +39,7 @@ mod wheel_parties;
 pub use assembly::{Assembly, AssemblyError, Connection, Part, Piece, PieceShape, Placed};
 pub use bells::BellRules;
 pub use carousel::{Carousel, CarouselError, CarouselShape, Mount};
+pub use drains::DrainRules;
 pub use drop::{DropError, DropLeg, DropShape, DropTower};
 pub use escalator::EscalatorRules;
 pub use holding::{Holding, Solid};

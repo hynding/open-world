@@ -201,6 +201,9 @@ fn lit_up(light: SkyLight, flash: f32) -> SkyLight {
     }
 }
 
+/// The share of the sky's light that is left in a storm drain.
+const DEEP_SHARE: f32 = 0.2;
+
 /// Keeps the renderer's sun, ambient light, background and haze in step
 /// with a moment in time and the camera's position.
 #[derive(Debug)]
@@ -209,6 +212,7 @@ pub struct SkyLayer {
     seconds_per_second: f64,
     weather: Option<Weather>,
     under_sea_m: Option<f64>,
+    is_deep: bool,
     shade: Option<CloudShade>,
     toward: Option<DVec3>,
     low_over: f64,
@@ -233,6 +237,7 @@ impl SkyLayer {
             },
             weather: None,
             under_sea_m: None,
+            is_deep: false,
             shade: None,
             toward: None,
             low_over: 0.0,
@@ -254,6 +259,11 @@ impl SkyLayer {
     /// none when it is in the air.
     pub fn set_under_sea(&mut self, depth_m: Option<f64>) {
         self.under_sea_m = depth_m;
+    }
+
+    /// Sets whether the eye is in a storm drain, where the lamps have to do.
+    pub fn set_deep(&mut self, is_deep: bool) {
+        self.is_deep = is_deep;
     }
 
     /// Sets what the clouds before the sun do to its light, or nothing for the
@@ -387,6 +397,11 @@ impl SkyLayer {
             light.exposure_ev100 += (EYE_ADAPTS * seen.max(0.01).log2()) as f32;
         }
         light = lit_up(light, self.flash);
+        if self.is_deep
+            && let LightKind::Directional { illuminance_lux } = &mut desc.kind
+        {
+            *illuminance_lux = 0.0;
+        }
         let result = match self.sun {
             Some(handle) => ports.render.update_light(handle, desc),
             None => ports.render.spawn_light(desc).map(|handle| {
@@ -401,11 +416,13 @@ impl SkyLayer {
                 .telemetry
                 .log(Severity::Error, "sky", &format!("sun not drawn: {error}"));
         }
+        // Next to nothing of the sky's light comes down there.
+        let share = if self.is_deep { DEEP_SHARE } else { 1.0 };
         ports.render.set_environment(EnvironmentDesc {
-            clear_color: light.sky_color,
+            clear_color: light.sky_color.map(|part| part * share),
             ambient_color: light.ambient_color,
-            ambient_lux: light.ambient_lux,
-            fog_color: light.haze_color,
+            ambient_lux: light.ambient_lux * share,
+            fog_color: light.haze_color.map(|part| part * share),
             fog_half_distance_m: light.haze_half_distance_m,
             shimmer: self.shimmer,
         });

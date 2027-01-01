@@ -8,6 +8,7 @@
 
 use crate::ClientPorts;
 use crate::earth::built::BuiltLayer;
+use crate::earth::drains::DrainLayer;
 use crate::earth::landmarks::LandmarkLayer;
 use crate::earth::terrain::TerrainLayer;
 use ow_math::{DVec3, Transform, Vec3};
@@ -50,6 +51,13 @@ const TUNNELS_WITHIN_M: f64 = 70.0;
 const TUNNEL_LUMENS: f32 = 9_000.0;
 const TUNNEL_DAY_TIMES: f32 = 45.0;
 const TUNNEL_REACH_M: f32 = 24.0;
+/// The same of the lamps under the covers in the streets.
+const DRAINS_WITHIN_M: f64 = 150.0;
+const DRAIN_LIGHTS: usize = 5;
+const DRAIN_LUMENS: f32 = 2_200.0;
+/// How many times as much they give by day, to an eye that is used to daylight.
+const DRAIN_DAY_TIMES: f32 = 400.0;
+const DRAIN_REACH_M: f32 = 22.0;
 const TUNNEL_COLOR: [f32; 3] = [1.0, 0.88, 0.7];
 /// How far under a lamp of a tunnel its light starts, in metres.
 const UNDER_CEILING_M: f64 = 0.5;
@@ -148,6 +156,8 @@ pub(crate) struct Lit<'a> {
     pub(crate) stages: &'a [Transform],
     /// The lights of the garlands of a festival that are near.
     pub(crate) garlands: Vec<LightDesc>,
+    /// The storm drains that somebody is in.
+    pub(crate) drains: &'a DrainLayer,
 }
 
 /// The lights of the stages near an eye.
@@ -220,6 +230,7 @@ impl StreetLamps {
             tunnels,
             stages,
             garlands,
+            drains,
         } = lit;
         let Some(built) = built else {
             return self.place(render, &[]);
@@ -278,6 +289,21 @@ impl StreetLamps {
                 shadows_to_m: 0.0,
                 mask: None,
             });
+        // The lamps in the storm drains burn as weakly by day as by night, and the eye is used
+        // to the one or the other.
+        let in_drains = (drains
+            .lamps_near(eye, DRAINS_WITHIN_M, DRAIN_LIGHTS)
+            .into_iter())
+        .map(|lamp| LightDesc {
+            kind: LightKind::Point {
+                power_lumens: DRAIN_LUMENS * (1.0 + (DRAIN_DAY_TIMES - 1.0) * bright(sky)),
+                range_m: DRAIN_REACH_M,
+            },
+            color: TUNNEL_COLOR,
+            transform: Transform::from_translation(lamp),
+            shadows_to_m: 0.0,
+            mask: None,
+        });
         // The lamps among what players and mods put down.
         let most = if on { PLACED_LIGHTS } else { 0 };
         let placed = landmarks
@@ -310,6 +336,7 @@ impl StreetLamps {
             .chain(halls)
             .chain(placed)
             .chain(in_tunnels)
+            .chain(in_drains)
             .chain(stage_lights(if on { stages } else { &[] }, eye))
             .chain(garlands)
             .chain(lamps.into_iter().map(light_at))

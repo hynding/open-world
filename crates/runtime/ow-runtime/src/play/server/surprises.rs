@@ -1,10 +1,11 @@
 //! What happens near a player that nobody planned: a walker who has lost their way in the
 //! hills, bees that have left their hive, an aeroplane that has to come down where there is
-//! room, and a road that falls in.
+//! room, a road that falls in, and a driver who comes the wrong way.
 //!
 //! There is one of each at the most at a time, and any player can take part. A tool or a check
 //! has one happen by putting a [`Surprise`] in the server's world.
 
+mod astray;
 mod bees;
 mod hiker;
 mod landing;
@@ -12,7 +13,7 @@ mod sinkhole;
 
 use super::{PlayServer, Player};
 use crate::ServerContext;
-use ow_agents::LostHikerRules;
+use ow_agents::{LostHikerRules, WrongWayRules};
 use ow_character::Mode;
 use ow_destruction::SinkholeRules;
 use ow_flight::{AirShowRules, ForcedLandingRules};
@@ -42,6 +43,8 @@ pub enum Surprise {
     Ditching,
     /// A road falls in.
     Sinkhole,
+    /// A driver comes along a street the wrong way.
+    WrongWay,
 }
 
 /// What there is of all this in a session, kept as a resource of the server's world for checks
@@ -77,6 +80,11 @@ pub struct SurpriseWatch {
     pub sinkhole: Option<(Geodetic, f64, bool)>,
     /// How many roads have fallen in.
     pub sinkholes: u32,
+    /// Where a driver is who came the wrong way, which way they face, in radians, how fast they
+    /// go, in metres per second, and whether they have noticed.
+    pub wrong_way: Option<(Geodetic, f64, f64, bool)>,
+    /// How many of them have turned round.
+    pub turned_round: u32,
 }
 
 /// The rules of all of them.
@@ -86,6 +94,7 @@ pub(super) struct Rules {
     pub(super) bees: BeeRules,
     pub(super) landing: ForcedLandingRules,
     pub(super) sinkhole: SinkholeRules,
+    pub(super) wrong_way: WrongWayRules,
     pub(super) air_show: AirShowRules,
 }
 
@@ -100,6 +109,7 @@ pub(super) struct Surprises {
     bees: bees::Swarms,
     landing: landing::Landings,
     holes: sinkhole::Sinkholes,
+    astray: astray::Astray,
     watch: SurpriseWatch,
 }
 
@@ -114,6 +124,7 @@ impl Surprises {
             bees: bees::Swarms::default(),
             landing: landing::Landings::default(),
             holes: sinkhole::Sinkholes::default(),
+            astray: astray::Astray::default(),
             watch: SurpriseWatch::default(),
         }
     }
@@ -125,6 +136,7 @@ impl Surprises {
             Surprise::Bees => self.bees.has_one(),
             Surprise::Landing | Surprise::Ditching => self.landing.has_one(),
             Surprise::Sinkhole => self.holes.has_one(),
+            Surprise::WrongWay => self.astray.has_one(),
         }
     }
 
@@ -189,6 +201,7 @@ impl PlayServer {
                 self.look_for_bees(asked, context);
                 self.look_for_landings(asked, looked_s, context);
                 self.look_for_sinkholes(asked, looked_s, context);
+                self.look_for_the_astray(asked, looked_s, context);
             }
             self.surprises.wanted = self
                 .surprises
@@ -202,6 +215,7 @@ impl PlayServer {
         self.bees_go_on(dt, context);
         self.landing_goes_on(dt, context);
         self.sinkhole_goes_on(dt, context);
+        self.astray_goes_on(dt, context);
         context.world.insert_resource(self.surprises.watch.clone());
     }
 

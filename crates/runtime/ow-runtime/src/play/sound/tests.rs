@@ -286,6 +286,17 @@ fn a_fountain_is_heard_while_it_runs() {
 }
 
 #[test]
+fn a_dust_devil_is_heard_while_it_is_near() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.whirls = vec![aside(6.0)];
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::Grit) && listener.goes_on(Recipe::Gale));
+    listener.around.whirls.clear();
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::Grit) && !listener.goes_on(Recipe::Gale));
+}
+
+#[test]
 fn a_car_is_heard_as_it_comes_by_and_a_parked_one_is_not() {
     let mut listener = Listener::new(PlayerActivity::OnFoot);
     // A parked one drops onto its wheels when it is put there, and is lifted

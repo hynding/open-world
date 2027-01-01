@@ -588,6 +588,13 @@ core crate, and any exception to the engineering standards.
 | [1321](1321-meshes-come-ready-for-the-renderer-from-an-errand.md) | Meshes come ready for the renderer from an errand |
 | [1322](1322-the-ground-under-the-eye-is-asked-for-at-once.md) | The ground under the eye is asked for all at once |
 | [1323](1323-what-a-page-makes-first-is-spread-over-frames.md) | What a page makes first is spread over frames |
+| [1330](1330-storm-drains-are-worked-out-from-the-covers.md) | Storm drains are worked out from the covers in the streets |
+| [1331](1331-a-tent-stays-in-the-bag-that-it-came-from.md) | A tent stays in the bag it came from, and dreams are of the day |
+| [1332](1332-a-driver-who-goes-the-wrong-way-is-not-traffic.md) | A driver who goes the wrong way is a surprise and not traffic |
+| [1333](1333-an-officer-holds-whom-they-have-stopped.md) | An officer holds whom they have stopped |
+| [1334](1334-a-phone-has-no-signal-under-the-ground.md) | A phone has no signal under the ground or in a storm |
+| [1335](1335-dust-devils-are-the-same-for-the-server.md) | Dust devils are worked out by the server as well |
+| [1336](1336-solar-tables-lie-on-wide-flat-roofs.md) | Solar tables lie on wide flat roofs |
 | [1340](1340-a-lift-lets-people-out-before-it-goes-on.md) | A lift lets people out before it goes on |
 | [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
 | [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |

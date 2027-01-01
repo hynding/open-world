@@ -262,6 +262,12 @@ impl PlayServer {
         if crouches && self.stop_alarm(peer, context) {
             return true;
         }
+        if crouches && (self.sleeps_in_car(peer, context) || self.use_tent(peer, true, context)) {
+            return true;
+        }
+        if crouches && self.jumps_out(peer, context) {
+            return true;
+        }
         let rules = self.haul.rules;
         let Some(player) = self.players.get(&peer) else {
             return false;

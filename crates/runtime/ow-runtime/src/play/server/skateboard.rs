@@ -14,7 +14,7 @@ use ow_vehicles::Bike;
 
 impl PlayServer {
     /// Whether a player has something with them that does this.
-    fn has_one_that(&self, peer: PeerId, effect: Effect) -> bool {
+    pub(super) fn has_one_that(&self, peer: PeerId, effect: Effect) -> bool {
         self.players.get(&peer).is_some_and(|player| {
             let mut stacks = player.inventory.stacks().iter();
             stacks.any(|stack| {

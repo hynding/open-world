@@ -47,6 +47,7 @@ mod course;
 pub(crate) mod craft;
 mod damage;
 mod decks;
+mod drains;
 mod eclipses;
 mod equipment;
 mod escalators;
@@ -149,6 +150,7 @@ mod warmth;
 mod warnings;
 mod water_mains;
 pub(crate) mod weather;
+mod whirls;
 mod wildlife;
 mod window_cleaners;
 mod wishes;
@@ -197,6 +199,7 @@ pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
     far_rescue::crew::WINCHMAN_COLOR,
 ];
 pub use bells::{BellKind, BellWatch};
+pub use drains::DrainWatch;
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use flowers::FlowerWatch;
 pub use medics::{MedicsWatch, TakeIll};
@@ -235,6 +238,7 @@ pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use surprises::{Surprise, SurpriseWatch};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
+pub use town::CampWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
@@ -253,6 +257,7 @@ pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
+pub use whirls::{RaiseWhirl, WhirlWatch};
 pub use wildlife::WildlifeWatch;
 pub use window_cleaners::WindowCleanerWatch;
 pub use wishes::WishWatch;
@@ -670,6 +675,8 @@ struct Player {
     hurt: Option<hurt::Hurt>,
     /// How they sleep, while they do.
     asleep: Option<town::Asleep>,
+    /// What they did since they last slept, for what they dream of.
+    lived: town::Lived,
     /// The attention of the law the player has drawn.
     attention: ow_agents::Attention,
     /// What the player carries, and their money.
@@ -1428,6 +1435,10 @@ pub struct PlayServer {
     rings: rings::Rows,
     playgrounds: playground::Playgrounds,
     treetops: treetops::Treetops,
+    underground: drains::Underground,
+    camp: town::Camp,
+    /// The dust devils near players.
+    whirls: whirls::Whirls,
     flowers: flowers::Flowers,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
@@ -1698,6 +1709,7 @@ impl PlayServer {
         let mut find_rules = ow_agents::FindRules::default();
         let mut march_rules = ow_agents::MarchRules::default();
         let mut surprise_rules = surprises::Rules::default();
+        let mut whirl_rules = whirls::WhirlRules::default();
         let mut time_rules = TimeRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
@@ -1765,6 +1777,7 @@ impl PlayServer {
         let mut chess_rules = ow_games::ChessRules::default();
         let mut pier_rules = ow_games::PierRules::default();
         let mut playground_rules = ow_games::PlaygroundRules::default();
+        let mut drain_rules = ow_assembly::DrainRules::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
@@ -1828,6 +1841,8 @@ impl PlayServer {
             .and_then(|()| surprise_rules.bees.apply(&rules))
             .and_then(|()| surprise_rules.landing.apply(&rules))
             .and_then(|()| surprise_rules.sinkhole.apply(&rules))
+            .and_then(|()| whirl_rules.apply(&rules))
+            .and_then(|()| surprise_rules.wrong_way.apply(&rules))
             .and_then(|()| surprise_rules.air_show.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
@@ -1895,6 +1910,7 @@ impl PlayServer {
             .and_then(|()| pier_rules.apply(&rules))
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| playground_rules.apply(&rules))
+            .and_then(|()| drain_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
@@ -2028,6 +2044,9 @@ impl PlayServer {
             rings: rings::Rows::new(rings_rules),
             playgrounds: playground::Playgrounds::new(playground_rules),
             treetops: treetops::Treetops::default(),
+            underground: drains::Underground::new(drain_rules),
+            camp: town::Camp::default(),
+            whirls: whirls::Whirls::new(whirl_rules),
             flowers: flowers::Flowers::default(),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
@@ -2226,6 +2245,8 @@ impl PlayServer {
             self.surprises.rules.bees.rule_set(),
             self.surprises.rules.landing.rule_set(),
             self.surprises.rules.sinkhole.rule_set(),
+            self.surprises.rules.wrong_way.rule_set(),
+            self.whirls.rules.rule_set(),
             self.surprises.rules.air_show.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
@@ -2318,6 +2339,8 @@ impl PlayServer {
     fn activity(&self, player: &Player) -> PlayerActivity {
         if let Some(activity) = self.special_activity(player) {
             activity
+        } else if player.driving.is_some() && player.asleep.is_some() {
+            PlayerActivity::Sleeping
         } else if player.driving.is_some() {
             PlayerActivity::Driving
         } else if player.along.is_some() {
@@ -2628,6 +2651,7 @@ impl PlayServer {
                 attention: lasting::attention_of(heat, &self.town.law),
                 hurt: None,
                 asleep: None,
+                lived: town::Lived::default(),
                 inventory,
                 panel: Panel::Closed,
                 put_by_steps: None,
@@ -3619,6 +3643,10 @@ impl PlayServer {
             self.use_rings(peer, context);
             return;
         }
+        if (self.players.get(&peer)).is_some_and(Player::is_below) {
+            self.use_drain(peer, context);
+            return;
+        }
         if (self.players.get(&peer)).is_some_and(|player| player.at_play.is_some()) {
             self.use_playground(peer, context);
             return;
@@ -3748,6 +3776,12 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_playground(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_drain(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_tent(peer, false, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
@@ -4030,7 +4064,10 @@ impl PlayServer {
                 true if hitch.is_some() => hitch.unwrap_or_default().to_owned(),
                 true => match self.way_besides(peer, player, seconds) {
                     Some(fare) => format!("{fare}. Press E to get out"),
-                    None => "Press E to get out".to_owned(),
+                    None => self
+                        .car_bed_prompt(player, hour)
+                        .unwrap_or("Press E to get out")
+                        .to_owned(),
                 },
                 false if flat => "The tyres are flat".to_owned(),
                 false => self.way_besides(peer, player, seconds).unwrap_or_default(),
@@ -4061,6 +4098,9 @@ impl PlayServer {
             .filter(|_| player.on_rings.is_some())
         {
             return prompt;
+        }
+        if player.is_below() {
+            return self.drain_prompt(player).unwrap_or_default();
         }
         if player.at_play.is_some() {
             return self.playground_prompt(player).unwrap_or_default();
@@ -4187,6 +4227,8 @@ impl PlayServer {
                 .or_else(|| self.chess_prompt(player))
                 .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.playground_prompt(player))
+                .or_else(|| self.drain_prompt(player))
+                .or_else(|| self.tent_prompt(peer, player))
                 .or_else(|| self.detector_prompt(peer))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
@@ -5185,6 +5227,9 @@ impl ServerModule for PlayServer {
             self.step_rings(&inputs, dt, context);
             self.step_playgrounds(&inputs, dt, context);
             self.step_treetops(&inputs, context);
+            self.step_drains(&inputs, dt, context);
+            self.step_camp(context);
+            self.step_whirls(context);
             self.step_flowers(context);
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);

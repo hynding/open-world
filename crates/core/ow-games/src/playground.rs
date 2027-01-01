@@ -34,6 +34,10 @@ rule_struct! {
         /// How hard somebody kicks off the ground on a seesaw: how fast the plank turns then,
         /// in radians per second.
         kick_rad_s: 0.78,
+        /// How fast somebody goes along the bars by their hands, in metres per second.
+        bars_m_s: 0.75,
+        /// How fast somebody climbs over the dome, in metres per second.
+        dome_m_s: 0.7,
         /// The shortest time somebody of the town rests between two turns, in seconds.
         rests_least_s: 5.0,
         /// The longest they do, in seconds.

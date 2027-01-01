@@ -467,11 +467,26 @@ pub enum StandIn {
     Garland,
     /// A gate over such a path with the name of that festival on it, measured in the same way.
     FestivalGate,
+    /// A storm drain from one chamber to the next, seen from within: how wide, how high and how
+    /// long it is from the middle of the one to that of the other. The origin is on its floor
+    /// at the near end and it runs along -Z; its far end is as much lower as the ground drop.
+    Drain,
+    /// The chamber under an iron cover, seen from within: how wide it is, and how high from its
+    /// floor up to the cover. The origin is on its floor in the middle, and the rungs are on the
+    /// side toward -Z. The first three numbers of its colour say where drains go off: each how
+    /// far to the left of the rungs, as a share of a full turn, or 0 for none.
+    DrainChamber,
+    /// The hole in a road whose iron cover lies beside it, measured across the hole. The origin
+    /// is on the road in the middle.
+    OpenManhole,
+    /// A small tent somebody has pitched, as wide, high and long as its size, with its way in
+    /// toward -Z. The origin is on the ground in the middle.
+    Tent,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 158] = [
+    pub const ALL: [Self; 162] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -630,6 +645,10 @@ impl StandIn {
         Self::GoingDown,
         Self::Garland,
         Self::FestivalGate,
+        Self::Drain,
+        Self::DrainChamber,
+        Self::OpenManhole,
+        Self::Tent,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

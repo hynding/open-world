@@ -5,10 +5,12 @@
 //! planks of the seesaws are things of the world, set up near players and moved here.
 
 use super::{PlayServer, Player};
+use crate::ring_mesh::HAND_UP_M;
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_built::{
-    Plaything, PlaythingKind, SEESAW_PIVOT_M, SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M,
-    SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M, SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M,
+    BARS_ASIDE_M, BARS_HALF_M, DOME_RINGS_M, Plaything, PlaythingKind, SEESAW_PIVOT_M,
+    SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M, SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M,
+    SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M,
 };
 use ow_character::Mode;
 use ow_entity::{Entity, World};
@@ -21,6 +23,10 @@ use ow_props::Prop;
 use ow_session::{Appearance, Dents, PlayerActivity, PrimitiveShape, StandIn};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI};
+
+mod frames;
+
+use frames::{Along, Over};
 
 /// How near a player a thing is set up, and beyond which it is taken away, in metres.
 const SET_UP_WITHIN_M: f64 = 120.0;
@@ -114,8 +120,14 @@ pub(super) enum On {
     Slide(Key, SlideRun),
     /// An end of a seesaw, 0 for the back one and 1 for the front one.
     Seesaw(Key, usize),
+    /// The bars, hand over hand.
+    Bars(Key, Along),
+    /// The climbing dome.
+    Dome(Key, Over),
     /// A branch of a tree.
     Branch(super::treetops::Seat),
+    /// Nothing: they are in a storm drain.
+    Drain(super::drains::Below),
 }
 
 impl AtPlay {
@@ -125,7 +137,10 @@ impl AtPlay {
             On::Swing(..) => PlayerActivity::OnSwing,
             On::Slide(..) => PlayerActivity::OnSlide,
             On::Seesaw(..) => PlayerActivity::OnSeesaw,
+            On::Bars(..) => PlayerActivity::OnBars,
+            On::Dome(..) => PlayerActivity::OnDome,
             On::Branch(_) => PlayerActivity::InTree,
+            On::Drain(_) => PlayerActivity::InDrain,
         }
     }
 }
@@ -190,6 +205,10 @@ pub struct PlaygroundWatch {
     pub slides: u32,
     /// How many times a player's end of a seesaw came down after it had been up.
     pub ups_and_downs: u32,
+    /// How many times a player went along the bars from one end to the other.
+    pub bars: u32,
+    /// How many times a player came to the top of a dome.
+    pub domes: u32,
     /// How many times somebody of the town came down a slide.
     pub slides_by_town: u32,
     /// The farthest off straight down somebody of the town has swung, in radians.
@@ -415,8 +434,10 @@ impl PlayServer {
             && !self.players.values().any(|player| {
                 player.at_play.is_some_and(|play| match play.on {
                     On::Swing(on, its) | On::Seesaw(on, its) => on == key && its == seat,
-                    On::Slide(on, _) => on == key,
-                    On::Branch(_) => false,
+                    On::Slide(on, _) | On::Bars(on, _) => on == key,
+                    // There is room for many on a dome.
+                    On::Dome(..) => false,
+                    On::Branch(_) | On::Drain(_) => false,
                 })
             })
     }
@@ -466,7 +487,21 @@ impl PlayServer {
                         offer(there((out_m, 0.0, 0.0)), On::Seesaw(*key, seat), seat);
                     }
                 }
-                PlaythingKind::Dome | PlaythingKind::Bars => {}
+                PlaythingKind::Bars => {
+                    let (along_m, left_m) = thing.stands(here);
+                    let (out_m, side_m) = (along_m.abs(), left_m.abs());
+                    if out_m < BARS_HALF_M + REACH_M && side_m < BARS_ASIDE_M + REACH_M * 0.5 {
+                        let faces_rad = player.character.facing_rad - thing.laid.heading_rad;
+                        let on = Along::from(along_m, faces_rad);
+                        offer(side_m.max(out_m - BARS_HALF_M), On::Bars(*key, on), 0);
+                    }
+                }
+                PlaythingKind::Dome => {
+                    let (along_m, left_m) = thing.stands(here);
+                    let out_m = along_m.hypot(left_m) - DOME_RINGS_M[0].0;
+                    let on = Over::from(left_m.atan2(along_m));
+                    offer(out_m.max(0.0), On::Dome(*key, on), 0);
+                }
             }
         }
         nearest.map(|(_, on)| on)
@@ -489,7 +524,11 @@ impl PlayServer {
                     "Somebody has to sit at the other end. Press E to get off"
                 }
                 On::Seesaw(..) => "Hold forward to kick off the ground. Press E to get off",
+                On::Bars(..) => "Keep going forward to go on hand over hand. Press E to let go",
+                On::Dome(_, over) if over.is_on_top() => "Press E to climb down",
+                On::Dome(..) => "Hold forward to climb up. Press E to jump down",
                 On::Branch(_) => "Press E to climb down, or Space to jump off",
+                On::Drain(_) => "",
             };
             return Some(words.to_owned());
         }
@@ -497,7 +536,9 @@ impl PlayServer {
             Some(On::Swing(..)) => "Press E to sit down on the swing",
             Some(On::Slide(..)) => "Press E to go down the slide",
             Some(On::Seesaw(..)) => "Press E to sit down on the seesaw",
-            Some(On::Branch(_)) => return None,
+            Some(On::Bars(..)) => "Press E to take hold of the bars",
+            Some(On::Dome(..)) => "Press E to climb the dome",
+            Some(On::Branch(_) | On::Drain(_)) => return None,
             None => return self.slide_hint(player),
         };
         Some(words.to_owned())
@@ -526,9 +567,12 @@ impl PlayServer {
         };
         if let Some(play) = player.at_play {
             match play.on {
-                On::Slide(..) => {}
+                On::Slide(..) | On::Drain(_) => {}
                 On::Branch(seat) => self.climbs_down(peer, seat),
-                On::Swing(..) | On::Seesaw(..) => self.gets_off(peer, false),
+                On::Dome(key, over) if over.is_on_top() => self.goes_over(peer, key, over.back()),
+                On::Swing(..) | On::Seesaw(..) | On::Bars(..) | On::Dome(..) => {
+                    self.gets_off(peer, false);
+                }
             }
             return true;
         }
@@ -538,6 +582,8 @@ impl PlayServer {
         let words = match on {
             On::Swing(..) => "a player sat down on a swing",
             On::Slide(..) => "a player goes down a slide",
+            On::Bars(..) => "a player took hold of the bars",
+            On::Dome(..) => "a player climbs the dome",
             _ => "a player sat down on a seesaw",
         };
         if let Some(player) = self.players.get_mut(&peer) {
@@ -575,7 +621,9 @@ impl PlayServer {
                 (key, (out_m, 0.7))
             }
             On::Slide(key, _) => (key, (SLIDE_END_M.0 + SLIDE_LEDGE_M + STANDS_AHEAD_M, 0.0)),
-            On::Branch(_) => return,
+            On::Bars(key, along) => (key, (along.along_m, 0.0)),
+            On::Dome(key, over) => (key, over.lands()),
+            On::Branch(_) | On::Drain(_) => return,
         };
         let Some(thing) = self.playgrounds.out.get(&key) else {
             return;
@@ -607,7 +655,9 @@ impl PlayServer {
             .unwrap_or(thing.laid.ground_m);
         // From the end of a seesaw that is up they drop down.
         let up_m = match play.on {
-            On::Seesaw(..) => (player.place.height_m - height_m).max(0.0),
+            On::Seesaw(..) | On::Bars(..) | On::Dome(..) => {
+                (player.place.height_m - height_m).max(0.0)
+            }
             _ => 0.0,
         };
         player.place = Geodetic::new(
@@ -628,7 +678,9 @@ impl PlayServer {
         let (key, turned_rad) = match play.on {
             On::Swing(key, _) | On::Slide(key, _) | On::Seesaw(key, 0) => (key, 0.0),
             On::Seesaw(key, _) => (key, PI),
-            On::Branch(_) => return,
+            On::Bars(key, along) => (key, along.turned_rad()),
+            On::Dome(key, over) => (key, over.turned_rad()),
+            On::Branch(_) | On::Drain(_) => return,
         };
         let Some(thing) = self.playgrounds.out.get(&key) else {
             return;
@@ -637,7 +689,9 @@ impl PlayServer {
             On::Swing(_, seat) => thing.on_seat(seat),
             On::Slide(_, run) => (thing.on_chute(&run), StandIn::GoingDown),
             On::Seesaw(_, end) => (thing.on_plank(end), StandIn::Riding),
-            On::Branch(_) => return,
+            On::Bars(_, along) => (thing.on_bars(&along), StandIn::OnRings),
+            On::Dome(_, over) => thing.on_dome(&over),
+            On::Branch(_) | On::Drain(_) => return,
         };
         player.place = Geodetic::from_ecef(play.shown.translation);
         player.character.facing_rad = thing.laid.heading_rad + turned_rad;
@@ -722,8 +776,12 @@ impl PlayServer {
             return;
         };
         let key = match play.on {
-            On::Swing(key, _) | On::Slide(key, _) | On::Seesaw(key, _) => key,
-            On::Branch(_) => return,
+            On::Swing(key, _)
+            | On::Slide(key, _)
+            | On::Seesaw(key, _)
+            | On::Bars(key, _)
+            | On::Dome(key, _) => key,
+            On::Branch(_) | On::Drain(_) => return,
         };
         let there = play.shown.translation;
         if !self.playgrounds.out.contains_key(&key)
@@ -745,6 +803,25 @@ impl PlayServer {
             On::Swing(_, seat) | On::Seesaw(_, seat) => {
                 pushed.insert((key, *seat), push);
             }
+            On::Bars(_, along) => {
+                if along.goes(push, rules.bars_m_s, dt) {
+                    self.playgrounds.watch.bars += 1;
+                    (context.ports.telemetry).log(
+                        Severity::Info,
+                        "play",
+                        "a player went along all the bars",
+                    );
+                }
+            }
+            On::Dome(_, over) => {
+                let round = f64::from(input.right);
+                let was_on_top = over.is_on_top();
+                if over.goes((push, round), rules.dome_m_s, dt) {
+                    self.gets_off(peer, false);
+                } else if over.is_on_top() && !was_on_top {
+                    self.playgrounds.watch.domes += 1;
+                }
+            }
             On::Slide(_, run) => {
                 if goes_down(run, &rules, dt) {
                     self.gets_off(peer, false);
@@ -756,7 +833,7 @@ impl PlayServer {
                     );
                 }
             }
-            On::Branch(_) => {}
+            On::Branch(_) | On::Drain(_) => {}
         }
     }
 
@@ -944,11 +1021,7 @@ impl PlayServer {
             }
         }
         for (key, laid) in &self.playgrounds.all {
-            let is_used = matches!(
-                laid.kind,
-                PlaythingKind::Swings | PlaythingKind::Slide | PlaythingKind::Seesaw
-            );
-            if !is_used || self.playgrounds.out.contains_key(key) {
+            if self.playgrounds.out.contains_key(key) {
                 continue;
             }
             let mut thing = Thing {
@@ -1001,6 +1074,7 @@ impl PlayServer {
                 .fork(key.1 as u64)
                 .fork(day as u64);
             let (share, what) = match thing.laid.kind {
+                PlaythingKind::Dome | PlaythingKind::Bars => continue,
                 PlaythingKind::Seesaw => (rules.waits_share, "waits by a seesaw"),
                 PlaythingKind::Swings => (rules.used_share, "is at the swings"),
                 _ => (rules.used_share, "is at a slide"),
