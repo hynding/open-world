@@ -93,6 +93,21 @@ pub struct SessionNews {
     pub mods: ModsHere,
     /// What the server's world itself is like: its gravity, its air and the rest.
     pub nature: NatureRules,
+    /// How the water runs by its beaches, and how its tide goes.
+    pub sea: SeaLaws,
+}
+
+/// What a client has to know of a world's sea to show its currents as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SeaLaws {
+    /// The rip currents.
+    pub rips: ow_ocean::RipRules,
+    /// The current of the tide.
+    pub stream: ow_ocean::StreamRules,
+    /// The tide.
+    pub tide: ow_ocean::TideRules,
+    /// The way the breakers run.
+    pub surf: ow_ocean::SurfRules,
 }
 
 /// A sound that a mod's script has played once.
@@ -1090,6 +1105,7 @@ impl Client {
         self.session.mods.up.clear();
         self.session.mods.up_count += 1;
         self.session.nature = NatureRules::default();
+        self.session.sea = SeaLaws::default();
         self.laws_asked = None;
         self.look_asked = None;
     }
@@ -1350,6 +1366,12 @@ impl Client {
             self.session.escalators.apply(&rules)?;
             self.session.nature = NatureRules::default();
             self.session.nature.apply(&rules)?;
+            let mut sea = SeaLaws::default();
+            sea.rips.apply(&rules)?;
+            sea.stream.apply(&rules)?;
+            sea.tide.apply(&rules)?;
+            sea.surf.apply(&rules)?;
+            self.session.sea = sea;
             self.car_lead.play_by(&rules)?;
             self.craft_lead.play_by(&rules)?;
             self.lead.play_by(&rules)

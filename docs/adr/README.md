@@ -553,3 +553,6 @@ core crate, and any exception to the engineering standards.
 | [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
 | [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
 | [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |
+| [1280](1280-rip-currents-go-by-the-tide.md) | Rip currents are strong at low water and weak at high water, and take townspeople too |
+| [1281](1281-the-tide-runs-along-the-coast.md) | The tide runs up the coast while it rises and down while it falls |
+| [1282](1282-rip-currents-are-seen.md) | Sandy water, foam, signs and flags show a rip current |

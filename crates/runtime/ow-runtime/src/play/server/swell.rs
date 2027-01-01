@@ -63,6 +63,7 @@ impl PlayServer {
     pub(super) fn step_tide(&mut self, simulated_seconds: f64) {
         let day = self.world_time(simulated_seconds).julian_day();
         self.config.ocean.tide_m = self.swell.tide.level_at_julian_day_m(day);
+        self.surges.inflow.tide = self.swell.tide.at_julian_day(day);
     }
 
     /// One tick of the waves: they follow the wind.

@@ -624,6 +624,7 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             white: 0.03,
             tide_m: -0.6,
             dapples: 0.7,
+            rips: 0.9,
             wind: ow_math::Vec3::new(3.0, -2.0, 0.5),
         });
         port.set_origin(DVec3::new(-2.5e6, -4.6e6, 3.5e6));
