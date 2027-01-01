@@ -1,6 +1,7 @@
 //! The client half: it receives snapshots and presents them.
 
 use crate::devices::{Aside, Device, Devices, InHand, Moment, Rumbler, Shown, Spelling, Steering};
+use crate::health::{self, Health};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
 use crate::play::treads::Treads;
@@ -14,7 +15,7 @@ use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_nature::NatureRules;
 use ow_port_net::{Delivery, NetEvent};
-use ow_port_platform::{FilePort, InputEvent, Key, TakenFile, Viewport};
+use ow_port_platform::{DevicePort, FilePort, InputEvent, Key, TakenFile, Viewport};
 use ow_port_render::CameraDesc;
 use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
@@ -26,6 +27,7 @@ use ow_session::{
     Snapshot, Speech, StandIn, Update, Wanted, Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
+use ow_speed::{Measured, Recent};
 use ow_vehicles::{CarKind, CarRules, HitchRules, Hung};
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -427,6 +429,7 @@ pub struct ClientContext<'a> {
     files: &'a mut Option<Box<dyn FilePort>>,
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
+    pub(crate) health: &'a mut Health,
 }
 
 /// The way between looking at the world from outside and playing in it, as the host
@@ -612,6 +615,28 @@ impl ClientContext<'_> {
     /// it is read aloud like a scenario's.
     pub(crate) fn show_task(&mut self, status: &PlayerStatus) {
         self.aside.task = Some((status.scenario_title.clone(), status.scenario_text.clone()));
+    }
+
+    /// Gives the player the report of the last stop as a file, or throws it away. It stays
+    /// where it is if the file cannot be written.
+    pub(crate) fn end_report(&mut self, is_kept: bool) {
+        let Some(report) = self.health.report().map(str::to_owned) else {
+            return;
+        };
+        let words = if is_kept {
+            let name = health::report_name(&report);
+            match self.give_file(&name, report.as_bytes()) {
+                Ok(place) => format!("{name} is in {place}"),
+                Err(problem) => {
+                    self.tell(problem);
+                    return;
+                }
+            }
+        } else {
+            "The report is gone".to_owned()
+        };
+        self.health.take_report();
+        self.tell(words);
     }
 
     /// Tells the player something in the next frame, as [`Client::tell`] does.
@@ -945,6 +970,7 @@ pub struct Client {
     narrator: Narrator,
     /// Puts what the player is told in their language.
     interpreter: crate::settings::Interpreter,
+    health: Health,
 }
 
 impl Client {
@@ -1004,6 +1030,7 @@ impl Client {
             files: None,
             narrator: Narrator::default(),
             interpreter: crate::settings::Interpreter::default(),
+            health: Health::default(),
         }
     }
 
@@ -1831,6 +1858,94 @@ impl Client {
         self.album_store = Some(store);
     }
 
+    /// Asks the device how it is doing from now on, to spare its battery and to show what the
+    /// game takes, and leaves with it what the game does for the case that it stops by itself.
+    /// `version` is what this build of the program is called where speeds are written down.
+    pub fn watch_device(&mut self, device: Box<dyn DevicePort>, version: &str) {
+        self.health.watch(device, version);
+    }
+
+    /// Looks in a store for the report that an adapter left under
+    /// [`FAULT_NAME`](ow_port_platform::FAULT_NAME) when the game last stopped by itself, and
+    /// lets the player choose whether they keep it. The store must answer at once or be one
+    /// that can be waited for.
+    pub fn offer_report(&mut self, store: Box<dyn ow_port_storage::StoragePort>) {
+        self.health.look_for_report(store);
+    }
+
+    /// Whether the speed of the game is to be measured, for the player to see.
+    pub(crate) fn shows_speed(&self) -> bool {
+        self.settings.shows_speed
+    }
+
+    /// Takes in how the half of the game that makes the world is doing, and writes the speed
+    /// down if the player asked for that. `measured` gives everything that was measured of it.
+    pub(crate) fn know_world_speed(
+        &mut self,
+        recent: Arc<Recent>,
+        measured: impl FnOnce() -> Measured,
+    ) {
+        self.health.know_world(recent);
+        if !self.health.is_asked_to_write() {
+            return;
+        }
+        let (client, world) = (self.ports.telemetry.measured(), measured());
+        let platform = self.ports.platform.capabilities();
+        let drawn_by = self.ports.render.capabilities().adapter_name;
+        let session = health::Session {
+            status: self.status.as_ref(),
+            // What is written to be passed on does not say where somebody was.
+            at_deg: None,
+            drawn_by: &drawn_by,
+            platform: &platform,
+            running_s: self.running_s,
+        };
+        let told = match self.health.written(&[&client, &world], &session) {
+            Ok((name, text)) => self.give(&name, &text),
+            Err(why) => why.to_owned(),
+        };
+        self.tell(&told);
+    }
+
+    /// Gives the player a text as a file, and returns the words for where it is.
+    fn give(&mut self, name: &str, text: &str) -> String {
+        let given = match &mut self.files {
+            Some(files) => files.give(name, text.as_bytes()),
+            None => return "There is nowhere to put a file".to_owned(),
+        };
+        match given {
+            Ok(place) => format!("{name} is in {place}"),
+            Err(error) => error.to_string(),
+        }
+    }
+
+    /// Asks the device how it is, and says what there is to say of the last stop.
+    fn step_health(&mut self, real_seconds: f64) {
+        if let Some(news) = self.health.news() {
+            self.tell(news);
+        }
+        if !self.health.step(real_seconds) {
+            return;
+        }
+        let platform = self.ports.platform.capabilities();
+        let drawn_by = self.ports.render.capabilities().adapter_name;
+        let own = self.status.as_ref().and_then(|status| status.follow);
+        let mut entities = self.snapshot.entities.iter();
+        let own = own.and_then(|own| entities.find(|entity| entity.id == own));
+        let at_deg = own.map(|entity| {
+            let at = ow_geo::Geodetic::from_ecef(entity.transform.translation);
+            (at.latitude_deg(), at.longitude_deg())
+        });
+        let session = health::Session {
+            status: self.status.as_ref(),
+            at_deg,
+            drawn_by: &drawn_by,
+            platform: &platform,
+            running_s: self.running_s,
+        };
+        self.health.leave_note(real_seconds * 1_000.0, &session);
+    }
+
     /// Says whether the world is kept by this process alone, so that it can
     /// wait while the player takes pictures.
     pub(crate) fn set_can_wait(&mut self, can_wait: bool) {
@@ -1882,6 +1997,7 @@ impl Client {
         self.ask_for_files(real_seconds);
         self.ask_laws();
         self.ask_look();
+        self.step_health(real_seconds);
         // A world that waits is drawn as it was, with nothing on its way.
         let world_seconds = if waits && film.is_none() {
             0.0
@@ -2073,6 +2189,7 @@ impl Client {
             place_news,
             mod_sounds,
             narrator,
+            health,
             ..
         } = self;
         let seen_tick = view.drawn_tick();
@@ -2116,6 +2233,7 @@ impl Client {
             album_store,
             files,
             can_wait: *can_wait,
+            health,
             device: devices.using(),
             devices,
             settings,

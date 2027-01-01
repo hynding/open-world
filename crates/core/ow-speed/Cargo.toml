@@ -1,0 +1,13 @@
+[package]
+name = "ow-speed"
+description = "How long the parts of a frame take: spreads, what the last second was like, records of a run and how two versions compare."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

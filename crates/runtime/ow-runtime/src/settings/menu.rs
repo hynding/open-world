@@ -13,6 +13,8 @@ use crate::{DoorStands, SaveSlot, SaveWish, Spelling, StoredGame};
 use ow_port_platform::{GamepadButton, InputEvent, Key};
 use ow_session::Guise;
 
+/// What the line to the report of the last stop says.
+const STOPPED: &str = "The game stopped by itself last time";
 /// How many keys are on a page of them.
 const KEYS_A_PAGE: usize = 5;
 /// How many things that can be done are on a page.
@@ -66,6 +68,10 @@ enum Page {
     Touch,
     /// The buttons of a gamepad, from a number on.
     Buttons(usize),
+    /// How fast the game is, and its battery.
+    Speed,
+    /// What is to become of the report of the last stop.
+    Report,
     /// Waiting for the button for an action, by its place in [`BUTTONS`].
     Button(usize),
 }
@@ -99,6 +105,10 @@ pub enum Pressed {
     LeaveOut,
     /// They were closed to be led to one of the things there are to do, by its place.
     Outing(usize),
+    /// They were closed to have the speed written down.
+    WriteSpeed,
+    /// They were closed to keep the report of the last stop in a file, or to throw it away.
+    Report(bool),
     /// They were closed to leave the game.
     Leave,
 }
@@ -162,6 +172,8 @@ pub(crate) struct Whereabouts {
     pub(crate) saved: Vec<(StoredGame, String)>,
     /// What there is to do.
     pub(crate) todo: Todo,
+    /// Whether there is a report of why the game stopped by itself the last time.
+    pub(crate) reported: bool,
 }
 
 /// What a line of the way to everything does.
@@ -298,7 +310,14 @@ impl Menu {
                     ways.push(page("Saved games", Page::Saves));
                 }
                 ways.push(page("Settings: text, sound, controls", Page::Main));
+                if at.reported {
+                    ways.push(page(STOPPED, Page::Report));
+                }
             }
+            (Page::Report, _) => ways.extend([
+                out("Keep the report in a file", Pressed::Report(true)),
+                out("Throw the report away", Pressed::Report(false)),
+            ]),
             (Page::Todo(turned), _) => {
                 match at.todo.steps {
                     _ if turned > 0 => {}
@@ -349,6 +368,9 @@ impl Menu {
                     ways.push(page("Saved games", Page::Saves));
                 }
                 ways.push(page("Settings", Page::Main));
+                if at.reported {
+                    ways.push(page(STOPPED, Page::Report));
+                }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
                 }
@@ -365,6 +387,9 @@ impl Menu {
                 if at.plays {
                     ways.push(out("Pictures and films", Pressed::Studio));
                     ways.push(out("Build a place", Pressed::Places));
+                }
+                if at.reported {
+                    ways.push(page(STOPPED, Page::Report));
                 }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
@@ -421,6 +446,9 @@ impl Menu {
                 Some(self.root)
             }
             Page::Look(_) => Some(Page::More),
+            Page::Report if self.root == Page::Game && self.whereabouts.plays => Some(Page::More),
+            Page::Report => Some(self.root),
+            Page::Speed => Some(Page::Screen),
             Page::Mouse | Page::Gamepad | Page::Touch | Page::Help | Page::Rigs => {
                 Some(Page::Controls)
             }
@@ -508,6 +536,11 @@ impl Menu {
                 },
                 self.ways().into_iter().map(|(words, _)| words).collect(),
             ),
+            Page::Report => (
+                STOPPED,
+                "It says where and why, and nothing of you. Nobody is sent it",
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
             Page::Here(from) => {
                 let (shown, goes_on) = self.doable(from);
                 let mut lines = vec![
@@ -572,6 +605,16 @@ impl Menu {
                     format!("Language: {}", settings.language.name()),
                     format!("Colours easy to tell apart: {}", on(settings.easy_colors)),
                     format!("No flashing lights: {}", on(settings.calm_lights)),
+                    "Speed and battery".to_owned(),
+                ],
+            ),
+            Page::Speed => (
+                "Settings: speed",
+                "Choose a line again for its next value",
+                vec![
+                    format!("Show how fast the game is: {}", on(settings.shows_speed)),
+                    format!("Less detail on battery: {}", on(settings.spares_battery)),
+                    "Write the speed to a file".to_owned(),
                 ],
             ),
             Page::Sound => (
@@ -935,6 +978,7 @@ impl Menu {
             | Page::Game
             | Page::More
             | Page::Saves
+            | Page::Report
             | Page::Save(_) => {
                 return match self.ways().get(number - 1) {
                     Some((_, Way::Out(pressed))) => *pressed,
@@ -966,6 +1010,7 @@ impl Menu {
             (Page::Main, 9) => return Pressed::Spell(Spelling::Saying),
             (Page::Help, 5) => return Pressed::Challenges,
             (Page::Help, 7) => return Pressed::Friends,
+            (Page::Speed, 3) => return Pressed::WriteSpeed,
             _ => self.choose(number, settings),
         }
         Pressed::Open
@@ -1096,6 +1141,9 @@ impl Menu {
             (Page::Screen, 6) => settings.language = settings.language.next(),
             (Page::Screen, 7) => settings.easy_colors = !settings.easy_colors,
             (Page::Screen, 8) => settings.calm_lights = !settings.calm_lights,
+            (Page::Screen, 9) => self.page = Page::Speed,
+            (Page::Speed, 1) => settings.shows_speed = !settings.shows_speed,
+            (Page::Speed, 2) => settings.spares_battery = !settings.spares_battery,
             (Page::Sound, 1) => louder(&mut volumes.effects),
             (Page::Sound, 2) => louder(&mut volumes.ambience),
             (Page::Sound, 3) => louder(&mut volumes.music),
@@ -1423,6 +1471,60 @@ mod tests {
             names: vec![(Key::M, "M".to_owned())],
             saved: Vec::new(),
             todo: Todo::default(),
+            reported: false,
+        }
+    }
+
+    #[test]
+    fn the_speed_is_shown_and_written_down() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        press(&mut menu, &mut settings, &[Key::Digit1, Key::Digit9]);
+        assert_eq!(menu.lines(&settings)[2], "1 Show how fast the game is: off");
+        press(&mut menu, &mut settings, &[Key::Digit1, Key::Digit2]);
+        assert!(settings.shows_speed && !settings.spares_battery);
+        let pressed = press(&mut menu, &mut settings, &[Key::Digit3]);
+        assert_eq!(pressed, Pressed::WriteSpeed);
+        press(&mut menu, &mut settings, &[Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[0], "Settings: screen");
+    }
+
+    #[test]
+    fn a_report_of_a_stop_is_kept_or_thrown_away() {
+        for plays in [true, false] {
+            let mut settings = Settings::default();
+            let door = if plays {
+                DoorStands::Inside
+            } else {
+                DoorStands::Outside
+            };
+            let mut at = whereabouts(plays, door, true);
+            let mut menu = Menu::new().at_game(at.clone());
+            let without = [menu.lines(&settings), {
+                press(&mut menu, &mut settings, &[Key::Digit9]);
+                menu.lines(&settings)
+            }];
+            assert!(!without.concat().iter().any(|line| line.contains(STOPPED)));
+            at.reported = true;
+            let mut menu = Menu::new().at_game(at);
+            let is_there = |menu: &Menu| {
+                let lines = menu.lines(&Settings::default());
+                let line = lines.iter().find(|line| line.ends_with(STOPPED));
+                line.map(|line| line.as_bytes()[0] - b'0')
+            };
+            if is_there(&menu).is_none() {
+                press(&mut menu, &mut settings, &[Key::Digit9]);
+            }
+            let number = is_there(&menu).unwrap();
+            let key = [Key::Digit1, Key::Digit2, Key::Digit3, Key::Digit4]
+                .into_iter()
+                .chain([Key::Digit5, Key::Digit6, Key::Digit7, Key::Digit8])
+                .nth(usize::from(number) - 1);
+            press(&mut menu, &mut settings, &[key.unwrap()]);
+            assert_eq!(menu.lines(&settings)[0], STOPPED);
+            let kept = press(&mut menu.clone(), &mut settings, &[Key::Digit1]);
+            assert_eq!(kept, Pressed::Report(true));
+            let gone = press(&mut menu, &mut settings, &[Key::Digit2]);
+            assert_eq!(gone, Pressed::Report(false));
         }
     }
 

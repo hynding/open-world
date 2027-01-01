@@ -4,10 +4,41 @@ use crate::report::{Report, ensure, ensure_eq, ensure_err, must, poll_until};
 use ow_math::DVec3;
 use ow_port_dialogue::{DialoguePort, DialogueRequest};
 use ow_port_nav::{AgentSize, NavMeshHandle, NavPort};
-use ow_port_platform::{FileError, FilePort, InputEvent, PlatformPort, Rumble};
+use ow_port_platform::{
+    DevicePort, FileError, FilePort, InputEvent, MAX_NOTE_BYTES, PlatformPort, Power, Rumble,
+};
 use ow_port_script::{ScriptError, ScriptHandle, ScriptHost, ScriptPort, ScriptValue};
 use ow_port_task::{Errand, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
+
+/// Checks a [`DevicePort`].
+pub fn check_device(port: &mut dyn DevicePort) -> Report {
+    let mut report = Report::new("device");
+
+    report.check("what it says can be so", || {
+        for _ in 0..3 {
+            let vitals = port.vitals();
+            if let Some(bytes) = vitals.memory_used_bytes {
+                ensure(bytes > 0, || "a program takes no memory".to_owned())?;
+            }
+            if let Power::Battery { charge } = vitals.power {
+                ensure((0.0..=1.0).contains(&charge), || {
+                    format!("a battery is {charge} full")
+                })?;
+            }
+        }
+        Ok(())
+    });
+
+    report.check("any note is taken", || {
+        for note in ["", "walks\nat noon", &"\u{f1}".repeat(MAX_NOTE_BYTES)] {
+            port.note(note);
+        }
+        Ok(())
+    });
+
+    report
+}
 
 /// Checks a [`FilePort`], which has no files of its own in it yet.
 pub fn check_files(port: &mut dyn FilePort) -> Report {
@@ -311,6 +342,37 @@ pub fn check_telemetry(port: &mut dyn TelemetryPort) -> Report {
         port.end_span(inner);
         port.frame_mark();
         port.log(Severity::Error, "", "");
+        Ok(())
+    });
+
+    report.check("what is watched is told in order, and begins anew", || {
+        port.watch(true);
+        for _ in 0..2 {
+            let span = port.begin_span("conformance.span");
+            port.end_span(span);
+            port.gauge("conformance.b", 2.0);
+            port.gauge("conformance.a", 1.0);
+            port.frame_mark();
+            port.watch(true);
+        }
+        let recent = port.recent();
+        ensure(
+            recent.spans.is_sorted_by(|a, b| a.name < b.name)
+                && recent.gauges.is_sorted_by(|a, b| a.0 < b.0),
+            || "the last second is not in the order of names".to_owned(),
+        )?;
+        let measured = port.measured();
+        // An adapter without a clock has nothing to say.
+        if !measured.spans.is_empty() {
+            let count = measured.spans.get("conformance.span").map(|it| it.count());
+            ensure_eq(count, Some(2), "spans that were watched")?;
+        }
+        port.watch(false);
+        port.watch(true);
+        ensure(port.measured().spans.is_empty(), || {
+            "it remembers what it measured before".to_owned()
+        })?;
+        port.watch(false);
         Ok(())
     });
 

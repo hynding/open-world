@@ -309,6 +309,9 @@ version = "0.1.0"
 [[package]]
 name = "ow-port-telemetry"
 version = "0.1.0"
+dependencies = [
+ "ow-speed",
+]
 
 [[package]]
 name = "ow-port-ui"
@@ -380,6 +383,7 @@ dependencies = [
  "ow-session",
  "ow-sky",
  "ow-sound",
+ "ow-speed",
  "ow-terrain",
  "ow-time",
  "ow-traffic",
@@ -437,6 +441,10 @@ dependencies = [
  "ow-rules",
  "ow-wire",
 ]
+
+[[package]]
+name = "ow-speed"
+version = "0.1.0"
 
 [[package]]
 name = "ow-terrain"

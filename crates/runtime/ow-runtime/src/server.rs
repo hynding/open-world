@@ -456,6 +456,8 @@ impl Server {
         ports
             .telemetry
             .gauge("server.entities", world.entity_count() as f64);
+        // To whoever measures it, a step is to the world what a frame is to the client.
+        ports.telemetry.frame_mark();
         tick
     }
 }

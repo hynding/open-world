@@ -1,5 +1,6 @@
 //! The whole application as a host sees it: one call per frame.
 
+use crate::speed_page::WHOLE;
 use crate::{
     Client, ClientPorts, DoorRequest, DoorStands, Entry, Moderators, SaveKeeper, SaveNews,
     SaveSlot, SaveWish, Server, ServerPorts,
@@ -7,7 +8,7 @@ use crate::{
 use ow_null::{LoopbackNet, NullNet};
 use ow_port_net::NetPort;
 use ow_port_platform::{FrameControl, FrameHandler};
-use ow_port_telemetry::Severity;
+use ow_port_telemetry::{Severity, SpanId};
 use ow_session::SaveGame;
 use ow_time::FixedStep;
 
@@ -351,10 +352,36 @@ impl Simulation {
         }
     }
 
+    /// Has both halves measure themselves while the player wants to see it, and begins the
+    /// span of the whole frame.
+    fn begin_frame(&mut self) -> Option<SpanId> {
+        let client = self.client.as_mut()?;
+        let shows_speed = client.shows_speed();
+        client.ports_mut().telemetry.watch(shows_speed);
+        if let Some(server) = &mut self.server {
+            server.ports_mut().telemetry.watch(shows_speed);
+        }
+        Some(client.ports_mut().telemetry.begin_span(WHOLE))
+    }
+
+    /// Ends that span, and tells the client how the world's half is doing.
+    fn end_frame(&mut self, span: Option<SpanId>) {
+        let (Some(client), Some(span)) = (&mut self.client, span) else {
+            return;
+        };
+        client.ports_mut().telemetry.end_span(span);
+        let world = self.server.as_ref().map(|server| &server.ports().telemetry);
+        client.know_world_speed(
+            world.map(|world| world.recent()).unwrap_or_default(),
+            || world.map(|world| world.measured()).unwrap_or_default(),
+        );
+    }
+
     /// Advances by `elapsed_seconds` of real time: as many fixed server ticks
     /// as are due, then one client frame. While the player of a world of
     /// their own takes pictures, no ticks are, and there are fewer where they slowed it down.
     pub fn advance(&mut self, elapsed_seconds: f64) -> FrameControl {
+        let span = self.begin_frame();
         self.appoint_host();
         let pace = self.client.as_ref().map_or(1.0, Client::pace);
         let ticks = self.fixed_step.update(elapsed_seconds * pace);
@@ -369,6 +396,7 @@ impl Simulation {
         }
         self.step_door();
         self.step_saves(elapsed_seconds);
+        self.end_frame(span);
         if self.client.as_ref().is_some_and(Client::exit_requested) {
             return FrameControl::Exit;
         }

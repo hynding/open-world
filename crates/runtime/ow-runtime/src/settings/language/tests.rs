@@ -333,6 +333,7 @@ fn every_line_of_the_settings_is_in_every_book() {
     }
     ways.push(vec![Key::Digit3, Key::Digit4, Key::Digit7]);
     ways.push(vec![Key::Digit3, Key::Digit4, Key::Digit8]);
+    ways.push(vec![Key::Digit1, Key::Digit9]);
     // Every curve and every use of tilting.
     for more in 0..4 {
         let sticks = [Key::Digit3, Key::Digit4, Key::Digit3].into_iter();
