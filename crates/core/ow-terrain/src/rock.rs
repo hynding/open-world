@@ -71,8 +71,16 @@ const POOL_FULL_TO_M: f64 = 0.12;
 /// How far the water goes from the middle of a tide pool, as a share of its reach: under the
 /// rock of the rim.
 const POOL_WIDE: f64 = 0.76;
-/// How rough a tide pool is that the sea has worn smooth, as a share of what other rocks are.
-const POOL_ROUGH: f64 = 0.3;
+/// How rough a tide pool is that the sea has worn smooth, as a share of what other rocks are:
+/// its hollow and round that.
+const POOL_ROUGH: [f64; 2] = [0.3, 0.9];
+/// The rim of its hollow, as a share of its reach, and by what share that goes in and out.
+const POOL_RIM: f64 = 0.8;
+const POOL_BAYS: f64 = 0.2;
+/// How wide the rock outside the rim is, as a share of what it is in the middle, from and to.
+const POOL_SIDES: [f64; 2] = [0.7, 2.1];
+/// How much higher the rim is here and there than the water needs, at the most, in metres.
+const POOL_RISES_M: f64 = 0.3;
 /// Into how many pieces a crag is cut round about.
 const ROUND: usize = 28;
 /// Into how many parts it is cut between one level of its shape and the next.
@@ -537,13 +545,26 @@ impl Cave {
 }
 
 impl Crag {
-    /// How far its outline goes out, as a share of its reach, for each way round.
-    fn outline(&self) -> impl Fn(f64) -> f64 + use<> {
+    /// How far out it goes each way round, where it would go out by a share of its reach if it
+    /// were round.
+    fn outline(&self) -> impl Fn(f64, f64) -> f64 + use<> {
         let mut draws = SeededRng::new(u64::from(self.seed) ^ 0x0C2A6);
-        let turns = [draws.range(0.0, TAU), draws.range(0.0, TAU)];
-        move |turn| {
-            let waves = (turn * 2.0 + turns[0]).sin() * 0.6 + (turn * 3.0 + turns[1]).sin() * 0.4;
-            1.0 + UNEVEN[0] * waves
+        let mut next = || draws.range(0.0, TAU);
+        let (turns, bays, sides) = ([next(), next()], [next(), next()], [next(), next()]);
+        let waves = |turn: f64, [one, other]: [f64; 2], [often, more]: [f64; 2]| {
+            (turn * often + one).sin() * 0.6 + (turn * more + other).sin() * 0.4
+        };
+        let is_pool = self.stone == Stone::TidePool;
+        move |turn, share| {
+            let even = 1.0 + UNEVEN[0] * waves(turn, turns, [2.0, 3.0]);
+            if !is_pool {
+                return share * even;
+            }
+            // The hollow has bays, and the rock round it is narrow here and wide there.
+            let hollow = even * (1.0 - POOL_BAYS * 0.5 + POOL_BAYS * waves(turn, bays, [3.0, 5.0]));
+            let wide = 0.5 + 0.5 * waves(turn, sides, [1.0, 4.0]);
+            let wide = lerp(POOL_SIDES[0], POOL_SIDES[1], wide);
+            share.min(POOL_RIM) * hollow + (share - POOL_RIM).max(0.0) * wide
         }
     }
 
@@ -566,7 +587,7 @@ impl Crag {
         let outline = self.outline();
         let edge = (0..ROUND).map(|step| {
             let turn = TAU * step as f64 / ROUND as f64;
-            let share = POOL_WIDE * outline(turn);
+            let share = outline(turn, POOL_WIDE);
             let ahead_m = turn.cos() * share * self.half_m[0];
             let left_m = turn.sin() * share * self.half_m[1];
             site.place(self.place(middle, ahead_m, left_m), height_m)
@@ -580,10 +601,11 @@ impl Crag {
     /// Where its middle is, as shares of the tile's side, and how far it reaches from there,
     /// in metres.
     pub(crate) fn reaches(&self) -> ([f64; 2], f64) {
-        (
-            self.at,
-            self.half_m[0].max(self.half_m[1]) * (1.05 + UNEVEN[0]),
-        )
+        let out = match self.stone {
+            Stone::TidePool => POOL_RIM * (1.0 + UNEVEN[0]) + 0.35 * POOL_SIDES[1],
+            Stone::Sandstone | Stone::Shore => 1.05 + UNEVEN[0],
+        };
+        (self.at, self.half_m[0].max(self.half_m[1]) * out)
     }
 
     pub(crate) fn write(&self, w: &mut ByteWriter) {
@@ -866,9 +888,9 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
     let hollow = [
         (1.15, -INTO_M, 0.0, 0.8),
         (1.05, edge_m * 0.1, 0.0, 0.85),
-        (1.0, edge_m * 0.6, 0.0, 1.0),
-        (0.95, edge_m, 0.0, 1.0),
-        (0.87, lerp(edge_m, rim_m, 0.7), 0.0, 1.0),
+        (0.99, edge_m * 0.4, 0.0, 1.0),
+        (0.92, edge_m * 0.75, 0.0, 1.0),
+        (0.85, lerp(edge_m, rim_m, 0.6), 0.0, 1.0),
         (0.79, rim_m, 0.0, 1.0),
         (0.72, rim_m - 0.02, 0.0, 1.0),
         (0.62, lerp(floor_m, rim_m, 0.45), 0.0, 0.85),
@@ -879,10 +901,7 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
         Stone::TidePool => &hollow[..],
         Stone::Sandstone | Stone::Shore => &leaning[..],
     };
-    let roughness = match crag.stone {
-        Stone::TidePool => POOL_ROUGH,
-        Stone::Sandstone | Stone::Shore => 1.0,
-    };
+    let is_pool = crag.stone == Stone::TidePool;
     let mut levels = Vec::with_capacity(shape.len() * PARTS);
     for (low, high) in shape.iter().zip(shape.iter().skip(1)) {
         for part in 0..PARTS {
@@ -895,12 +914,22 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
     let outline = crag.outline();
     let mut rows: Rows = Vec::new();
     for (index, (share, height_m, aside, _)) in levels.iter().enumerate() {
+        let roughness = match (is_pool, *share > POOL_RIM) {
+            (false, _) => 1.0,
+            (true, is_outside) => POOL_ROUGH[usize::from(is_outside)],
+        };
+        // The rim of a pool is higher here than there, and its foot and hollow are not.
+        let rises = if is_pool {
+            (1.0 - (share - POOL_RIM).abs() / 0.15).max(0.0)
+        } else {
+            0.0
+        };
         let row = (0..=ROUND).map(|step| {
             // The last is the first again.
             let turn = TAU * (step % ROUND) as f64 / ROUND as f64;
             let (ahead, left) = (turn.cos(), turn.sin());
             let place = |share: f64| {
-                let share = share * outline(turn);
+                let share = outline(turn, share);
                 let ahead_m = ahead * share * long_m;
                 let left_m = left * share * wide_m + crag.foot_aside * aside * wide_m;
                 crag.place(middle, ahead_m, left_m)
@@ -918,7 +947,8 @@ pub(crate) fn add_crag(maker: &mut Maker<'_>, crag: &Crag, site: &Site) {
             let over = ((height_m - edge_m) / over_m).clamp(0.0, 1.0);
             let up_m =
                 bulge * over * UNEVEN[1] * over_m + if is_end { 0.0 } else { lump * 0.14 * over_m };
-            let up_m = up_m * roughness;
+            let rise = lumps(crag.seed ^ 5, [smooth.0, smooth.1, 0.0], LUMP_M * 0.5);
+            let up_m = up_m * roughness + rise * rises * POOL_RISES_M;
             (place(share * (1.0 + grown)), crag.base_m + height_m + up_m)
         });
         rows.push(row.collect());
