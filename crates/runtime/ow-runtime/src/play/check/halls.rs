@@ -12,14 +12,20 @@ use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, TOWER
 use crate::ServerPorts;
 use crate::play::{BenchWatch, HallWatch, PlayConfig};
 use ow_built::Hall;
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::OnFoot;
+use ow_session::{KeptCraft, RideKind};
+use ow_vehicles::Parts;
 
 /// How far north of the start the middle of the building is, in metres.
 pub(super) const NORTH_M: f64 = 34.0;
 /// How well the player is when they come in, 0 to 1.
 const HURT: f32 = 0.4;
+
+/// How far to the side of the door a motorcycle stands outside, in metres.
+const BIKE_BESIDE_DOOR_M: f64 = 3.4;
 
 /// What the check of halls measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -162,6 +168,49 @@ fn sit_at_a_table(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
     Ok(session.frames)
 }
 
+/// Stands inside a clinic an arm's length from a motorcycle on the other side of its wall, and
+/// then beside it outside. Returns how many frames it took.
+fn reach_through_a_wall(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let has_walls = physics.capabilities().collisions;
+    let mut server_ports = ServerPorts::null();
+    server_ports.physics = physics;
+    let face_m = NORTH_M - TOWER_HALF_M;
+    let bike_m = (BIKE_BESIDE_DOOR_M, face_m - 1.2);
+    let mut session = at_the_desk_on(server_ports, Hall::Clinic, |config| {
+        let frame = LocalFrame::at(config.start);
+        let at = frame.to_world(DVec3::new(bike_m.0, 0.0, -bike_m.1));
+        let at = Geodetic::from_ecef(at);
+        if let Some(save) = &mut config.load {
+            save.crafts.push(KeptCraft {
+                kind: RideKind::Motorcycle,
+                latitude_rad: at.latitude_rad,
+                longitude_rad: at.longitude_rad,
+                height_m: None,
+                heading_rad: 0.0,
+                fuel: 1.0,
+                health: 1.0,
+                parts: Parts::default(),
+            });
+        }
+    })?;
+    let offers = |session: &Session| session.status().prompt.contains("ride");
+    let inside = (0.0, face_m + 1.2);
+    walk_to(&mut session, "walking back to the door", inside, 0.3, 30.0)?;
+    session.run("standing inside", 0.3)?;
+    expect(!(has_walls && offers(&session)), || {
+        let prompt = session.status().prompt;
+        format!("nobody gets on a motorcycle through a wall: {prompt:?}")
+    })?;
+    let outside = (0.0, face_m - 1.6);
+    walk_to(&mut session, "walking out", outside, 0.3, 20.0)?;
+    session.run("standing outside", 0.3)?;
+    expect(offers(&session), || {
+        let prompt = session.status().prompt;
+        format!("the motorcycle beside the door should be offered: {prompt:?}")
+    })?;
+    Ok(session.frames)
+}
+
 /// Has a player seen to at a clinic on `physics` and lets them sit there. Reports how it went, or
 /// says what went wrong.
 pub fn check_halls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HallReport, String> {
@@ -213,7 +262,7 @@ pub fn check_halls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HallRep
         up.activity == OnFoot && (up.east_m - seat.0).hypot(up.north_m - seat.1) < 1.5,
         || format!("the player did not get up beside the seat: {up:?}"),
     )?;
-    let frames = session.frames + sit_at_a_table(physics())?;
+    let frames = session.frames + sit_at_a_table(physics())? + reach_through_a_wall(physics())?;
     Ok(HallReport {
         health,
         paid_cents,

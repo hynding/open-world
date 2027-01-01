@@ -177,6 +177,11 @@ impl PlayServer {
             .map(|crown| crown.foot)
     }
 
+    /// Whether a player stands before a tree they could climb.
+    pub(super) fn stands_at_a_tree(&self, player: &Player) -> bool {
+        self.tree_before(player).is_some()
+    }
+
     /// What somebody reads who stands before a tree they can climb.
     pub(super) fn climbing_hint(&self, player: &Player) -> Option<String> {
         self.tree_before(player)

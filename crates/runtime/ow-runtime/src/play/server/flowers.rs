@@ -373,6 +373,15 @@ impl PlayServer {
         Some((*offer).to_owned())
     }
 
+    /// Whether a player stands at a plant they could pick a flower of.
+    pub(super) fn stands_at_a_flower(&self, player: &Player) -> bool {
+        let here = player.place.to_ecef();
+        let mut plants = self.flowers.in_reach.values();
+        Self::has_hands_free(player)
+            && plants
+                .any(|(_, _, foot)| reach_m(*foot, here).is_some_and(|away_m| away_m < REACH_M))
+    }
+
     /// The use control beside a plant in flower. Returns whether the press was used up.
     pub(super) fn pick_flower(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
         let seconds = context.clock.simulated_seconds();

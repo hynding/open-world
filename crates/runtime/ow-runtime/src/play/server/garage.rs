@@ -340,13 +340,14 @@ impl PlayServer {
             .cars
             .iter()
             .enumerate()
-            .filter(|(_, unit)| !unit.gone)
+            .filter(|(_, unit)| !unit.gone && !player.behind_walls.has(unit.net_id))
             .map(|(index, unit)| (index, unit.away_m(here)))
             .filter(|(_, far)| *far <= CAR_REACH_M)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let parked = self
             .kerb
             .in_reach(here)
+            .filter(|(key, _)| !player.behind_walls.has_parked(*key))
             .filter(|(_, far)| own.is_none_or(|(_, nearest)| *far < nearest));
         match parked {
             Some((key, _)) => self.wake(key, context),
