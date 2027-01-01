@@ -149,10 +149,17 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Get off", USE, Use::Press),
             ],
         ),
-        PlayerActivity::Boating
-        | PlayerActivity::JetSkiing
-        | PlayerActivity::Paddling
-        | PlayerActivity::Kayaking => (
+        PlayerActivity::Boating => (
+            "On the water",
+            &[
+                ("Go and go back", AHEAD, Use::Hold),
+                ("Steer", SIDES, Use::Hold),
+                ("Trim the bow up", UP, Use::Hold),
+                ("Trim the bow down", DOWN, Use::Hold),
+                ("Get off", USE, Use::Press),
+            ],
+        ),
+        PlayerActivity::JetSkiing | PlayerActivity::Paddling | PlayerActivity::Kayaking => (
             "On the water",
             &[
                 ("Go and go back", AHEAD, Use::Hold),

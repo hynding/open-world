@@ -47,7 +47,7 @@ mod onward;
 mod parties;
 mod patrol;
 mod property;
-mod race;
+pub(super) mod race;
 mod residents;
 mod riders;
 mod rounds;
@@ -682,7 +682,9 @@ pub(super) struct Town {
     /// How people run.
     running: RunRules,
     run_watch: RunWatch,
-    /// Whether there is a race now, and whether that has been asked before.
+    /// How far the morning of a race has come, whether there is a race now, and whether that
+    /// has been asked before.
+    race_morning: Option<ow_agents::RaceMorning>,
     race_is_on: bool,
     has_looked_for_races: bool,
     /// Where races can start.
@@ -996,6 +998,7 @@ impl Town {
             called_out: Vec::new(),
             running,
             run_watch: RunWatch::default(),
+            race_morning: None,
             race_is_on: false,
             has_looked_for_races: false,
             arches: Vec::new(),
@@ -1310,7 +1313,8 @@ impl Town {
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min)
         };
-        let race_is_on = self.race_is_on;
+        let race = self.race_morning.filter(|race| race.waves_gone > 0);
+        let running = self.running;
         let tours_are_on = self.tours_are_on;
         let (day, groups) = (self.today as u64, self.groups);
         let mut guides = self.guides_at();
@@ -1318,7 +1322,7 @@ impl Town {
             if slot.walk.is_some() {
                 tours_are_on && slot.tour.is_some()
             } else if slot.races {
-                race_is_on
+                race.is_some_and(|race| running.is_out_in(slot.id, &race))
             } else {
                 slot.stays_in_below < share
             }
@@ -1393,7 +1397,8 @@ impl Town {
                     let runs = if tour.is_some() {
                         None
                     } else if slot.races {
-                        Some(self.running.race_pace_m_s(slot.id))
+                        let wave = race.map_or(0, |race| running.wave_of(slot.id, &race));
+                        Some(running.wave_pace_m_s(slot.id, wave))
                     } else {
                         // Whoever is on their way to a bus is not out for a run.
                         let is_out_for_it = on_wide_path || !riders::takes_buses(slot.id);
@@ -2179,7 +2184,7 @@ impl PlayServer {
                 * self.town.groups.alone_share(&self.town.daily);
             self.town.sights = self.sights(&players);
             self.town.parked = self.car_spots().collect();
-            self.town.set_race(turn.has_race);
+            self.town.set_race(turn.race);
             let has_tours = self
                 .town
                 .groups

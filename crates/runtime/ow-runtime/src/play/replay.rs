@@ -252,6 +252,7 @@ impl Recording {
             cab_stops: Vec::new(),
             hospitals: Vec::new(),
             police_stations: Vec::new(),
+            halls: Vec::new(),
             lifeguard_posts: Vec::new(),
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),

@@ -15,8 +15,9 @@ use super::weather::wind_of;
 use super::{Around, CAR_REACH_M, PlayServer, Player, is_on_a_level};
 use crate::play::lead::{
     PADDLED_SHARE, Wheels, bike_controls, boat_controls, canopy_controls, dinghy_controls,
-    freefall_controls, freefall_pitch_rad, helicopter_controls, jetpack_controls, pace_of,
-    plane_controls, reins, run_dry, stand_on_jets, sub_controls, wingsuit_controls,
+    freefall_controls, freefall_pitch_rad, helicopter_controls, jetpack_controls,
+    motor_boat_controls, pace_of, plane_controls, reins, run_dry, stand_on_jets, sub_controls,
+    wingsuit_controls,
 };
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use std::collections::HashSet;
@@ -1083,6 +1084,22 @@ fn rotor_strikes(
     around
         .sweep_shape(&disc, hub, rotation, motion)
         .is_some_and(|(met, _)| met.distance_m > 0.0 && motion.dot(met.normal.as_dvec3()) < 0.0)
+}
+
+/// How long a helmsman is told how the engine is tilted, in seconds, and from how far to either
+/// side of level on it counts as tilted.
+const TRIM_TOLD_S: f64 = 2.0;
+const TRIMMED_FROM: f64 = 0.3;
+
+/// What a helmsman is told about the tilt of the engine.
+fn trim_words(trim: f64) -> &'static str {
+    if trim > TRIMMED_FROM {
+        "Trim: bow up"
+    } else if trim < -TRIMMED_FROM {
+        "Trim: bow down"
+    } else {
+        "Trim: level"
+    }
 }
 
 /// One such vehicle in the world.
@@ -2441,6 +2458,7 @@ impl PlayServer {
         let mut shed: Vec<Shed> = Vec::new();
         let mut thrown: Vec<(PeerId, usize, f64)> = Vec::new();
         let mut told: Vec<String> = Vec::new();
+        let mut trimmed: Vec<(PeerId, &'static str)> = Vec::new();
         // Loose things a motorcycle or bicycle ran into, and the push
         // each is given, in kilogram metres per second in the world.
         let mut shoved: Vec<(BodyId, DVec3)> = Vec::new();
@@ -2865,6 +2883,7 @@ impl PlayServer {
                     let from = DVec3::new(0.0, height, 0.0);
                     let faced_rad = craft.heading_rad();
                     let is_kayak = matches!(craft, Craft::Kayak(_));
+                    let mut bow_up_rad = 0.0;
                     let (boat, heel_rad, hull, draught_m) = match craft {
                         Craft::Dinghy(dinghy) => {
                             let rules = &gear.dinghy;
@@ -2960,12 +2979,24 @@ impl PlayServer {
                             let rules = &gear.boat;
                             let controls = input
                                 .as_ref()
-                                .map_or(BoatControls::default(), boat_controls);
+                                .map_or(BoatControls::default(), motor_boat_controls);
                             if !dry {
                                 power_w = boat.power_w(&controls, rules);
                             }
                             boat.position = from;
+                            let was = trim_words(boat.trim);
+                            if input.is_none() {
+                                // Whoever takes the helm next finds the engine level.
+                                boat.trim = 0.0;
+                            }
                             boat.step(dt, rules, &controls, level, level - bottom);
+                            let words = trim_words(boat.trim);
+                            if words != was
+                                && let Some(peer) = unit.rider
+                            {
+                                trimmed.push((peer, words));
+                            }
+                            bow_up_rad = boat.bow_up_rad();
                             let hull = Hull {
                                 length_m: rules.length_m,
                                 width_m: rules.width_m,
@@ -3017,6 +3048,7 @@ impl PlayServer {
                     let (sin, cos) = boat.heading_rad.sin_cos();
                     let pitch = (HULL_FOLLOWS * (east * sin + north * cos)).atan();
                     let bank = -(HULL_FOLLOWS * (east * cos - north * sin)).atan();
+                    let pitch = pitch + bow_up_rad;
                     (
                         boat.position,
                         attitude(&frame, boat.heading_rad, pitch, bank + heel_rad),
@@ -3241,6 +3273,11 @@ impl PlayServer {
         self.solidify_crafts(context);
         self.throw_parts(shed, context);
 
+        for (peer, words) in trimmed {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((words.to_owned(), seconds + TRIM_TOLD_S));
+            }
+        }
         for line in told {
             context.ports.telemetry.log(Severity::Info, "play", &line);
         }

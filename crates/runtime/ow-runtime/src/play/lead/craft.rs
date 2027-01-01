@@ -160,6 +160,15 @@ pub(crate) fn boat_controls(input: &PlayerInput) -> BoatControls {
     BoatControls {
         throttle: f64::from(input.forward),
         helm: f64::from(input.right),
+        trim: 0.0,
+    }
+}
+
+/// What the keys of someone at the helm of a motor boat ask of it, whose engine tilts.
+pub(crate) fn motor_boat_controls(input: &PlayerInput) -> BoatControls {
+    BoatControls {
+        trim: key(input.jump) - key(input.crouch),
+        ..boat_controls(input)
     }
 }
 
@@ -636,7 +645,8 @@ impl Shadow {
                 *heading_rad = f64::from(input.heading_rad);
             }
             Self::Boat(boat, ..) => {
-                boat.step(dt, &rules.boat, &boat_controls(input), around.sea_m, DEEP_M);
+                let controls = motor_boat_controls(input);
+                boat.step(dt, &rules.boat, &controls, around.sea_m, DEEP_M);
             }
             Self::JetSki(ski, ..) => {
                 let controls = boat_controls(input);

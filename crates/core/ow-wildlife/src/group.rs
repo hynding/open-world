@@ -41,6 +41,11 @@ const MOST_TURN: f64 = 1.2;
 const WANDER_EVERY_S: f64 = 14.0;
 /// How fast the gathering point travels, as a share of cruising speed.
 const WANDER_SHARE: f64 = 0.45;
+/// How fast it travels while the group is off to a neighbour's ground.
+const STRAYS_SHARE: f64 = 0.8;
+/// How strongly a bird that drives another off flies at it, as a multiple of its cruising
+/// speed per second.
+const DRIVES_TURN: f64 = 1.1;
 /// How steeply an animal comes up and goes down at most, in radians.
 const STEEPEST_RAD: f64 = 0.5;
 /// How long an animal flees from one fright, in seconds.
@@ -117,6 +122,10 @@ pub struct Animal {
     /// longer it is out of breath from that.
     pub(crate) hunts: Option<(DVec3, f64)>,
     pub(crate) spent_s: f64,
+    /// How long it has stared at a rival lately, in seconds, and where the one is that it
+    /// flies at and for how much longer it does, in seconds.
+    pub(crate) stared_s: f64,
+    pub(crate) drives: Option<(DVec3, f64)>,
 }
 
 impl Animal {
@@ -248,6 +257,8 @@ pub struct Group {
     pub(crate) bound_for: DVec3,
     /// Seconds until it picks somewhere new.
     until_wander_s: f64,
+    /// Where it is off to beyond its own ground and for how much longer, in seconds.
+    pub(crate) strays: Option<(DVec3, f64)>,
     pub(crate) rng: SeededRng,
 }
 
@@ -288,6 +299,8 @@ impl Group {
                     spot: None,
                     hunts: None,
                     spent_s: 0.0,
+                    stared_s: 0.0,
+                    drives: None,
                 }
             })
             .collect();
@@ -297,6 +310,7 @@ impl Group {
             centre: DVec3::ZERO,
             bound_for: DVec3::ZERO,
             until_wander_s: 0.0,
+            strays: None,
             rng,
         }
     }
@@ -371,8 +385,18 @@ impl Group {
             let distance = range * self.rng.next_f64().sqrt();
             self.bound_for = DVec3::new(bearing.sin(), 0.0, -bearing.cos()) * distance;
         }
+        self.strays = self
+            .strays
+            .and_then(|(at, left_s)| (left_s > dt).then_some((at, left_s - dt)));
+        let mut pace = cruise * WANDER_SHARE * dt;
+        if let Some((at, _)) = self.strays {
+            self.bound_for = at;
+            pace = cruise * STRAYS_SHARE * dt;
+        }
+        for animal in &mut self.animals {
+            animal.calms_down(dt);
+        }
         let to_go = self.bound_for - self.centre;
-        let pace = cruise * WANDER_SHARE * dt;
         self.centre += if to_go.length() <= pace {
             to_go
         } else {
@@ -429,6 +453,9 @@ impl Group {
                     + (next.velocity - animal.velocity) * LINE_ALIGN_PER_S;
             } else {
                 steer += flat(self.centre - animal.position) * GATHER_PER_S;
+            }
+            if let Some((at, _)) = animal.drives.filter(|_| animal.fright_s <= 0.0) {
+                steer = (at - animal.position).normalize_or(DVec3::X) * (cruise * DRIVES_TURN);
             }
             if animal.fright_s > 0.0 {
                 animal.fright_s -= dt;

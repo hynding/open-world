@@ -45,5 +45,5 @@ pub use junction::{Arm, Control, Lamp, controls};
 pub use line::{height_on, length_of, place_on};
 pub use rails::{Consist, Leg, PieceId, PointsAhead, Rails, Route, TrackLine};
 pub use refuel::{RefuelRules, cruising_w};
-pub use school::SchoolRules;
+pub use school::{SchoolRules, is_school_holiday};
 pub use works::WorksRules;

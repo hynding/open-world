@@ -40,6 +40,7 @@ mod breach;
 mod brigade;
 mod bucket;
 mod cabs;
+mod car_park_arms;
 mod challenges;
 mod chess;
 mod collapse;
@@ -58,6 +59,8 @@ mod fishing;
 mod flowers;
 mod footing;
 mod friends;
+mod fun_run;
+mod gala;
 mod garage;
 mod grunion;
 mod handover;
@@ -162,6 +165,7 @@ pub use bench::BenchWatch;
 pub use blast::{BlastWatch, GoOff};
 pub use brigade::BrigadeWatch;
 pub use bucket::BucketWatch;
+pub use car_park_arms::ArmWatch;
 pub use carpentry::CarpentryWatch;
 pub use charging::ChargingWatch;
 pub use chess::{ChessWatch, PlacedChessTable};
@@ -174,6 +178,8 @@ pub use dig::DigWatch;
 pub use equipment::EquipmentWatch;
 pub use fire::Ignite;
 pub use fishing::FishingWatch;
+pub use fun_run::FunRunWatch;
+pub use gala::GalaWatch;
 pub use gas::{GasWatch, LeakGas};
 pub use golf::GolfWatch;
 pub use haul::HaulWatch;
@@ -503,6 +509,9 @@ pub struct PlayConfig {
     pub hospitals: Vec<Refuge>,
     /// The police stations of the world, in the same way.
     pub police_stations: Vec<Refuge>,
+    /// The halls guests are driven to on evenings of the awards season: where the door of each
+    /// is, and the way out of it.
+    pub halls: Vec<Refuge>,
     /// Where the lifeguards of the world keep watch, and the way the sea is from there.
     pub lifeguard_posts: Vec<Refuge>,
     /// The bus lines there are. Without any, buses go where there are stops.
@@ -571,6 +580,7 @@ impl PlayConfig {
             cab_stops: Vec::new(),
             hospitals: Vec::new(),
             police_stations: Vec::new(),
+            halls: Vec::new(),
             lifeguard_posts: Vec::new(),
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),
@@ -1387,6 +1397,9 @@ pub struct PlayServer {
     trams: trams::Trams,
     railway: railway::Railway,
     pads: pads::Pads,
+    car_park_arms: car_park_arms::Arms,
+    fun_runs: fun_run::FunRuns,
+    gala: gala::Gala,
     ladders: ladders::Ladders,
     lift_rules: ow_assembly::LiftRules,
     escalator_rules: ow_assembly::EscalatorRules,
@@ -1718,6 +1731,7 @@ impl PlayServer {
         let mut tram_rules = ow_traffic::TramRules::default();
         let mut railway_rules = ow_traffic::RailwayRules::default();
         let mut wildlife_rules = ow_wildlife::WildlifeRules::default();
+        let mut territory_rules = ow_wildlife::TerritoryRules::default();
         let mut weather_rules = WeatherRules::default();
         let mut ecology_rules = ow_ecology::EcologyRules::default();
         let mut destruction_rules = ow_destruction::DestructionRules::default();
@@ -1781,6 +1795,8 @@ impl PlayServer {
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
+        let mut arm_rules = car_park_arms::ArmRules::default();
+        let mut gala_rules = ow_agents::GalaRules::default();
         let mut lap_rules = ow_games::LapRules::default();
         let mut basketball_rules = ow_games::BasketballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
@@ -1852,6 +1868,7 @@ impl PlayServer {
             .and_then(|()| tram_rules.apply(&rules))
             .and_then(|()| railway_rules.apply(&rules))
             .and_then(|()| wildlife_rules.apply(&rules))
+            .and_then(|()| territory_rules.apply(&rules))
             .and_then(|()| weather_rules.apply(&rules))
             .and_then(|()| ecology_rules.apply(&rules))
             .and_then(|()| destruction_rules.apply(&rules))
@@ -1913,6 +1930,8 @@ impl PlayServer {
             .and_then(|()| drain_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
+            .and_then(|()| arm_rules.apply(&rules))
+            .and_then(|()| gala_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
             .and_then(|()| basketball_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
@@ -2013,6 +2032,7 @@ impl PlayServer {
                     refuel_rules,
                     bus_lines,
                 );
+                traffic.know_halls(config_at_start.halls.clone(), gala_rules);
                 let stations = config_at_start.stations.fire.iter();
                 traffic.set_stations(stations.map(|it| (it.name.clone(), it.place)));
                 traffic
@@ -2056,6 +2076,9 @@ impl PlayServer {
             trams: trams::Trams::new(tram_rules),
             railway: railway::Railway::new(railway_rules),
             pads: pads::Pads::default(),
+            car_park_arms: car_park_arms::Arms::new(arm_rules),
+            fun_runs: fun_run::FunRuns::default(),
+            gala: gala::Gala::new(gala_rules),
             ladders: ladders::Ladders::default(),
             lift_rules,
             escalator_rules,
@@ -2065,7 +2088,7 @@ impl PlayServer {
             kerb: kerb::Kerb::default(),
             alarms,
             meters,
-            wildlife: wildlife::Wildlife::new(wildlife_rules),
+            wildlife: wildlife::Wildlife::new(wildlife_rules, territory_rules),
             damage: damage::Damage::new(destruction_rules, fire_rules, book),
             noise: noise::Hearsay::default(),
             quakes: quake::Quakes::new(quake_rules),
@@ -3621,7 +3644,7 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_film_set(peer, seconds) {
             return;
         }
-        if !in_a_car && !panel_open && self.use_race(peer, seconds) {
+        if !in_a_car && !panel_open && (self.use_race(peer, seconds) || self.use_cup(peer)) {
             return;
         }
         if self.use_bus(peer, context) {
@@ -4144,7 +4167,8 @@ impl PlayServer {
         if let Some(prompt) = self.film_prompt(player, seconds) {
             return prompt;
         }
-        if let Some(prompt) = self.race_prompt(player, seconds) {
+        let race = self.race_prompt(player, seconds);
+        if let Some(prompt) = race.or_else(|| self.cup_prompt(player)) {
             return prompt;
         }
         if let Some(prompt) = self.bus_prompt(player, peer) {
@@ -5210,6 +5234,7 @@ impl ServerModule for PlayServer {
             self.step_scooters(dt, context);
             self.step_horses(context);
             self.step_yards(context);
+            self.step_car_park_arms(dt, context);
             self.step_stations(context);
             self.step_charging(dt, context);
             self.step_skateboards(context);
@@ -5241,6 +5266,8 @@ impl ServerModule for PlayServer {
             self.step_lifts(dt, &inputs, context);
             self.step_extras(dt, context);
             self.step_races(dt, context);
+            self.step_fun_runs(dt, context);
+            self.step_gala(dt, context);
         });
         context.timed("play.walk", |context| {
             self.settle_ladders();

@@ -349,7 +349,7 @@ pub(super) struct Turn {
     /// Whether films are shot.
     pub(super) has_film: bool,
     /// Whether there is a race.
-    pub(super) has_race: bool,
+    pub(super) race: Option<ow_agents::RaceMorning>,
     /// The festival that is held.
     pub(super) festival: Option<ow_agents::Held>,
 }
@@ -1015,7 +1015,7 @@ impl PlayServer {
             has_film: !parade
                 && festival.is_none()
                 && self.town.street.film_is_shot(local_hours, outdoors),
-            has_race: self.town.running.race_is_held(local_hours, outdoors),
+            race: self.town.running.race_morning(local_hours, outdoors),
             festival,
         }
     }

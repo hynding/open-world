@@ -68,6 +68,8 @@ const WISP_HIDES: f32 = 0.16;
 const WISPS: usize = 16;
 const WISP_S: f32 = 2.6;
 const WISP_M: f32 = 0.55;
+/// The same of the smoke of food that cooks.
+const COOKING_HIDES: f32 = 1.5;
 /// How much more of what is behind it steam hides than gas does.
 const STEAM_HIDES: f32 = 2.8;
 
@@ -82,6 +84,8 @@ pub(crate) enum Burns {
     Unlit,
     /// Nothing: steam comes out of a broken engine.
     Engine,
+    /// Nothing either: food cooks, and a little smoke and hot air rise from it.
+    Grill,
 }
 
 /// Something on fire, as it is drawn.
@@ -105,8 +109,17 @@ const TREE_AIR_MORE_M: f64 = 5.0;
 /// does not burn, in metres.
 const GAS_AIR_SHARE: (f32, f64) = (0.5, 6.0);
 const LEAK_AIR_M: (f32, f64) = (0.5, 1.6);
+/// How high hot air rises over food that cooks, in metres.
+const GRILL_AIR_M: f64 = 2.2;
 /// How far the wind bends hot air over, in metres for each metre per second and each metre up.
 const AIR_BENDS_S: f64 = 0.08;
+
+/// The order of two things by how far off they are, in metres, with what burns before what only
+/// cooks.
+fn fire_first(one: (f64, &Fire), other: (f64, &Fire)) -> std::cmp::Ordering {
+    let cooks = |fire: &Fire| fire.burns == Burns::Grill;
+    (cooks(one.1).cmp(&cooks(other.1))).then(one.0.total_cmp(&other.0))
+}
 
 /// The hot air over the fires nearest an eye, those first.
 pub(crate) fn plumes_over(
@@ -114,13 +127,14 @@ pub(crate) fn plumes_over(
     eye: DVec3,
     weather: Option<&Weather>,
 ) -> [Plume; MAX_PLUMES] {
+    // What burns goes before what only cooks.
     let mut near: Vec<(f64, &Fire)> = fires
         .iter()
         .filter(|fire| fire.burns != Burns::Engine)
         .map(|fire| (fire.crown.distance(eye), fire))
         .filter(|(away_m, _)| *away_m < TREMBLES_WITHIN_M)
         .collect();
-    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    near.sort_by(|a, b| fire_first((a.0, a.1), (b.0, b.1)));
     let mut plumes = [Plume::NONE; MAX_PLUMES];
     for (plume, (_, fire)) in plumes.iter_mut().zip(near) {
         let radius_m = f64::from(fire.radius_m);
@@ -131,6 +145,7 @@ pub(crate) fn plumes_over(
             ),
             Burns::Gas => (fire.radius_m * GAS_AIR_SHARE.0, radius_m * GAS_AIR_SHARE.1),
             Burns::Unlit | Burns::Engine => LEAK_AIR_M,
+            Burns::Grill => (fire.radius_m, GRILL_AIR_M),
         };
         let (east, north) = weather.map_or((0.0, 0.0), |it| (it.wind_east_m_s, it.wind_north_m_s));
         let bends = AIR_BENDS_S * high_m;
@@ -197,7 +212,7 @@ fn flames(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64) -> Vec<Piece> {
                 Vec3::new(turn.cos() * out, up * 0.7 + age * 0.45, turn.sin() * out) * radius
             }
             // Out of one hole, and up.
-            Burns::Gas | Burns::Unlit | Burns::Engine => {
+            Burns::Gas | Burns::Unlit | Burns::Engine | Burns::Grill => {
                 let spreads = GAS_WIDE_SHARE * (0.3 + age);
                 Vec3::new(
                     turn.cos() * out * spreads,
@@ -273,10 +288,10 @@ fn wisps(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piec
         let at = Vec3::new(share() - 0.5, 0.0, share() - 0.5) * (0.4 + age)
             + Vec3::Y * (0.1 + gone_s * (0.9 + 0.5 * share()))
             + wind * (DRIFTS_SHARE * gone_s);
-        let thick = if fire.burns == Burns::Engine {
-            STEAM_HIDES
-        } else {
-            1.0
+        let thick = match fire.burns {
+            Burns::Engine => STEAM_HIDES,
+            Burns::Grill => COOKING_HIDES,
+            _ => 1.0,
         };
         let hides = thick * WISP_HIDES * (1.0 - age) * (age * 8.0).min(1.0);
         let grey = lit * WISP;
@@ -390,7 +405,7 @@ impl FlameLayer {
         if near.is_empty() && self.fireballs.is_empty() {
             return;
         }
-        near.sort_by(|a, b| a.0.total_cmp(&b.0));
+        near.sort_by(|a, b| fire_first((a.0, &a.1), (b.0, &b.1)));
         near.truncate(MOST_FIRES);
         let Some(material) = self.material(render) else {
             return;
@@ -413,7 +428,9 @@ impl FlameLayer {
                     pieces
                 }
                 Burns::Gas => flames(&fire, from, wind, seconds),
-                Burns::Unlit | Burns::Engine => wisps(&fire, from, wind, seconds, light),
+                Burns::Unlit | Burns::Engine | Burns::Grill => {
+                    wisps(&fire, from, wind, seconds, light)
+                }
             };
             shown.push((fire.crown, pieces));
         }
@@ -476,6 +493,12 @@ mod tests {
             assert!((foot.z - f64::from(number) * 20.0).abs() < 1e-3);
             assert!(top.y > foot.y + 10.0 && top.x > foot.x + 2.0);
         }
+        // A grill close by does not take the place of a fire farther off.
+        let mut both = vec![fire(3.0, Burns::Grill)];
+        both.extend(&fires[..3]);
+        let plumes = plumes_over(&both, frame.origin, None);
+        let last = frame.to_local(plumes[3].foot);
+        assert!((last.z - 3.0).abs() < 1e-3, "{last:?}");
         let far = [fire(900.0, Burns::Gas)];
         assert!(!plumes_over(&far, frame.origin, None)[0].is_there());
     }

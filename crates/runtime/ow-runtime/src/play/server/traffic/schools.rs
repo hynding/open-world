@@ -160,7 +160,7 @@ pub(super) fn add_gates(tile: &BuiltTile, lanes: &mut [Lane], rules: &SchoolRule
 
 impl Lane {
     /// How far along its line a place is that is so far from where the lane starts, in metres.
-    fn along_m(&self, gone_m: f64) -> f64 {
+    pub(super) fn along_m(&self, gone_m: f64) -> f64 {
         if self.forward {
             gone_m
         } else {
@@ -169,9 +169,12 @@ impl Lane {
     }
 
     /// Whether the car of one of its places is out when `share` of those on the busiest roads
-    /// are, and `more` of those that come for a school, from 0 to 1.
-    pub(super) fn is_out(&self, off_below: f64, share: f64, more: f64) -> bool {
-        if off_below >= 1.0 {
+    /// are, `more` of those that come for a school, and `guests` of those that come to a hall,
+    /// from 0 to 1.
+    pub(super) fn is_out(&self, off_below: f64, share: f64, (more, guests): (f64, f64)) -> bool {
+        if off_below >= super::galas::OFF_FROM {
+            off_below - super::galas::OFF_FROM < guests
+        } else if off_below >= 1.0 {
             off_below - 1.0 < more
         } else {
             off_below < share * self.class.busyness()
@@ -219,6 +222,9 @@ impl Traffic {
     /// The place before a school a car is to stop at on the lane it is on, and how far the
     /// front of the car has to go to it, in metres.
     pub(super) fn gate_ahead(&self, car: &TrafficCar, lane: &Lane) -> Option<(usize, f64)> {
+        if let Some(hall) = self.hall_ahead(car, lane) {
+            return Some(hall);
+        }
         let stop = lane.school.filter(|_| self.brings_somebody(car))?;
         car.stop_ahead(lane, &[stop.gone_m])
     }
@@ -244,7 +250,8 @@ impl Traffic {
 
     /// Whether whoever is to stop before a school turns into a lane because it has the gate.
     pub(super) fn leads_to_school(&self, car: &TrafficCar, lane: &Lane) -> bool {
-        lane.school.is_some() && self.brings_somebody(car)
+        (lane.school.is_some() && self.brings_somebody(car))
+            || (lane.gala.is_some() && self.is_for_gala(car))
     }
 
     /// The gates of the schools there are, while it is the hour of the school run.
@@ -260,6 +267,13 @@ impl Traffic {
 }
 
 impl PlayServer {
+    /// Whether schools are closed for weeks after so many seconds of play.
+    pub(in crate::play::server) fn is_school_holiday(&self, seconds: f64) -> bool {
+        let day = (self.local_hours(seconds) / 24.0).floor() as i64;
+        let rules = self.traffic.schools();
+        rules.is_holiday(ow_agents::month_and_day(day))
+    }
+
     /// Whether cars bring children to school or fetch them after so many seconds of play.
     pub(in crate::play::server) fn is_school_run(&self, seconds: f64) -> bool {
         let day = (self.local_hours(seconds) / 24.0).floor() as i64;

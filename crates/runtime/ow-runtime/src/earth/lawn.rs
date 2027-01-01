@@ -11,6 +11,7 @@ use crate::earth::built::BuiltLayer;
 use crate::earth::drives::DriveLayer;
 use crate::earth::flora::KnownFineness;
 use crate::earth::terrain::{TerrainLayer, picture_of};
+use crate::earth::trodden::{PATCH_LEVEL, Pressed, Trodden};
 use crate::play::inside_footprint;
 use ow_built::{Building, GeoPoint, Planting, Road, planting_at, verge_beside_m};
 use ow_ecology::{Growth, looks_dry};
@@ -23,8 +24,6 @@ use ow_port_render::{
 use ow_world::QualityTier;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The level of the tiles that are patches: about 9.5 m from south to north.
-const PATCH_LEVEL: u8 = 21;
 /// The coarsest tile of ground whose picture says where grass grows.
 const PICTURE_FROM_LEVEL: u8 = 15;
 /// How far from the camera patches are drawn, in metres, at each quality tier, and how many
@@ -48,6 +47,24 @@ const LEANS: f64 = 0.45;
 const SUNK_M: f64 = 0.015;
 /// How far the wind moves a tip at most, in metres.
 const SWAY_M: f32 = 0.03;
+/// Grass that lies down: how high its tips still are, as a share of its length, how far over the
+/// ground at least, in metres, how much of its own way it keeps, and how much brighter its tips
+/// are, for more of them is seen.
+const LIES_SHARE: f64 = 0.12;
+const LIES_OVER_M: f64 = 0.012;
+const LIES_APART: f64 = 0.35;
+const LIES_BRIGHTER: f32 = 0.25;
+/// Where grass lies down more of it is seen than where it stands: how many more blades there are
+/// to a tuft then, how far from it they lie and how long they are at least and at most, in
+/// metres, how far each turns from the way of the others, in radians, and how bright its foot
+/// and its tip are against the ground.
+const LAID_BLADES: usize = 14;
+const LAID_WITHIN_M: f64 = 0.24;
+const LAID_LONG_M: (f64, f64) = (0.1, 0.22);
+const LAID_TURNS: f64 = 0.45;
+const LAID_TONES: (f32, f32) = (1.15, 1.9);
+/// How often a patch that is being walked on is made anew, at most, in frames.
+const TRODDEN_EVERY: u32 = 6;
 /// How much of a green picture's red and of its blue the green has to be.
 const GREENER: (f32, f32) = (1.03, 1.18);
 /// The colours of the foot and of the tip against the ground's, and how much two tufts differ.
@@ -284,20 +301,25 @@ struct Sward {
     is_straw: bool,
 }
 
+/// A tuft: where it stands, which way its first blade leans and how long that is.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Tuft {
+    place: GeoPoint,
+    sward: Sward,
+    turn_rad: f32,
+    long_m: f32,
+    tone: f32,
+}
+
 /// The tufts of a patch. `ground` gives what grows at a place, or nothing where nothing does.
-fn tufts_of(
-    patch: TileId,
-    frame: &LocalFrame,
-    ground: &dyn Fn(GeoPoint) -> Option<Sward>,
-) -> MeshData {
-    let mut mesh = MeshData::default();
+fn tufts_of(patch: TileId, ground: &dyn Fn(GeoPoint) -> Option<Sward>) -> Vec<Tuft> {
     let bounds = patch.bounds();
     let (east_m, north_m) = (
         bounds.width_rad() * MEAN_RADIUS_M * bounds.south_rad.cos(),
         bounds.height_rad() * MEAN_RADIUS_M,
     );
     let mut rng = SeededRng::new(u64::from(patch.x) << 32 | u64::from(patch.y));
-    for _ in 0..(east_m * north_m * TUFTS_PER_M2) as usize {
+    let tufts = (0..(east_m * north_m * TUFTS_PER_M2) as usize).filter_map(|_| {
         let (u, v) = (rng.next_f64(), rng.next_f64());
         let (turn, tone) = (
             rng.range(0.0, std::f64::consts::TAU),
@@ -309,29 +331,117 @@ fn tufts_of(
             (bounds.west_rad + bounds.width_rad() * u).to_degrees(),
             (bounds.south_rad + bounds.height_rad() * v).to_degrees(),
         );
-        let grows = ground(place).filter(|sward| !(sward.is_straw && is_thin));
-        let Some(sward) = grows else {
+        let sward = ground(place).filter(|sward| !(sward.is_straw && is_thin))?;
+        Some(Tuft {
+            place,
+            sward,
+            turn_rad: turn as f32,
+            long_m: long_m as f32,
+            tone,
+        })
+    });
+    tufts.collect()
+}
+
+/// Lays the blades round a tuft flat where somebody has gone over them. Each of them goes by
+/// its own place, so that a track has an edge.
+fn lay_blades(
+    mesh: &mut MeshData,
+    tuft: &Tuft,
+    middle: DVec3,
+    frame: &LocalFrame,
+    pressed_at: &dyn Fn(GeoPoint) -> Pressed,
+) {
+    let near = |(east_m, south_m): (f64, f64)| {
+        let at = Geodetic::from_ecef(frame.to_world(middle + DVec3::new(east_m, 0.0, south_m)));
+        pressed_at(GeoPoint::new(at.longitude_deg(), at.latitude_deg()))
+    };
+    let r = LAID_WITHIN_M;
+    let round = [(0.0, 0.0), (r, 0.0), (-r, 0.0), (0.0, r), (0.0, -r)];
+    if round.iter().all(|at| near(*at).down <= 0.0) {
+        return;
+    }
+    let mut rng = SeededRng::new(u64::from(tuft.turn_rad.to_bits()));
+    for blade in 0..LAID_BLADES {
+        let aside = (rng.range(-r, r), rng.range(-r, r));
+        let (turns, long_m) = (
+            rng.range(-LAID_TURNS, LAID_TURNS),
+            rng.range(LAID_LONG_M.0, LAID_LONG_M.1),
+        );
+        let pressed = near(aside);
+        // The more it is trodden the more of them lie there.
+        let needs = (blade as f32 + 0.5) / LAID_BLADES as f32;
+        if pressed.down <= needs {
             continue;
-        };
-        let (height_m, color) = (sward.height_m, sward.color);
+        }
+        let way_rad = pressed.way_rad + turns;
+        let way = DVec3::new(way_rad.sin(), 0.0, -way_rad.cos());
+        let side = way.cross(DVec3::Y) * (WIDE_M * 0.5);
+        let foot = middle + DVec3::new(aside.0, LIES_OVER_M, aside.1);
+        let first = mesh.positions.len() as u32;
+        for (corner, tone) in [
+            (foot - side, LAID_TONES.0),
+            (foot + side, LAID_TONES.0),
+            (foot + way * long_m, LAID_TONES.1),
+        ] {
+            mesh.positions.push(corner.as_vec3().to_array());
+            mesh.normals.push([0.0, 1.0, 0.0]);
+            let [red, green, blue] = tuft
+                .sward
+                .color
+                .map(|channel| (channel * tone * tuft.tone).min(1.0));
+            mesh.colors.push([red, green, blue, 0.0]);
+        }
+        mesh.indices
+            .extend([0, 1, 2, 0, 2, 1].map(|corner| first + corner));
+    }
+}
+
+/// The blades of some tufts. `pressed_at` says how far down the grass is at a place.
+fn blades_of(
+    tufts: &[Tuft],
+    frame: &LocalFrame,
+    pressed_at: &dyn Fn(GeoPoint) -> Pressed,
+) -> MeshData {
+    let mut mesh = MeshData::default();
+    for tuft in tufts {
+        let (sward, place, tone) = (tuft.sward, tuft.place, tuft.tone);
+        let color = sward.color;
+        let long_m = f64::from(tuft.long_m);
         let (long_m, wide_m, blades) = if sward.is_straw {
             (long_m * STRAW_LONGER, WIDE_M * STRAW_WIDE, STRAW_BLADES)
         } else {
             (long_m, WIDE_M, BLADES)
         };
-        let at = Geodetic::from_degrees(place.latitude_deg, place.longitude_deg, height_m);
+        let at = Geodetic::from_degrees(place.latitude_deg, place.longitude_deg, sward.height_m);
         let middle = frame.to_local(at.to_ecef());
+        let pressed = pressed_at(place);
+        let down = f64::from(pressed.down);
+        let lies = DVec3::new(pressed.way_rad.sin(), 0.0, -pressed.way_rad.cos());
+        let up_m = long_m * (1.0 - down * (1.0 - LIES_SHARE)) + LIES_OVER_M * down;
+        let own = 1.0 - down * (1.0 - LIES_APART);
+        let (tip_tone, sways) = (
+            TONES.1 * (1.0 + LIES_BRIGHTER * pressed.down),
+            1.0 - pressed.down,
+        );
+        lay_blades(&mut mesh, tuft, middle, frame, pressed_at);
         for blade in 0..blades {
-            let turn = turn + blade as f64 / blades as f64 * std::f64::consts::TAU;
+            let turn =
+                f64::from(tuft.turn_rad) + blade as f64 / blades as f64 * std::f64::consts::TAU;
             let out = DVec3::new(turn.cos(), 0.0, turn.sin());
             let aside = DVec3::new(-out.z, 0.0, out.x) * (wide_m * 0.5);
             let foot = middle + out * APART_M - DVec3::Y * SUNK_M;
-            let tip = foot + DVec3::Y * (long_m + SUNK_M) + out * (long_m * LEANS);
+            let tip = foot
+                + DVec3::Y * (up_m + SUNK_M)
+                + out * (long_m * (LEANS + down * (1.0 - LEANS)) * own)
+                + lies * (long_m * down);
+            // A blade that lies along its own foot would be seen from its edge.
+            let aside = aside * own + lies.cross(DVec3::Y) * (wide_m * 0.5 * down);
             let first = mesh.positions.len() as u32;
             for (corner, share, sways) in [
                 (foot - aside, TONES.0, 0.0),
                 (foot + aside, TONES.0, 0.0),
-                (tip, TONES.1, 1.0),
+                (tip, tip_tone, sways),
             ] {
                 mesh.positions.push(corner.as_vec3().to_array());
                 // Lit as the ground is, so that a lawn is as bright as its picture.
@@ -352,6 +462,13 @@ struct Patch {
     held: Option<(MeshHandle, InstanceHandle)>,
     fineness: KnownFineness,
     triangles: usize,
+    /// What grows on it, and where the middle of it is.
+    tufts: Vec<Tuft>,
+    frame: LocalFrame,
+    /// How often what was walked on had changed when it was made, and how long ago that was, in
+    /// frames.
+    version: u32,
+    made_ago: u32,
 }
 
 /// What the grass goes by: the ground, what is built on it and the ways to the houses.
@@ -366,6 +483,8 @@ pub(crate) struct LawnLayer {
     reach_m: f64,
     growth: Option<Growth>,
     waiting: usize,
+    /// The grass that has been walked on.
+    pub(crate) trodden: Trodden,
 }
 
 impl Default for LawnLayer {
@@ -377,6 +496,7 @@ impl Default for LawnLayer {
             reach_m: REACH_M[QualityTier::High as usize],
             growth: None,
             waiting: 0,
+            trodden: Trodden::default(),
         }
     }
 }
@@ -586,13 +706,45 @@ impl LawnLayer {
                 .ground_height_m(middle.latitude_rad, middle.longitude_rad)
                 .unwrap_or(0.0),
         ));
-        let mesh = tufts_of(id, &frame, &ground);
+        let tufts = tufts_of(id, &ground);
+        let mesh = blades_of(&tufts, &frame, &|at| self.trodden.at(id, at));
         let triangles = mesh.triangle_count();
         Patch {
             held: self.spawn(ports.render.as_mut(), mesh, &frame),
             fineness,
             triangles,
+            tufts,
+            frame,
+            version: self.trodden.version(id),
+            made_ago: 0,
         }
+    }
+
+    /// Draws one patch anew on which the grass has been pressed down or has stood up since.
+    pub(crate) fn show_trodden(&mut self, render: &mut dyn RenderPort) {
+        let mut stalest: Option<(u32, TileId)> = None;
+        for (id, patch) in &mut self.patches {
+            patch.made_ago = patch.made_ago.saturating_add(1);
+            let is_due = patch.made_ago >= TRODDEN_EVERY
+                && patch.version != self.trodden.version(*id)
+                && !patch.tufts.is_empty();
+            if is_due && stalest.is_none_or(|(ago, _)| patch.made_ago > ago) {
+                stalest = Some((patch.made_ago, *id));
+            }
+        }
+        let Some((_, id)) = stalest else {
+            return;
+        };
+        let Some(mut patch) = self.patches.remove(&id) else {
+            return;
+        };
+        let mesh = blades_of(&patch.tufts, &patch.frame, &|at| self.trodden.at(id, at));
+        let held = self.spawn(render, mesh, &patch.frame);
+        release(render, &patch);
+        patch.held = held;
+        patch.version = self.trodden.version(id);
+        patch.made_ago = 0;
+        self.patches.insert(id, patch);
     }
 
     fn spawn(
@@ -669,9 +821,12 @@ mod tests {
             color: grassy(LAWN).unwrap(),
             is_straw: false,
         };
-        let all = tufts_of(id, &frame, &|_| Some(sward));
+        let grown = |ground: &dyn Fn(GeoPoint) -> Option<Sward>| {
+            blades_of(&tufts_of(id, ground), &frame, &|_| Pressed::default())
+        };
+        let all = grown(&|_| Some(sward));
         assert_eq!(all.validate(), Ok(()));
-        assert_eq!(all, tufts_of(id, &frame, &|_| Some(sward)));
+        assert_eq!(all, grown(&|_| Some(sward)));
         assert!((500..4_500).contains(&all.triangle_count()));
         for at in &all.positions {
             assert!((-0.05..0.2).contains(&at[1]), "{at:?}");
@@ -690,23 +845,36 @@ mod tests {
         };
         let mut covers = Covers::default();
         covers.add(&bounds, &[], &[road]);
-        let beside = tufts_of(id, &frame, &|at| (!covers.hides(at)).then_some(sward));
+        let beside = grown(&|at| (!covers.hides(at)).then_some(sward));
         let left = beside.triangle_count() as f64 / all.triangle_count() as f64;
         assert!((0.4..0.7).contains(&left), "{left} is left beside a path");
         for at in &beside.positions {
             assert!(at[2].abs() > 2.0, "{at:?} is on the path");
         }
-        assert!(tufts_of(id, &frame, &|_| None).indices.is_empty());
+        assert!(grown(&|_| None).indices.is_empty());
         // Straw on a hill stands higher and thinner.
         let straw = Sward {
             is_straw: true,
             ..sward
         };
-        let straw = tufts_of(id, &frame, &|_| Some(straw));
+        let straw = grown(&|_| Some(straw));
         let left = straw.triangle_count() as f64 / all.triangle_count() as f64;
         assert!((0.7..1.1).contains(&left), "{left} as many on a hill");
         let highest = straw.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
         assert!((0.25..0.45).contains(&highest), "{highest} m high");
+        // What was walked on lies to the north, hardly over the ground.
+        let flat = blades_of(&tufts_of(id, &|_| Some(sward)), &frame, &|_| Pressed {
+            down: 1.0,
+            way_rad: 0.0,
+        });
+        assert_eq!(flat.validate(), Ok(()));
+        let highest = flat.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
+        assert!((0.01..0.05).contains(&highest), "{highest} m high");
+        let blades = flat.positions.as_chunks::<3>().0;
+        let lie_north = blades
+            .iter()
+            .filter(|[a, b, tip]| tip[2] < (a[2] + b[2]) * 0.5);
+        assert!(lie_north.count() * 10 > blades.len() * 9);
     }
 
     #[test]

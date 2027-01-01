@@ -1,14 +1,14 @@
 //! The headless check of a race.
 //!
-//! On its morning a stream of people runs along a wide path and through an arch. The
-//! player joins them there, runs to the turn and back, and is told their place and paid.
-//! Once a day is enough. On another day nobody races, though some run for their health.
+//! On its morning people gather behind an arch beside a table of water, and then a stream of
+//! them runs along a wide path and through the arch. The player joins them there, runs to the
+//! turn and back, and is told their place and paid. Once a day is enough. On another day nobody races, though some run for their health.
 
 use super::medics::count;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{BACK_PATH_NORTH_M, Coast, Session, expect};
-use crate::play::RunWatch;
+use crate::play::{FunRunWatch, RunWatch};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
@@ -16,6 +16,8 @@ use ow_session::{Appearance, PlayerActivity, StandIn};
 /// How wide the path is, in metres, and how far off the turn is.
 const PATH_WIDTH_M: f32 = 4.3;
 const TURN_M: f64 = 40.0;
+/// The hour at which people gather for it.
+const GATHERS_HOUR: f64 = 8.2;
 /// How long it may take until the arch is there, in seconds.
 const UP_WITHIN_S: u32 = 10;
 /// Where the way from the start to the path is clear of the shop, in metres east.
@@ -26,6 +28,8 @@ const CLEAR_OF_SHOP_EAST_M: f64 = 25.0;
 pub struct RaceReport {
     /// How many people ran in it when it was looked at.
     pub racing: usize,
+    /// How many waited behind the arch before it started.
+    pub waiting: usize,
     /// How many ran for their health on the other day.
     pub jogging: usize,
     /// What the player was paid, in cents.
@@ -58,7 +62,7 @@ fn arch_at(session: &Session) -> Option<(f64, f64)> {
 /// Runs a race with the adapter `physics` makes and reports what came of it, or says what
 /// went wrong.
 pub fn check_race(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<RaceReport, String> {
-    let start = |days: f64| {
+    let start = |days: f64, hour: f64| {
         let mut coast = Coast::with_town()?;
         coast.footpath_north_m = Some(BACK_PATH_NORTH_M);
         coast.footpath_width_m = PATH_WIDTH_M;
@@ -75,7 +79,7 @@ pub fn check_race(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<RaceRepo
                 ("run.race_one_tile_in", 1.0),
                 ("run.race_turn_m", TURN_M),
                 ("run.path_jogger_share", 1.0),
-                ("time.fixed_hour", 9.0),
+                ("time.fixed_hour", hour),
             ] {
                 let _ = config.rules.set(rule, value);
             }
@@ -85,7 +89,15 @@ pub fn check_race(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<RaceRepo
         })?;
         Ok::<Session, String>(session)
     };
-    let mut session = start(7.0)?;
+    // Before it starts they gather behind the arch, and there is water.
+    let mut early = start(7.0, GATHERS_HOUR)?;
+    early.run("people gathering", f64::from(UP_WITHIN_S))?;
+    let gathered: FunRunWatch = resource(&early);
+    expect(
+        gathered.waiting >= 5 && gathered.set_out == 0 && !gathered.tables.is_empty(),
+        || format!("nobody gathers before the race: {gathered:?}"),
+    )?;
+    let mut session = start(7.0, 9.0)?;
     let mut watch = RunWatch::default();
     for _ in 0..UP_WITHIN_S {
         session.run("the arch being put up", 1.0)?;
@@ -142,7 +154,7 @@ pub fn check_race(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<RaceRepo
     })?;
     let mut frames = session.frames;
 
-    let mut other_day = start(0.0)?;
+    let mut other_day = start(0.0, 9.0)?;
     other_day.run("a day without a race", 3.0)?;
     let none: RunWatch = resource(&other_day);
     let is_quiet = none.racing == 0 && none.arches == 0 && none.jogging > 0;
@@ -152,6 +164,7 @@ pub fn check_race(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<RaceRepo
     )?;
     frames += other_day.frames;
     Ok(RaceReport {
+        waiting: gathered.waiting,
         racing,
         jogging: none.jogging,
         paid_cents,
