@@ -88,9 +88,10 @@ pub(super) fn covers(placed: &PlacedWidget) -> Option<[f32; 4]> {
     Some([left, top, left + width, top + size_px])
 }
 
-/// Takes away the names of the town that would be read through what a player is told at the
-/// sides of a window so many logical pixels wide and high, such as their speed, the small map
-/// and the buttons of a touch screen: neither could be read. Pins, marks and the names of
+/// Takes away the names of the town, or of the world from above, that would be read through
+/// what a player is told at the sides or low in the middle of a window so many logical pixels
+/// wide and high, such as their speed, the small map, what they can do and the buttons of a
+/// touch screen: neither could be read. Pins, marks and the names of
 /// people, which have colours of their own, stay, for they also say where something is.
 pub(super) fn clear_of_told<'a>(
     names: &mut Vec<PlacedWidget>,
@@ -100,6 +101,7 @@ pub(super) fn clear_of_told<'a>(
     let taken: Vec<[f32; 4]> = told
         .filter_map(|placed| {
             let (wide, high) = match &placed.widget {
+                // What is broken over two lines has a widget for each.
                 Widget::Text { text, size_px, .. } => (text_width_px(text, *size_px), *size_px),
                 Widget::Image {
                     width_px,
@@ -113,6 +115,7 @@ pub(super) fn clear_of_told<'a>(
                 Anchor::TopLeft => (x, y),
                 Anchor::TopRight => (wide_px + x - wide, y),
                 Anchor::BottomRight => (wide_px + x - wide, high_px + y - high),
+                Anchor::BottomCenter => (wide_px * 0.5 + x, high_px + y - high),
                 _ => return None,
             };
             Some([left, top, left + wide, top + high])
@@ -365,6 +368,7 @@ mod tests {
         let told = [
             text(Anchor::TopLeft, [12.0, 70.0], "0.0 m/s"),
             text(Anchor::TopRight, [-12.0, 40.0], "12:00"),
+            text(Anchor::BottomCenter, [-60.0, -90.0], "Drag to move"),
             map,
         ];
         let name = |x, y| text(Anchor::TopLeft, [x, y], "Dune Goods");
@@ -377,10 +381,12 @@ mod tests {
             name(40.0, 78.0),
             name(700.0, 45.0),
             name(600.0, 420.0),
+            name(360.0, 500.0),
             name(40.0, 100.0),
+            name(360.0, 460.0),
         ];
         clear_of_told(&mut names, told.iter(), (800.0, 600.0));
-        assert_eq!(names, [pin, name(40.0, 100.0)]);
+        assert_eq!(names, [pin, name(40.0, 100.0), name(360.0, 460.0)]);
     }
 
     #[test]
