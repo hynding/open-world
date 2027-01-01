@@ -7,12 +7,13 @@
 //! player was told of it.
 
 use super::medics::count;
-use super::strike::resource;
+use super::strike::{heard, resource};
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
 use crate::play::server::{BrigadeWatch, Surprise, SurpriseWatch, TrafficWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
+use ow_sound::NoiseKind;
 use ow_weather::WeatherKind;
 
 /// Where the tree stands, east and north of the start, in metres: beside the main road.
@@ -139,6 +140,11 @@ fn sawn_by_a_crew(physics: Box<dyn PhysicsPort>) -> Result<(f64, f64, u32), Stri
     })?;
     expect(cleared_after_s > 10.0, || {
         "it is gone before anybody can have come".to_owned()
+    })?;
+    let told = [NoiseKind::TreeCreaks, NoiseKind::TreeLands, NoiseKind::Saws]
+        .map(|kind| heard(&session, kind));
+    expect(told[0] == 1 && told[1] == 1 && told[2] > 2, || {
+        format!("it is heard to creak, to land and to be sawn {told:?} times")
     })?;
     Ok((lies_off_m, cleared_after_s, session.frames))
 }

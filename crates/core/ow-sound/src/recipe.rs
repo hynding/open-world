@@ -454,6 +454,40 @@ pub enum Recipe {
     BarePat,
     /// A rubber sole that turns on a smooth floor.
     SoleSqueak,
+    /// The motor that moves the flaps of an aeroplane, or tilts what drives a boat.
+    FlapMotor,
+    /// The wheels of an aeroplane come to rest in their bay, or lock as they are let down.
+    WheelsLock,
+    /// The wheels of an aeroplane meet the ground.
+    TyreChirp,
+    /// A bike comes down on its wheels after a leap or with one of them.
+    SpringsLand,
+    /// A tree gives way in the wind: its roots tear and its trunk groans.
+    TreeCreaks,
+    /// A whole tree comes down on a road.
+    CrownLands,
+    /// A chain saw in a trunk, for a little more than a second.
+    ChainSaw,
+    /// A horn with a can of gas, that sets off a race.
+    AirHorn,
+    /// Cowbells that watchers of a race shake.
+    Cowbells,
+    /// The shutters of many cameras.
+    Cameras,
+    /// The motor of a barrier's arm.
+    ArmMotor,
+    /// A fan that blows air: in a castle to bounce on, or through a machine that cools a house.
+    Blower,
+    /// Dry bearings of something the wind turns.
+    VaneSqueak,
+    /// A cat yowls at another and spits.
+    Yowl,
+    /// A raccoon scolds another.
+    Chitter,
+    /// A coyote or a large cat growls.
+    Growl,
+    /// Hens in their run.
+    Clucks,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -487,7 +521,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 218] = [
+        const PLAIN: [Recipe; 235] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -702,6 +736,23 @@ impl Recipe {
             SandalSlap,
             BarePat,
             SoleSqueak,
+            FlapMotor,
+            WheelsLock,
+            TyreChirp,
+            SpringsLand,
+            TreeCreaks,
+            CrownLands,
+            ChainSaw,
+            AirHorn,
+            Cowbells,
+            Cameras,
+            ArmMotor,
+            Blower,
+            VaneSqueak,
+            Yowl,
+            Chitter,
+            Growl,
+            Clucks,
             Tick,
             Open,
             Coins,
@@ -807,6 +858,13 @@ impl Recipe {
                 | TearingDown
                 | Framing
                 | CementMixer
+                | FlapMotor
+                | Cowbells
+                | Cameras
+                | ArmMotor
+                | Blower
+                | VaneSqueak
+                | Clucks
         )
     }
 
@@ -1040,6 +1098,23 @@ impl Recipe {
             SandalSlap => 55.0,
             BarePat => 46.0,
             SoleSqueak => 58.0,
+            FlapMotor => 64.0,
+            WheelsLock => 86.0,
+            TyreChirp => 102.0,
+            SpringsLand => 82.0,
+            TreeCreaks => 104.0,
+            CrownLands => 114.0,
+            ChainSaw => 106.0,
+            AirHorn => 118.0,
+            Cowbells => 86.0,
+            Cameras => 64.0,
+            ArmMotor => 62.0,
+            Blower => 72.0,
+            VaneSqueak => 64.0,
+            Yowl => 88.0,
+            Chitter => 78.0,
+            Growl => 82.0,
+            Clucks => 66.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1415,6 +1490,23 @@ impl Recipe {
             TearingDown => like((8.0, 14.0), (200.0, 1_800.0), (0.0, 0.6)),
             Framing => like((8.0, 14.0), (500.0, 3_200.0), (0.0, 0.6)),
             CementMixer => like((6.0, 10.0), (350.0, 2_200.0), (0.0, 0.8)),
+            FlapMotor => like((1.5, 3.0), (400.0, 1_600.0), (0.0, 0.5)),
+            WheelsLock => like((0.4, 1.0), (80.0, 700.0), (0.0, 0.5)),
+            TyreChirp => like((0.4, 1.0), (500.0, 2_400.0), (0.0, 0.5)),
+            SpringsLand => like((0.4, 1.0), (100.0, 1_200.0), (0.0, 0.6)),
+            TreeCreaks => like((1.8, 3.5), (350.0, 1_800.0), (0.0, 0.5)),
+            CrownLands => like((1.8, 3.5), (70.0, 1_500.0), (0.0, 0.6)),
+            ChainSaw => like((1.1, 1.4), (400.0, 2_800.0), (0.0, 0.6)),
+            AirHorn => like((0.8, 1.8), (800.0, 2_600.0), (0.0, 0.3)),
+            Cowbells => like((4.0, 8.0), (650.0, 2_400.0), (0.0, 0.3)),
+            Cameras => like((3.0, 8.0), (1_300.0, 4_500.0), (0.0, 0.8)),
+            ArmMotor => like((0.8, 2.0), (250.0, 1_500.0), (0.0, 0.5)),
+            Blower => like((2.0, 8.0), (300.0, 1_400.0), (0.0, 0.7)),
+            VaneSqueak => like((3.0, 8.0), (650.0, 1_800.0), (0.0, 0.4)),
+            Yowl => like((1.2, 2.4), (500.0, 2_200.0), (0.0, 0.3)),
+            Chitter => like((0.8, 1.8), (700.0, 3_000.0), (0.0, 0.4)),
+            Growl => like((1.2, 2.6), (180.0, 1_500.0), (0.0, 0.5)),
+            Clucks => like((5.0, 10.0), (450.0, 1_800.0), (0.0, 0.4)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
             Coins => like((0.2, 1.2), (2_500.0, 9_000.0), (0.0, 0.4)),
@@ -1516,6 +1608,18 @@ impl Recipe {
             Culvert => "water rushing",
             Ooh => "a crowd marvelling",
             ShipBell => "a small bell",
+            WheelsLock => "an aeroplane's wheels locking",
+            TyreChirp => "tyres on a runway",
+            SpringsLand => "a bike landing",
+            TreeCreaks => "a tree giving way",
+            CrownLands => "a tree crashing down",
+            ChainSaw => "a chain saw",
+            AirHorn => "an air horn",
+            Cowbells => "cowbells",
+            Cameras => "cameras clicking",
+            Yowl => "cats yowling",
+            Chitter => "raccoons squabbling",
+            Growl => "an animal growling",
             PoliceRadio => "a police radio",
             DoorBell => "a doorbell",
             Buzz => "a phone buzzing",
@@ -1652,6 +1756,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 212 + 28);
+        assert_eq!(Recipe::all().count(), 229 + 28);
     }
 }

@@ -6,13 +6,16 @@ use super::others::{
     beeps, begins, board, diesel, dips_every_m, engine, has_a_diesel, hoof_beat, hoof_beat_m,
     motor, motorcycle, slide, turbofan,
 };
+use super::outings::leans_rad;
 use super::scene::SoundScene;
 use super::steps::{SPLASHES_FROM, step, worn_by};
 use super::worn::worn;
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
 use ow_math::{DVec3, Vec3};
 use ow_port_audio::AudioBus;
-use ow_session::{Appearance, Footwear, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn};
+use ow_session::{
+    Appearance, FlownRigging, Footwear, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn,
+};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
 use ow_vehicles::{CarKind, has_flat_tyres};
@@ -26,6 +29,23 @@ const IN_PLANE_DB: f32 = -18.0;
 const IN_JET_DB: f32 = -22.0;
 /// The same for the pump that moves its wheels.
 const GEAR_DB: f32 = -8.0;
+/// The same for the hook that holds its wheels, and for the motor of the flaps, which is under
+/// the floor.
+const LOCKS_DB: f32 = -12.0;
+const FLAPS_DB: f32 = 2.0;
+/// What the server says does not come with every frame: flaps move on for so long after they were
+/// last seen to, in seconds.
+const FLAPS_MOVE_ON_S: f64 = 0.12;
+/// Wheels that are this far in or out are at the end of their way, as a share of it.
+const WHEELS_AT_END: f32 = 0.01;
+/// The engine of a bike races by this share and is so much louder, in decibels, once its front is
+/// up as far as the second of these, in radians, or its wheels are so far off the ground, in
+/// metres; and how long it takes to, in seconds.
+pub(super) const RACES_BY: f32 = 0.32;
+pub(super) const RACES_DB: f32 = 3.0;
+const ON_BACK_WHEEL_RAD: (f32, f32) = (0.3, 0.65);
+const IN_AIR_M: f32 = 0.12;
+const RACES_IN_S: f64 = 0.16;
 /// The same of the beeps of a truck that backs, which come from its far end.
 const BEHIND_CAB_DB: f32 = -20.0;
 /// The slowest a car's engine turns, in turns a minute, and the share of its
@@ -81,6 +101,19 @@ pub(super) struct Own {
     since_hoof_m: f32,
     /// The same since a paddle last went into the water.
     since_dip_m: f32,
+    /// How long the flaps still count as moving, in seconds.
+    flaps_s: f64,
+    /// How much its engine races, 0 to 1.
+    raced: f32,
+}
+
+/// How much the engine of a bike races, 0 to 1, that is so far off the ground, in metres, or
+/// has its front up so far, in radians: with its wheel in the air nothing holds it back, and on
+/// one wheel it is the engine that keeps it there.
+pub(super) fn races(above_m: f32, nose_rad: f32) -> f32 {
+    let (from, full) = ON_BACK_WHEEL_RAD;
+    let on_back = ((nose_rad - from) / (full - from)).clamp(0.0, 1.0);
+    if above_m > IN_AIR_M { 1.0 } else { on_back }
 }
 
 /// How much louder something is that grows with speed: at `tenfold_db`
@@ -120,13 +153,14 @@ impl Own {
         let status = scene.status;
         // The first status only sets the counts, so joining a session late
         // does not play every footstep there has been.
+        let was_rigged = self.before.as_ref().and_then(|before| before.rigging);
         if let Some(before) = self.before.take() {
             self.what_changed(&before, scene, mixer);
             self.slides(&before, scene, mixer);
         }
         self.moves(scene, mixer);
         self.hooves(scene, mixer);
-        self.goes_on(scene, mixer);
+        self.goes_on(scene, was_rigged, mixer);
         self.before = Some(status.clone());
     }
 
@@ -200,6 +234,12 @@ impl Own {
         if status.splashes != before.splashes {
             mixer.once(Sounding::here(Recipe::Splash));
         }
+        if let (Some(now), Some(was)) = (status.rigging, before.rigging) {
+            let at_end = |out: f32| !(WHEELS_AT_END..=1.0 - WHEELS_AT_END).contains(&out);
+            if at_end(now.wheels_out) && !at_end(was.wheels_out) {
+                mixer.once(Sounding::here(Recipe::WheelsLock).louder(LOCKS_DB));
+            }
+        }
         if status.money_cents != before.money_cents {
             mixer.once(interface(Recipe::Coins));
         }
@@ -258,7 +298,12 @@ impl Own {
         }
     }
 
-    fn goes_on(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+    fn goes_on(
+        &mut self,
+        scene: &SoundScene<'_>,
+        was_rigged: Option<FlownRigging>,
+        mixer: &mut Mixer,
+    ) {
         let status = scene.status;
         let speed = status.speed_m_s.abs();
         let through_air = speed.hypot(status.climb_m_s);
@@ -300,11 +345,17 @@ impl Own {
             }
             PlayerActivity::Riding => {
                 let motor = own_figure(scene).filter(|(.., size)| size.x >= MOTORCYCLE_FROM_M);
-                if let Some((.., size)) = motor {
+                if let Some((entity, _, size)) = motor {
                     let turns = motorcycle(size, speed, true);
+                    let eased = races(status.above_m, leans_rad(entity));
+                    self.raced +=
+                        (eased - self.raced) * (1.0 - (-scene.elapsed_s / RACES_IN_S).exp()) as f32;
+                    let faster = 1.0 + RACES_BY * self.raced;
                     hold(
                         "own engine",
-                        turns.louder((speed / 30.0).min(1.0) * 4.0 - 4.0),
+                        turns
+                            .louder((speed / 30.0).min(1.0) * 4.0 - 4.0 + RACES_DB * self.raced)
+                            .pitched(turns.pitch * faster),
                     );
                 } else if rides_a(scene, |kind, size| {
                     kind == StandIn::Bike && size.x < SKATEBOARD_BELOW_M
@@ -334,6 +385,18 @@ impl Own {
                 let rigging = status.rigging;
                 let runs = rigging.map_or(1.0, |rigging| rigging.runs);
                 hold("own engine", turbofan(runs).louder(IN_JET_DB));
+                if let (Some(now), Some(was)) = (rigging, was_rigged)
+                    && now.flaps_out != was.flaps_out
+                {
+                    self.flaps_s = FLAPS_MOVE_ON_S;
+                }
+                self.flaps_s = (self.flaps_s - scene.elapsed_s).max(0.0);
+                if self.flaps_s > 0.0 {
+                    hold(
+                        "own flaps",
+                        Sounding::here(Recipe::FlapMotor).louder(FLAPS_DB),
+                    );
+                }
                 // The pump that folds the wheels away or lets them down.
                 if rigging.is_some_and(|it| (0.01..0.99).contains(&it.wheels_out)) {
                     hold(

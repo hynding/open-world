@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 mod music;
 mod places;
+mod stunts;
 
 const FRAME_S: f64 = 1.0 / 30.0;
 

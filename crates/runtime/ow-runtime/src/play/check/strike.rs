@@ -9,10 +9,11 @@
 //! third striking is switched off, and nothing comes of it.
 
 use super::{Coast, HOUSE_HALF_DEPTH_M, Moment, SHOP_NORTH_M, Session, expect};
-use crate::play::{ConflictWatch, LawWatch, StrikeWatch};
+use crate::play::{ConflictWatch, LawWatch, NoiseWatch, StrikeWatch};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame, StandIn};
+use ow_sound::NoiseKind;
 
 /// How long the player may go after someone, in seconds.
 const CHASE_SECONDS: f64 = 60.0;
@@ -67,6 +68,12 @@ pub struct StrikeReport {
 
 pub(super) fn resource<T: Clone + Default + ow_entity::Component>(session: &Session) -> T {
     session.watched()
+}
+
+/// How often a noise of a kind has been made in a session.
+pub(super) fn heard(session: &Session, kind: NoiseKind) -> u32 {
+    let made = resource::<NoiseWatch>(session).made;
+    made.get(&kind).copied().unwrap_or(0)
 }
 
 /// The way to the nearest of some places on the street: metres east and north.
