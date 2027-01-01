@@ -573,3 +573,6 @@ core crate, and any exception to the engineering standards.
 | [1270](1270-shops-close-down-and-others-open.md) | Shops close down, stand empty and others open, following from the day |
 | [1271](1271-what-runs-short-costs-more.md) | What runs short costs more in all shops, and people say why |
 | [1272](1272-four-festivals-a-year.md) | Four festivals a year, with garlands and gates over the streets without cars |
+| [1370](1370-old-houses-come-down-and-new-ones-go-up.md) | Old houses come down and new ones go up over the years, following from the day |
+| [1371](1371-each-festival-has-its-own-food-and-games.md) | Each festival has its own food, throwing booths and something to guess |
+| [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |

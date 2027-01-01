@@ -53,6 +53,8 @@ const THROWS_FOR_S: f64 = 0.4;
 /// Where whoever minds a stall and the prize counter stands, as the game is seen, in metres.
 const KEEPER_M: DVec3 = DVec3::new(1.02, 0.0, -0.8);
 const PRIZES_KEEPER_M: DVec3 = DVec3::new(0.0, 0.0, -1.1);
+/// How far off a booth somebody may look who means to play there, in radians.
+const LOOKS_AT_BOOTH_RAD: f64 = 1.0;
 /// A stand something is gone from this near does not work, in metres.
 const BROKEN_WITHIN_M: f32 = 1.9;
 /// How long what came of a game is told, in seconds.
@@ -511,6 +513,17 @@ impl PlayServer {
             .map(|(index, place)| (index, place.player_at(0.0).distance(here)))
             .min_by(|a, b| a.1.total_cmp(&b.1))?;
         Some((index, self.player_at_stand(index).is_some()))
+    }
+
+    /// Whether a player looks at a booth on a street from where one plays. There are always
+    /// others about then, who do not come first.
+    pub(super) fn is_at_booth(&self, player: &Player) -> bool {
+        let stand = self.stand_near(player);
+        let place = stand.and_then(|(index, _)| self.pier.places.get(index));
+        place.is_some_and(|place| {
+            let off_rad = wrap_angle(player.character.facing_rad - place.faces_rad);
+            place.landmark.is_none() && off_rad.abs() < LOOKS_AT_BOOTH_RAD
+        })
     }
 
     fn player_at_stand(&self, index: usize) -> Option<PeerId> {

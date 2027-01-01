@@ -3704,6 +3704,14 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_ice_cream(peer, context) {
             return;
         }
+        // At the booths of a festival there is a crowd as well.
+        let at_booth = self
+            .players
+            .get(&peer)
+            .is_some_and(|it| self.is_at_booth(it));
+        if !in_a_car && !panel_open && at_booth && self.use_pier(peer, context) {
+            return;
+        }
         // A car within reach comes before a passer-by, as the prompt
         // says it does: whoever stands by a car door means the car. An
         // open panel is closed first all the same.
@@ -4158,6 +4166,10 @@ impl PlayServer {
                 .or_else(|| self.placed_person_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
+                .or_else(|| {
+                    let at_booth = player.panel == Panel::Closed && self.is_at_booth(player);
+                    at_booth.then(|| self.pier_prompt(player, hour)).flatten()
+                })
                 .or_else(|| self.town_prompt(peer, player, (hour, seconds)))
                 .or_else(|| self.pet_prompt(player, peer))
                 .or_else(|| self.court_prompt(player))

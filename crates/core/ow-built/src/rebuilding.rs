@@ -41,7 +41,7 @@ const LOOKS_M: f64 = 80.0;
 const FLOOR_OVER_M: f32 = 0.18;
 /// Mixed into the number of a house for how long it stands, and for what comes after it.
 const STANDS_SALT: u64 = 0x686f_7573_6573;
-const NEXT_SALT: u64 = 0x6e65_7720_6f6e_65;
+const NEXT_SALT: u64 = 0x006e_6577_206f_6e65;
 /// How high the walls of a new house are where the old one had one storey, and where it had
 /// more, at least and at most, in metres.
 const TWO_STOREYS_M: (f64, f64) = (5.9, 6.7);
@@ -896,8 +896,8 @@ fn add_rafters(mesh: &mut BuiltMesh, site: &Site, corners: &[Corner], (top, rise
             })
             .collect();
         crossed.sort_by(f64::total_cmp);
-        for pair in crossed.chunks_exact(2) {
-            let &[near, far] = pair else { continue };
+        for pair in crossed.as_chunks::<2>().0 {
+            let [near, far] = *pair;
             let at = |over: f64, up: f64| {
                 (
                     from.0 + way.0 * along + aside.0 * over,

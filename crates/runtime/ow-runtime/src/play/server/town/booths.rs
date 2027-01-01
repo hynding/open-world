@@ -202,14 +202,13 @@ impl PlayServer {
                 let solid = solid_of(physics, *at, *looks_rad, &SOLID);
                 booths.solid.extend(solid);
                 booths.games.push(self.pier.put_up(spot, seen, *looks_rad));
-            }
-            if let Some((_, (at, _))) = spots.first() {
                 let line = format!(
-                    "{} booths with games stand at the {} at {:.5}, {:.5}",
-                    spots.len(),
+                    "at the {} {} is played at {:.6}, {:.6}, looking {:.0} degrees",
                     festival.name(),
+                    GAMES[number % GAMES.len()].map_or("a guessing game", PierGameKind::name),
                     at.latitude_deg(),
-                    at.longitude_deg()
+                    at.longitude_deg(),
+                    looks_rad.to_degrees().rem_euclid(360.0)
                 );
                 context.ports.telemetry.log(Severity::Info, "play", &line);
             }
