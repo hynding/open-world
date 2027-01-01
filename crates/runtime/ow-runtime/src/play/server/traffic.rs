@@ -3202,12 +3202,6 @@ impl PlayServer {
         self.traffic.count()
     }
 
-    /// Where each car in traffic is, how it is headed in radians and how
-    /// fast it is going in metres per second.
-    pub fn traffic_cars(&self) -> Vec<(Geodetic, f64, f64)> {
-        self.traffic.cars()
-    }
-
     /// Keeps the traffic in step with the tiles and the hour, and drives
     /// it for `dt` seconds.
     pub(super) fn step_traffic(&mut self, dt: f64, context: &mut ServerContext<'_>) {

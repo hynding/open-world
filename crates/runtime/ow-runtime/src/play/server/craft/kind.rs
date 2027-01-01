@@ -433,9 +433,4 @@ impl CraftUnit {
             self.fuel = (self.fuel - rules.burnt_l(power_w, dt) / holds_l).max(0.0);
         }
     }
-
-    /// What a player in this vehicle would be doing.
-    pub(in crate::play::server) fn craft_activity(&self) -> PlayerActivity {
-        self.craft.activity()
-    }
 }

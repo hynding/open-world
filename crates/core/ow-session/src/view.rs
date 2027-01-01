@@ -709,11 +709,6 @@ impl ClientView {
         Some(self.held.get(&id)?.samples.back()?.place_m)
     }
 
-    /// How an entity was turned when the server last spoke of it.
-    pub fn newest_rotation(&self, id: NetId) -> Option<Quat> {
-        Some(self.held.get(&id)?.samples.back()?.rotation)
-    }
-
     /// The server's ticks in a second, as it last said.
     pub fn tick_hz(&self) -> f64 {
         self.tick_hz

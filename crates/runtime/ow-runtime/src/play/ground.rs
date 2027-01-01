@@ -1509,11 +1509,6 @@ impl GroundTiles {
         })
     }
 
-    /// True when the world has no terrain to stand on at all.
-    pub fn has_no_terrain(&self) -> bool {
-        self.terrain.absent
-    }
-
     /// How many static bodies the ground has given the physics adapter.
     pub fn body_count(&self) -> usize {
         self.terrain.body_count() + self.built.body_count()
