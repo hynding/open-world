@@ -182,7 +182,7 @@ pub fn permission_for(function: &str) -> Option<Permission> {
     match function {
         "give_money" | "give" | "take" | "send_to" => Some(Permission::Players),
         "set_hour" | "set_weather" => Some(Permission::Weather),
-        "light_fire" | "quake" | "landslide" | "surge" | "tsunami" | "cut_power" | "burst_main"
+        "light_fire" | "quake" | "landslide" | "surge" | "tsunami" | "waterspout" | "cut_power" | "burst_main"
         | "leak_gas" | "light_gas" => Some(Permission::Disasters),
         _ => None,
     }
@@ -1007,6 +1007,7 @@ mod tests {
             "name",
             "players",
             "tell_all",
+            "waterspouts",
             "metres_to",
             "random",
             "play_sound",

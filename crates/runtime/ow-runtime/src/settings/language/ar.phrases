@@ -2540,8 +2540,6 @@ A line is {} = طول الحبل {}
 ## Balloons and thrusters
 R hooks a line where you look = R يعلق حبلا حيث تنظر
 Q with C: balloons and thrusters = Q مع C: البالونات والدافعات
-{} balloons out = البالونات المعلقة: {}
-{} thrusters out = الدافعات المعلقة: {}
 {}: {} balloons out = {}: البالونات المعلقة {}
 {}: {} thrusters out = {}: الدافعات المعلقة {}
 R hangs one = R يعلق واحدا

@@ -2541,8 +2541,6 @@ A line is {} = Un cabo mide {}
 ## Balloons and thrusters
 R hooks a line where you look = R engancha un cabo donde miras
 Q with C: balloons and thrusters = Q con C: globos y propulsores
-{} balloons out = {} globos puestos
-{} thrusters out = {} propulsores puestos
 {}: {} balloons out = {}: {} globos puestos
 {}: {} thrusters out = {}: {} propulsores puestos
 R hangs one = R cuelga uno
