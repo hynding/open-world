@@ -1583,7 +1583,7 @@ Take back the last place = أزل آخر مكان
 There is none to take back = لا يوجد مكان لإزالته
 Vehicle: {} = المركبة: {}
 none = لا شيء
-jet-ski = دراجة مائية
+jet ski = دراجة مائية
 car = سيارة
 motorcycle = دراجة نارية
 bicycle = دراجة
@@ -1593,7 +1593,7 @@ helicopter = مروحية
 dinghy = زورق
 seaplane = طائرة مائية
 paddleboard = لوح تجديف
-dirt-bike = دراجة طرق وعرة
+dirt bike = دراجة طرق وعرة
 kayak = كاياك
 windsurfer = لوح شراعي
 Get on the windsurfing board = اصعد على اللوح الشراعي
@@ -5947,3 +5947,65 @@ Make room soon, or the game cannot be saved = أفسح مكانًا قريبًا
 There is no room left, so the game was not saved = لم يبق مكان فلم تُحفظ اللعبة
 Make room and save it again = أفسح مكانًا واحفظها مرة أخرى
 level = على الارتفاع نفسه
+
+## What is on in town
+Messages, and what is on in town = الرسائل وما يجري في المدينة
+What is on in town = ما يجري في المدينة
+People in the street tell you the way once it is on = يدلك الناس في الشارع على الطريق عندما يبدأ
+Festival fireworks = ألعاب المهرجان النارية
+Fireworks = ألعاب نارية
+Street market = سوق الشارع
+Yard sales = بيع الأغراض المستعملة أمام البيوت
+Race along the beach = سباق على طول الشاطئ
+Beach clean-up = تنظيف الشاطئ
+Awards evening = أمسية الجوائز
+today at {} = اليوم في {}
+tomorrow at {} = غدًا في {}
+Monday at {} = الاثنين في {}
+Tuesday at {} = الثلاثاء في {}
+Wednesday at {} = الأربعاء في {}
+Thursday at {} = الخميس في {}
+Friday at {} = الجمعة في {}
+Saturday at {} = السبت في {}
+Sunday at {} = الأحد في {}
+
+## The levers of a jet
+Press {} for flaps before you take off = اضغط {} لإنزال القلابات قبل الإقلاع
+Press {} for flaps before you take off, {} to get out = اضغط {} لإنزال القلابات قبل الإقلاع، و{} للخروج
+Press {} to fold the wheels away = اضغط {} لطي العجلات
+Press {} to take the flaps in = اضغط {} لرفع القلابات
+Press {} twice to take the flaps in = اضغط {} مرتين لرفع القلابات
+Press {} for more flaps, to land slower = اضغط {} لإنزال القلابات أكثر والهبوط ببطء
+
+## Over what a helicopter lifts
+To lift the car go {} m {} = لرفع السيارة تحرك {} م {}
+To lift the car come {} m lower = لرفع السيارة انزل {} م
+To lift what lies there go {} m {} = لرفع ما هناك تحرك {} م {}
+To lift what lies there come {} m lower = لرفع ما هناك انزل {} م
+The rotor is getting up to speed: {}%. Hold {} to take off = المروحة تزداد سرعة: {}%. استمر بالضغط على {} للإقلاع
+ahead = إلى الأمام
+back = إلى الخلف
+to the left = إلى اليسار
+to the right = إلى اليمين
+Press {} to let the water bucket down = اضغط {} لإنزال دلو الماء
+The line has parted: fly more gently with a load = انقطع الحبل: طر بلطف أكثر مع الحمولة
+
+## Asked while typing for a mission
+Type it and press Enter = اكتبه ثم اضغط Enter
+What is the player told to do? {} = ماذا يطلب من اللاعب؟ {}
+What do they say? {} = ماذا يقول؟ {}
+What can the player answer? {} = بماذا يمكن للاعب أن يجيب؟ {}
+What is their name? {} = ما اسمه؟ {}
+What is the thing called? {} = ما اسم الشيء؟ {}
+How does it end? {} = كيف تنتهي؟ {}
+What went wrong? {} = ما الذي فشل؟ {}
+What is the player told? {} = ماذا يقال للاعب؟ {}
+What is to be remembered? {} = ما الذي يجب تذكره؟ {}
+What is it called? {} = ما اسمها؟ {}
+
+## Riders and fallen trees
+Hold {} and {} to lift the front wheel = استمر بالضغط على {} و{} لرفع العجلة الأمامية
+An axe clears the fallen tree, or wait for the crew = الفأس تزيل الشجرة الساقطة، أو انتظر الفريق
+{}. It may not fly = {}. قد لا تطير
+{}. It may not fly. Press {} to get out = {}. قد لا تطير. اضغط {} للخروج
+What is on in town, on your phone = ما يجري في المدينة، على هاتفك

@@ -120,7 +120,7 @@ pub(crate) enum Stands {
 
 /// How many outings are on the first page of what there is to do, beside its other lines, and how
 /// many on each page after it.
-pub(crate) const OUTINGS_FIRST: usize = 5;
+pub(crate) const OUTINGS_FIRST: usize = 4;
 const OUTINGS_AFTER: usize = 8;
 
 /// Which outings are on a page, from and up to.
@@ -317,6 +317,10 @@ impl Menu {
                 }
                 if turned == 0 {
                     ways.push(press("Challenges and missions", Key::U));
+                    if at.plays {
+                        // Its messages have a page of it.
+                        ways.push(press("What is on in town, on your phone", Key::N));
+                    }
                 }
                 let (from, to) = outings_of(turned);
                 let outings = at.todo.outings.iter().enumerate();
@@ -1713,8 +1717,9 @@ mod tests {
         press(&mut menu, &mut settings, &[Key::Digit6]);
         let lines = menu.lines(&settings);
         assert_eq!(lines[2], "1 Take the first steps");
-        assert_eq!(lines[4], "3 Outing 0: 210 m");
-        let led = press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(lines[4], "3 What is on in town, on your phone");
+        assert_eq!(lines[5], "4 Outing 0: 210 m");
+        let led = press(&mut menu, &mut settings, &[Key::Digit5]);
         assert_eq!(led, Pressed::Outing(1));
         // While first steps are taken there are the most lines, which still fit.
         let mut menu = open(Stands::On);
@@ -1722,15 +1727,18 @@ mod tests {
         assert_eq!(menu.lines(&settings).len(), 12);
         // The others are on pages of their own, and 0 goes back a page.
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        assert_eq!(menu.lines(&settings)[2], "1 Outing 5: 210 m");
+        assert_eq!(menu.lines(&settings)[2], "1 Outing 4: 210 m");
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let last = press(&mut menu, &mut settings, &[Key::Digit2]);
+        let last = press(&mut menu, &mut settings, &[Key::Digit3]);
         assert_eq!(last, Pressed::Outing(14));
         press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
         let left_out = press(&mut menu, &mut settings, &[Key::Digit1]);
         assert_eq!(left_out, Pressed::LeaveOut);
         let challenges = press(&mut menu, &mut settings, &[Key::Digit3]);
         assert_eq!(challenges, Pressed::Press(Key::U));
+        let mut menu = open(Stands::Off);
+        let phone = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit3]);
+        assert_eq!(phone, Pressed::Press(Key::N));
         // How far somebody came stays when everything is set back.
         settings.first_steps.begin();
         press(&mut Menu::new(), &mut settings, &[Key::Digit5]);

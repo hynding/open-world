@@ -5,7 +5,7 @@ use super::kind::Craft;
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use ow_entity::{Entity, World};
-use ow_flight::{PlaneMake, Rigging};
+use ow_flight::{FLAPS_FULL, PlaneMake, Rigging};
 use ow_port_net::PeerId;
 use ow_session::{Appearance, FlownRigging, Rigged};
 
@@ -17,6 +17,13 @@ const REMINDED_BELOW_M: f32 = 180.0;
 const REMINDED_SLOWER_THAN_M_S: f64 = 95.0;
 /// Whoever has the engines at more than this share of their strength does not mean to land.
 const REMINDED_BELOW_POWER: f64 = 0.6;
+/// From this far over the ground, in metres, with the engines at more than that, a pilot has
+/// taken off and is told what to take in.
+const AWAY_FROM_M: f32 = 25.0;
+/// A jet that comes down slower than this has its flaps all the way down, in metres per second.
+const LANDS_BELOW_M_S: f64 = 80.0;
+/// One that goes slower than this on the ground has yet to take off, in metres per second.
+const BEFORE_TAKING_OFF_M_S: f64 = 30.0;
 
 /// How an aeroplane that is rigged so is drawn and heard.
 pub(in crate::play::server) fn shown(rigging: &Rigging, make: PlaneMake) -> Rigged {
@@ -65,6 +72,47 @@ pub(super) fn wants_wheels(craft: &Craft, above_m: f32) -> bool {
         }
         _ => false,
     }
+}
+
+/// What the pilot of a jet that flies `above_m` metres up had better do with its levers now,
+/// if anything: what they know of a light aeroplane does not say.
+pub(super) fn lever_prompt(craft: &Craft, above_m: f32) -> Option<&'static str> {
+    let Craft::Plane {
+        flyer,
+        make,
+        rigging,
+        on_ground,
+        wrecked: false,
+        ..
+    } = craft
+    else {
+        return None;
+    };
+    if !make.folds() {
+        return None;
+    }
+    let speed_m_s = flyer.velocity.length();
+    if *on_ground {
+        let waits = rigging.flaps == 0 && speed_m_s < BEFORE_TAKING_OFF_M_S;
+        return waits.then_some("Press F for flaps before you take off");
+    }
+    let has_power = rigging.runs >= REMINDED_BELOW_POWER;
+    // High up it is told in a dive and in a turn too, or the words would come and go.
+    let is_away = above_m > REMINDED_BELOW_M || flyer.velocity.y > 0.0;
+    if has_power && above_m > AWAY_FROM_M && is_away {
+        return match rigging.flaps {
+            _ if rigging.wheels => Some("Press G to fold the wheels away"),
+            0 => None,
+            1 => Some("Press F twice to take the flaps in"),
+            _ => Some("Press F to take the flaps in"),
+        };
+    }
+    let lands = !has_power
+        && rigging.wheels
+        && above_m < REMINDED_BELOW_M
+        && flyer.velocity.y < 0.0
+        && speed_m_s < LANDS_BELOW_M_S;
+    (lands && rigging.flaps < FLAPS_FULL).then_some("Press F for more flaps, to land slower")
 }
 
 impl PlayServer {

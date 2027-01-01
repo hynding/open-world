@@ -656,3 +656,6 @@ core crate, and any exception to the engineering standards.
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
+| [1580](1580-a-new-player-is-told-where-they-stand.md) | What is new is told where it is used, until it was done once |
+| [1581](1581-a-rider-can-push-a-bike-back.md) | A rider can push a bike back |
+| [1582](1582-builders-are-known-by-what-they-wear.md) | Builders are known by the colours they wear |

@@ -89,6 +89,11 @@ fn ride(physics: Box<dyn PhysicsPort>, report: &mut StuntReport) -> Result<(), S
 
     // Up on the back wheel, along, and down again.
     session.set(|input| (input.forward, input.crouch) = (1.0, true));
+    session.until("getting going", 10.0, |m| m.speed_m_s > 5.0)?;
+    let told = session.status().prompt.clone();
+    if !told.contains("lift the front wheel") {
+        return Err(format!("nobody told the rider of the front wheel: {told}"));
+    }
     let up = session.until("picking up speed", 10.0, |m| m.speed_m_s > 9.0)?;
     session.until("going on one wheel", 10.0, |m| {
         m.distance_m(&up) > WHEELIE_M

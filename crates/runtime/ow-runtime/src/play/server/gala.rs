@@ -119,7 +119,7 @@ struct Carpet {
 /// What goes on before halls.
 #[derive(Default)]
 pub(super) struct Gala {
-    rules: GalaRules,
+    pub(super) rules: GalaRules,
     carpets: BTreeMap<usize, Carpet>,
     /// The halls a player has been near since it was looked at last.
     seen: Vec<usize>,

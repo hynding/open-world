@@ -204,6 +204,16 @@ fn around<'a>(
 }
 
 impl MakerLayer {
+    /// What is being typed for what the player makes, after what they are asked.
+    pub(super) fn asks(&self, typed: &str) -> String {
+        let question = self.workshop.question();
+        if typed.is_empty() {
+            format!("{question} Type it and press Enter")
+        } else {
+            format!("{question} {typed}_")
+        }
+    }
+
     /// Opens the player's challenges.
     pub(super) fn open(&mut self) {
         self.workshop.open();

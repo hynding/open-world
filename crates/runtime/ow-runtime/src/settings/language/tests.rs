@@ -1021,3 +1021,65 @@ fn the_lists_of_the_globe_the_wheel_and_the_end_of_a_life_are_in_every_book() {
         }
     }
 }
+
+#[test]
+fn what_is_on_in_town_is_in_every_book() {
+    let mut lines = crate::play::whats_on_told();
+    lines.extend(
+        [
+            "4 Messages, and what is on in town",
+            "2 What is on in town",
+            "People in the street tell you the way once it is on.",
+        ]
+        .map(str::to_owned),
+    );
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in &lines {
+            assert_ne!(language.line(line), *line, "{language:?}");
+        }
+    }
+    assert_eq!(
+        spanish("Street market: Saturday at 08:00"),
+        "Mercado callejero: el sábado a las 08:00"
+    );
+    assert_eq!(
+        spanish("Lantern Festival: 20 February"),
+        "Festival de los Farolillos: 20 febrero"
+    );
+}
+
+#[test]
+fn a_pilot_is_told_what_to_do_in_every_book() {
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in [
+            "Press F for flaps before you take off",
+            "Press F for flaps before you take off, E to get out",
+            "Press G to fold the wheels away",
+            "Press F twice to take the flaps in",
+            "Press F to take the flaps in",
+            "Press F for more flaps, to land slower",
+            "Press F to let the water bucket down",
+            "Hold W and C to lift the front wheel",
+            "Missing: right wing tip. It may not fly",
+            "Missing: right wing tip. It may not fly. Press E to get out",
+            "An axe clears the fallen tree, or wait for the crew",
+            "The line has parted: fly more gently with a load",
+            "To lift the car go 12 m to the left",
+            "To lift the car go 7 m ahead",
+            "To lift what lies there go 3 m back",
+            "To lift what lies there come 2 m lower",
+            "To lift the car come 5 m lower",
+            "The rotor is getting up to speed: 40%. Hold Space to take off",
+        ] {
+            let said = language.line(line);
+            assert_ne!(said, line);
+            let has_english = [
+                "lift", "ahead", "back", "wheels", "parted", "bucket", "wing", "may not",
+                "rotor is",
+            ]
+            .iter()
+            .any(|word| said.contains(word));
+            assert!(!has_english, "{said}");
+        }
+    }
+}
