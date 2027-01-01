@@ -462,10 +462,35 @@ const TIPI: [Part; 1] = [part((0.0, 1.0), (0.0, 1.0), (0.0, 1.5), [226, 220, 206
 const CHANGING: [Part; 1] = [part((0.0, 0.88), (0.0, 0.5), (0.0, 0.95), [222, 218, 210])];
 const PEN: [Part; 1] = [part((0.0, 1.15), (0.0, 1.15), (0.0, 0.65), PINE)];
 const PLAYER_SEAT: [Part; 1] = [part((0.0, 0.7), (0.0, 0.7), (0.0, 1.3), [192, 48, 48])];
+const TWO_SEATS: [Part; 1] = [part((0.0, 1.14), (0.0, 0.5), (0.0, 0.6), WALNUT)];
+const BOTTLES: [Part; 1] = [part((0.0, 1.0), (0.0, 0.42), (0.0, 1.5), DARK_WALNUT)];
+const LEANS: [Part; 1] = [part((0.0, 0.74), (0.0, 0.5), (0.0, 1.85), WALNUT)];
+const CUBES: [Part; 1] = [part((0.0, 1.5), (0.0, 0.36), (0.0, 1.45), CUPBOARD)];
+const LONG_SEAT: [Part; 1] = [part((0.0, 0.66), (0.0, 1.7), (0.0, 0.55), [116, 64, 84])];
+const HANGS: [Part; 1] = [part((0.05, 0.95), (0.05, 1.0), (0.0, 1.9), [188, 156, 112])];
+const LOW_TABLE: [Part; 1] = [part((0.0, 1.3), (0.0, 0.88), (0.0, 0.52), PINE)];
+const CRATE: [Part; 1] = [part((0.0, 0.7), (0.0, 1.0), (0.0, 0.7), BLACK)];
+const TRAY: [Part; 1] = [part((0.0, 0.6), (0.0, 0.7), (0.0, 0.42), CUPBOARD)];
+const GAME: [Part; 1] = [part((0.0, 0.7), (0.0, 1.36), (0.0, 1.5), [162, 48, 54])];
+const ROUND_TABLE: [Part; 1] = [part((0.1, 1.38), (0.1, 1.38), (0.0, 0.8), [44, 122, 84])];
+const JIGSAW: [Part; 1] = [part((0.0, 1.2), (0.0, 0.84), (0.0, 0.76), WALNUT)];
+const RAILWAY: [Part; 1] = [part((0.0, 1.9), (0.0, 1.1), (0.0, 0.85), [96, 128, 72])];
+const LOW_BENCH: [Part; 1] = [part((0.0, 1.0), (0.0, 0.34), (0.0, 0.5), WALNUT)];
+const DRYING: [Part; 1] = [part((0.0, 1.02), (0.0, 0.7), (0.0, 0.96), CUPBOARD)];
+const BICYCLE: [Part; 1] = [part((0.1, 0.4), (0.0, 0.84), (0.2, 2.2), [184, 56, 48])];
+const SPORTS: [Part; 1] = [part((0.0, 1.14), (0.0, 0.42), (0.0, 1.8), BLACK)];
+const COUCH_BED: [Part; 1] = [part((0.0, 2.0), (0.0, 1.0), (0.0, 0.55), WALNUT)];
+const BATH: [Part; 1] = [part((0.0, 0.84), (0.0, 0.48), (0.0, 0.9), [138, 186, 202])];
+const BOUNCER: [Part; 1] = [part((0.0, 0.44), (0.0, 0.66), (0.0, 0.5), [204, 214, 190])];
+const ARCH: [Part; 1] = [part((0.0, 1.0), (0.0, 1.0), (0.0, 0.5), [212, 200, 172])];
+const THEATRE: [Part; 1] = [part((0.0, 1.0), (0.0, 0.54), (0.0, 1.65), [196, 62, 54])];
+const BALLS: [Part; 1] = [part((0.0, 1.4), (0.0, 1.2), (0.0, 0.35), [146, 200, 228])];
+const SMALL_CAGE: [Part; 1] = [part((0.0, 0.6), (0.0, 0.36), (0.0, 0.46), [120, 168, 208])];
+const RACER: [Part; 1] = [part((0.0, 1.0), (0.0, 1.6), (0.0, 1.1), BLACK)];
 const HIGH_DESK: [Part; 1] = [part((0.0, 1.4), (0.0, 0.68), (0.0, 1.1), WALNUT)];
 
 /// What only some homes have besides, below and upstairs.
-const RARER_BELOW: [Piece; 20] = [
+const RARER_BELOW: [Piece; 37] = [
     boxed(
         Prop::Sideboard,
         (1.5, 0.44),
@@ -539,8 +564,70 @@ const RARER_BELOW: [Piece; 20] = [
         &CUSHIONS,
         &[(Prop::ReadingNook, [88, 132, 128])],
     ),
+    boxed(
+        Prop::BlanketBox,
+        (1.14, 0.55),
+        &TWO_SEATS,
+        &[(Prop::BlanketBox, [214, 206, 192])],
+    ),
+    boxed(
+        Prop::DrinksCabinet,
+        (1.0, 0.47),
+        &BOTTLES,
+        &[(Prop::DrinksCabinet, [118, 84, 56])],
+    ),
+    boxed(
+        Prop::LadderShelf,
+        (0.74, 0.58),
+        &LEANS,
+        &[(Prop::LadderShelf, [52, 54, 58])],
+    ),
+    boxed(
+        Prop::CubeShelves,
+        (1.5, 0.38),
+        &CUBES,
+        &[(Prop::CubeShelves, [166, 120, 74])],
+    ),
+    boxed(
+        Prop::ChaiseLongue,
+        (0.66, 1.76),
+        &LONG_SEAT,
+        &[(Prop::ChaiseLongue, [62, 92, 106])],
+    ),
+    boxed(Prop::HangingChair, (1.0, 1.08), &HANGS, &[]),
+    boxed(Prop::TrainTable, (1.3, 0.9), &LOW_TABLE, &[]),
+    boxed(Prop::DogCrate, (0.7, 1.02), &CRATE, &[]),
+    boxed(
+        Prop::CatLitterBox,
+        (0.61, 0.72),
+        &TRAY,
+        &[(Prop::CatLitterBox, [120, 168, 208])],
+    ),
+    boxed(
+        Prop::PinballMachine,
+        (0.7, 1.38),
+        &GAME,
+        &[(Prop::PinballMachine, [52, 84, 148])],
+    ),
+    boxed(Prop::PokerTable, (1.48, 1.48), &ROUND_TABLE, &[]),
+    boxed(Prop::JigsawTable, (1.2, 0.85), &JIGSAW, &[]),
+    boxed(Prop::ModelRailway, (1.9, 1.1), &RAILWAY, &[]),
+    boxed(
+        Prop::ShoeBench,
+        (1.0, 0.36),
+        &LOW_BENCH,
+        &[(Prop::ShoeBench, [214, 206, 192])],
+    ),
+    boxed(Prop::ClothesAirer, (1.02, 0.72), &DRYING, &[]),
+    boxed(
+        Prop::BicycleHook,
+        (0.5, 0.88),
+        &BICYCLE,
+        &[(Prop::BicycleHook, [62, 118, 168])],
+    ),
+    boxed(Prop::SportsRack, (1.14, 0.44), &SPORTS, &[]),
 ];
-const RARER_ABOVE: [Piece; 16] = [
+const RARER_ABOVE: [Piece; 28] = [
     boxed(
         Prop::DressingTable,
         (1.0, 0.65),
@@ -595,6 +682,33 @@ const RARER_ABOVE: [Piece; 16] = [
         &[(Prop::GamingChair, [52, 92, 168])],
     ),
     boxed(Prop::StandingDesk, (1.4, 0.7), &HIGH_DESK, &[]),
+    boxed(
+        Prop::DayBed,
+        (2.02, 1.03),
+        &COUCH_BED,
+        &[(Prop::DayBed, [222, 218, 210])],
+    ),
+    boxed(Prop::BabyBath, (0.86, 0.5), &BATH, &[]),
+    boxed(Prop::BabyBouncer, (0.46, 0.69), &BOUNCER, &[]),
+    boxed(Prop::BabyPlayArch, (1.0, 1.0), &ARCH, &[]),
+    boxed(
+        Prop::PuppetTheatre,
+        (1.03, 0.56),
+        &THEATRE,
+        &[(Prop::PuppetTheatre, [62, 92, 156])],
+    ),
+    boxed(Prop::BallPit, (1.43, 1.22), &BALLS, &[]),
+    boxed(
+        Prop::HamsterCage,
+        (0.6, 0.36),
+        &SMALL_CAGE,
+        &[(Prop::HamsterCage, [206, 120, 130])],
+    ),
+    boxed(Prop::RacingSeat, (1.0, 1.63), &RACER, &[]),
+    boxed(Prop::BlanketBox, (1.14, 0.55), &TWO_SEATS, &[]),
+    boxed(Prop::LadderShelf, (0.74, 0.58), &LEANS, &[]),
+    boxed(Prop::ClothesAirer, (1.02, 0.72), &DRYING, &[]),
+    boxed(Prop::CubeShelves, (1.5, 0.38), &CUBES, &[]),
 ];
 /// The room between the least circles round one of those and round anything else, in metres:
 /// enough to walk through.

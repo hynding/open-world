@@ -1,5 +1,6 @@
 //! What stands at docks, beaches and squares and where houses are built, and is heard by itself:
-//! fountains, carts, masts, bells, saws.
+//! fountains, carts, masts, bells, saws. The same of what stands in yards and on roofs: fans,
+//! pumps, vanes, hens, a grill somebody cooks on.
 
 use super::mixer::{Mixer, Sounding};
 use super::scene::{HouseWork, SoundScene};
@@ -30,6 +31,13 @@ const WIND_DB_TENFOLD: f32 = 28.0;
 const WIND_FROM_M_S: f64 = 1.5;
 /// How much louder than that at most, in decibels.
 const WIND_MOST_DB: f32 = 9.0;
+/// Houses are cooled when it is warmer outside than this, in degrees Celsius.
+const COOLS_ABOVE_C: f64 = 23.0;
+/// How far off what lies on a grill is heard, in metres, how many are, and how much louder it is
+/// than at a cart, in decibels.
+const GRILLS_WITHIN_M: f64 = 25.0;
+const MOST_GRILLS: usize = 2;
+const GRILL_DB: f32 = 1.0;
 /// The hours that food is sold from carts in.
 const CARTS_H: (f64, f64) = (9.0, 20.5);
 /// How often the wind may ring a small bell, in seconds, and how likely it is to for each metre
@@ -62,6 +70,12 @@ enum Does {
     Sways,
     /// The wind rings it now and then.
     Rings,
+    /// It cools a house when it is warm outside, on power.
+    Cools,
+    /// It makes power while there is none.
+    StandsIn,
+    /// Animals live in it, and are about by day.
+    Houses,
 }
 
 /// What is heard of a thing outdoors, if anything is, and when.
@@ -88,6 +102,27 @@ fn heard_of(prop: Prop) -> Option<(Does, Sounding)> {
         Prop::BannerPost => (Does::Sways, of(Recipe::Flutter, -24.0, 0.7)),
         Prop::WarningFlags => (Does::Sways, of(Recipe::Flutter, -20.0, 0.9)),
         Prop::WindSpinner => (Does::Sways, of(Recipe::Flutter, -24.0, 1.3)),
+        Prop::BounceCastle => (Does::Runs, of(Recipe::Blower, 2.0, 1.0)),
+        Prop::RoofFanBox => (Does::Runs, of(Recipe::Blower, -4.0, 0.75)),
+        Prop::SpunSugarCart => (Does::Cooks, of(Recipe::Blower, -10.0, 1.5)),
+        Prop::BarrelSmoker => (Does::Cooks, of(Recipe::Sizzle, -6.0, 0.8)),
+        Prop::CoolingUnit => (Does::Cools, of(Recipe::Blower, -8.0, 0.8)),
+        Prop::WindowCooler => (Does::Cools, of(Recipe::Compressor, 4.0, 1.2)),
+        Prop::PoolPump => (Does::Runs, of(Recipe::Compressor, 8.0, 1.5)),
+        Prop::GroundTransformer => (Does::Runs, of(Recipe::Hum, 2.0, 1.0)),
+        Prop::NeonOpenSign => (Does::Runs, of(Recipe::Hum, -2.0, 2.0)),
+        Prop::StandbyGenerator => (Does::StandsIn, of(Recipe::EngineLow, 2.0, 1.2)),
+        Prop::KoiPond => (Does::Runs, of(Recipe::Brook, -2.0, 1.25)),
+        Prop::BubblingCauldron => (Does::Runs, of(Recipe::Bubbles, -12.0, 0.8)),
+        Prop::RaisedHenHouse => (Does::Houses, of(Recipe::Clucks, 0.0, 1.0)),
+        Prop::FarmWindmill => (Does::Sways, of(Recipe::VaneSqueak, 6.0, 0.6)),
+        Prop::WeatherVane => (Does::Sways, of(Recipe::VaneSqueak, -4.0, 1.2)),
+        Prop::RoofVent => (Does::Sways, of(Recipe::VaneSqueak, -10.0, 1.5)),
+        Prop::HangingShopSign => (Does::Sways, of(Recipe::VaneSqueak, -12.0, 0.8)),
+        Prop::FlagBunting => (Does::Sways, of(Recipe::Paper, 2.0, 1.15)),
+        Prop::PaperLanternString => (Does::Sways, of(Recipe::Paper, 0.0, 1.0)),
+        Prop::WallFlag => (Does::Sways, of(Recipe::Flutter, -24.0, 1.0)),
+        Prop::StripedAwning => (Does::Sways, of(Recipe::Flutter, -26.0, 0.6)),
         Prop::HarborBell => (Does::Rings, of(Recipe::ShipBell, 0.0, 1.0)),
         _ => return None,
     })
@@ -140,6 +175,7 @@ pub(super) fn sound(scene: &SoundScene<'_>, mixer: &mut Mixer) {
     things(scene, mixer);
     docks(scene, mixer);
     stalls(scene, mixer);
+    grills(scene, mixer);
     works(scene, mixer);
 }
 
@@ -147,6 +183,7 @@ pub(super) fn sound(scene: &SoundScene<'_>, mixer: &mut Mixer) {
 fn things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
     let around = scene.around;
     let wind_db = by_wind_db(scene.status.weather.wind_speed_m_s());
+    let is_warm = scene.status.weather.temperature_c > COOLS_ABOVE_C;
     let is_open = (CARTS_H.0..CARTS_H.1).contains(&scene.hour);
     let all = (around.things.iter())
         .chain(&around.harbor.things)
@@ -155,6 +192,9 @@ fn things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         .filter_map(|((does, sounding), at)| {
             let more_db = match does {
                 Does::Runs => scene.status.power_on.then_some(0.0),
+                Does::Cools => (scene.status.power_on && is_warm).then_some(0.0),
+                Does::StandsIn => (!scene.status.power_on).then_some(0.0),
+                Does::Houses => (scene.sun_rad > 0.0).then_some(0.0),
                 Does::Cooks => is_open.then_some(0.0),
                 Does::Sways | Does::Rings => wind_db,
             };
@@ -237,6 +277,15 @@ fn stalls(scene: &SoundScene<'_>, mixer: &mut Mixer) {
         };
         let up = at.normalize_or(DVec3::Y);
         mixer.hold(("stall", id), standing(cooks, at + up));
+    }
+}
+
+/// What is cooked in gardens.
+fn grills(scene: &SoundScene<'_>, mixer: &mut Mixer) {
+    let grills = scene.around.grills.iter().map(|at| ((), *at));
+    for ((), at) in nearest(scene.ear.translation, GRILLS_WITHIN_M, MOST_GRILLS, grills) {
+        let fries = Sounding::here(Recipe::Sizzle).louder(GRILL_DB);
+        mixer.hold(("grill", number_of(at)), standing(fries, at));
     }
 }
 

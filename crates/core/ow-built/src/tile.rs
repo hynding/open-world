@@ -1830,17 +1830,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 37 says 37.
-        assert_eq!(bytes[4], 37);
+        // poles and wires, and says 1 where this version says its own.
+        assert_eq!(u32::from(bytes[4]), BUILT_TILE_FORMAT_VERSION);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 90;
+        bytes[4] = 100;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(90)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(100)))
         ));
     }
 
@@ -1966,10 +1966,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 90;
+        wrong_version[4] = 100;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(90)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(100)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();
