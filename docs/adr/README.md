@@ -570,3 +570,5 @@ core crate, and any exception to the engineering standards.
 | [1261](1261-things-to-do-lists-everything.md) | "Things to do" lists everything there is |
 | [1262](1262-people-leave-a-beach-the-sea-floods.md) | People leave a beach the sea floods |
 | [1263](1263-platforms-tell-when-a-tram-comes.md) | Platforms tell when a tram comes |
+| [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
+| [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
