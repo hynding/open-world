@@ -210,8 +210,8 @@ pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
 pub use meters::MeterWatch;
 pub use mods::{
-    CALLED as MOD_CALLED, MOD_FUNCTIONS, ModLookedOver, ModWatch, look_over as look_over_mod,
-    permission_for,
+    CALLED as MOD_CALLED, HAPPENINGS, MOD_FUNCTIONS, ModLookedOver, ModWatch, OF_SCENARIOS,
+    look_over as look_over_mod, permission_for,
 };
 pub use noise::NoiseWatch;
 pub use occasions::OccasionWatch;
@@ -4845,6 +4845,7 @@ impl PlayServer {
             let unit = player.driving.and_then(|index| self.cars.get(index));
             let work = self.work_told(*peer, player, seconds);
             let task = player.task(self.on_mission(player), work, seconds);
+            let task = task.or_board(|| self.board_for(*peer));
             let craft = self.ridden(player);
             let along = player.along.map(|along| along.vehicle);
             let dressed_for = self.dressed_for(seconds);
@@ -4896,7 +4897,7 @@ impl PlayServer {
                 scenario_progress: task.progress,
                 scenario_step: task.step,
                 money_cents: player.inventory.money_cents,
-                panel: self.panel_lines(player, context.clock.simulated_seconds()),
+                panel: self.panel_lines(*peer, player, context.clock.simulated_seconds()),
                 world_seconds: self
                     .world_time(context.clock.simulated_seconds())
                     .unix_seconds,

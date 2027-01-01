@@ -5,7 +5,8 @@
 //! `start()` once somebody is in the world, `joined()` for each player who
 //! comes in, `tick(seconds)` once a second for each, `used(place)` when one
 //! uses a place that has a `use` line, and `used_item(item)` when one uses
-//! an item the mod brought.
+//! an item the mod brought. What mods make happen is in [`events`], and what they show players
+//! to choose from in [`panels`].
 //!
 //! A script does what the mod's `may` line says and no more. It gets so many
 //! calls a second and each so many operations. One that keeps failing or
@@ -13,6 +14,11 @@
 //! decided by the clock and the players' controls, so a replay runs it the
 //! same way again.
 
+mod events;
+mod panels;
+
+use self::events::{Events, RAISES_A_SECOND, Raised, WorldSeen};
+use self::panels::PanelWords;
 use super::script::{Caller, Host};
 use super::{PlayConfig, PlayServer, Player};
 use crate::mod_files::{FileDesk, ModAsks};
@@ -22,14 +28,19 @@ use ow_character::Mode;
 use ow_geo::Geodetic;
 use ow_inventory::Catalogue;
 use ow_math::SeededRng;
-use ow_mods::{FileDigest, FileKind, HEARD_M, Mod, Permission, allowed_rules, arrange, conflicts};
+use ow_mods::{
+    FileDigest, FileKind, FileNote, HEARD_M, Mod, Permission, allowed_rules, arrange, conflicts,
+};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_script::{ScriptError, ScriptHandle, ScriptPort, ScriptValue};
 use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
 use ow_session::{FileShown, ModShown, Modded};
+use ow_weather::WeatherKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+pub use self::events::HAPPENINGS;
 
 /// The most operations one call into a mod's script may use.
 const OPERATION_BUDGET: u64 = 5_000;
@@ -53,14 +64,51 @@ const LEVEL_WITHIN_M: f64 = 4.0;
 
 /// Functions that only the script of a scenario may call: they are about its
 /// steps.
-pub(super) const OF_SCENARIOS: [&str; 3] = ["step", "clock", "fail"];
+pub const OF_SCENARIOS: [&str; 3] = ["step", "clock", "fail"];
 
 /// The functions of a mod's script that are called, where it has them.
-pub const CALLED: [&str; 5] = ["start", "joined", "tick", "used", "used_item"];
+pub const CALLED: [(&str, &str); 10] = [
+    ("start()", "once, when somebody is in the world"),
+    ("joined()", "for each player who comes in"),
+    (
+        "tick(seconds)",
+        "once a second for each player, with the seconds of play so far",
+    ),
+    ("used(place)", "when a player uses one of the mod's places"),
+    (
+        "used_item(item)",
+        "when a player uses an item the mod brought",
+    ),
+    (
+        "pressed(panel, button)",
+        "when a player chooses a button of one of the mod's panels, which is closed by then",
+    ),
+    (
+        "event_began(event)",
+        "when a player becomes part of one of the mod's events, as it begins or as they come near",
+    ),
+    (
+        "event_ended(event)",
+        "when it is over, for each player who was part of it",
+    ),
+    (
+        "heard(mod, name, value)",
+        "when the script of a mod, this one too, has raised something for the player",
+    ),
+    (
+        "happened(what)",
+        "when the world or the player does something, by the words below",
+    ),
+];
+
+/// The name of a function without what it takes.
+fn bare(signature: &str) -> &str {
+    signature.split('(').next().unwrap_or_default()
+}
 
 /// The functions a mod's script may call besides those of a scenario's,
 /// with what each takes and gives.
-pub const MOD_FUNCTIONS: [(&str, &str); 11] = [
+pub const MOD_FUNCTIONS: [(&str, &str); 19] = [
     ("name()", "what the player is called"),
     ("players()", "how many players are in the world"),
     (
@@ -96,6 +144,35 @@ pub const MOD_FUNCTIONS: [(&str, &str); 11] = [
         "kept_for_all(name)",
         "what was kept for the mod under a name, or nothing",
     ),
+    (
+        "begin_event(event)",
+        "has one of the mod's events begin; false if it goes on already",
+    ),
+    (
+        "end_event(event)",
+        "ends one of the mod's events; false if it does not go on",
+    ),
+    ("going_on(event)", "whether one of the mod's events goes on"),
+    (
+        "raise(name, value)",
+        "has heard(mod, name, value) called for the player in every mod; false if there was too much in this second",
+    ),
+    (
+        "show_panel(panel)",
+        "shows the player one of the mod's panels; false while they have something else open or no hand free",
+    ),
+    (
+        "close_panel()",
+        "closes the mod's panel if the player has one open",
+    ),
+    (
+        "set_words(panel, part, words)",
+        "puts other words on a part of a panel for the player: title, text, text-2 or a button; a part without words is not shown",
+    ),
+    (
+        "show_board(words)",
+        "keeps a line before the player while they have no task; \"\" takes it away",
+    ),
 ];
 
 /// What a mod has to ask for to call a function, or `None` for one that
@@ -127,6 +204,13 @@ pub(super) struct Loaded {
     calls_left: u32,
     lines_left: u32,
     sounds_left: u32,
+    raises_left: u32,
+    /// How its events stand.
+    events: Events,
+    /// Whether its script has a function for what happens in the world.
+    wants_to_know: bool,
+    /// What it has put on its panels, by the number each player is remembered by.
+    words: BTreeMap<u64, PanelWords>,
     /// The number of its first file among those of all mods.
     first_file: usize,
     /// What players are told of its files.
@@ -174,6 +258,14 @@ impl Loaded {
         }
         Some(self.kept.entry(who).or_default())
     }
+
+    /// What it has put on its panels for a player, with the same limit.
+    fn words_for(&mut self, who: u64) -> Option<&mut PanelWords> {
+        if self.words.len() >= MOST_KNOWN && !self.words.contains_key(&who) {
+            return None;
+        }
+        Some(self.words.entry(who).or_default())
+    }
 }
 
 /// The mods of a session.
@@ -196,6 +288,14 @@ pub(super) struct Mods {
     /// to whom each goes.
     pub(super) sounds: Vec<(PeerId, Modded)>,
     pub(super) random: SeededRng,
+    /// What scripts have raised since the last step.
+    raised: Vec<Raised>,
+    /// What was last seen of the world.
+    seen: WorldSeen,
+    /// The line that the script of a mod keeps before a player.
+    boards: BTreeMap<PeerId, (usize, String)>,
+    /// The number each player is remembered by.
+    known_as: BTreeMap<PeerId, u64>,
 }
 
 /// What is known of a session's mods, kept as a resource of the server's
@@ -210,6 +310,8 @@ pub struct ModWatch {
     pub standing: usize,
     /// How many files they bring.
     pub files: usize,
+    /// The events that go on, each as `MOD/EVENT`.
+    pub events: Vec<String>,
 }
 
 /// The rules of mods, those they may set, one laid over the other, and what
@@ -259,12 +361,14 @@ fn held_by(it: &Mod) -> String {
         .map(|permission| permission.allows())
         .collect();
     format!(
-        "{} rules, {} items, {} models, {} places, {} characters, {} files, {}",
+        "{} rules, {} items, {} models, {} places, {} characters, {} events, {} panels, {} files, {}",
         it.rules.len(),
         it.items.len(),
         it.things.models.len(),
         it.things.places.len(),
         it.things.characters.len(),
+        it.events.len(),
+        it.panels.len(),
         it.things.files.len(),
         match (it.script.is_empty(), may.is_empty()) {
             (true, _) => "no script".to_owned(),
@@ -284,6 +388,111 @@ pub struct ModLookedOver {
     pub problems: Vec<String>,
 }
 
+/// The script without its comments, and with what it has in quotes taken out of it: the words
+/// before each bracket, and the text right after it.
+fn calls_in(script: &str) -> Vec<(String, Option<String>)> {
+    let mut calls: Vec<(String, Option<String>)> = Vec::new();
+    let mut word = String::new();
+    let mut letters = script.chars().peekable();
+    // Whether nothing but space has come since the last bracket opened.
+    let mut is_first = false;
+    while let Some(letter) = letters.next() {
+        match letter {
+            '/' if letters.peek() == Some(&'/') => {
+                letters.by_ref().find(|letter| *letter == '\n');
+            }
+            '/' if letters.peek() == Some(&'*') => {
+                let mut before = ' ';
+                letters.by_ref().find(|letter| {
+                    let ends = before == '*' && *letter == '/';
+                    before = *letter;
+                    ends
+                });
+            }
+            '"' => {
+                let mut text = String::new();
+                while let Some(letter) = letters.next().filter(|letter| *letter != '"') {
+                    text.push(if letter == '\\' {
+                        letters.next().unwrap_or_default()
+                    } else {
+                        letter
+                    });
+                }
+                let goes_on = letters.clone().find(|letter| !letter.is_whitespace());
+                if is_first
+                    && matches!(goes_on, Some(',' | ')'))
+                    && let Some(call) = calls.last_mut()
+                {
+                    call.1 = Some(text);
+                }
+                is_first = false;
+                word.clear();
+            }
+            '(' => {
+                if !word.is_empty() {
+                    calls.push((std::mem::take(&mut word), None));
+                    is_first = true;
+                }
+            }
+            letter if letter.is_alphanumeric() || letter == '_' => {
+                word.push(letter);
+                is_first = false;
+            }
+            letter => {
+                is_first &= letter.is_whitespace();
+                word.clear();
+            }
+        }
+    }
+    calls
+}
+
+/// What a script would fail over when it came to it: functions it may not call, and names of
+/// things that its mod has not.
+fn script_slips(it: &Mod) -> Vec<String> {
+    let mut slips = BTreeSet::new();
+    for (function, named) in calls_in(&it.script) {
+        if let Some(permission) =
+            permission_for(&function).filter(|it_may| !it.may.contains(it_may))
+        {
+            slips.insert(format!(
+                "the script calls {function}, for which the mod has to say \"may {}\"",
+                permission.word()
+            ));
+        }
+        let Some(named) = named else {
+            continue;
+        };
+        let (kind, is_there) = match function.as_str() {
+            "begin_event" | "end_event" | "going_on" => {
+                ("event", it.events.iter().any(|event| event.name == named))
+            }
+            "show_panel" | "set_words" => {
+                ("panel", it.panels.iter().any(|panel| panel.name == named))
+            }
+            "metres_to" | "play_sound_at" => {
+                let mut places = it.things.places.iter();
+                ("place", places.any(|place| place.name == named))
+            }
+            "play_sound" => {
+                let mut files = it.things.files.iter();
+                let is_sound = |note: &FileNote| note.kind == FileKind::Sound;
+                (
+                    "sound",
+                    files.any(|note| note.name == named && is_sound(note)),
+                )
+            }
+            _ => continue,
+        };
+        if !is_there {
+            slips.insert(format!(
+                "the script calls {function}({named:?}), and the mod has no {kind} called that"
+            ));
+        }
+    }
+    slips.into_iter().collect()
+}
+
 /// Looks a mod over without playing: whether its rules may be set, and
 /// whether `script` can read its script. What needs other mods is not
 /// looked at.
@@ -292,16 +501,25 @@ pub fn look_over(it: &Mod, script: &mut dyn ScriptPort) -> ModLookedOver {
     if !it.script.is_empty() {
         match script.load(&it.id, &it.script) {
             Ok(handle) => {
-                if !CALLED.iter().any(|name| script.has_function(handle, name)) {
+                let called = CALLED.map(|(signature, _)| bare(signature));
+                if !called.iter().any(|name| script.has_function(handle, name)) {
                     problems.push(format!(
                         "the script has none of the functions that are called: {}",
-                        CALLED.join(", ")
+                        called.join(", ")
                     ));
                 }
                 let _ = script.unload(handle);
             }
             Err(error) => problems.push(format!("the script does not read: {error}")),
         }
+    }
+    problems.extend(script_slips(it));
+    let weathers = it.events.iter().filter(|event| !event.weather.is_empty());
+    for event in weathers.filter(|event| WeatherKind::from_words(&event.weather).is_none()) {
+        problems.push(format!(
+            "the event {} waits for the weather {:?}, and there is none called that",
+            event.name, event.weather
+        ));
     }
     ModLookedOver {
         holds: held_by(it),
@@ -344,6 +562,10 @@ impl Mods {
                     calls_left: CALLS_A_SECOND,
                     lines_left: LINES_A_SECOND,
                     sounds_left: SOUNDS_A_SECOND,
+                    raises_left: RAISES_A_SECOND,
+                    events: Events::of(it),
+                    wants_to_know: false,
+                    words: BTreeMap::new(),
                     first_file: before,
                     files: (contents(it).iter())
                         .map(|bytes| FileShown {
@@ -367,6 +589,10 @@ impl Mods {
             desk,
             sounds: Vec::new(),
             random: SeededRng::new(seed).fork(0x006d_6f64),
+            raised: Vec::new(),
+            seen: WorldSeen::default(),
+            boards: BTreeMap::new(),
+            known_as: BTreeMap::new(),
         }
     }
 
@@ -432,9 +658,11 @@ impl PlayServer {
             .world
             .resource::<Members>()
             .and_then(|members| members.of(peer));
+        let who = number_of(peer, member.map_or(0, |member| member.token));
+        self.mods.known_as.insert(peer, who);
         let caller = Caller::Mod {
             index,
-            who: number_of(peer, member.map_or(0, |member| member.token)),
+            who,
             name: member.map_or_else(String::new, |member| member.name.clone()),
         };
         let ports = &mut *context.ports;
@@ -497,7 +725,10 @@ impl PlayServer {
                 continue;
             }
             match ports.script.load(&it.id, &it.script) {
-                Ok(handle) => loaded.handle = Some(handle),
+                Ok(handle) => {
+                    loaded.wants_to_know = ports.script.has_function(handle, "happened");
+                    loaded.handle = Some(handle);
+                }
                 Err(error) => ports.telemetry.log(
                     Severity::Warning,
                     "mods",
@@ -520,6 +751,12 @@ impl PlayServer {
         self.hand_out_files(context);
         let players = &self.players;
         self.mods.joined.retain(|peer| players.contains_key(peer));
+        self.mods
+            .boards
+            .retain(|peer, _| players.contains_key(peer));
+        self.mods
+            .known_as
+            .retain(|peer, _| players.contains_key(peer));
         let present: Vec<PeerId> = players
             .iter()
             .filter(|(_, player)| player.world_known)
@@ -533,6 +770,7 @@ impl PlayServer {
                 loaded.calls_left = CALLS_A_SECOND;
                 loaded.lines_left = LINES_A_SECOND;
                 loaded.sounds_left = SOUNDS_A_SECOND;
+                loaded.raises_left = RAISES_A_SECOND;
             }
         }
         let new: Vec<PeerId> = present
@@ -553,8 +791,16 @@ impl PlayServer {
             for peer in &new {
                 self.call_mod(index, "joined", &[], *peer, context);
             }
+        }
+        // What happens comes before what is done every second, which may use up the calls.
+        self.tell_raised(context);
+        if ticks {
+            self.tell_happenings(&present, context);
+        }
+        self.step_events(&present, ticks, context);
+        for index in 0..self.mods.loaded.len() {
             if !ticks {
-                continue;
+                break;
             }
             // Where there are more players than calls, each second begins
             // with another of them.
@@ -573,6 +819,13 @@ impl PlayServer {
                 .collect(),
             standing: self.mods.feet.len(),
             files: loaded.iter().map(|it| it.files.len()).sum(),
+            events: (loaded.iter())
+                .flat_map(|loaded| {
+                    let events = loaded.events.all_going();
+                    let events = events.filter_map(|number| loaded.it.events.get(number));
+                    events.map(|event| format!("{}/{}", loaded.it.id, event.name))
+                })
+                .collect(),
         };
         context.world.insert_resource(watch);
     }
@@ -742,6 +995,14 @@ mod tests {
             "play_sound_at",
             "keep_for_all",
             "kept_for_all",
+            "begin_event",
+            "end_event",
+            "going_on",
+            "raise",
+            "show_panel",
+            "close_panel",
+            "set_words",
+            "show_board",
         ];
         for (signature, _) in HOST_FUNCTIONS.iter().chain(&MOD_FUNCTIONS) {
             let name = signature.split('(').next().unwrap_or_default();
@@ -752,6 +1013,18 @@ mod tests {
             ];
             assert_eq!(ways.iter().filter(|way| **way).count(), 1, "{name}");
         }
+    }
+
+    #[test]
+    fn slips_in_a_script_are_found_before_it_runs() {
+        let text = "mod a\ntitle A\nversion 1\nfor 1\nmay weather\npanel menu\ntitle M\nend panel\n\
+                    script\nfn tick(s) {\n// give(\"x\");\n/* quake(3) */ say(\"take(1)\");\n\
+                    set_hour(3); show_panel(\"menu\"); show_panel( \"list\" );\n\
+                    give(\"bread\"); show_panel(\"me\" + \"nu\"); going_on(\"fair\");\n}\nend script\n";
+        let slips = script_slips(&Mod::parse(text).unwrap());
+        assert_eq!(slips.len(), 3, "{slips:?}");
+        assert!(slips[0].contains("calls give,") && slips[0].contains("may players"));
+        assert!(slips[1].contains("no event") && slips[2].contains("\"list\""));
     }
 
     #[test]

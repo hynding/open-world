@@ -624,3 +624,7 @@ core crate, and any exception to the engineering standards.
 | [1431](1431-what-dies-away-in-a-note-is-multiplied-on.md) | What dies away in a note is multiplied on |
 | [1440](1440-wheels-fold-and-flaps-come-down.md) | A jet, a heavy helicopter, wheels that fold and flaps |
 | [1441](1441-loads-on-a-line-stay-bodies.md) | What a helicopter lifts stays a body in the physics |
+| [1480](1480-a-mod-changes-another-in-its-text.md) | A mod changes another in its text, before anybody is told of either |
+| [1481](1481-events-and-panels-of-mods.md) | Events and panels are lines of a mod, and what comes of them is its script's |
+| [1482](1482-a-bundle-is-a-zip-that-packs-nothing.md) | A bundle is a ZIP archive that packs nothing |
+| [1483](1483-tables-say-what-there-is.md) | Tables in the code say what there is, and pages are made from them |

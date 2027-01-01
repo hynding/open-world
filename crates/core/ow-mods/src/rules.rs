@@ -10,6 +10,19 @@ const FROM_ZERO: f64 = 1.0;
 /// whoever runs the server sets these.
 const KEPT_BACK: [&str; 4] = ["lobby.", "session.", "voice.", "view."];
 
+/// Between which values a mod may set a rule that is `was` without mods, besides 0, or `None`
+/// for one that is not for mods to set.
+pub fn may_be(name: &str, was: f64) -> Option<(f64, f64)> {
+    if KEPT_BACK.iter().any(|kept| name.starts_with(kept)) {
+        return None;
+    }
+    if was == 0.0 {
+        return Some((-FROM_ZERO, FROM_ZERO));
+    }
+    let ends = (was / MOST_TIMES, was * MOST_TIMES);
+    Some((ends.0.min(ends.1), ends.0.max(ends.1)))
+}
+
 /// The rules out of `asked` that a mod may set, with why for each of the
 /// others. `usual` has every rule there is with its value without mods.
 ///
@@ -20,25 +33,12 @@ pub fn allowed_rules(asked: &RuleSet, usual: &RuleSet) -> (RuleSet, Vec<String>)
     let mut allowed = RuleSet::new();
     let mut problems = Vec::new();
     for (name, value) in asked.iter() {
-        let problem = match usual.get(name) {
+        let problem = match usual.get(name).map(|was| may_be(name, was)) {
             None => Some(format!("there is no rule {name}")),
-            Some(_) if KEPT_BACK.iter().any(|kept| name.starts_with(kept)) => {
-                Some(format!("{name} is for whoever runs the server to set"))
-            }
-            Some(was) => {
-                let ends = if was == 0.0 {
-                    (-FROM_ZERO, FROM_ZERO)
-                } else {
-                    let ends = (was / MOST_TIMES, was * MOST_TIMES);
-                    (ends.0.min(ends.1), ends.0.max(ends.1))
-                };
-                let fits = value == 0.0 || (ends.0..=ends.1).contains(&value);
-                (!fits).then(|| {
-                    format!(
-                        "{name} is {} to {} or 0 in a mod, not {value}",
-                        ends.0, ends.1
-                    )
-                })
+            Some(None) => Some(format!("{name} is for whoever runs the server to set")),
+            Some(Some((least, most))) => {
+                let fits = value == 0.0 || (least..=most).contains(&value);
+                (!fits).then(|| format!("{name} is {least} to {most} or 0 in a mod, not {value}"))
             }
         };
         match problem {
