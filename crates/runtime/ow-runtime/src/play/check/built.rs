@@ -12,7 +12,7 @@ use super::{Coast, LEVEL, SAPLINGS_EAST_M, Session, coast_height_m, expect, lock
 use crate::PutUpPlaces;
 use crate::play::building::{put_of, without};
 use crate::play::{PlaceWatch, Recording};
-use ow_built::{Added, Building, BuiltTile, GeoPoint, MapThing, Shell, TakenKind};
+use ow_built::{Added, Building, BuiltTile, Changes, GeoPoint, MapThing, Shell, TakenKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_mods::{Content, Does, Layout, Put};
 use ow_null::NullScript;
@@ -360,9 +360,12 @@ pub fn check_map_changed(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<(
     ask(&mut session, &PlaceAsk::Put(layout.to_text()))?;
     session.run("the house being moved", 1.0)?;
     let told = lock(&session.shared).mods.map_changes();
-    expect(told == layout.changes(), || {
-        format!("the client was told of {told:?}")
-    })?;
+    // Who has the shops of the map is told besides.
+    let asked = Changes {
+        lets: told.lets.clone(),
+        ..layout.changes()
+    };
+    expect(told == asked, || format!("the client was told of {told:?}"))?;
     session.set(|input| input.forward = 1.0);
     session.until("walking where the house was", 30.0, |m| {
         m.north_m > HOUSE_NORTH_M.0 + HOUSE_REACH_M

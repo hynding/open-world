@@ -135,7 +135,10 @@ pub fn street_tables_in(
     if has_shop {
         each_front(tile, &|_| 0, |building, site, places, fronts| {
             for (index, layout) in fronts {
-                let Some(place) = places.get(*index).filter(|place| serve(place.kind)) else {
+                let Some(place) = places
+                    .get(*index)
+                    .filter(|place| serve(place.kind) && place.letting.stage.trades())
+                else {
                     continue;
                 };
                 let front = layout.front(site);
@@ -391,6 +394,7 @@ mod tests {
             floor_m: base_m,
             kind: CAFE,
             seed: 9,
+            letting: Default::default(),
         }];
         tile
     }

@@ -570,3 +570,6 @@ core crate, and any exception to the engineering standards.
 | [1261](1261-things-to-do-lists-everything.md) | "Things to do" lists everything there is |
 | [1262](1262-people-leave-a-beach-the-sea-floods.md) | People leave a beach the sea floods |
 | [1263](1263-platforms-tell-when-a-tram-comes.md) | Platforms tell when a tram comes |
+| [1270](1270-shops-close-down-and-others-open.md) | Shops close down, stand empty and others open, following from the day |
+| [1271](1271-what-runs-short-costs-more.md) | What runs short costs more in all shops, and people say why |
+| [1272](1272-four-festivals-a-year.md) | Four festivals a year, with garlands and gates over the streets without cars |

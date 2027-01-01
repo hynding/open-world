@@ -89,6 +89,9 @@ const CROWD_ROWS: usize = 5;
 const CROWD_ACROSS: usize = 9;
 const CROWD_FROM_M: f64 = 4.9;
 const CROWD_APART_M: f64 = 1.25;
+/// How far behind the middle of a stage, how far beyond the first row of its crowd and how far to
+/// either side no stall stands, in metres.
+const STAGE_NEEDS_M: (f64, f64, f64) = (4.0, 6.0, 7.0);
 /// The case for coins: where its middle is before their feet, in metres, and the colour of its
 /// leather.
 const CASE_AHEAD_M: f64 = 1.05;
@@ -193,6 +196,15 @@ impl Stage {
             StageKind::Sight(off_m) => return onlook::round_it(place, off_m),
         };
         known.get(place).copied().unwrap_or((0.0, 2.0))
+    }
+
+    /// Whether a band's stage or those who listen to it take up the place of a stall.
+    pub(super) fn needs(&self, stall: Geodetic) -> bool {
+        let to = LocalFrame::at(self.at).to_local(stall.to_ecef());
+        let (sin, cos) = self.faces_rad.sin_cos();
+        let (ahead_m, aside_m) = (to.x * sin - to.z * cos, to.x * cos + to.z * sin);
+        (-STAGE_NEEDS_M.0..CROWD_FROM_M + STAGE_NEEDS_M.1).contains(&ahead_m)
+            && aside_m.abs() < STAGE_NEEDS_M.2
     }
 
     /// Whether a place is on the side it faces.
@@ -307,6 +319,12 @@ pub struct StreetWatch {
     pub carriers_out: u32,
     /// How many houses have had theirs.
     pub mail_brought: u32,
+    /// The festival that is held now.
+    pub festival: Option<ow_agents::Festival>,
+    /// How many garlands hang over the streets now.
+    pub garlands: usize,
+    /// How many times a street was hung with them.
+    pub decked: u32,
     /// How many have come out of their houses for one.
     pub came_out: u32,
     /// How many of them have bought one.
@@ -332,6 +350,8 @@ pub(super) struct Turn {
     pub(super) has_film: bool,
     /// Whether there is a race.
     pub(super) has_race: bool,
+    /// The festival that is held.
+    pub(super) festival: Option<ow_agents::Held>,
 }
 
 impl Turn {
@@ -981,16 +1001,22 @@ impl PlayServer {
         let (number, plays) = self.town.street.turn(local_hours, outdoors);
         // The streets without cars are where a parade goes, and people who march.
         let parade = self.has_parade(simulated_seconds) || self.has_march(simulated_seconds);
+        let festival = self.festival_held(simulated_seconds).filter(|_| !parade);
         Turn {
             number,
             plays,
-            has_market: !parade && self.town.street.market_is_held(local_hours, outdoors),
+            has_market: festival.is_some()
+                || !parade && self.town.street.market_is_held(local_hours, outdoors),
             has_trucks: self.town.street.trucks_are_out(local_hours, outdoors),
             yard_sales: self.town.street.yard_sales_on(local_hours, outdoors),
             mail: self.town.street.mail_has_come_to(local_hours, outdoors),
-            has_concert: !parade && self.town.street.concert_is_held(local_hours, outdoors),
-            has_film: !parade && self.town.street.film_is_shot(local_hours, outdoors),
+            has_concert: festival.is_some_and(|held| held.has_music)
+                || !parade && self.town.street.concert_is_held(local_hours, outdoors),
+            has_film: !parade
+                && festival.is_none()
+                && self.town.street.film_is_shot(local_hours, outdoors),
             has_race: self.town.running.race_is_held(local_hours, outdoors),
+            festival,
         }
     }
 

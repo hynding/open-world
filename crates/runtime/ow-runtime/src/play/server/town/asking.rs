@@ -40,6 +40,8 @@ const KNOWS_WEATHER_H: u32 = 18;
 const BY_DAY_H: (f64, f64) = (6.0, 19.0);
 /// How far off people know of what goes on, in metres.
 const KNOWS_WITHIN_M: f64 = 1_200.0;
+/// How patient somebody is at least who tells of the shops while more goes on, from 0 to 1.
+const CARES_FOR_SHOPS: f64 = 0.5;
 /// What is nearer than this needs no telling where it is, in metres.
 const RIGHT_HERE_M: f64 = 25.0;
 /// How far off somewhere worth going is, at least and at most, in metres, and how many of the
@@ -528,6 +530,25 @@ impl PlayServer {
         found
     }
 
+    /// What somebody has to say of the town: its festival, what is short in the shops and which
+    /// of them is new. Not everybody cares, unless there is nothing else to tell.
+    fn town_talk(
+        &self,
+        who: &Identity,
+        at: Geodetic,
+        seconds: f64,
+        is_quiet: bool,
+    ) -> Option<String> {
+        if let Some(held) = self.festival_held(seconds) {
+            return Some(held.festival.is_on_words().to_owned());
+        }
+        if !is_quiet && who.traits.patience < CARES_FOR_SHOPS {
+            return None;
+        }
+        let of_shops = self.town.shop_talk(at, KNOWS_WITHIN_M);
+        of_shops.or_else(|| self.festival_told(seconds).map(str::to_owned))
+    }
+
     /// What somebody says of the weather.
     fn weather_told(&self, who: &Identity, at: Geodetic, seconds: f64) -> String {
         let now = self.world_time(seconds);
@@ -662,6 +683,14 @@ impl PlayServer {
                 };
                 let told = own.unwrap_or_else(|| {
                     let on = self.happenings(asked.at, seconds);
+                    let is_urgent = on
+                        .first()
+                        .is_some_and(|(what, _)| *what <= Happening::PowerOut);
+                    if !is_urgent
+                        && let Some(told) = self.town_talk(who, asked.at, seconds, on.is_empty())
+                    {
+                        return told;
+                    }
                     let first = on.first();
                     let told = first.map_or(Answer::NothingNew, |(what, way)| {
                         Answer::Happening(*what, *way)
@@ -1186,6 +1215,7 @@ mod tests {
         let mut rng = ow_math::SeededRng::new(9);
         let mut lines: Vec<String> = Vec::new();
         lines.extend(super::super::parties::everything_said_of_company());
+        lines.extend(super::super::tenancy::everything_said_of_shops());
         let hurts = Impression {
             is_hurt: true,
             ..Impression::default()

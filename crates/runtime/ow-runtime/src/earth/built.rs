@@ -23,7 +23,6 @@ use crate::opening::{Opening, Skin, open_in};
 use crate::paving::{Flat, is_road_at, laid_at_m};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
-use ow_built::InnerWall;
 use ow_built::{
     Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials, Changed,
     Changes, ComingDown, DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind,
@@ -31,8 +30,8 @@ use ow_built::{
     PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, SpeedSign,
     StreetLight, StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings,
     add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
-    add_house_numbers, add_porches, add_shop_names, add_speed_signs, add_stock, add_street_signs,
-    balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
+    add_house_numbers, add_porches, add_shop_names, add_shop_notices, add_speed_signs, add_stock,
+    add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
     cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings_in,
     gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
     is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, paved_areas,
@@ -40,6 +39,7 @@ use ow_built::{
     street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
     trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
+use ow_built::{InnerWall, Stage};
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
@@ -1908,6 +1908,7 @@ impl MakingGoods {
         } else {
             add_displays(mesh, tile, &lost, &sells);
             add_shop_names(mesh, tile, &lost, &name_of);
+            add_shop_notices(mesh, tile, &lost);
         }
     }
 }
@@ -2298,7 +2299,11 @@ fn signs_of(tile: &BuiltTile) -> Vec<ShopSign> {
     tile.places
         .iter()
         .filter_map(|place| {
-            let name = name_of(place)?;
+            let name = match place.letting.stage {
+                Stage::Vacant => return None,
+                Stage::OpeningSoon => format!("{}, opening soon", name_of(place)?),
+                _ => name_of(place)?,
+            };
             let door = door_of(tile, place)?;
             Some(ShopSign {
                 name,
@@ -2763,7 +2768,13 @@ impl TileContent for BuiltContent {
             let Some(goods) = old.goods.get_mut(which) else {
                 continue;
             };
-            if !goods.shops.iter().all(is_there) {
+            // Where others trade now, they have other goods.
+            let trade_there = |places: &[Place]| -> Vec<Place> {
+                let kept = |place: &&Place| goods.shops.contains(&place.building);
+                places.iter().filter(kept).copied().collect()
+            };
+            let is_as_before = trade_there(&old.places) == trade_there(&new.places);
+            if !is_as_before || !goods.shops.iter().all(is_there) {
                 continue;
             }
             let goods = std::mem::take(goods);
@@ -2945,6 +2956,7 @@ impl BuiltLayer {
                 buildings: &drawn.buildings,
                 trees: &drawn.trees,
                 barriers: &drawn.lines.barriers,
+                places: &drawn.places,
             };
             drawn.changed.would_change(&listed, &changes)
         });
@@ -4237,6 +4249,7 @@ mod tests {
                 base_m: 0.0,
                 facing_rad: 0.0,
             }],
+            lets: None,
         };
         let made = |errand_sent| {
             let made = make(
@@ -4327,6 +4340,7 @@ mod tests {
             floor_m: 10.0,
             kind: 0,
             seed: 5,
+            letting: Default::default(),
         }];
         tile.roads = vec![Road {
             points: [-20.0, 60.0]
@@ -4896,6 +4910,7 @@ mod tests {
                 at: tile.trees[0].point,
             }],
             added: vec![added.clone()],
+            lets: None,
         });
         assert!(!layer.is_settled() && !layer.has_added(&added));
         pass(&mut layer);

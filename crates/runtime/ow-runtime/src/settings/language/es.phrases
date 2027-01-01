@@ -4196,6 +4196,7 @@ A seesaw = Un balancín
 A flower = Una flor
 A fallen branch = Una rama caída
 
+<<<<<<< HEAD
 {}. Trams stop here = {}. Aquí paran tranvías
 {}. A tram is in at the other platform = {}. Hay un tranvía parado en el otro andén
 {}. A tram is in: walk to a door = {}. Hay un tranvía parado: ve a una puerta
@@ -4205,3 +4206,46 @@ A fallen branch = Una rama caída
 Tram stop = Parada de tranvía
 now = ahora mismo
 in {} min = en {} min
+=======
+## Shops that come and go, shortages and festivals
+{}, scarce = {}, escasea
+{}, opening soon = {}, abre pronto
+News: {} = Noticias: {}
+We are closing down for good = Cerramos para siempre
+Everything has to go! = ¡Hay que venderlo todo!
+We have only just opened = Acabamos de abrir
+The sales are on = Estamos de rebajas
+Have a look! = ¡Mira lo que hay!
+There is a new shop: {} = Hay una tienda nueva: {}
+{} is closing down = {} va a cerrar
+Coffee is short = Falta café
+The ships are waiting outside the harbour = Los barcos esperan fuera del puerto
+Car parts are short = Faltan piezas de coche
+Fuel is short since the earthquake = Falta combustible desde el terremoto
+Fuel is short = Falta combustible
+They are repairing a refinery = Están reparando una refinería
+Fruit is short = Falta fruta
+There was frost in the orchards = Heló en los huertos
+Fresh food is short since the earthquake = Faltan alimentos frescos desde el terremoto
+Fresh food is short = Faltan alimentos frescos
+The trucks are stuck in the storm = Los camiones están atascados por la tormenta
+Lumber is short since the earthquake = Falta madera desde el terremoto
+Lumber is short = Falta madera
+Everybody mends their roof after the storm = Todos reparan su tejado tras la tormenta
+Everybody buys water since the earthquake = Todos compran agua desde el terremoto
+Water is short = Falta agua
+Everybody buys it in this heat = Todos la compran con este calor
+The {} is on! = ¡Ha empezado el {}!
+The {} begins on Friday = El {} empieza el viernes
+The {} begins today = El {} empieza hoy
+Lantern Festival = Festival de los Farolillos
+Blossom Festival = Festival de las Flores
+Seaside Festival = Festival del Mar
+Harvest Festival = Festival de la Cosecha
+There are stalls and music = Hay puestos y música
+Wait until it gets dark = Espera a que oscurezca
+There are flowers everywhere = Hay flores por todas partes
+Everybody is out in the streets = Todo el mundo está en la calle
+Come hungry = Ven con hambre
+I cannot wait! = ¡Qué ganas tengo!
+>>>>>>> 54cf8d52

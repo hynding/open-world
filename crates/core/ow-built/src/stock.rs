@@ -112,6 +112,9 @@ pub(crate) fn coolers(
             let ([place], [(_, layout)]) = (places, fronts) else {
                 return;
             };
+            if !place.letting.stage.trades() {
+                return;
+            }
             let walls_lost = lost_walls(number) & ((1 << SHOP_GLASS) - 1);
             let is_shut = walls_lost != 0 || is_fallen(lost_walls(number));
             let wares = sells(place);
@@ -159,6 +162,9 @@ pub fn add_stock(
             let ([place], [(_, layout)]) = (places, fronts) else {
                 return;
             };
+            if !place.letting.stage.trades() {
+                return;
+            }
             let walls_lost = lost_walls(number) & ((1 << SHOP_GLASS) - 1);
             let Some(building) = tile
                 .buildings

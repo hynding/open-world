@@ -4196,6 +4196,7 @@ A seesaw = لعبة توازن
 A flower = زهرة
 A fallen branch = غصن ساقط
 
+<<<<<<< HEAD
 {}. Trams stop here = {}. يقف الترام هنا
 {}. A tram is in at the other platform = {}. ترام واقف عند الرصيف الآخر
 {}. A tram is in: walk to a door = {}. ترام واقف هنا: امشِ إلى أحد الأبواب
@@ -4205,3 +4206,46 @@ A fallen branch = غصن ساقط
 Tram stop = موقف ترام
 now = الآن
 in {} min = بعد {} دقيقة
+=======
+## Shops that come and go, shortages and festivals
+{}, scarce = {}، شحيح
+{}, opening soon = {}، يفتح قريبًا
+News: {} = أخبار: {}
+We are closing down for good = سنغلق نهائيًا
+Everything has to go! = يجب بيع كل شيء!
+We have only just opened = افتتحنا للتو
+The sales are on = التخفيضات بدأت
+Have a look! = ألقِ نظرة!
+There is a new shop: {} = هناك متجر جديد: {}
+{} is closing down = {} سيغلق أبوابه
+Coffee is short = القهوة قليلة
+The ships are waiting outside the harbour = السفن تنتظر خارج الميناء
+Car parts are short = قطع غيار السيارات قليلة
+Fuel is short since the earthquake = الوقود قليل منذ الزلزال
+Fuel is short = الوقود قليل
+They are repairing a refinery = إنهم يصلحون مصفاة
+Fruit is short = الفاكهة قليلة
+There was frost in the orchards = ضرب الصقيع البساتين
+Fresh food is short since the earthquake = الطعام الطازج قليل منذ الزلزال
+Fresh food is short = الطعام الطازج قليل
+The trucks are stuck in the storm = الشاحنات عالقة في العاصفة
+Lumber is short since the earthquake = الخشب قليل منذ الزلزال
+Lumber is short = الخشب قليل
+Everybody mends their roof after the storm = الجميع يصلحون أسطحهم بعد العاصفة
+Everybody buys water since the earthquake = الجميع يشترون الماء منذ الزلزال
+Water is short = الماء قليل
+Everybody buys it in this heat = الجميع يشترونه في هذا الحر
+The {} is on! = {} مستمر الآن!
+The {} begins on Friday = {} يبدأ يوم الجمعة
+The {} begins today = {} يبدأ اليوم
+Lantern Festival = مهرجان الفوانيس
+Blossom Festival = مهرجان الأزهار
+Seaside Festival = مهرجان البحر
+Harvest Festival = مهرجان الحصاد
+There are stalls and music = هناك أكشاك وموسيقى
+Wait until it gets dark = انتظر حتى يحل الظلام
+There are flowers everywhere = الأزهار في كل مكان
+Everybody is out in the streets = الجميع في الشوارع
+Come hungry = تعال جائعًا
+I cannot wait! = لا أطيق الانتظار!
+>>>>>>> 54cf8d52

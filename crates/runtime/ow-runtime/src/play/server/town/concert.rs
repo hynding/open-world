@@ -47,7 +47,7 @@ const CONCERT_SALT: u64 = 0x0063_6f6e_6365_7274;
 /// A stage that can be put up.
 pub(super) struct Concert {
     pub(super) tile: TileId,
-    stage: Stage,
+    pub(super) stage: Stage,
     /// Whether it has been looked at since a player came near, and if so
     /// whether it was on then.
     seen: Option<bool>,
@@ -140,7 +140,7 @@ impl Town {
     }
 
     /// Finds where a stage can stand in each street that has markets.
-    fn look_for_stages(&mut self, ceded: &[ServerArea], ground: &GroundTiles) {
+    pub(super) fn look_for_stages(&mut self, ceded: &[ServerArea], ground: &GroundTiles) {
         for market in &self.markets {
             let known = |concert: &Concert| concert.tile == market.tile;
             if self.concerts.iter().any(known) || !self.stretches.contains_key(&market.tile) {

@@ -155,7 +155,7 @@ pub fn add_displays(
     each_front(tile, lost_walls, |building, site, places, fronts| {
         let lost = lost_walls(building);
         for (index, layout) in fronts {
-            let Some(place) = places.get(*index) else {
+            let Some(place) = places.get(*index).filter(|it| it.letting.stage.trades()) else {
                 continue;
             };
             let front = layout.front(site);

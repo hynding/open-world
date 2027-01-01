@@ -22,6 +22,7 @@ mod home;
 mod keepsake;
 mod lasting;
 mod laws;
+mod lets;
 mod line;
 mod lobby;
 mod look;
@@ -72,6 +73,7 @@ pub use lasting::{
     KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PETS, MAX_KEPT_PLAYERS,
 };
 pub use laws::{LAWS_FORMAT_VERSION, LAWS_MAGIC, MOST_ASKED_BYTES, Wanted, WorldLaws};
+pub use lets::{LETS_FORMAT_VERSION, LETS_MAGIC, ShopLets};
 pub use line::{LINE_REPORT_MAGIC, LinePace, LineReport, REPORTS_EVERY_S};
 pub use lobby::{
     CHAT_MAGIC, Chat, HELLO_MAGIC, Hello, LOBBY_FORMAT_VERSION, MAX_CHAT_CHARS, MAX_NAME_CHARS,

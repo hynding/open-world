@@ -45,6 +45,7 @@ mod flames;
 mod flora;
 mod footing;
 mod friends;
+mod garlands;
 mod globe_clouds;
 mod glow;
 mod grunion;
