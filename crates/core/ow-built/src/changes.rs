@@ -8,6 +8,7 @@ use crate::fittings::{Fitting, FittingKind, add_fitting_models, add_fittings};
 use crate::letting::{Lets, Letting};
 use crate::lights::{STREET_LIGHTS_FROM_LEVEL, StreetLight, street_lights_meshes};
 use crate::mesh::{BuiltMesh, buildings_mesh, trees_mesh};
+use crate::rebuilding::Rebuilt;
 use crate::species::TreeSpecies;
 use crate::style::Style;
 use crate::tile::{
@@ -496,7 +497,8 @@ pub struct Changes {
     pub taken: Vec<Taken>,
     /// What is put down.
     pub added: Vec<Added>,
-    /// Who has the shops of the map, if that goes on; otherwise they are as the map has them.
+    /// Who has the shops of the map and which houses are rebuilt, if that goes on; otherwise
+    /// they are as the map has them.
     pub lets: Option<Arc<Lets>>,
 }
 
@@ -556,6 +558,8 @@ pub struct Changed {
     pub by: Changes,
     /// How many buildings and trees it had before, after which the added ones come.
     pub had: (u32, u32),
+    /// What has become of its houses over the years.
+    pub rebuilt: Rebuilt,
 }
 
 /// Something that is no list of changes, or one of another make.
@@ -838,7 +842,7 @@ impl Changed {
         let (buildings, trees) = (self.had.0 as usize, self.had.1 as usize);
         let lets = changes.lets.as_deref();
         let mut of_map = (listed.places.iter()).filter(|it| (it.building as usize) < buildings);
-        if of_map.any(|place| place.is_let_otherwise(lets)) {
+        if of_map.any(|place| place.is_let_otherwise(lets)) || self.rebuilt.is_otherwise(lets) {
             return true;
         }
         let of_map = Listed {
@@ -919,6 +923,7 @@ impl BuiltTile {
     /// has no corners left, a tree and a fence no height, and nothing is made of them. To be
     /// done once, after all else that is changed when a tile is read.
     pub fn change(&mut self, changes: &Changes) {
+        self.changed.rebuilt = self.rebuild_houses(changes.lets.as_deref());
         let by = changes.about(&self.listed());
         self.changed.had = (self.buildings.len() as u32, self.trees.len() as u32);
         if let Some(lets) = &changes.lets {

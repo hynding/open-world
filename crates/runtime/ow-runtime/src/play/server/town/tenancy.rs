@@ -1,5 +1,6 @@
 //! How the town changes from one day to the next: shops that close down for good and others
-//! that open in their place, and what runs short in all of them.
+//! that open in their place, houses that are taken down and built anew, and what runs short in
+//! the shops.
 //!
 //! What the map has for a shop is changed the way a place that somebody built changes it: the
 //! tiles are read again without the old shop and with the new one ([`ow_built::Lets`]). Every
@@ -9,14 +10,15 @@ use super::{ShopUnit, Town, apart, door_of};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use ow_agents::month_and_day;
-use ow_built::{Held, Lets, Stage, Terms};
+use ow_built::{GeoPoint, Held, HouseStage, Lets, Rebuilding, Stage, Terms};
 use ow_economy::{
-    EconomyRules, Good, Lately, ShopKind, Shortage, SupplyRules, TenancyRules, shop_name,
+    EconomyRules, Good, Lately, RebuildRules, ShopKind, Shortage, SupplyRules, TenancyRules,
+    shop_name,
 };
 use ow_geo::Geodetic;
 use ow_port_net::{Delivery, PeerId};
 use ow_port_telemetry::Severity;
-use ow_session::{KeptShop, ShopLets};
+use ow_session::{KeptHome, KeptShop, ShopLets};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -24,6 +26,9 @@ use std::sync::Arc;
 /// Two shops of one name with doors nearer each other than this are the same one, in metres:
 /// a door may have moved a little when the map was made anew.
 pub(super) const SAME_SHOP_M: f64 = 30.0;
+/// How far the front door of a house somebody owns may be from its walls, in metres: its step
+/// is before it.
+const DOOR_BY_WALL_M: f64 = 3.0;
 const HOURS_A_DAY: f64 = 24.0;
 const SECONDS_A_DAY: f64 = 86_400.0;
 /// How many days back the weather still has things run short.
@@ -38,9 +43,17 @@ const CLOSING_DOWN: &str = "We are closing down for good. Everything has to go!"
 const JUST_OPENED: &str = "We have only just opened. Have a look round!";
 const SALES: &str = "The sales are on. Have a look!";
 
-/// What there is of shops that change and of things that run short, for checks and tools.
+/// What there is of shops and houses that change and of things that run short, for checks and
+/// tools.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TurnoverWatch {
+    /// How many houses near the players are being taken down or built.
+    pub house_sites: usize,
+    /// How many houses near the players could be rebuilt, and how many others stand there than
+    /// on the map, or are being built.
+    pub houses: (usize, usize),
+    /// How many houses stay as they are because players own them.
+    pub homes_held: usize,
     /// How many shops near the players sell off what they have, and how many are new.
     pub closing: usize,
     /// How many have only just opened.
@@ -68,10 +81,19 @@ fn kept_as(kept: &KeptShop) -> KeptAs {
     (kept.name.clone(), north, east)
 }
 
-/// How the shops change, and what is short in them.
+/// What a house that a player owns is known by: the bits of the latitude and the longitude of
+/// its door.
+type HomeAs = (u64, u64);
+
+fn home_as(home: &KeptHome) -> HomeAs {
+    (home.latitude_rad.to_bits(), home.longitude_rad.to_bits())
+}
+
+/// How the shops and the houses change, and what is short in the shops.
 #[derive(Default)]
 pub(super) struct Turnover {
     pub(super) rules: TenancyRules,
+    pub(super) rebuild: RebuildRules,
     pub(super) supply: SupplyRules,
     /// Who has the shops today; `None` where they all stay as they are.
     lets: Option<Arc<Lets>>,
@@ -79,6 +101,8 @@ pub(super) struct Turnover {
     day: Option<i64>,
     /// The shops that players own, and what keeps them as they are.
     held: BTreeMap<KeptAs, Held>,
+    /// The houses that players own, each by its number and how many stood there before it.
+    homes: BTreeMap<HomeAs, (u64, i64)>,
     /// The players who know who has the shops.
     told: BTreeSet<PeerId>,
     /// What is short in all shops, and the day that was looked at.
@@ -95,9 +119,10 @@ pub(super) struct Turnover {
 }
 
 impl Turnover {
-    pub(super) fn new(rules: TenancyRules, supply: SupplyRules) -> Self {
+    pub(super) fn new(rules: TenancyRules, rebuild: RebuildRules, supply: SupplyRules) -> Self {
         Self {
             rules,
+            rebuild,
             supply,
             ..Self::default()
         }
@@ -106,7 +131,9 @@ impl Turnover {
     /// Who has the shops on a day.
     fn lets_on(&self, day: i64) -> Option<Lets> {
         let rules = &self.rules;
-        if rules.enabled < 0.5 {
+        let has_tenancy = rules.enabled >= 0.5;
+        let houses = self.rebuilding();
+        if !has_tenancy && houses.is_none() {
             return None;
         }
         let (trades_days, empty_days) = rules.days();
@@ -120,10 +147,31 @@ impl Turnover {
                 fitting_days: rules.fitting_days.max(0.0),
                 opening_days: rules.opening_days.max(0.0),
             },
-            follow: TenancyRules::follow(),
+            // Without any that may follow, every shop stays.
+            follow: if has_tenancy {
+                TenancyRules::follow()
+            } else {
+                Vec::new()
+            },
             held: self.held.values().copied().collect(),
             everywhere: (everywhere > 0)
                 .then(|| Stage::ALL.get(everywhere).copied())
+                .flatten(),
+            houses,
+        })
+    }
+
+    /// How houses are rebuilt, if they are.
+    fn rebuilding(&self) -> Option<Rebuilding> {
+        let rules = &self.rebuild;
+        let (stands_days, takes_days) = rules.days();
+        let everywhere = rules.everywhere.round().clamp(0.0, 255.0) as usize;
+        (rules.enabled >= 0.5).then(|| Rebuilding {
+            stands_days,
+            takes_days,
+            kept: self.homes.values().copied().collect(),
+            everywhere: (everywhere > 0)
+                .then(|| HouseStage::ALL.get(everywhere).copied())
                 .flatten(),
         })
     }
@@ -229,7 +277,9 @@ impl Town {
             (away_m <= within_m).then_some((away_m, words))
         });
         let nearest = told.min_by(|a, b| a.0.total_cmp(&b.0));
-        nearest.map(|(_, words)| words)
+        nearest
+            .map(|(_, words)| words)
+            .or_else(|| self.site_talk(from, within_m).map(str::to_owned))
     }
 }
 
@@ -288,7 +338,35 @@ impl PlayServer {
         is_new
     }
 
-    /// Forgets the shops that nobody owns any more. That is done at night only, so that a shop
+    /// The same for the houses that players own.
+    fn hold_homes(&mut self) -> bool {
+        let held = &self.town.turnover.homes;
+        let owned = (self.players.values())
+            .flat_map(|player| &player.homes)
+            .chain(self.parked.values().flat_map(|parked| &parked.homes));
+        let new: Vec<&KeptHome> = owned
+            .filter(|home| !held.contains_key(&home_as(home)))
+            .collect();
+        let mut found = Vec::new();
+        for home in new {
+            let (north, east) = (home.latitude_rad, home.longitude_rad);
+            let door = GeoPoint::new(east.to_degrees(), north.to_degrees());
+            // A house may stand in the tile beside that of its door.
+            let mut near = self.ground.built_tiles().filter(|tile| {
+                let bounds = tile.id.bounds();
+                bounds
+                    .expanded(bounds.width_rad() * 0.1)
+                    .contains(north, east)
+            });
+            let house = near.find_map(|tile| tile.house_by(door, DOOR_BY_WALL_M));
+            found.extend(house.map(|house| (home_as(home), house)));
+        }
+        let is_new = !found.is_empty();
+        self.town.turnover.homes.extend(found);
+        is_new
+    }
+
+    /// Forgets the shops and houses that nobody owns any more. That is done at night only, so that a shop
     /// does not turn into another while its owner stands in it.
     fn let_go_of_sold(&mut self) {
         let owned: BTreeSet<KeptAs> = (self.players.values())
@@ -298,6 +376,13 @@ impl PlayServer {
             .collect();
         let held = &mut self.town.turnover.held;
         held.retain(|kept, _| owned.contains(kept));
+        let owned: BTreeSet<HomeAs> = (self.players.values())
+            .flat_map(|player| &player.homes)
+            .chain(self.parked.values().flat_map(|parked| &parked.homes))
+            .map(home_as)
+            .collect();
+        let homes = &mut self.town.turnover.homes;
+        homes.retain(|home, _| owned.contains(home));
     }
 
     /// Has the shops be those of today, and has every player know.
@@ -313,7 +398,7 @@ impl PlayServer {
         if is_new_day {
             self.let_go_of_sold();
         }
-        let is_held = has_time_to_look && self.hold_owned();
+        let is_held = has_time_to_look && (self.hold_owned() | self.hold_homes());
         if is_new_day || is_held {
             self.town.turnover.day = Some(day);
             let lets = self.town.turnover.lets_on(day).map(Arc::new);
@@ -386,6 +471,10 @@ impl PlayServer {
         let begins = (self.town.festival)
             .on(day)
             .filter(|festival| self.town.festival.on(day - 1) != Some(*festival));
+        // Where every day is one it never ends.
+        let ends = (self.town.festival)
+            .closes_on(day)
+            .filter(|festival| self.town.festival.on(day + 1) != Some(*festival));
         let turnover = &mut self.town.turnover;
         let is_first = turnover.supply_day.is_none() && turnover.quake_at_s.is_none();
         let was_short = |good: Good| {
@@ -405,6 +494,9 @@ impl PlayServer {
         }
         if !is_first && let Some(festival) = begins {
             turnover.tell(festival.begins_words().to_owned());
+        }
+        if !is_first && let Some(festival) = ends {
+            turnover.tell(festival.ends_words().to_owned());
         }
         turnover.has_sales = supply.enabled >= 0.5 && supply.has_sales(date);
         turnover.shortages = shortages;
@@ -448,11 +540,29 @@ impl PlayServer {
             watch.others += usize::from(place.of_map() != (place.kind, place.seed));
         }
         watch.held = self.town.turnover.held.len();
+        watch.homes_held = self.town.turnover.homes.len();
+        (watch.house_sites, watch.houses) = (0, (0, 0));
+        for tile in self.ground.built_tiles() {
+            let rebuilt = &tile.changed.rebuilt;
+            let (could_be, others) = rebuilt.count();
+            watch.house_sites += rebuilt.sites.len();
+            watch.houses.0 += could_be;
+            watch.houses.1 += others;
+        }
         let before = context.world.resource::<TurnoverWatch>();
         let is_as_before = before.is_some_and(|it| {
             (it.closing, it.opened, it.empty, it.others)
                 == (watch.closing, watch.opened, watch.empty, watch.others)
         });
+        if before.is_none_or(|it| (it.house_sites, it.houses) != (watch.house_sites, watch.houses))
+        {
+            let line = format!(
+                "of {} houses round the players that could be rebuilt {} are being taken down or \
+                 built, and {} are others than on the map",
+                watch.houses.0, watch.house_sites, watch.houses.1
+            );
+            context.ports.telemetry.log(Severity::Info, "play", &line);
+        }
         if !is_as_before {
             let line = format!(
                 "of the shops round the players {} close down, {} are new, {} stand empty and {} \
@@ -476,6 +586,7 @@ pub(super) fn everything_said_of_shops() -> Vec<String> {
     ]
     .map(str::to_owned)
     .into();
+    lines.extend(super::sites::SITE_TALK.map(str::to_owned));
     for (good, cause) in Shortage::EVERY {
         let short = 1.0;
         let words = Shortage { good, cause, short }.words();
@@ -486,6 +597,7 @@ pub(super) fn everything_said_of_shops() -> Vec<String> {
             [
                 festival.is_on_words(),
                 festival.begins_words(),
+                festival.ends_words(),
                 festival.is_coming_words(),
             ]
             .map(str::to_owned),

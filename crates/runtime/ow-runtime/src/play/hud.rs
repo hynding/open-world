@@ -93,6 +93,12 @@ const BARS_WIDE_PX: f32 = 320.0;
 const STEP_UP_PX: f32 = 8.0;
 /// The least room beside buttons that words are broken for, in logical pixels.
 const LEAST_BESIDE_PX: f32 = 300.0;
+/// How far over the middle of a window a notice about the session begins when it is one line, in
+/// logical pixels: clear of what is offered over the bars of a low window.
+const NOTICE_OVER_PX: f32 = 36.0;
+/// How many lines of a longer one go up from there. The rest go down, as the lines of a long list
+/// of servers must.
+const NOTICE_LINES_UP: usize = 3;
 /// A line is not broken for less room than this, in logical pixels.
 const LEAST_ROOM_PX: f32 = 120.0;
 /// How small a line is written at the least that is too long for the window, as a share of the
@@ -162,6 +168,34 @@ fn width_share(c: char) -> f32 {
 /// About how wide a line of text is drawn, in logical pixels.
 pub(crate) fn text_width_px(text: &str, size_px: f32) -> f32 {
     text.chars().map(width_share).sum::<f32>() * size_px
+}
+
+/// How far to the right and down the small map reaches where it stands at the top left, in
+/// logical pixels.
+fn map_corner_px(widgets: &[PlacedWidget]) -> Option<[f32; 2]> {
+    widgets
+        .iter()
+        .find_map(|placed| match (placed.anchor, &placed.widget) {
+            (
+                Anchor::TopLeft,
+                Widget::Image {
+                    width_px,
+                    height_px,
+                    ..
+                },
+            ) => Some([
+                placed.offset_px[0] + *width_px as f32,
+                placed.offset_px[1] + *height_px as f32,
+            ]),
+            _ => None,
+        })
+}
+
+/// About how wide the widest line of a text is drawn, in logical pixels.
+fn block_width_px(text: &str, size_px: f32) -> f32 {
+    (text.lines())
+        .map(|line| text_width_px(line, size_px))
+        .fold(0.0, f32::max)
 }
 
 /// The start of a line that has more to it, with dots in place of the rest:
@@ -682,7 +716,7 @@ impl Hud {
             // From the sides it is the near edge that is told, and from the middle the left.
             let wide_px = match &placed.widget {
                 _ if !from_middle => 0.0,
-                Widget::Text { text, size_px, .. } => text_width_px(text, *size_px),
+                Widget::Text { text, size_px, .. } => block_width_px(text, *size_px),
                 Widget::Progress { .. } => BAR_WIDE_PX * (1.0 + enlarged),
                 Widget::Image { width_px, .. } => *width_px as f32,
                 Widget::Button { .. } => 0.0,
@@ -827,9 +861,38 @@ impl Hud {
 
     /// Writes what is at one side of a window `wide_px` logical pixels wide smaller where it
     /// would reach over the other edge. The lines of a list are as far apart as ever, so one
-    /// may not be broken in two, and each is pointed at where it was.
+    /// may not be broken in two, and each is pointed at where it was. What is said in the very
+    /// middle, such as how the line to the server does, is broken between its words instead,
+    /// stands as far from one edge as from the other, and keeps clear of the small map where
+    /// there is room beside it. Its lines go up from where it was, away from what is offered
+    /// over the bars.
     pub fn fit_lines(widgets: &mut [PlacedWidget], wide_px: f32) {
+        let map_px = map_corner_px(widgets).map_or(0.0, |[right_px, _]| right_px);
+        let beside_px = wide_px - 2.0 * (map_px + BESIDE_MAP_PX);
         for placed in widgets {
+            if placed.anchor == Anchor::Center
+                && let Widget::Text { text, size_px, .. } = &mut placed.widget
+            {
+                let room_px = if beside_px < LEAST_ROOM_PX {
+                    wide_px - 2.0 * MARGIN_PX
+                } else {
+                    beside_px
+                };
+                let lines: Vec<String> = (text.lines())
+                    .map(|line| {
+                        if text_width_px(line, *size_px) <= room_px {
+                            line.to_owned()
+                        } else {
+                            broken_to(line, room_px, *size_px).join("\n")
+                        }
+                    })
+                    .collect();
+                *text = lines.join("\n");
+                let above = text.lines().count().saturating_sub(1).min(NOTICE_LINES_UP);
+                placed.offset_px[0] = -0.5 * block_width_px(text, *size_px);
+                placed.offset_px[1] -= *size_px * LINE_SHARE * above as f32;
+                continue;
+            }
             let room_px = wide_px - placed.offset_px[0].abs() - MARGIN_PX;
             if matches!(placed.anchor, Anchor::TopLeft | Anchor::TopRight)
                 && let Widget::Text { text, size_px, .. } = &mut placed.widget
@@ -844,22 +907,7 @@ impl Hud {
     /// that are wider than there is room for beside the small map, or in the window, between
     /// their words. Those above are lifted by as much.
     pub fn break_lines(widgets: &mut Vec<PlacedWidget>, (wide_px, high_px): (f32, f32)) {
-        let map = widgets
-            .iter()
-            .find_map(|placed| match (placed.anchor, &placed.widget) {
-                (
-                    Anchor::TopLeft,
-                    Widget::Image {
-                        width_px,
-                        height_px,
-                        ..
-                    },
-                ) => Some([
-                    placed.offset_px[0] + *width_px as f32,
-                    placed.offset_px[1] + *height_px as f32,
-                ]),
-                _ => None,
-            });
+        let map = map_corner_px(widgets);
         let (mut lines, others): (Vec<_>, Vec<_>) =
             std::mem::take(widgets).into_iter().partition(|placed| {
                 placed.anchor == Anchor::BottomCenter
@@ -1244,7 +1292,7 @@ impl Hud {
         if !notice.is_empty() {
             widgets.push(text(
                 Anchor::Center,
-                [0.0, 0.0],
+                [0.0, -NOTICE_OVER_PX],
                 notice.to_owned(),
                 TEXT_PX + 2.0,
             ));
@@ -1689,7 +1737,7 @@ fn sailing(how: &str, status: &PlayerStatus) -> String {
 fn police_words(police: Police) -> &'static str {
     match police {
         Police::Calm => "",
-        Police::Warned => "The police have been called",
+        Police::Warned => "The police have an eye on you",
         Police::Sought {
             wanted: 0..=1,
             is_seen: true,
@@ -1878,6 +1926,44 @@ mod tests {
             assert!(text_width_px(text, *size_px) <= 480.0 - 2.0 * MARGIN_PX + 0.1);
         }
         assert_eq!(narrow[2], usual[2], "a short one stays as it is");
+    }
+
+    #[test]
+    fn a_notice_stands_in_the_middle_of_any_window() {
+        let notice = "The connection is poor. Other people are shown a little late.";
+        for (wide_px, most_lines) in [(1280.0, 1), (844.0, 1), (360.0, 3)] {
+            let mut widgets = Hud::talk_widgets(&[], None, None, notice, &|_| {});
+            Hud::fit_lines(&mut widgets, wide_px);
+            let Widget::Text { text, size_px, .. } = widgets[0].widget.clone() else {
+                panic!("a notice is text");
+            };
+            let lines = text.lines().count();
+            assert!(lines <= most_lines, "{text}");
+            let (left_px, wide) = (widgets[0].offset_px[0], block_width_px(&text, size_px));
+            assert!(
+                (left_px + 0.5 * wide).abs() < 0.1 && wide < wide_px,
+                "{text}"
+            );
+            let lowest_px = widgets[0].offset_px[1] + size_px * LINE_SHARE * lines as f32;
+            assert!(lowest_px <= 0.0, "{text:?} reaches down to {lowest_px}");
+            // Turned round for whoever reads from the right it stays there.
+            Hud::mirror(&mut widgets, 0.0);
+            assert!((widgets[0].offset_px[0] - left_px).abs() < 0.1, "{text}");
+        }
+        // Beside a small map at the left of a low window it keeps clear of that.
+        let mut widgets = Hud::talk_widgets(&[], None, None, notice, &|_| {});
+        widgets.push(PlacedWidget {
+            anchor: Anchor::TopLeft,
+            offset_px: [15.0, 93.0],
+            widget: Widget::Image {
+                width_px: 148,
+                height_px: 148,
+                revision: 1,
+                rgba: Vec::new().into(),
+            },
+        });
+        Hud::fit_lines(&mut widgets, 640.0);
+        assert!(widgets[0].offset_px[0] + 320.0 > 15.0 + 148.0);
     }
 
     #[test]

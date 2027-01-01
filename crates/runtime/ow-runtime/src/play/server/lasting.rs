@@ -110,6 +110,7 @@ impl PlayServer {
             facing_rad: player.character.facing_rad,
             health: self.health_share(player.character.health),
             bearing: bearing_of(&player.fighter.injuries, player.attention.heat()),
+            stunts: player.stunts.bests.0,
             money_cents: player.inventory.money_cents,
             belongings: player.inventory.everything(),
             in_use: player.inventory.in_use().map(str::to_owned).collect(),
@@ -133,6 +134,7 @@ impl PlayServer {
             facing_rad: parked.facing_rad,
             health: self.health_share(parked.health),
             bearing: bearing_of(&parked.injuries, parked.heat),
+            stunts: parked.stunts.0,
             money_cents: parked.inventory.money_cents,
             belongings: parked.inventory.everything(),
             in_use: parked.inventory.in_use().map(str::to_owned).collect(),
@@ -174,6 +176,7 @@ impl PlayServer {
                 health,
                 injuries: injuries_of(&kept.bearing),
                 heat: kept.bearing.heat.into(),
+                stunts: ow_games::StuntBests(kept.stunts),
                 inventory,
                 errand: kept
                     .errand
@@ -291,6 +294,7 @@ impl PlayServer {
             work: of.work,
             is_a_servers,
             bearing: of.bearing,
+            stunts: of.stunts,
             players,
             pets: self.kept_pets(),
             marks: self.mending.marks(),

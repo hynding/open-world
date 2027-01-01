@@ -92,12 +92,7 @@ fn coaster(coast: &Coast) -> Result<PlacedLandmark, String> {
 }
 
 fn watch(session: &Session) -> TrainWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<TrainWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Walks up to the train and gets on once it is in.

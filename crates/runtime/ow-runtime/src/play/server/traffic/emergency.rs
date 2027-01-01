@@ -778,7 +778,8 @@ impl Traffic {
     pub(super) fn sirens(&self) -> Vec<Siren> {
         self.cars
             .iter()
-            .filter(|car| car.hurries())
+            // Whoever runs from the police has none.
+            .filter(|car| car.hurries() && car.ride != Ride::Car)
             .map(|car| Siren {
                 at: car.place.to_ecef(),
                 heading_rad: wrap_angle(car.heading_rad),

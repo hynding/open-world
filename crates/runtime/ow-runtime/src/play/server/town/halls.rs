@@ -41,48 +41,8 @@ const SITTER_REACH_M: f64 = 1.9;
 /// Tells who works in a hall from who keeps a shop with the same number.
 const WORKS_SALT: u64 = 0x4A11_3E25;
 
-/// What a teacher asks, what may be answered, and which of them is right.
-const QUESTIONS: [(&str, [&str; 3], usize); 6] = [
-    (
-        "In which year did the Santa Monica Pier open?",
-        ["1889", "1909", "1949"],
-        1,
-    ),
-    (
-        "In which year was the carousel building on the pier put up?",
-        ["1916", "1936", "1956"],
-        0,
-    ),
-    (
-        "In which year was Pacific Palisades founded?",
-        ["1822", "1872", "1922"],
-        2,
-    ),
-    (
-        "In which year did the ranch of Will Rogers become a state park?",
-        ["1944", "1964", "1984"],
-        0,
-    ),
-    (
-        "In which year did the Getty Villa open to the public?",
-        ["1934", "1974", "2014"],
-        1,
-    ),
-    (
-        "In which year was the Eames House finished?",
-        ["1909", "1929", "1949"],
-        2,
-    ),
-];
-/// The same as books tell it.
-const FACTS: [&str; 6] = [
-    "The Santa Monica Pier opened on 9 September 1909, to carry a sewer pipe out over the water.",
-    "The building of the carousel on the pier has stood there since 1916.",
-    "Pacific Palisades was founded in January 1922 by a group of Methodists led by the Reverend Charles Scott.",
-    "The ranch of Will Rogers became a state park in 1944.",
-    "The Getty Villa opened in 1974, built like a Roman country house.",
-    "Charles and Ray Eames finished their house over the ocean in 1949.",
-];
+/// What is said in a school or a library of a world that nobody has told anything of.
+const NOTHING_NEW: &str = "It is very quiet here.";
 
 /// What people have done in halls in a session, kept as a resource of the server's world for
 /// checks and tools to read.
@@ -679,8 +639,8 @@ impl PlayServer {
             format!("{}, {}", given(&open.who), open.name),
             said.to_owned(),
         ];
-        if let Some((_, answers, _)) = asks.and_then(|number| QUESTIONS.get(number)) {
-            let answers = (1..).zip(answers);
+        if let Some(question) = asks.and_then(|number| self.config.lore.questions.get(number)) {
+            let answers = (1..).zip(&question.answers);
             lines.extend(answers.map(|(number, answer)| format!("{number} {answer}")));
         } else {
             let offer = open.offer();
@@ -724,9 +684,8 @@ impl PlayServer {
         let mut next = None;
         let said = match (asks, line) {
             (Some(number), 0..=2) => {
-                let right = QUESTIONS
-                    .get(number)
-                    .is_some_and(|(_, _, right)| *right == line);
+                let questions = &self.config.lore.questions;
+                let right = questions.get(number).is_some_and(|it| it.right == line);
                 if right {
                     self.town.halls.watch.right += 1;
                     "That is right! Well done.".to_owned()
@@ -739,16 +698,17 @@ impl PlayServer {
                 self.give_errand(peer, u64::from(seed) ^ WORKS_SALT, from, context)
             }
             (None, 0) if kind == Hall::School => {
-                let number = self.pick_of(seed, QUESTIONS.len(), context);
-                next = Some(number);
-                QUESTIONS
-                    .get(number)
-                    .map_or("", |(asks, ..)| asks)
-                    .to_owned()
+                let questions = &self.config.lore.questions;
+                let number = self.pick_of(seed, questions.len(), context);
+                let question = questions.get(number);
+                next = question.map(|_| number);
+                question.map_or(NOTHING_NEW, |it| &it.asks).to_owned()
             }
             (None, 0) if kind == Hall::Library => {
-                let number = self.pick_of(seed, FACTS.len(), context);
-                FACTS.get(number).copied().unwrap_or_default().to_owned()
+                let questions = &self.config.lore.questions;
+                let number = self.pick_of(seed, questions.len(), context);
+                let fact = questions.get(number).map(|it| it.fact.as_str());
+                fact.unwrap_or(NOTHING_NEW).to_owned()
             }
             (None, 0) => match price_cents {
                 Some(cents) => self.pay_at_hall(peer, kind, cents, context),
@@ -871,12 +831,5 @@ mod tests {
             assert!(!welcome(hall).is_empty());
         }
         assert!(is_open(Hall::Clinic, 3.0) && !is_open(Hall::Office, 3.0));
-    }
-
-    #[test]
-    fn books_know_the_answers() {
-        for ((asks, answers, right), fact) in QUESTIONS.iter().zip(FACTS) {
-            assert!(fact.contains(answers[*right]), "{asks} {fact}");
-        }
     }
 }

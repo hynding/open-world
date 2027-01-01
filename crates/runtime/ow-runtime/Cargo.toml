@@ -46,7 +46,6 @@ ow-speed.workspace = true
 ow-null.workspace = true
 ow-port-render.workspace = true
 ow-port-physics.workspace = true
-ow-port-animation.workspace = true
 ow-port-models.workspace = true
 ow-port-codec.workspace = true
 ow-port-geodata.workspace = true
@@ -58,7 +57,6 @@ ow-port-ui.workspace = true
 ow-port-voice.workspace = true
 ow-port-platform.workspace = true
 ow-port-task.workspace = true
-ow-port-nav.workspace = true
 ow-port-telemetry.workspace = true
 ow-port-dialogue.workspace = true
 

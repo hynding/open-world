@@ -249,12 +249,6 @@ impl RoadGraph {
         self.pieces.is_empty()
     }
 
-    /// How many junctions and bends the graph has, once routes have been
-    /// asked for.
-    pub fn node_count(&self) -> usize {
-        self.nodes.len()
-    }
-
     fn node_at(&mut self, point: (f64, f64), height_m: f64) -> u32 {
         let home = cell(point);
         for dx in -1..=1 {

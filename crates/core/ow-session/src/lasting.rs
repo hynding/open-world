@@ -29,6 +29,28 @@ const LEAST_PLAYER_BYTES: usize = 60;
 /// The least bytes the record of one thing takes: its tile, its number and since when.
 const LEAST_MARK_BYTES: usize = 14;
 
+/// How many kinds of stunt the best of is kept.
+pub const KEPT_STUNTS: usize = 7;
+/// The best somebody did of each kind of stunt: metres, or turns for flips; 0 for none.
+pub type KeptStunts = [f32; KEPT_STUNTS];
+
+/// Writes the best stunts of a player.
+pub(crate) fn write_stunts(to: &mut ByteWriter, stunts: &KeptStunts) {
+    for best in stunts {
+        to.f32(*best);
+    }
+}
+
+/// Reads the best stunts of a player: `None` inside when they cannot be.
+pub(crate) fn read_stunts(from: &mut ByteReader<'_>) -> Result<Option<KeptStunts>, WireError> {
+    let mut stunts = KeptStunts::default();
+    for best in &mut stunts {
+        *best = from.f32()?;
+    }
+    let is_sound = stunts.iter().all(|best| best.is_finite() && *best >= 0.0);
+    Ok(is_sound.then_some(stunts))
+}
+
 /// How a player is, besides their health.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct KeptBearing {
@@ -64,6 +86,8 @@ pub struct KeptPlayer {
     pub health: f32,
     /// How they are besides.
     pub bearing: KeptBearing,
+    /// The best they did of each kind of stunt.
+    pub stunts: KeptStunts,
     /// Their money, in cents.
     pub money_cents: i64,
     /// What they carry: each kind of thing and how many.

@@ -14,7 +14,6 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
             "Press the left stick to jump out",
             "Pulsa la palanca izquierda para saltar",
         ),
-        ("Wait. Do you smell that?", "Espera. ¿Hueles eso?"),
         (
             "This is someone's car. Its alarm goes off. C with E stops it.",
             "Este auto es de alguien. Salta su alarma. C con E la detiene.",
@@ -47,8 +46,8 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
             "Estás malherido. Espera ayuda o pulsa E para despertar en un hospital",
         ),
         (
-            "You were brought to the hospital on 16th Street. The bill is $250.00.",
-            "Has despertado en el hospital de la calle 16. La cuenta es de $250.00.",
+            "You were brought to General Hospital. The bill is $250.00.",
+            "Has despertado en General Hospital. La cuenta es de $250.00.",
         ),
         (
             "Clear, 18 °C, wind 3 m/s from the south-west",
@@ -425,7 +424,7 @@ fn an_interpreter_changes_its_language_when_told() {
     let mut line = "Sound".to_owned();
     interpreter.turn(&mut line);
     assert_eq!(line, "Sound");
-    interpreter.speak(Language::Spanish);
+    interpreter.speak(Language::Spanish, &Phrasebooks::default());
     for _ in 0..2 {
         let mut line = "Sound".to_owned();
         interpreter.turn(&mut line);
@@ -491,44 +490,52 @@ fn the_maker_of_challenges_speaks_it() {
 }
 
 #[test]
-fn a_mission_is_told_in_spanish() {
+fn a_world_adds_what_its_places_and_missions_say() {
+    let books = Phrasebooks::default().with(
+        Language::Spanish,
+        "The lost kite = La cometa perdida\nWhere did it come down? = ¿Dónde cayó?\n",
+    );
     for (text, said) in [
         ("8 Jobs", "8 Encargos"),
         (
-            "Rosa Delmar: You there! Have you got good eyes?",
-            "Rosa Delmar: ¡Eh, tú! ¿Tienes buena vista?",
+            "Uma Reyes: Where did it come down?",
+            "Uma Reyes: ¿Dónde cayó?",
         ),
         (
-            "2 Here it is. Keep your money.",
-            "2 Aquí está. Guárdate el dinero.",
+            "1 The lost kite: done, do it again",
+            "1 La cometa perdida: hecho, repetir",
         ),
         (
-            "1 The ring in the sand: done, do it again",
-            "1 El anillo en la arena: hecho, repetir",
-        ),
-        (
-            "3 Where does Theo go?: 120 m to the north",
-            "3 ¿Adónde va Theo?: 120 m al norte",
-        ),
-        (
-            "Go after Theo. Stay out of his sight, and do not lose him. (30 m north-west)",
-            "Sigue a Theo. Que no te vea, y no lo pierdas. (30 m al noroeste)",
+            "You are on this: The lost kite",
+            "Estás en esto: La cometa perdida",
         ),
         (
             "Press E to pick up the ring",
             "Pulsa E para recoger: anillo",
         ),
+        ("You hurt Uma Reyes.", "Has hecho daño a Uma Reyes."),
         (
-            "You are on this: Down from the ridge",
-            "Estás en esto: Bajar de la loma",
-        ),
-        ("You hurt Theo Ashby.", "Has hecho daño a Theo Ashby."),
-        (
-            "A marker shows where Nell Okada is.",
-            "Una marca muestra dónde está Nell Okada.",
+            "A marker shows where Uma Reyes is.",
+            "Una marca muestra dónde está Uma Reyes.",
         ),
     ] {
-        assert_eq!(spanish(text), said);
+        assert_eq!(books.line(Language::Spanish, text), said);
+    }
+    assert_eq!(spanish("The lost kite"), "The lost kite");
+    assert_eq!(
+        books.line(Language::Arabic, "The lost kite"),
+        "The lost kite"
+    );
+    // Whoever reads by other books from now on reads by them at once.
+    let mut interpreter = Interpreter::default();
+    for (books, said) in [
+        (&Phrasebooks::default(), "The lost kite"),
+        (&books, "La cometa perdida"),
+    ] {
+        interpreter.speak(Language::Spanish, books);
+        let mut line = "The lost kite".to_owned();
+        interpreter.turn(&mut line);
+        assert_eq!(line, said);
     }
 }
 
@@ -666,7 +673,7 @@ fn the_first_hour_is_in_every_book() {
                 plays,
                 todo: Todo {
                     steps,
-                    outings: vec!["Rides on the pier: 210 m".to_owned(); 9],
+                    outings: vec!["Free play: 210 m".to_owned(); 9],
                 },
                 ..Whereabouts::default()
             };
@@ -683,15 +690,6 @@ fn the_first_hour_is_in_every_book() {
         known("1 Go on: 14 May, 15:20, Venice");
         known("You know your way now. The menu has things to do");
     }
-    let spanish = |line: &str| Language::Spanish.line(line);
-    assert_eq!(
-        spanish("4 Rides on the pier: 210 m"),
-        "4 Atracciones del muelle: 210 m"
-    );
-    assert_eq!(
-        spanish("You have arrived at Rosa, who lost a ring in the sand"),
-        "Has llegado a Rosa, que perdió un anillo en la arena"
-    );
 }
 
 #[test]
@@ -913,6 +911,22 @@ fn what_nobody_planned_is_told() {
             "Pulsa E para preguntar si hay heridas",
         ),
         ("The road has fallen in!", "¡La calzada se ha hundido!"),
+        (
+            "The wind has blown a tree down over the road, 40 m to the north.",
+            "El viento ha tirado un árbol sobre la calzada, a 40 m al norte.",
+        ),
+        (
+            "The traffic lights 60 m to the north-east flash red. Stop there and go in turn.",
+            "Los semáforos a 60 m al noreste parpadean en rojo. Detente y pasa por turnos.",
+        ),
+        (
+            "The police are after a car, 90 m to the west. Keep out of its way, or stop it.",
+            "La policía persigue un coche, a 90 m al oeste. Apártate de su camino o páralo.",
+        ),
+        (
+            "14:20  The driver has got away from the police.",
+            "14:20  Quien huía ha escapado de la policía.",
+        ),
     ] {
         assert_eq!(spanish(text), said);
     }
@@ -921,7 +935,7 @@ fn what_nobody_planned_is_told() {
 #[test]
 fn what_somebody_types_stays_as_it_is_in_a_line_of_their_language() {
     let mut interpreter = Interpreter::default();
-    interpreter.speak(Language::Arabic);
+    interpreter.speak(Language::Arabic, &Phrasebooks::default());
     // "Sound" is in the book too, and is not put in Arabic for them.
     let typed = crate::play::Hud::talk_widgets(&[], Some("Sound"), Some("abc"), "", &|line| {
         interpreter.turn(line)

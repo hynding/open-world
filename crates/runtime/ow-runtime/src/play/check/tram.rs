@@ -55,12 +55,7 @@ pub struct TramReport {
 }
 
 fn trams(session: &Session) -> TramWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<TramWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Walks to a place given in metres east and north of the start.

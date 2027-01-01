@@ -66,12 +66,11 @@ impl Climate {
     /// warmer, in kilometres.
     pub const INLAND_LIMIT_KM: f64 = 15.0;
 
-    /// The climate of the Santa Monica Bay coast. The values are rounded
-    /// from the published monthly normals for Santa Monica Pier and Los
-    /// Angeles International Airport; the chances of low cloud, of the
-    /// Santa Ana wind and of heat waves are estimates of how often each is
-    /// reported in that month.
-    pub fn santa_monica() -> Self {
+    /// A dry-summer coast that faces south-west at 34 degrees north, for tests, for checks
+    /// and for a world that brings no climate of its own: a little rain in winter, low cloud
+    /// off the sea in early summer, and now and then a hot wind off the land. A world of a
+    /// real place gives its own.
+    pub fn sample() -> Self {
         let month =
             |high_c, low_c, rain_days, rain_mm, marine_layer, offshore, heat_wave, sea_c| Month {
                 high_c,
@@ -84,7 +83,7 @@ impl Climate {
                 sea_c,
             };
         Self {
-            name: "Santa Monica Bay".to_owned(),
+            name: "Sample coast".to_owned(),
             months: [
                 month(18.3, 9.8, 6.0, 75.0, 0.15, 0.10, 0.0, 14.5),
                 month(18.2, 10.3, 6.2, 85.0, 0.15, 0.08, 0.0, 14.5),
@@ -105,7 +104,7 @@ impl Climate {
             offshore_from_rad: 40.0_f64.to_radians(),
             storm_from_rad: 170.0_f64.to_radians(),
             inland_warming_c_per_km: 0.5,
-            coast: Coast::southern_california(),
+            coast: Coast::sample(),
             fronts_from_rad: 290.0_f64.to_radians(),
             fronts_m_s: 11.0,
         }
@@ -144,13 +143,13 @@ mod tests {
 
     #[test]
     fn the_middle_of_a_month_has_that_months_averages() {
-        let climate = Climate::santa_monica();
+        let climate = Climate::sample();
         assert_eq!(climate.averages(7, 0.5), climate.months[6]);
     }
 
     #[test]
     fn a_months_end_meets_the_next_months_start() {
-        let climate = Climate::santa_monica();
+        let climate = Climate::sample();
         let end = climate.averages(12, 1.0);
         let start = climate.averages(1, 0.0);
         assert!((end.high_c - start.high_c).abs() < 1e-9);

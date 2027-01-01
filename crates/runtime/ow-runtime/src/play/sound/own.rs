@@ -31,7 +31,7 @@ const WRECKED_FROM: f32 = 0.995;
 const HELMET_DB: f32 = -22.0;
 /// Someone who goes faster than this on foot runs, in metres per second, and
 /// their steps are louder by so many decibels.
-const RUNS_FROM_M_S: f32 = 3.5;
+pub(super) const RUNS_FROM_M_S: f32 = 3.5;
 const RUNNING_DB: f32 = 7.0;
 /// How much softer the steps of someone who keeps low are, in decibels.
 const LOW_DB: f32 = -9.0;

@@ -56,7 +56,7 @@ const NAME_TEXT_PX: f32 = 15.0;
 /// The height of a player's name at the edge of its reach, in logical pixels.
 const NAME_TEXT_FAR_PX: f32 = 10.0;
 /// The colour of a player's name: pale green, unlike any place name.
-const NAME_COLOR: [f32; 4] = [0.75, 1.0, 0.8, 1.0];
+pub(super) const NAME_COLOR: [f32; 4] = [0.75, 1.0, 0.8, 1.0];
 
 /// Writes each player's name over their head: those within 80 m, the
 /// text smaller with distance. `players` gives each name and where that

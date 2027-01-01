@@ -1,23 +1,25 @@
 //! The sets of ports each half of the simulation uses.
+//!
+//! Every one of them is called by the runtime, so that an adapter put here does something. A
+//! port gets its place here with the first code that calls it. Storage has none because there
+//! is no one store: saves, settings, pictures and runs are each given their own, such as with
+//! [`crate::Client::keep_settings`].
 
 use ow_null::{
-    InlineTasks, MemoryStorage, NullAnimation, NullAudio, NullCodec, NullDialogue, NullEcho,
-    NullGeodata, NullMicrophone, NullModels, NullNarrator, NullNav, NullNet, NullPhysics,
-    NullPlatform, NullRender, NullScript, NullTelemetry, NullUi, PlainVoiceCodec,
+    InlineTasks, NullAudio, NullCodec, NullDialogue, NullEcho, NullGeodata, NullMicrophone,
+    NullModels, NullNarrator, NullNet, NullPhysics, NullPlatform, NullRender, NullScript,
+    NullTelemetry, NullUi, PlainVoiceCodec,
 };
-use ow_port_animation::AnimationPort;
 use ow_port_audio::AudioPort;
 use ow_port_codec::CodecPort;
 use ow_port_dialogue::DialoguePort;
 use ow_port_geodata::GeodataPort;
 use ow_port_models::ModelPort;
-use ow_port_nav::NavPort;
 use ow_port_net::NetPort;
 use ow_port_physics::PhysicsPort;
 use ow_port_platform::PlatformPort;
 use ow_port_render::RenderPort;
 use ow_port_script::ScriptPort;
-use ow_port_storage::StoragePort;
 use ow_port_task::TaskPort;
 use ow_port_telemetry::{SpanId, TelemetryPort};
 use ow_port_ui::UiPort;
@@ -33,16 +35,10 @@ pub struct ServerPorts {
     pub net: Box<dyn NetPort>,
     /// Scenario and package scripts.
     pub script: Box<dyn ScriptPort>,
-    /// Saves and server-side content.
-    pub storage: Box<dyn StoragePort>,
     /// Background jobs.
     pub task: Box<dyn TaskPort>,
-    /// Walkable meshes and paths.
-    pub nav: Box<dyn NavPort>,
     /// Profiling and logs.
     pub telemetry: Box<dyn TelemetryPort>,
-    /// Structured data decoding.
-    pub codec: Box<dyn CodecPort>,
     /// Map tiles, for collision and navigation.
     pub geodata: Box<dyn GeodataPort>,
     /// Optional generated dialogue.
@@ -56,11 +52,8 @@ impl ServerPorts {
             physics: Box::new(NullPhysics::new()),
             net: Box::new(NullNet),
             script: Box::new(NullScript::new()),
-            storage: Box::new(MemoryStorage::new()),
             task: Box::new(InlineTasks::new()),
-            nav: Box::new(NullNav::new()),
             telemetry: Box::new(NullTelemetry::new()),
-            codec: Box::new(NullCodec),
             geodata: Box::new(NullGeodata::new()),
             dialogue: Box::new(NullDialogue::new()),
         }
@@ -82,10 +75,6 @@ pub struct ClientPorts {
     pub net: Box<dyn NetPort>,
     /// Model decoding, shared with the jobs that decode.
     pub models: Arc<dyn ModelPort>,
-    /// Skeletal animation.
-    pub animation: Box<dyn AnimationPort>,
-    /// Cached tiles, settings and packages.
-    pub storage: Box<dyn StoragePort>,
     /// Background jobs.
     pub task: Box<dyn TaskPort>,
     /// Profiling and logs.
@@ -137,8 +126,6 @@ impl ClientPorts {
             platform: Box::new(NullPlatform::new()),
             net: Box::new(NullNet),
             models: Arc::new(NullModels),
-            animation: Box::new(NullAnimation::new()),
-            storage: Box::new(MemoryStorage::new()),
             task: Box::new(InlineTasks::new()),
             telemetry: Box::new(NullTelemetry::new()),
             codec: Arc::new(NullCodec),

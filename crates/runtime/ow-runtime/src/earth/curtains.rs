@@ -88,9 +88,10 @@ struct MadeFor {
 }
 
 /// The rain and the fog in sight.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct Curtains {
-    coast: Option<Coast>,
+    /// Where the land below ends.
+    coast: Coast,
     made: Option<MadeFor>,
     material: Option<([i32; 3], MaterialHandle)>,
     parts: Vec<(MeshHandle, InstanceHandle)>,
@@ -254,6 +255,17 @@ fn part(columns: &[(f64, Column)]) -> Option<(DVec3, MeshData)> {
 }
 
 impl Curtains {
+    /// None yet, off a coast.
+    pub(super) fn off(coast: Coast) -> Self {
+        Self {
+            coast,
+            made: None,
+            material: None,
+            parts: Vec::new(),
+            failed: false,
+        }
+    }
+
     /// How many parts of the wall are drawn.
     pub(super) fn count(&self) -> usize {
         self.parts.len()
@@ -346,7 +358,7 @@ impl Curtains {
             world_s,
             weather: *weather,
         });
-        let coast = self.coast.get_or_insert_with(Coast::southern_california);
+        let coast = &self.coast;
         let columns: Vec<(f64, Column)> = (0..=PARTS * COLUMNS)
             .map(|index| {
                 let bearing = index as f64 / (PARTS * COLUMNS) as f64 * TAU;
@@ -397,7 +409,7 @@ mod tests {
     }
 
     fn toward(weather: &Weather, bearing_deg: f64) -> Column {
-        let coast = Coast::southern_california();
+        let coast = Coast::sample();
         let toward = bearing_deg.to_radians().sin_cos();
         column(weather, &coast, pier(), 1.0e9, toward)
     }
@@ -438,7 +450,7 @@ mod tests {
     #[test]
     fn it_comes_and_goes_with_the_weather_and_leaves_nothing_behind() {
         let mut ports = ClientPorts::null();
-        let mut curtains = Curtains::default();
+        let mut curtains = Curtains::off(Coast::sample());
         let eye = pier().to_ecef();
         let light = sky_light(WorldTime::from_utc(2024, 2, 4, 20, 0, 0.0), eye);
         for world_s in [0.0, 1.0, 40.0] {

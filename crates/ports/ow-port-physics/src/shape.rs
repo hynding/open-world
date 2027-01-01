@@ -1,5 +1,6 @@
 //! Collision shapes.
 
+use crate::PhysicsError;
 use ow_math::{Quat, Vec3};
 use std::any::Any;
 use std::fmt;
@@ -128,6 +129,21 @@ impl ColliderDesc {
             restitution: 0.0,
             sensor: false,
         }
+    }
+
+    /// Refuses a description that holds a number that is not finite, besides those of its
+    /// shape. Every adapter asks this before it makes a collider.
+    pub fn check(&self) -> Result<(), PhysicsError> {
+        let is_usable = self.offset_m.is_finite()
+            && self.density_kg_m3.is_finite()
+            && self.friction.is_finite()
+            && self.restitution.is_finite();
+        if is_usable {
+            return Ok(());
+        }
+        Err(PhysicsError::InvalidData(
+            "a collider description holds a number that is not finite".to_owned(),
+        ))
     }
 }
 

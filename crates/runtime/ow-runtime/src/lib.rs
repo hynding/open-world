@@ -146,8 +146,8 @@ pub use server::{
 };
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use settings::{
-    ACTIONS, ButtonMap, Curve, Hands, KeyMap, Language, Menu, OwnWorld, PadProfile, Pads, Pressed,
-    SETTINGS_NAME, Settings, Tilting, TouchProfile,
+    ACTIONS, ButtonMap, Curve, Hands, KeyMap, Language, Menu, OwnWorld, PadProfile, Pads,
+    Phrasebooks, Pressed, SETTINGS_NAME, Settings, Tilting, TouchProfile,
 };
 pub use simulation::{Simulation, WorldMaker};
 pub use voice_relay::VoiceRules;

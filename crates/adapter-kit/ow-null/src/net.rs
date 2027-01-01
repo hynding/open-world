@@ -112,12 +112,7 @@ impl NetPort for LoopbackNet {
     }
 
     fn send(&mut self, to: PeerId, delivery: Delivery, bytes: Vec<u8>) -> Result<(), NetError> {
-        if bytes.len() > MAX_MESSAGE_BYTES {
-            return Err(NetError::MessageTooLarge {
-                bytes: bytes.len(),
-                limit: MAX_MESSAGE_BYTES,
-            });
-        }
+        NetError::check_size(&bytes, MAX_MESSAGE_BYTES)?;
         let (from, other, target) = (self.own_id(), self.other_id(), 1 - self.side);
         let mut link = self.lock();
         if to != other || !link.connected {

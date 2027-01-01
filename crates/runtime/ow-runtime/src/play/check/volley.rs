@@ -37,12 +37,7 @@ pub struct VolleyReport {
 }
 
 fn watch(session: &Session) -> VolleyWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<VolleyWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Starts a session in the middle of a court, and looks that neither the
