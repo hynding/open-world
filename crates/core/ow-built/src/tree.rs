@@ -17,7 +17,7 @@ use std::f64::consts::{FRAC_PI_2, TAU};
 const ALIGHT_SHARE: f64 = 0.4;
 const LEAVES_APART: f64 = 977.0;
 /// How many sides a trunk has, and how many pieces one above another.
-const TRUNK_SIDES: usize = 7;
+const TRUNK_SIDES: usize = 6;
 /// How high the trunk of a conifer goes into the crown, of the height of the tree, and how wide it
 /// is there, of its width at the foot.
 const CONIFER_TRUNK: (f64, f64) = (0.6, 0.6);

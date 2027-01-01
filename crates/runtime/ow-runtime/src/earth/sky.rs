@@ -518,6 +518,27 @@ mod tests {
     }
 
     #[test]
+    fn light_comes_from_above_and_rooms_are_dimmer_and_darker_in_their_corners() {
+        let time = WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0);
+        let eye = Geodetic::from_degrees(34.0, -118.5, 100.0).to_ecef();
+        let (light, up) = (sky_light(time, eye), eye.normalize_or(DVec3::Z));
+        let mut sky = SkyLayer::new(time, 0.0);
+        let (_, _, corners) = sky.around(&light, light.sun_lux, up);
+        assert_eq!(corners, 0.0, "no time for shadows, none for corners");
+        sky.set_shadows(200.0);
+        sky.shadows_to_m = 200.0;
+        let (out, _, in_sun) = sky.around(&light, 90_000.0, up);
+        let (_, _, in_shade) = sky.around(&light, 0.0, up);
+        sky.roofed = 1.0;
+        let (inside, below, in_rooms) = sky.around(&light, 90_000.0, up);
+        assert!(out.dot(up.as_vec3()) > inside.dot(up.as_vec3()));
+        assert!(0.0 < in_sun && in_sun < in_shade && in_shade < in_rooms);
+        // No lit ground throws its colour up into a room.
+        assert_eq!(below, [1.0; 3]);
+        assert!(out.length() < 1.0 && inside.length() < 1.0);
+    }
+
+    #[test]
     fn the_sun_casts_shadows_by_day_near_the_ground_when_asked_to() {
         let time = WorldTime::from_utc(2024, 9, 4, 20, 0, 0.0);
         let near = Geodetic::from_degrees(34.0, -118.5, 100.0).to_ecef();
