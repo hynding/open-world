@@ -656,3 +656,6 @@ core crate, and any exception to the engineering standards.
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
+| [1560](1560-light-from-all-around-has-a-direction.md) | Light from all around has a direction, and corners are darker |
+| [1561](1561-fingers-close-round-what-is-held.md) | Fingers bend, and close round what is held |
+| [1562](1562-light-aircraft-are-round-and-shops-in-brick-have-painted-fronts.md) | Light aircraft are round, and shops in brick have painted fronts |
