@@ -19,6 +19,7 @@ mod panels;
 
 use self::events::{Events, RAISES_A_SECOND, Raised, WorldSeen};
 use self::panels::PanelWords;
+use super::offered::{MOD_PLACE_M, Sight};
 use super::script::{Caller, Host};
 use super::{PlayConfig, PlayServer, Player};
 use crate::mod_files::{FileDesk, ModAsks};
@@ -909,6 +910,19 @@ impl PlayServer {
             }
         }
         nearest.map(|(_, it)| it)
+    }
+
+    /// The place of a mod a player could use.
+    pub(super) fn mod_place_sight(&self, player: &Player) -> Option<Sight> {
+        let (index, number) = self.mod_place_near(player)?;
+        let loaded = self.mods.loaded.get(index)?;
+        let place = loaded.it.things.places.get(number)?;
+        let foot_m = self
+            .mods
+            .feet
+            .get(&((loaded.first_place + number) as u32))?;
+        let foot = Geodetic::from_degrees(place.at_deg.0, place.at_deg.1, *foot_m);
+        Some(Sight::spot(foot, 0.0, MOD_PLACE_M))
     }
 
     /// What the use control would do at a place of a mod.

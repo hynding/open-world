@@ -10,6 +10,7 @@
 
 use super::challenges::{device_of, name_of};
 use super::landmarks::ground_near;
+use super::offered::Sight;
 use super::town::guises::{sized, top_of};
 use super::{PlayServer, Player};
 use crate::mods::{added_by, guise_of, pose_of};
@@ -511,6 +512,12 @@ impl PlayServer {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(index, _)| index)
+    }
+
+    /// Whoever of a place a player could talk to.
+    pub(super) fn placed_person_sight(&self, player: &Player) -> Option<Sight> {
+        let one = self.places.people.get(self.placed_person_near(player)?)?;
+        Some(Sight::Entity(one.stands?.1))
     }
 
     /// What the use control would do beside somebody of a mod or a place.

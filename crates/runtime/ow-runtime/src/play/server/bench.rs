@@ -5,6 +5,7 @@
 //! over.
 
 use super::damage::StandingKey;
+use super::offered::{BENCH_M, CHAIR_M, Sight};
 use super::town::{Panel, apart_within};
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext};
@@ -208,6 +209,16 @@ impl PlayServer {
         }
         self.bench_near(player)
             .map(|_| "Press E to sit down".to_owned())
+    }
+
+    /// The seat those words are about.
+    pub(super) fn bench_sight(&self, player: &Player) -> Option<Sight> {
+        let (bench, _) = self.bench_near(player)?;
+        let size_m = match bench.seats() {
+            1 => CHAIR_M,
+            _ => BENCH_M,
+        };
+        Some(Sight::spot(bench.foot, bench.heading_rad, size_m))
     }
 
     /// The use control by a bench. Returns whether the press was used up.

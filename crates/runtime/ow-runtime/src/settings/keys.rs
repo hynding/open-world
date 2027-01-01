@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 /// Everything a key can be chosen for: what it is called, its name where
 /// settings are kept, and the key it is on unless the player chose another.
-pub const ACTIONS: [(&str, &str, Key); 28] = [
+pub const ACTIONS: [(&str, &str, Key); 29] = [
     ("Forward", "forward", Key::W),
     ("Back", "back", Key::S),
     ("Left", "left", Key::A),
@@ -22,6 +22,7 @@ pub const ACTIONS: [(&str, &str, Key); 28] = [
     ("Speak", "speak", Key::B),
     ("Change the view", "view", Key::V),
     ("Belongings", "belongings", Key::I),
+    ("Wheel of what you can hold", "wheel", Key::Tab),
     ("Phone", "phone", Key::N),
     ("Map", "map", Key::M),
     ("Place names", "names", Key::L),
@@ -43,7 +44,6 @@ fn is_fixed(key: Key) -> bool {
         Key::Escape
             | Key::Enter
             | Key::Backspace
-            | Key::Tab
             | Key::ArrowUp
             | Key::ArrowDown
             | Key::ArrowLeft
@@ -54,7 +54,7 @@ fn is_fixed(key: Key) -> bool {
 /// The keys that are elsewhere when the right hand plays alone: what each usually does is
 /// on the key after it. Whatever is held or wanted at once lies round the hand; the
 /// numbers are on the block of them at the right.
-const RIGHT_HAND: [(Key, Key); 20] = [
+const RIGHT_HAND: [(Key, Key); 21] = [
     (Key::W, Key::I),
     (Key::S, Key::K),
     (Key::A, Key::J),
@@ -69,6 +69,7 @@ const RIGHT_HAND: [(Key, Key); 20] = [
     (Key::Q, Key::M),
     (Key::V, Key::Slash),
     (Key::I, Key::BracketLeft),
+    (Key::Tab, Key::Quote),
     (Key::N, Key::BracketRight),
     (Key::M, Key::Minus),
     (Key::O, Key::Equal),

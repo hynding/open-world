@@ -5,6 +5,7 @@
 
 use super::Bed;
 use crate::drain_mesh::TENT_M;
+use crate::play::server::offered::Sight;
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::Entity;
@@ -230,6 +231,12 @@ impl PlayServer {
             "Press E to sleep in this tent"
         };
         Some(words.to_owned())
+    }
+
+    /// The tent those words are about.
+    pub(in crate::play::server) fn tent_sight(&self, player: &Player) -> Option<Sight> {
+        let tent = self.camp.tents.get(&self.tent_by(player)?)?;
+        Some(Sight::Entity(tent.entity))
     }
 
     /// The use control by a tent, `crouches` if they stoop. Returns whether the press was used

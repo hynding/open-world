@@ -5,6 +5,7 @@
 //! rules, and not by the physics of the world above. What is seen of the drains is there only
 //! while somebody is in them.
 
+use super::offered::{COVER_M, Sight};
 use super::playground::{AtPlay, On};
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
@@ -279,7 +280,7 @@ impl PlayServer {
     }
 
     /// The iron cover a player stands on: its tile and its place among the covers there.
-    fn cover_under(&self, player: &Player) -> Option<(TileId, usize)> {
+    pub(super) fn cover_under(&self, player: &Player) -> Option<(TileId, usize)> {
         if !self.can_lift_cover(player) {
             return None;
         }
@@ -316,9 +317,15 @@ impl PlayServer {
         nearest.map(|(_, cover)| cover)
     }
 
-    /// Whether a player stands on an iron cover they could lift.
-    pub(super) fn stands_on_a_cover(&self, player: &Player) -> bool {
-        self.cover_under(player).is_some()
+    /// The cover a player could lift.
+    pub(super) fn cover_sight(&self, player: &Player) -> Option<Sight> {
+        let (tile, index) = self.cover_under(player)?;
+        let mut works = self.ground.built_worked();
+        let (_, work) = works.find(|(other, _)| other.id == tile)?;
+        let cover = work.manholes.0.get(index)?;
+        let (latitude_deg, longitude_deg) = (cover.point.latitude_deg, cover.point.longitude_deg);
+        let foot = Geodetic::from_degrees(latitude_deg, longitude_deg, cover.height_m);
+        Some(Sight::spot(foot, 0.0, COVER_M))
     }
 
     /// What the use control would do on an iron cover, or below.

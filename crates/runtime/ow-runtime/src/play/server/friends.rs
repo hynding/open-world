@@ -4,6 +4,7 @@
 //! Who is whose friend is kept by the lobby (see [`crate::Groups`]). Those who keep each other
 //! away are no friends here either.
 
+use super::offered::Sight;
 use super::town::{NEXT_PAGE, Panel, apart, on_foot};
 use super::{PlayServer, Player};
 use crate::ServerContext;
@@ -101,6 +102,12 @@ impl PlayServer {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(friend, _)| friend)
+    }
+
+    /// The friend a player could hand something to.
+    pub(super) fn friend_sight(&self, peer: PeerId, player: &Player) -> Option<Sight> {
+        let friend = self.friend_near(peer, player)?;
+        Some(Sight::Net(self.players.get(&friend)?.net_id))
     }
 
     /// What the use control would do beside a friend.

@@ -4,6 +4,7 @@
 use super::super::railway::{Controls, Hands, distance_words};
 use super::super::{PlayServer, Player};
 use super::{CarShape, Lane, Ride, Slot, Traffic, TrafficCar, Way};
+use crate::play::server::offered::{BUS_DOOR_M, Sight};
 use crate::{PlayerInputs, ServerContext};
 use ow_built::GeoPoint;
 use ow_character::{Character, Mode};
@@ -549,6 +550,22 @@ impl PlayServer {
                 _ => format!("Press E to get on the {name}: {fare}"),
             }
         })
+    }
+
+    /// The door of the bus, the tram or the cab those words are about.
+    pub(in crate::play::server) fn bus_sight(&self, player: &Player) -> Option<Sight> {
+        let here = player.place.to_ecef();
+        let (carrier, is_cab) = self.bus_in_reach(player)?;
+        let away_m = |door: &Geodetic| door.to_ecef().distance(here);
+        let doors = match carrier.cab.as_ref().filter(|_| is_cab) {
+            Some(cab) => cab.doors.to_vec(),
+            None => carrier.doors.clone(),
+        };
+        let door = doors
+            .into_iter()
+            .min_by(|a, b| away_m(a).total_cmp(&away_m(b)))?;
+        let to_it_rad = carrier.heading_rad + std::f64::consts::FRAC_PI_2;
+        Some(Sight::spot(door, to_it_rad, BUS_DOOR_M))
     }
 
     /// What whoever drives a train or a tram reads.

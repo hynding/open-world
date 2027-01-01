@@ -11,6 +11,7 @@
 //! anything of its landmark broken comes in and stays shut.
 
 use super::PlayServer;
+use super::offered::{RIDE_DOOR_M, Sight};
 use crate::play::server::Player;
 use crate::{PlacedLandmark, ServerContext};
 use ow_assembly::{Bearing, Ride, RideRun, TrainRules};
@@ -331,6 +332,18 @@ impl PlayServer {
         } else {
             format!("Press E to ride the {name}")
         })
+    }
+
+    /// The door of the ride those words are about.
+    pub(super) fn train_sight(&self, player: &Player) -> Option<Sight> {
+        let here = player.place.to_ecef();
+        let (index, _) = self.trains.in_reach(here)?;
+        let doors = self.trains.running.get(index)?.doors();
+        let away_m = |door: &DVec3| door.distance(here);
+        let nearest = doors
+            .map(|(_, door)| door)
+            .min_by(|a, b| away_m(a).total_cmp(&away_m(b)))?;
+        Some(Sight::spot(Geodetic::from_ecef(nearest), 0.0, RIDE_DOOR_M))
     }
 
     /// The use key aboard a train. Returns whether the player is on one.

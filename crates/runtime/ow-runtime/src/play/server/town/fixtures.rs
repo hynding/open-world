@@ -11,6 +11,7 @@ use super::property::door_of_home;
 use super::sleep::Bed;
 use super::{REACH_HEIGHT_M, apart};
 use crate::dates::clock_text;
+use crate::play::server::offered::{BED_M, Sight, TAP_M};
 use crate::play::server::{CAR_REACH_M, PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
@@ -111,7 +112,7 @@ pub(super) struct Leaf {
     /// How far open it stands and is to stand, 0 to 1.
     pub(super) open: f64,
     pub(super) wanted: f64,
-    entity: Entity,
+    pub(super) entity: Entity,
     body: Option<BodyId>,
 }
 
@@ -851,6 +852,27 @@ impl PlayServer {
             }
         };
         Some(words.to_owned())
+    }
+
+    /// The door, the tap or the bed those words are about.
+    pub(in crate::play::server) fn fixture_sight(&self, player: &Player) -> Option<Sight> {
+        if let Some(sight) = self.bay_sight(player) {
+            return Some(sight);
+        }
+        let (key, which) = self.fixture_near(player)?;
+        let house = self.fixtures.houses.get(&key)?;
+        Some(match which {
+            Which::Garage => Sight::Entity(house.garage.as_ref()?.entity),
+            Which::Door(index) => Sight::Entity(house.doors.get(index)?.entity),
+            Which::Tap(index) => {
+                let Spot { at, heading_rad } = house.taps.get(index)?.part.spout;
+                Sight::spot(Geodetic::from_ecef(at), heading_rad, TAP_M)
+            }
+            Which::Bed => {
+                let (bed, _) = house.bed?;
+                Sight::spot(Geodetic::from_ecef(bed.at), bed.heading_rad, BED_M)
+            }
+        })
     }
 
     /// The use control by a door, a tap or the bed of a house. Returns whether the press was

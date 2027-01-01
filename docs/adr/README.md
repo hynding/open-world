@@ -643,6 +643,14 @@ core crate, and any exception to the engineering standards.
 | [1500](1500-a-sixth-library-of-models.md) | A sixth library of models, for gardens, farms, roads and feasts |
 | [1501](1501-tiles-write-kinds-of-things-in-wide-numbers.md) | Tiles write kinds of things in wide numbers |
 | [1502](1502-things-on-docks-come-down-and-move.md) | Things on docks come down and can be moved |
+| [1510](1510-what-can-be-used-is-told-with-the-status.md) | What can be used is told with the player's status |
+| [1511](1511-what-is-held-is-chosen-from-a-wheel.md) | What is held is chosen from a wheel |
+| [1512](1512-a-steady-view-is-a-setting-of-four-steps.md) | A steady view is a setting of four steps |
+| [1513](1513-one-hand-plays-with-any-device.md) | One hand plays with any device |
+| [1514](1514-the-globe-has-its-season-and-weather-in-a-list.md) | The globe has its season and weather in a list |
+| [1515](1515-heights-are-measured-between-pins.md) | Heights are measured between pins |
+| [1516](1516-what-death-is-follows-from-a-rule.md) | What death is follows from a rule |
+| [1517](1517-the-storage-port-says-how-much-room-is-left.md) | The storage port says how much room is left |
 | [1520](1520-car-parks-get-their-roofs-and-arms-from-their-own-shape.md) | Car parks get their solar roofs and barrier arms from their own shape |
 | [1521](1521-grass-is-trampled-where-it-is-drawn.md) | Grass is trampled where it is drawn |
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |

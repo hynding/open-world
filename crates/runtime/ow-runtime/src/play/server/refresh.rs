@@ -4,6 +4,7 @@
 //! bottle in the bag, to drink later.
 
 use super::bench::Bench;
+use super::offered::Sight;
 use super::{PlayServer, Player};
 use crate::ServerContext;
 use ow_built::FittingKind;
@@ -77,6 +78,21 @@ impl PlayServer {
             let hot_c = (player.warmth.body_c - AT_EASE_C).max(0.0);
             player.warmth.body_c -= hot_c.min(rules.cools_c.max(0.0));
         }
+    }
+
+    /// What a player could drink or buy from.
+    pub(super) fn drink_sight(&self, player: &Player) -> Option<Sight> {
+        let kind = self.drink_near(player)?;
+        let here = player.place.to_ecef();
+        let away_m = |thing: &Bench| thing.foot.to_ecef().distance(here);
+        let things = self.damage.of_kind(kind);
+        let thing = things.min_by(|a, b| away_m(a).total_cmp(&away_m(b)))?;
+        let (long_m, deep_m, high_m) = kind.size_m();
+        Some(Sight::spot(
+            thing.foot,
+            thing.heading_rad,
+            (long_m, high_m, deep_m),
+        ))
     }
 
     /// What the use control would do with a fountain or a machine.

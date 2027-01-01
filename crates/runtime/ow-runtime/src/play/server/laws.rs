@@ -21,6 +21,7 @@ use ow_port_physics::Surfaces;
 use ow_port_telemetry::Severity;
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{Wanted, WorldLaws};
+use ow_traffic::EmergencyRules;
 use ow_vehicles::CarRules;
 use ow_weather::WeatherRules;
 
@@ -28,9 +29,10 @@ use ow_weather::WeatherRules;
 /// it counting as another course, in seconds: a client asks for its player's as it joins.
 const SETTLES_S: f64 = 10.0;
 /// The rules besides those of the world that may be asked for, and between what values.
-const ASKED_TOO: [(&str, (f64, f64)); 2] = [
+const ASKED_TOO: [(&str, (f64, f64)); 3] = [
     ("destruction.strength_scale", (0.01, 100.0)),
     ("weather.wind_scale", (0.0, 10.0)),
+    ("emergency.death", (0.0, 2.0)),
 ];
 
 /// The rules of everything that moves by the models of this workspace.
@@ -198,9 +200,11 @@ impl PlayServer {
         let mut made = Models::preset(arcade);
         let mut destruction = DestructionRules::default();
         let mut weather = WeatherRules::default();
+        let mut emergency = EmergencyRules::default();
         made.apply(&rules)
             .and_then(|()| destruction.apply(&rules))
             .and_then(|()| weather.apply(&rules))
+            .and_then(|()| emergency.apply(&rules))
             .map_err(|error| error.to_string())?;
 
         self.note_changed(&wanted, context);
@@ -215,6 +219,7 @@ impl PlayServer {
             unit.car.rules = self.garage.tune.tuned(&unit.made, unit.stages);
         }
         self.damage.rules.strength_scale = destruction.strength_scale;
+        self.medics.rules.death = emergency.death;
         self.weather_model.set_wind_scale(weather.wind_scale);
         let surfaces = self.gear.nature;
         context.ports.physics.set_surfaces(Surfaces {

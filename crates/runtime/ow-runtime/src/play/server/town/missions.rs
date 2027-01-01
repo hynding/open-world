@@ -19,6 +19,7 @@ use super::work::{roughly, way};
 use super::{Panel, REACH_HEIGHT_M, TALK_REACH_M, apart, apart_within, offset};
 use crate::play::Digest;
 use crate::play::server::equipment::lying_look;
+use crate::play::server::offered::{Sight, THING_M};
 use crate::play::server::phone::Page;
 use crate::play::server::{DECK_WAIT_TICKS, PlayConfig, PlayServer, Player, deck_under};
 use crate::{ServerContext, spawn_replicated};
@@ -757,6 +758,16 @@ impl PlayServer {
         })
     }
 
+    /// Whoever offers a player a mission.
+    pub(in crate::play::server) fn giver_sight(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Option<Sight> {
+        let offer = self.missions.offers.get(self.offered_to(peer, player)?)?;
+        self.town.person_sight(offer.cast.get(offer.giver?)?.id)
+    }
+
     /// The use control where the mission a player is on has something for it.
     pub(in crate::play::server) fn use_mission(&mut self, peer: PeerId) -> bool {
         let Some(player) = self.players.get(&peer).filter(|it| on_foot(it)) else {
@@ -828,6 +839,23 @@ impl PlayServer {
         let (thing, on) = (self.thing_near(player)?, self.on_mission(player)?);
         let thing = on.runner.scenario().plot.things.get(thing)?;
         Some(format!("Press E to pick up {}", thing.name))
+    }
+
+    /// Whom or what those words are about.
+    pub(in crate::play::server) fn mission_sight(&self, player: &Player) -> Option<Sight> {
+        let on = self.on_mission(player)?;
+        let offer = self.missions.offers.get(on.index)?;
+        if self.talks_to(player).is_some() {
+            let (member, ..) = on.runner.talk()?;
+            return self.town.person_sight(offer.cast.get(member)?.id);
+        }
+        let thing = offer.scenario.plot.things.get(self.thing_near(player)?)?;
+        let foot = Geodetic::from_degrees(
+            thing.latitude_deg,
+            thing.longitude_deg,
+            player.place.height_m,
+        );
+        Some(Sight::spot(foot, 0.0, THING_M))
     }
 
     /// What the use control would do by somebody who offers a mission.

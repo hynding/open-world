@@ -5,6 +5,7 @@
 
 use super::PlayServer;
 use super::noise::is_said_anew;
+use super::offered::Sight;
 use crate::{PlayerInputs, ServerContext};
 use ow_assembly::lift_share;
 use ow_built::Lift;
@@ -131,6 +132,16 @@ impl PlayServer {
             .filter(|(_, lift, is_up)| !(*is_up && self.blocks.has_roof(lift.roof.0)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, lift, is_up)| (lift, is_up))
+    }
+
+    /// The door of the lift a player could take.
+    pub(super) fn lift_sight(&self, player: &super::Player) -> Option<Sight> {
+        if let Some(sight) = self.block_lift_sight(player) {
+            return Some(sight);
+        }
+        let (lift, is_up) = self.lift_in_reach(player)?;
+        let (step, outward_rad) = if is_up { lift.street } else { lift.roof };
+        Some(Sight::door(step, outward_rad))
     }
 
     /// What somebody is told on a ride up or down that has been without power for so long, in

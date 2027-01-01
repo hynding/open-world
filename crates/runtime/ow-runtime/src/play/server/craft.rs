@@ -22,6 +22,7 @@ pub(crate) use rules::GearRules;
 use walls::against_walls;
 
 use super::decks::{beside_the_helm, craft_body, is_solid};
+use super::offered::Sight;
 use super::open_ground::Room;
 use super::parts::{Wear, in_words, show_parts};
 use super::scooters::OnHire;
@@ -509,6 +510,19 @@ impl PlayServer {
         Some(format!("Press E to {}", self.crafts[index].craft.name()))
     }
 
+    /// What the words above are about.
+    pub(super) fn craft_sight(&self, player: &Player) -> Option<Sight> {
+        if let Some((index, _)) = self.craft_in_reach(player) {
+            return Some(Sight::Net(self.crafts.get(index)?.net_id));
+        }
+        let (_, boat) = self.berth_in_reach(player)?;
+        let mut foot = boat.at;
+        foot.height_m = self.tide_level_m();
+        let rules = &self.gear.boat;
+        let size_m = (rules.width_m, rules.height_m, rules.length_m);
+        Some(Sight::spot(foot, boat.heading_rad, size_m))
+    }
+
     /// How fast what a player rides goes, in metres a second, if they ride something.
     pub(super) fn ridden_at_m_s(&self, player: &Player) -> Option<f32> {
         self.ridden(player)
@@ -548,7 +562,7 @@ impl PlayServer {
             || self.stands_at_a_tree(player)
             || self.stands_at_a_flower(player)
             || self.stands_at_a_plaything(player)
-            || self.stands_on_a_cover(player)
+            || self.cover_under(player).is_some()
             || self.stands_by_a_tent(player)
     }
 

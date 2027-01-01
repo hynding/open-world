@@ -3,6 +3,7 @@
 
 use super::chase::Chase;
 use super::film::Film;
+use super::level::Level;
 use crate::{Spelling, Steering};
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, LEANS_OUT_M, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
@@ -276,6 +277,9 @@ pub struct PlayControls {
     carried_rad: Option<f64>,
     /// What keeps the view behind the vehicle they are in.
     chase: Chase,
+    /// The height the view is kept at for somebody who wants it level.
+    level: Level,
+    is_level: bool,
     held: Held,
     /// Whether the mouse may look around with no button held, in this frame.
     pointer_free: bool,
@@ -287,6 +291,7 @@ pub struct PlayControls {
     choice: u8,
     choice_presses: u32,
     bag_presses: u32,
+    wheel_presses: u32,
     push_presses: u32,
     phone_presses: u32,
     strike_presses: u32,
@@ -346,6 +351,8 @@ impl PlayControls {
             drawn_out: 1.0,
             low_m: 0.0,
             towed_m: 0.0,
+            level: Level::default(),
+            is_level: false,
             aside_m: 0.0,
             is_close: false,
             shows_self: false,
@@ -361,6 +368,7 @@ impl PlayControls {
             choice: 0,
             choice_presses: 0,
             bag_presses: 0,
+            wheel_presses: 0,
             push_presses: 0,
             phone_presses: 0,
             strike_presses: 0,
@@ -588,6 +596,11 @@ impl PlayControls {
         self.turns = turns.clamp(0.01, 1.0);
     }
 
+    /// Whether the view is kept from rising and falling with what carries the player.
+    pub fn keep_level(&mut self, is_level: bool) {
+        self.is_level = is_level;
+    }
+
     /// Has the player look at the horizon.
     pub fn look_level(&mut self) {
         self.rig.pitch_rad = 0.0;
@@ -692,6 +705,9 @@ impl PlayControls {
                         Key::F9 if pressed => self.save_asked = true,
                         Key::V if pressed => self.rig.toggle(self.in_vehicle),
                         Key::I if pressed => self.bag_presses = self.bag_presses.wrapping_add(1),
+                        Key::Tab if pressed => {
+                            self.wheel_presses = self.wheel_presses.wrapping_add(1);
+                        }
                         Key::N if pressed => {
                             self.phone_presses = self.phone_presses.wrapping_add(1);
                         }
@@ -784,6 +800,7 @@ impl PlayControls {
             choice: self.choice,
             choice_presses: self.choice_presses,
             bag_presses: self.bag_presses,
+            wheel_presses: self.wheel_presses,
             push_presses: self.push_presses,
             phone_presses: self.phone_presses,
             strike_presses: self.strike_presses,
@@ -827,6 +844,11 @@ impl PlayControls {
         } else {
             PERSON_FOCUS_M
         };
+        if self.is_level {
+            at.height_m = self.level.follow(at.height_m, activity, room.elapsed_s);
+        } else {
+            self.level.stop();
+        }
         let share = 1.0 - (-LOWERS_PER_S * room.elapsed_s.max(0.0)).exp();
         self.low_m += (room.low_m - self.low_m) * share;
         at.height_m -= self.low_m;

@@ -19,6 +19,8 @@ pub enum StorageError {
     ReadOnly,
     /// The path is not allowed, for example because it tries to leave the store.
     InvalidPath(String),
+    /// There is no room left for what was to be stored.
+    Full,
     /// The read or write failed; the text says why.
     Io(String),
     /// The request was cancelled before it finished.
@@ -31,6 +33,7 @@ impl fmt::Display for StorageError {
             Self::NotFound(path) => write!(f, "nothing stored at {path}"),
             Self::ReadOnly => write!(f, "storage is read-only"),
             Self::InvalidPath(path) => write!(f, "path {path} is not allowed"),
+            Self::Full => write!(f, "there is no room left to store it"),
             Self::Io(why) => write!(f, "storage failed: {why}"),
             Self::Cancelled => write!(f, "storage request was cancelled"),
         }
@@ -50,6 +53,16 @@ pub struct StorageCapabilities {
     pub range_reads: bool,
     /// The data comes over a network, so reads may be slow or fail.
     pub remote: bool,
+}
+
+/// How much room a store has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StorageSpace {
+    /// How many more bytes can be stored, as far as is known.
+    pub left_bytes: u64,
+    /// How many there is room for in all, with what is stored already. Never less than what
+    /// is left.
+    pub total_bytes: u64,
 }
 
 /// A finished request.
@@ -91,6 +104,12 @@ pub trait StoragePort: Send {
     fn cancel(&mut self, id: StorageRequestId);
     /// Collects every request that has finished since the last call.
     fn poll(&mut self) -> Vec<StorageResponse>;
+    /// How much room there is, for a store that can be written to and knows. It answers from
+    /// what is known at once and never waits; `None`, as an adapter that says nothing of it
+    /// has it, is for a store that does not know.
+    fn space(&mut self) -> Option<StorageSpace> {
+        None
+    }
     /// Waits until every request made so far has its answer ready for
     /// [`StoragePort::poll`]. A store that answers at once has nothing to
     /// wait for, which is what this does unless an adapter says otherwise.
