@@ -315,6 +315,7 @@ core crate, and any exception to the engineering standards.
 | [0358](0358-dust-devils-follow-from-place-and-clock.md) | Dust devils follow from the place and the clock |
 | [0359](0359-harbour-seals-where-sea-lions-might-be.md) | Harbour seals where sea lions might be |
 | [0360](0360-what-is-in-view-is-sent-again-by-turns.md) | What is in view is sent again by turns |
+| [0361](0361-leaves-thin-out-before-whom-the-camera-follows.md) | Leaves thin out before whom the camera follows |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |

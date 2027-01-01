@@ -606,7 +606,12 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
     });
 
     report.check("camera, environment and origin are accepted", || {
-        port.set_camera(CameraDesc::default());
+        for follows_m in [Some(4.5), Some(0.0), Some(f32::NAN), None] {
+            port.set_camera(CameraDesc {
+                follows_m,
+                ..CameraDesc::default()
+            });
+        }
         port.set_environment(EnvironmentDesc {
             shimmer: Some(Shimmer {
                 wavers: 1.0,

@@ -2430,6 +2430,19 @@ impl EarthViewer {
         }
     }
 
+    /// How far off the player is whom the camera follows from behind on foot, in metres, if it does.
+    fn follows_m(&self, status: Option<&PlayerStatus>) -> Option<f32> {
+        let (play, status) = (self.play.as_ref()?, status?);
+        let follows = play.controls.rig().kind == ow_character::CameraKind::ThirdPerson
+            && play.photo.is_none()
+            && status.close_up.is_none()
+            && !(status.looks_through || self.map_on || self.studio.is_up());
+        if !follows {
+            return None;
+        }
+        sight_m(play.followed?, self.camera.pose().position, status.activity)
+    }
+
     /// What is sharp in the picture the player is about to take, if not all of it is.
     fn photo_focus(&self, context: &ClientContext<'_>) -> Option<Focus> {
         let photo = self.play.as_ref()?.photo.as_ref()?;
@@ -4918,6 +4931,7 @@ impl ClientModule for EarthViewer {
         let exposure_ev100 = light.exposure_ev100 - opened - stops as f32 + shut;
         let mut desc = self.camera.camera_desc(ground, exposure_ev100);
         desc.focus = self.studio.focus().or_else(|| self.photo_focus(context));
+        desc.follows_m = self.follows_m(context.status);
         self.studio.copy_frame(context);
         let aims = self.cross.1 == Some(true) && self.play.is_some();
         self.cross
@@ -4929,6 +4943,17 @@ impl ClientModule for EarthViewer {
             .update(context.ports, through.then_some(desc.transform));
         context.set_camera(desc);
     }
+}
+
+/// How far from a camera at `eye` the head is of a player who stands at `place` and whom it looks
+/// at from behind, in metres, or `None` while they ride something, which hides them anyway.
+fn sight_m(place: Geodetic, eye: Geodetic, activity: PlayerActivity) -> Option<f32> {
+    let head = Geodetic {
+        height_m: place.height_m + HEAD_UP_M,
+        ..place
+    };
+    let far_m = head.to_ecef().distance(eye.to_ecef());
+    (!activity.in_vehicle() && far_m > PAST_HEAD_M).then_some(far_m as f32)
 }
 
 /// Whether a camera at `eye` is at the head of a player who stands at `place`.
@@ -5103,6 +5128,15 @@ mod tests {
             is_at_head(place, Geodetic::from_ecef(at))
         };
         assert!(from(0.1) && !from(0.8));
+        // Leaves before them are thinned out, unless they sit in something that hides them.
+        let sight = |back_m: f64, activity| {
+            let at = LocalFrame::at(place).to_world(DVec3::new(0.0, HEAD_UP_M, back_m));
+            sight_m(place, Geodetic::from_ecef(at), activity)
+        };
+        let seen_m = sight(4.0, PlayerActivity::OnFoot).unwrap();
+        assert!((seen_m - 4.0).abs() < 1e-3, "{seen_m}");
+        assert_eq!(sight(0.1, PlayerActivity::OnFoot), None);
+        assert_eq!(sight(4.0, PlayerActivity::Driving), None);
     }
 
     #[test]
