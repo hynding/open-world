@@ -14,6 +14,7 @@ use ow_session::{
 use ow_sound::{Noise, Recipe};
 use std::collections::BTreeSet;
 
+mod music;
 mod places;
 
 const FRAME_S: f64 = 1.0 / 30.0;

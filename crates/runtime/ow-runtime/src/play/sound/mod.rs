@@ -4,7 +4,8 @@
 //! says how loud the real thing is. This module says what sounds in each
 //! frame: the player's own steps and engine (`own`), everyone and
 //! everything else that moves (`others`), radios (`radio`), the air, the sea and
-//! the town (`air`), and what the server says was heard. A mixer turns that into
+//! the town (`air`), and what the server says was heard. Music of the world's own
+//! follows all of it (`score`). A mixer turns that into
 //! what the audio port plays.
 
 mod air;
@@ -17,7 +18,9 @@ mod outings;
 mod own;
 mod radio;
 mod scene;
+mod score;
 mod squares;
+mod steps;
 mod talk;
 mod worn;
 
@@ -32,7 +35,7 @@ pub(crate) use squares::is_heard;
 use crate::ClientPorts;
 use crate::earth::TileInbox;
 use mixer::{Mixer, Sounding};
-use ow_port_audio::{AudioBus, AudioPort, Space};
+use ow_port_audio::{AudioBus, AudioPort, Outlet, Space};
 use ow_session::PlayerActivity;
 use ow_sound::{EarRules, NoiseKind, Recipe};
 
@@ -56,7 +59,7 @@ const LARGE_DB: f32 = 8.0;
 const LARGE_PITCH: f32 = 0.55;
 
 /// How a player wants to hear the world.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hearing {
     /// How loud and quiet sounds come out beside each other. See
     /// [`EarRules::night`] for playing late.
@@ -67,8 +70,26 @@ pub struct Hearing {
     /// Plays everything in the middle, for a player who hears with one ear or
     /// has one speaker. What passes by is then not raised and lowered.
     pub mono: bool,
+    /// What the player listens through. With headphones, what sounds has a place all round the
+    /// head, above and below too. Nothing can tell which it is, so the player says it.
+    pub outlet: Outlet,
+    /// Plays music of the world's own that follows what happens to the player.
+    pub score: bool,
     /// The volume of each group of sounds.
     pub volumes: Volumes,
+}
+
+impl Default for Hearing {
+    fn default() -> Self {
+        Self {
+            ear: EarRules::default(),
+            captions: false,
+            mono: false,
+            outlet: Outlet::default(),
+            score: true,
+            volumes: Volumes::default(),
+        }
+    }
 }
 
 /// How loud each group of sounds is played, as a linear gain where 1 is as
@@ -109,6 +130,7 @@ pub struct WorldSound {
     camps: camps::Camps,
     air: air::Air,
     radios: radio::Radios,
+    music: score::Music,
     /// Whether the port has been told the volumes.
     is_set_up: bool,
     /// What the port was last told surrounds the player.
@@ -127,6 +149,7 @@ impl WorldSound {
             camps: camps::Camps::default(),
             air: air::Air::default(),
             radios: radio::Radios::default(),
+            music: score::Music::default(),
             is_set_up: false,
             space: None,
         }
@@ -172,6 +195,7 @@ impl WorldSound {
                 self.mixer.wants(fixed.recipe);
             }
             self.set_volumes(audio);
+            audio.set_outlet(self.hearing.outlet);
         }
         self.mixer.make_ready(audio);
     }
@@ -200,6 +224,7 @@ impl WorldSound {
         self.hearing = hearing;
         if self.is_set_up {
             self.set_volumes(audio);
+            audio.set_outlet(hearing.outlet);
         }
     }
 
@@ -211,6 +236,10 @@ impl WorldSound {
         if self.space != Some(scene.around.space) {
             self.space = Some(scene.around.space);
             audio.set_space(scene.around.space);
+        }
+        if !self.hearing.score || scene.film.is_some() {
+            // A film has the sounds of where it was taken, and whoever cuts it chooses its music.
+            self.music.end(audio);
         }
         if scene.film.is_some_and(|film| film.pace <= 0.0) {
             // A picture that stands still makes no sound.
@@ -232,6 +261,10 @@ impl WorldSound {
             self.outings.sound(scene, has_music, &mut self.mixer);
             self.camps.sound(scene, &mut self.mixer);
             squares::sound(scene, &mut self.mixer);
+            if self.hearing.score && scene.film.is_none() {
+                let gives_way = has_music || self.mixer.has_other_music(scene.ear.translation);
+                self.music.sound(scene, gives_way, audio, &mut self.mixer);
+            }
             self.air
                 .sound(scene, self.others.standing(), &mut self.mixer);
             self.hear_noises(scene);
@@ -243,6 +276,7 @@ impl WorldSound {
 
     /// Ends everything that is heard, for a player who leaves the world.
     pub fn end(&mut self, audio: &mut dyn AudioPort) {
+        self.music.end(audio);
         self.mixer.end(audio);
     }
 

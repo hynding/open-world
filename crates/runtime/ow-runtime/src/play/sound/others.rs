@@ -6,6 +6,7 @@ use super::outings::{chute, in_boughs};
 use super::own::{tyres, wash, with_speed};
 use super::radio::Passing;
 use super::scene::{Around, Ride, SoundScene, Underfoot};
+use super::steps::{step, worn_by};
 use super::talk::voice_of;
 use super::worn::worn;
 use crate::bike_mesh::{DIRT_BIKE_FROM_M, MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
@@ -647,22 +648,17 @@ impl Others {
         }
         // What is under the player is mostly under those around them.
         let underfoot = scene.around.underfoot;
-        mixer.once(if is_horse {
-            Sounding {
-                from: Some((mover.at, mover.velocity.as_vec3())),
-                ..hoof_beat(underfoot, speed_m_s as f32)
-            }
-        } else {
-            let recipe = match underfoot {
-                Underfoot::Boards => Recipe::StepBoards,
-                Underfoot::Sand => Recipe::StepSand,
-                Underfoot::Grass => Recipe::StepGrass,
-                Underfoot::Paving => Recipe::StepPaving,
-                Underfoot::Rock => Recipe::StepStone,
-                Underfoot::Floor => Recipe::StepFloor,
-            };
-            Sounding::at(recipe, mover.at)
-        });
+        let from = Some((mover.at, mover.velocity.as_vec3()));
+        if is_horse {
+            let beat = hoof_beat(underfoot, speed_m_s as f32);
+            mixer.once(Sounding { from, ..beat });
+            return;
+        }
+        // How far along its way it is differs from one step to the next.
+        let nth = (mover.at.x + mover.at.y + mover.at.z).to_bits() as u32;
+        for part in step(worn_by(entity), (underfoot, 0.0, false), nth) {
+            mixer.once(Sounding { from, ..part });
+        }
     }
 
     /// A car of a train that comes to a stand or sets off.

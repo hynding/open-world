@@ -3,7 +3,7 @@
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_animation::{AnimationPort, ClipHandle, PlaybackDesc};
-use ow_port_audio::{AudioBus, AudioPort, PlayDesc, SoundHandle, Space, VoiceHandle};
+use ow_port_audio::{AudioBus, AudioPort, Outlet, PlayDesc, SoundHandle, Space, VoiceHandle};
 use ow_port_render::InstanceHandle;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, UiPort, Widget};
 
@@ -140,6 +140,41 @@ pub fn check_audio(port: &mut dyn AudioPort) -> Report {
             port.stream_waiting_seconds(stream),
             "asking about a stream that was stopped",
         )
+    });
+
+    report.check("a stream with two channels waits half as long", || {
+        let stream = must(
+            port.open_wide_stream(24_000, PlayDesc::default()),
+            "open_wide_stream",
+        )?;
+        must(port.feed_stream(stream, &[0.0; 4_800]), "feed_stream")?;
+        let waiting = must(
+            port.stream_waiting_seconds(stream),
+            "stream_waiting_seconds",
+        )?;
+        ensure((0.0..=0.11).contains(&waiting), || {
+            format!("fed a tenth of a second for two ears, {waiting} s wait to be played")
+        })?;
+        must(port.stop(stream, 0.0), "stop")
+    });
+
+    report.check("what is listened with may change while sounds play", || {
+        let sound = must(port.load_sound(&silent_wav()), "load_sound")?;
+        let desc = PlayDesc {
+            looped: true,
+            position: Some(DVec3::new(6.4e6, 3.0, 5.0)),
+            ..PlayDesc::default()
+        };
+        let voice = must(port.play(sound, desc), "play")?;
+        for outlet in [Outlet::Headphones, Outlet::Speakers, Outlet::Headphones] {
+            port.set_outlet(outlet);
+            must(port.update_voice(voice, desc), "update_voice")?;
+        }
+        let stream = must(port.open_stream(24_000, desc), "open_stream")?;
+        must(port.stop(stream, 0.0), "stop")?;
+        must(port.stop(voice, 0.0), "stop")?;
+        port.set_outlet(Outlet::Speakers);
+        must(port.unload_sound(sound), "unload_sound")
     });
 
     report.check("what is played is kept only when asked for", || {

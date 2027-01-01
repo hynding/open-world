@@ -239,6 +239,12 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         TearingDown => places::tearing_down(),
         Framing => places::framing(),
         CementMixer => places::cement_mixer(),
+        LeatherHeel => steps::leather_heel(),
+        HeelClick => steps::heel_click(),
+        BootThud => steps::boot_thud(),
+        SandalSlap => steps::sandal_slap(),
+        BarePat => steps::bare_pat(),
+        SoleSqueak => steps::sole_squeak(),
 
         Tick => fair::tick(),
         Open => fair::open(),

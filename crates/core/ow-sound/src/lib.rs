@@ -13,25 +13,34 @@
 //! more than any loudspeaker can, into what is played: it opens to quiet
 //! places and closes to loud ones, as hearing does.
 //!
+//! A [`Score`] is music of the world's own, written as it is played to follow what happens.
+//!
+//! [`Head`] is what a head does to a sound on its way to each ear, for who listens with
+//! headphones.
+//!
 //! A [`Noise`] is something that happened and was heard: what struck what,
 //! how hard and where. The server says them and clients play them.
 //!
 //! All of it is plain maths with no clock of its own.
 
 mod ear;
+mod head;
 mod measure;
 mod noise;
 mod radio;
 mod recipe;
+mod score;
 mod synth;
 mod tape;
 mod travel;
 mod wave;
 
 pub use ear::{Ear, EarRules};
+pub use head::Head;
 pub use measure::{BANDS_HZ, Measured};
 pub use noise::{MOST_NOISES, NOISES_MAGIC, Noise, NoiseKind, Noises, Voicing};
 pub use radio::{OnAir, RADIO_HZ, Radio, Station};
 pub use recipe::{Nature, Recipe};
+pub use score::{Follows, Mood, SCORE_HZ, Score, Turn};
 pub use travel::{SPEED_OF_SOUND_M_S, clear_below_hz, delay_s, level_at_db, louder_together_db};
 pub use wave::{RATE_HZ, read_wav, wav, wav_of};

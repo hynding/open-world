@@ -58,8 +58,8 @@ pub use group::{
     INVITATION_LETTERS, MAX_GROUP, clean_invitation, invitation_of,
 };
 pub use guise::{
-    Age, Bag, Beard, Bottom, Feature, Frame, GUISE_ASK_MAGIC, Glasses, Guise, GuiseAsk, Hair, Hat,
-    Print, Top,
+    Age, Bag, Beard, Bottom, Feature, Footwear, Frame, GUISE_ASK_MAGIC, Glasses, Guise, GuiseAsk,
+    Hair, Hat, Print, Top,
 };
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,

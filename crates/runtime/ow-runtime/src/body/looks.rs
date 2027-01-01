@@ -1,7 +1,9 @@
 //! What somebody wears and has with them, as it is drawn, and the colours of it.
 
 use super::worn::Costume;
-use ow_session::{Bag, Beard, Bottom, Feature, Frame, Glasses, Guise, Hair, Hat, Print, Top};
+use ow_session::{
+    Bag, Beard, Bottom, Feature, Footwear, Frame, Glasses, Guise, Hair, Hat, Print, Top,
+};
 
 /// The colours of helmets and hats, as linear red, green and blue.
 const HELMETS: [[f32; 3]; 5] = [
@@ -335,6 +337,16 @@ impl Looks {
             Hair::Full | Hair::Curls if is_pressed => Hair::Cropped,
             hair => hair,
         })
+    }
+
+    /// What they have on their feet: boots with a uniform or a suit, and nothing high for a
+    /// child.
+    pub(crate) fn footwear(&self) -> Footwear {
+        match self.guise.footwear() {
+            _ if self.suit || self.uniform => Footwear::Boots,
+            Footwear::Heels if self.is_child => Footwear::Trainers,
+            own => own,
+        }
     }
 
     pub(super) fn hat(&self) -> Hat {

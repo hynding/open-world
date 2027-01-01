@@ -10,6 +10,7 @@ use super::{
 use crate::devices::{InHand, Learner, Learns, Rig, Rigs};
 use crate::doable::Doable;
 use crate::{DoorStands, SaveSlot, SaveWish, Spelling, StoredGame};
+use ow_port_audio::Outlet;
 use ow_port_platform::{GamepadButton, InputEvent, Key};
 use ow_session::Guise;
 
@@ -585,6 +586,8 @@ impl Menu {
                     format!("Captions for sounds: {}", on(hearing.captions)),
                     format!("Everything in the middle: {}", on(hearing.mono)),
                     format!("Quiet for the night: {}", on(settings.is_night())),
+                    format!("Headphones: {}", on(hearing.outlet == Outlet::Headphones)),
+                    format!("Music that follows what happens: {}", on(hearing.score)),
                 ],
             ),
             Page::Controls => (
@@ -1104,6 +1107,13 @@ impl Menu {
             (Page::Sound, 5) => settings.hearing.captions = !settings.hearing.captions,
             (Page::Sound, 6) => settings.hearing.mono = !settings.hearing.mono,
             (Page::Sound, 7) => settings.set_night(!settings.is_night()),
+            (Page::Sound, 8) => {
+                settings.hearing.outlet = match settings.hearing.outlet {
+                    Outlet::Speakers => Outlet::Headphones,
+                    Outlet::Headphones => Outlet::Speakers,
+                };
+            }
+            (Page::Sound, 9) => settings.hearing.score = !settings.hearing.score,
             (Page::Controls, 1) => self.page = Page::Mouse,
             (Page::Controls, 2) => self.page = Page::Touch,
             (Page::Controls, 3) => settings.run_toggles = !settings.run_toggles,
@@ -1243,6 +1253,12 @@ mod tests {
         assert_eq!(settings.hearing.volumes.music, 0.0);
         press(&mut menu, &mut settings, &[Key::Digit3; 2]);
         assert_eq!(settings.hearing.volumes.music, 0.4);
+        press(&mut menu, &mut settings, &[Key::Digit8, Key::Digit9]);
+        assert_eq!(settings.hearing.outlet, Outlet::Headphones);
+        assert!(!settings.hearing.score);
+        assert_eq!(menu.lines(&settings)[9], "8 Headphones: on");
+        press(&mut menu, &mut settings, &[Key::Digit8]);
+        assert_eq!(settings.hearing.outlet, Outlet::Speakers);
         let closed = press(&mut menu, &mut settings, &[Key::Digit0, Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
     }
@@ -1532,7 +1548,7 @@ mod tests {
             ..whereabouts(true, DoorStands::Shut, false)
         });
         // To the last page of it.
-        let keys = [Key::Digit9, Key::Digit1, Key::Digit9, Key::Digit8];
+        let keys = [Key::Digit9, Key::Digit1, Key::Digit9, Key::Digit9];
         press(&mut menu, &mut settings, &keys);
         assert_eq!(menu.lines(&settings)[5], "4 Character: none");
         press(&mut menu, &mut settings, &[Key::Digit4]);

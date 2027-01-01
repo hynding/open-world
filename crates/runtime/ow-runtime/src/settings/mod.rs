@@ -30,6 +30,7 @@ use crate::devices::{Rig, Rigs};
 use crate::first_steps::FirstSteps;
 use crate::play::runs::Race;
 use crate::play::sound::Hearing;
+use ow_port_audio::Outlet;
 use ow_port_platform::Viewport;
 use ow_port_storage::StoragePort;
 use ow_port_voice::NARRATION_PERCENT;
@@ -282,6 +283,8 @@ impl Settings {
             ("captions", bit(self.hearing.captions)),
             ("mono", bit(self.hearing.mono)),
             ("night_sound", bit(self.is_night())),
+            ("headphones", bit(self.hearing.outlet == Outlet::Headphones)),
+            ("score", bit(self.hearing.score)),
             ("effects_percent", percent(volumes.effects)),
             ("ambience_percent", percent(volumes.ambience)),
             ("music_percent", percent(volumes.music)),
@@ -408,6 +411,9 @@ impl Settings {
                 "captions" => self.hearing.captions = on,
                 "mono" => self.hearing.mono = on,
                 "night_sound" => self.set_night(on),
+                "headphones" if on => self.hearing.outlet = Outlet::Headphones,
+                "headphones" => self.hearing.outlet = Outlet::Speakers,
+                "score" => self.hearing.score = on,
                 "effects_percent" => self.hearing.volumes.effects = gain,
                 "ambience_percent" => self.hearing.volumes.ambience = gain,
                 "music_percent" => self.hearing.volumes.music = gain,
@@ -523,6 +529,8 @@ mod tests {
         settings.set_night(true);
         settings.hearing.captions = true;
         settings.hearing.volumes.music = 0.2;
+        settings.hearing.outlet = Outlet::Headphones;
+        settings.hearing.score = false;
         settings.keys.bind(Key::E, Key::J);
         settings.pads.every = PadProfile {
             rumble: false,

@@ -618,3 +618,6 @@ core crate, and any exception to the engineering standards.
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |
 | [1430](1430-what-is-out-of-reach-is-passed-over-first.md) | What is surely out of reach is passed over before it is measured |
 | [1431](1431-what-dies-away-in-a-note-is-multiplied-on.md) | What dies away in a note is multiplied on |
+| [1490](1490-headphones-hear-through-a-computed-head.md) | Who wears headphones hears through a head that is worked out, not measured |
+| [1491](1491-a-step-is-of-the-ground-and-of-the-shoe.md) | A step is made of the ground and of the shoe |
+| [1492](1492-a-score-is-written-as-it-is-played.md) | The score is written as it is played, and follows what happens |
