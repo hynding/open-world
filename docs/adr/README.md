@@ -688,6 +688,7 @@ core crate, and any exception to the engineering standards.
 | [1642](1642-the-arm-of-a-tower-crane-is-no-building.md) | The arm of a tower crane is no building |
 | [1643](1643-townspeople-work-machines-with-real-loads.md) | Townspeople work machines, with real loads |
 | [1644](1644-a-car-carrier-holds-a-car-by-its-wheels.md) | A car carrier holds a car by its four wheels |
+| [1645](1645-a-building-site-clears-its-ground.md) | A building site fells a few trees and clears away bins as it begins |
 | [1670](1670-trees-grow-from-a-list-and-the-day.md) | Trees grow from a list and the day |
 | [1671](1671-gales-tear-limbs-off.md) | Gales tear limbs off trees |
 | [1672](1672-players-sow-beds-and-plant-trees.md) | Players sow beds and plant trees of their own |

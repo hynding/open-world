@@ -28,6 +28,8 @@ const CORNERS_AT_MOST: usize = 8;
 const STOREY_M: f32 = 3.4;
 /// How thick a floor is, in metres.
 const SLAB_M: f32 = 0.28;
+/// How many trees are felled at most to make room for a site: a grove is left alone.
+const TREES_FELLED_AT_MOST: usize = 3;
 /// How far outside the walls the hoarding stands, in metres.
 const HOARDING_OUT_M: f64 = 1.4;
 /// How high the hoarding is, in metres.
@@ -210,6 +212,20 @@ struct Chosen {
     corners: Vec<(f64, f64)>,
 }
 
+/// Whether something that stands by a building goes away when work on it begins: bins, old
+/// furniture and the like, but not what belongs to the street.
+fn is_cleared_away(kind: FittingKind) -> bool {
+    matches!(kind, FittingKind::Outdoor(kind) if kind != OutdoorKind::SchoolSign)
+}
+
+/// Fells the trees within the hoarding of a site, and takes away what stood by the building.
+fn clear_ground(tile: &mut BuiltTile, site: &Chosen) {
+    let holds = |point: GeoPoint| holds_point(&site.ring, site.plan.metres(point));
+    tile.trees.retain(|tree| !holds(tree.point));
+    tile.standing
+        .retain(|thing| !is_cleared_away(thing.kind) || !holds(thing.point));
+}
+
 /// Whether a building of a tile is to be a site.
 fn choose(tile: &BuiltTile, index: usize, one_in: u64) -> Option<Chosen> {
     let building = tile.buildings.get(index)?;
@@ -247,9 +263,12 @@ fn choose(tile: &BuiltTile, index: usize, one_in: u64) -> Option<Chosen> {
     let ring = widened(&corners, HOARDING_OUT_M);
     let holds = |point: GeoPoint| holds_point(&ring, plan.metres(point));
     if tile.places.iter().any(|place| place.building == number)
-        || tile.standing.iter().any(|thing| holds(thing.point))
+        || tile
+            .standing
+            .iter()
+            .any(|thing| !is_cleared_away(thing.kind) && holds(thing.point))
         || tile.labels.iter().any(|label| holds(label.point))
-        || tile.trees.iter().any(|tree| holds(tree.point))
+        || tile.trees.iter().filter(|tree| holds(tree.point)).count() > TREES_FELLED_AT_MOST
     {
         return None;
     }
@@ -629,6 +648,9 @@ fn begin_sites_of(tile: &mut BuiltTile, one_in: u64) -> usize {
     let chosen: Vec<Chosen> = (0..tile.buildings.len())
         .filter_map(|index| choose(tile, index, one_in))
         .collect();
+    for site in &chosen {
+        clear_ground(tile, site);
+    }
     let about: Vec<Vec<(Stood, f32)>> = chosen.iter().map(|site| stood_about(tile, site)).collect();
     for (site, about) in chosen.iter().zip(about) {
         let Some(building) = tile.buildings.get_mut(site.index) else {
@@ -799,6 +821,36 @@ mod tests {
             at_wall >= 3 && on_floor >= 3 && outside >= 3 && on_deck >= 2,
             "{at_wall} {on_floor} {outside} {on_deck}"
         );
+    }
+
+    #[test]
+    fn trees_and_bins_make_room_for_a_site_but_a_grove_does_not() {
+        let plan = Plan::at(GeoPoint::new(-118.49, 34.01));
+        let tree = |east: f64| crate::Tree {
+            point: plan.point((east, 5.0)),
+            base_m: 20.0,
+            height_m: 6.0,
+            crown_radius_m: 2.0,
+            species: crate::TreeSpecies::ALL[0],
+        };
+        let bins = |east: f64| Standing {
+            kind: FittingKind::Outdoor(OutdoorKind::WheeledBins),
+            point: plan.point((east, 5.0)),
+            base_m: 20.0,
+            heading_rad: Some(0.0),
+        };
+        // One of each on the ground of the site, and one of each well beside it.
+        let mut tile = town();
+        tile.trees = vec![tree(-0.5), tree(-9.0)];
+        tile.standing = vec![bins(-0.5), bins(-9.0)];
+        assert_eq!(begin_sites_of(&mut tile, 1), 1);
+        assert_eq!(tile.trees, vec![tree(-9.0)]);
+        assert!(!tile.standing.contains(&bins(-0.5)));
+        assert!(tile.standing.contains(&bins(-9.0)));
+
+        let mut grove = town();
+        grove.trees = (0..=TREES_FELLED_AT_MOST).map(|n| tree(n as f64)).collect();
+        assert_eq!(begin_sites_of(&mut grove, 1), 0);
     }
 
     #[test]
