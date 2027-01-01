@@ -106,7 +106,7 @@ impl PlayServer {
     }
 
     /// The weather of this tick on the ground where the first player is. What goes on at a
-    /// place goes by [`PlayServer::weather_near`] it.
+    /// place goes by `weather_near` it.
     pub fn weather(&self) -> Weather {
         self.weather
     }

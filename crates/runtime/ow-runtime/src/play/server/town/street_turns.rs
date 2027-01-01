@@ -32,14 +32,21 @@ impl StreetTurns {
             .map_or(first, |(_, turn)| turn)
     }
 
+    /// What goes on round each, or what would if anybody were there: nothing is over because
+    /// nobody has come yet.
+    fn all(&self) -> impl Iterator<Item = &Turn> {
+        let otherwise = self.each.is_empty().then_some(&self.otherwise);
+        self.each.iter().map(|(_, turn)| turn).chain(otherwise)
+    }
+
     /// Whether something is so of what goes on round anybody.
     pub(super) fn any(&self, is_so: impl Fn(&Turn) -> bool) -> bool {
-        self.each.iter().any(|(_, turn)| is_so(turn))
+        self.all().any(is_so)
     }
 
     /// The first there is round anybody of something.
     pub(super) fn find<T>(&self, of: impl Fn(&Turn) -> Option<T>) -> Option<T> {
-        self.each.iter().find_map(|(_, turn)| of(turn))
+        self.all().find_map(of)
     }
 }
 
@@ -78,5 +85,10 @@ mod tests {
         assert!(turns.at(DVec3::new(3_700.0, 0.0, 0.0)).has_market);
         assert!(turns.any(|turn| turn.has_market));
         assert_eq!(turns.find(|turn| turn.yard_sales), None);
+        let unseen = StreetTurns {
+            each: Vec::new(),
+            otherwise: fair,
+        };
+        assert!(unseen.any(|turn| turn.has_market));
     }
 }
