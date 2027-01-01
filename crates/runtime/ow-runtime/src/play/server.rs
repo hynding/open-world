@@ -3847,11 +3847,7 @@ impl PlayServer {
         {
             // A sound car is got into. A damaged one, or one by a filling
             // station with room in its tank, is looked over first.
-            if self
-                .cars
-                .get(index)
-                .is_some_and(|unit| unit.health < 1.0 || self.can_fill_up(index))
-            {
+            if self.is_looked_over(index) {
                 if let Some(player) = self.players.get_mut(&peer) {
                     player.panel = Panel::Car { car: index };
                 }
@@ -4014,6 +4010,13 @@ impl PlayServer {
                 .surges
                 .inflow
                 .pulls_out(player.place, &self.ground, level_m)
+    }
+
+    /// Whether a car is looked over before it is driven: it is damaged, or can be filled up where
+    /// it stands.
+    fn is_looked_over(&self, index: usize) -> bool {
+        let is_damaged = |unit: &CarUnit| unit.health < 1.0;
+        self.cars.get(index).is_some_and(is_damaged) || self.can_fill_up(index)
     }
 
     /// Whether a car that nobody drives stands within a player's reach.
@@ -4193,17 +4196,23 @@ impl PlayServer {
         }
         let here = player.place.to_ecef();
         let (ground, sea_m) = (&self.ground, self.config.ocean.level_m());
-        if self.cars.iter().any(|unit| {
+        let reached = self.cars.iter().enumerate().filter(|(_, unit)| {
             !unit.gone
                 && unit.driver.is_none()
-                && unit.away_m(here) <= CAR_REACH_M
                 && !player.behind_walls.has(unit.net_id)
                 && !is_sunk(ground, sea_m, unit.place)
-        }) {
+        });
+        let nearest = reached
+            .map(|(index, unit)| (index, unit.away_m(here)))
+            .filter(|(_, away_m)| *away_m <= CAR_REACH_M)
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if let Some((index, _)) = nearest {
             if self.car_tow_near(player).is_some() {
                 "Press E to drive, or C with E to untie the rope".to_owned()
             } else if self.can_stop_alarm(player) {
                 "Press E to drive, or C with E to stop its alarm".to_owned()
+            } else if self.is_looked_over(index) {
+                "Press E to look over the car and drive".to_owned()
             } else {
                 "Press E to drive".to_owned()
             }
