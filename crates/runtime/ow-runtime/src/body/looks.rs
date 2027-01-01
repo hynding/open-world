@@ -13,6 +13,8 @@ const HELMETS: [[f32; 3]; 5] = [
     [0.04, 0.12, 0.35],
     [0.15, 0.15, 0.16],
 ];
+/// The colours of the hard hats of whoever builds, as linear red, green and blue.
+const HARD_HATS: [[f32; 3]; 3] = [[0.85, 0.6, 0.03], [0.8, 0.8, 0.78], [0.8, 0.3, 0.02]];
 const STRAW: [f32; 3] = [0.62, 0.46, 0.25];
 const BAGS: [[f32; 3]; 5] = [
     [0.03, 0.03, 0.035],
@@ -60,6 +62,8 @@ pub(crate) struct Looks {
     is_under_umbrella: bool,
     /// Whether all they wear is of one cloth.
     uniform: bool,
+    /// Whether they are at work on a building site: in a hard hat, trousers and boots.
+    builds: bool,
     suit: bool,
     is_child: bool,
     /// Whether they are near enough for their eyes to be seen.
@@ -69,11 +73,15 @@ pub(crate) struct Looks {
 /// Whether a shirt of a colour is that of a uniform: the police and the ambulance wear dark ones,
 /// and fire crews, lifeguards and helicopter crews their own.
 fn is_of_a_uniform(shirt: [f32; 4]) -> bool {
-    let is_theirs = |worn: &[f32; 4]| {
+    luminance(shirt) < UNIFORM_BELOW || is_among(&crate::play::UNIFORM_COLORS, shirt)
+}
+
+/// Whether a shirt is of one of some colours.
+fn is_among(colors: &[[f32; 4]], shirt: [f32; 4]) -> bool {
+    colors.iter().any(|worn| {
         let mut channels = worn.iter().zip(shirt).take(3);
         channels.all(|(worn, own)| (worn - own).abs() < UNIFORM_WITHIN)
-    };
-    luminance(shirt) < UNIFORM_BELOW || crate::play::UNIFORM_COLORS.iter().any(is_theirs)
+    })
 }
 
 impl Looks {
@@ -100,6 +108,7 @@ impl Looks {
             umbrella: umbrella as u8,
             is_under_umbrella: false,
             uniform: false,
+            builds: false,
             suit: false,
             is_child: false,
             is_close: false,
@@ -115,8 +124,10 @@ impl Looks {
     /// the colour is one they chose.
     pub(crate) fn dressed_in(self, shirt: [f32; 4]) -> Self {
         let chosen = self.guise.top_color().is_some();
+        let builds = !chosen && is_among(&crate::play::BUILDER_COLORS, shirt);
         Self {
             uniform: !chosen && is_of_a_uniform(shirt),
+            builds,
             ..self
         }
     }
@@ -317,7 +328,7 @@ impl Looks {
 
     /// What is on the legs.
     pub(super) fn bottom(&self) -> Bottom {
-        if self.suit || self.uniform || self.is_covered() {
+        if self.suit || self.uniform || self.builds || self.is_covered() {
             Bottom::Trousers
         } else {
             self.guise.bottom()
@@ -339,11 +350,12 @@ impl Looks {
         })
     }
 
-    /// What they have on their feet: boots with a uniform or a suit, and nothing high for a
+    /// What they have on their feet: boots with a uniform or a suit and for work on a
+    /// building site, and nothing high for a
     /// child.
     pub(crate) fn footwear(&self) -> Footwear {
         match self.guise.footwear() {
-            _ if self.suit || self.uniform => Footwear::Boots,
+            _ if self.suit || self.uniform || self.builds => Footwear::Boots,
             Footwear::Heels if self.is_child => Footwear::Trainers,
             own => own,
         }
@@ -352,6 +364,9 @@ impl Looks {
     pub(super) fn hat(&self) -> Hat {
         if self.helmet || self.uniform || self.is_covered() {
             Hat::Bare
+        } else if self.builds {
+            // A hard hat has the shape of a cap.
+            Hat::Cap
         } else {
             self.guise.hat()
         }
@@ -376,6 +391,7 @@ impl Looks {
     pub(super) fn bag(&self) -> Bag {
         let has_none = self.suit
             || self.uniform
+            || self.builds
             || self.guitar
             || self.paddle
             || self.two_blades
@@ -409,6 +425,9 @@ impl Looks {
                 [mixed(0), mixed(1), mixed(2), shirt[3]]
             }
             Cloth::Helmet if self.hat() == Hat::Brimmed && !self.helmet => opaque(STRAW),
+            Cloth::Helmet if self.builds && !self.helmet => {
+                pick(&HARD_HATS, kind(Feature::HairColor))
+            }
             Cloth::Helmet => pick(
                 &HELMETS,
                 kind(Feature::HairColor) + kind(Feature::BottomColor),

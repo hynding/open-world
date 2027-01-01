@@ -107,6 +107,7 @@ pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
 pub use shutters::ShutterWatch;
+pub(crate) use sites::BUILDER_COLORS;
 pub use sites::SiteWatch;
 pub use sleep::SleepWatch;
 pub(super) use sleep::{Asleep, Bed, Lived, sleep_prompt};
