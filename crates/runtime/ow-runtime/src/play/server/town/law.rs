@@ -12,7 +12,8 @@
 //!
 //! Officers know where a player is while one of them sees them. Out of their sight, behind
 //! a building or far away, a player is looked for where they were seen last, and has got
-//! away after a while. Into a building they follow by its doors and stairs (see
+//! away after a while. An officer who comes up to somebody on foot holds them fast for a
+//! moment; whoever breaks free is sought for that as well. Into a building they follow by its doors and stairs (see
 //! [`super::indoors`]). Nobody is hurt or held for long. All of it is in the `conflict` and
 //! `law` rules.
 
@@ -72,6 +73,8 @@ const GIVEN_TO_STOP_S: f64 = 9.0;
 const FLEES_AGAIN_AFTER_S: f64 = 16.0;
 /// How long after they stopped a player an officer takes them to the station, in seconds.
 const TAKEN_IN_AFTER_S: f64 = 4.0;
+/// How far from a player in their hands an officer stands, in metres.
+const HOLDS_AT_M: f64 = 0.7;
 /// How near to where they look an officer has to come, in metres, on foot and in a car.
 const LOOKED_WITHIN_M: f64 = 2.5;
 /// The same inside a building, where a wall or a floor may be between.
@@ -146,6 +149,10 @@ pub struct LawWatch {
     pub unseen: u32,
     /// How many times a player was taken to a police station.
     pub taken_in: u32,
+    /// How many times an officer has taken hold of a player.
+    pub held: u32,
+    /// How many times a player has broken free of one.
+    pub broke_free: u32,
     /// How many helicopters have set out.
     pub helicopters_sent: u32,
     /// Where the helicopters are.
@@ -186,6 +193,10 @@ pub(in crate::play::server) struct Officer {
     pub(super) stays_s: Option<f64>,
     /// Whether they take the player to the station then.
     takes_in: bool,
+    /// The player in their hands.
+    grip: Option<Grip>,
+    /// How long they still need after the player broke free, in seconds.
+    shaken_s: f64,
     /// Whether they see the player.
     pub(super) sees: bool,
     looks: Looks,
@@ -196,6 +207,16 @@ pub(in crate::play::server) struct Officer {
     told_s: f64,
     /// When they may shout at the player once more, in seconds of play.
     shouts_from_s: f64,
+}
+
+/// An officer's hold on a player.
+#[derive(Debug, Clone, Copy, Default)]
+struct Grip {
+    /// How long they still hold on, in seconds.
+    left_s: f64,
+    /// How many times the player has tried to jump, and whether they try to just now.
+    tries: u32,
+    is_trying: bool,
 }
 
 /// How an officer who does not see the player looks for them.
@@ -267,6 +288,8 @@ impl Officer {
             coming_s: 0.0,
             stays_s: None,
             takes_in: false,
+            grip: None,
+            shaken_s: 0.0,
             sees: false,
             looks: Looks::default(),
             rooms: Rooms::default(),
@@ -975,6 +998,10 @@ impl PlayServer {
         let rules = self.town.law;
         let now = context.clock.simulated_seconds();
         officer.coming_s += dt;
+        if officer.shaken_s > 0.0 {
+            officer.shaken_s -= dt;
+            return apart(officer.place, place).0.max(rules.reach_m + 1.0);
+        }
         let last = self.town.last_seen.get(&officer.peer);
         let last = last.copied().unwrap_or(place);
         let target = if officer.sees {
@@ -1030,15 +1057,24 @@ impl PlayServer {
         let to_station = to_station && !self.config.police_stations.is_empty();
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         let why = worst.map_or(String::new(), |worst| format!(" for {}", worst.words()));
+        let rules = self.town.law;
+        let can_hold = officer.entity.is_some() && rules.holds_s > 0.0;
+        let held = self.players.get(&officer.peer);
+        let is_held = can_hold && held.is_some_and(Self::has_hands_free);
         if let Some(player) = self.players.get_mut(&officer.peer) {
             // A penalty is owed whether or not it can be paid.
             player.inventory.money_cents -= penalty_cents;
             player.said = Some((
                 format!(
-                    "An officer stopped you{why}. Penalty: {}.{}",
+                    "An officer stopped you{why}. Penalty: {}.{}{}",
                     money_text(penalty_cents),
                     if to_station {
                         " They take you to the station."
+                    } else {
+                        ""
+                    },
+                    if is_held && rules.struggles >= 1.0 {
+                        " They hold you fast. Jump again and again to break free."
                     } else {
                         ""
                     }
@@ -1052,11 +1088,21 @@ impl PlayServer {
         watch.last_set_out_m = officer.set_out_m;
         watch.last_arrival_s = officer.coming_s;
         officer.takes_in = to_station;
-        officer.stays_s = Some(if to_station {
+        let stays_s = if to_station {
             TAKEN_IN_AFTER_S
         } else {
             OFFICER_STAYS_S
-        });
+        };
+        officer.stays_s = Some(stays_s);
+        officer.grip = None;
+        if is_held {
+            watch.held += 1;
+            officer.stays_s = Some(stays_s.max(rules.holds_s));
+            officer.grip = Some(Grip {
+                left_s: rules.holds_s,
+                ..Grip::default()
+            });
+        }
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -1070,10 +1116,73 @@ impl PlayServer {
         );
     }
 
-    /// Whether an officer has hold of a player to take them to the station.
-    pub(in crate::play::server) fn is_taken_in(&self, peer: PeerId) -> bool {
+    /// Whether an officer has hold of a player, or takes them to the station.
+    pub(in crate::play::server) fn is_held_by_police(&self, peer: PeerId) -> bool {
         let mut officers = self.town.officers.iter();
-        officers.any(|officer| officer.peer == peer && officer.takes_in)
+        officers.any(|it| it.peer == peer && (it.takes_in || it.grip.is_some()))
+    }
+
+    /// Notes what a player whom an officer holds does to break free.
+    pub(in crate::play::server) fn struggles(&mut self, peer: PeerId, jumps: bool) {
+        let held = self.town.officers.iter_mut().filter(|it| it.peer == peer);
+        for grip in held.filter_map(|officer| officer.grip.as_mut()) {
+            grip.tries += u32::from(jumps && !grip.is_trying);
+            grip.is_trying = jumps;
+        }
+    }
+
+    /// One tick of an officer's hold on a player. Returns whether they broke free.
+    fn holds_fast(&mut self, officer: &mut Officer, dt: f64, world: &mut World) -> bool {
+        let rules = self.town.law;
+        let Some(grip) = officer.grip.as_mut() else {
+            return false;
+        };
+        let held = self.players.get(&officer.peer);
+        let Some(player) = held.filter(|player| Self::has_hands_free(player)) else {
+            officer.grip = None;
+            return false;
+        };
+        let has_broken = rules.struggles >= 1.0 && f64::from(grip.tries) >= rules.struggles;
+        grip.left_s -= dt;
+        if has_broken || (grip.left_s <= 0.0 && !officer.takes_in) {
+            officer.grip = None;
+            return has_broken;
+        }
+        // An arm's length off, face to face.
+        let to = LocalFrame::at(officer.place).to_local(player.place.to_ecef());
+        let (east, north) = (to.x, -to.z);
+        let apart_m = hypot(east, north);
+        if apart_m > 1e-3 {
+            let goes_m = (apart_m - HOLDS_AT_M).clamp(0.0, rules.officer_m_s.max(0.0) * dt);
+            let share = goes_m / apart_m;
+            let up_m = player.place.height_m - officer.place.height_m;
+            let at = officer.place.height_m + up_m * share;
+            officer.place = offset(
+                &LocalFrame::at(officer.place),
+                east * share,
+                north * share,
+                at,
+            );
+            officer.heading_rad = east.atan2(north);
+        }
+        officer.draws(world);
+        false
+    }
+
+    /// Has a player who broke free be sought once more, for that.
+    fn has_broken_free(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let rules = self.town.law;
+        self.town.law_watch.broke_free += 1;
+        let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let _ = player.attention.commit(Offence::Flee, 1.0, &rules);
+        let _ = player.attention.offend(rules.sought_at, &rules);
+        player.said = Some(("You broke free. Run!".to_owned(), until_s));
+        self.town.last_seen.insert(peer, player.place);
+        let log = &mut context.ports.telemetry;
+        log.log(Severity::Info, "play", "a player broke free of an officer");
     }
 
     /// Takes a player to the nearest police station, where they are let go.
@@ -1139,7 +1248,13 @@ impl PlayServer {
         // Those who are done, and those whose player has gone.
         let mut officers = std::mem::take(&mut self.town.officers);
         let mut taken_in = Vec::new();
+        let mut free = Vec::new();
         officers.retain_mut(|officer| {
+            if self.holds_fast(officer, dt, context.world) {
+                (officer.stays_s, officer.takes_in) = (None, false);
+                officer.shaken_s = rules.shaken_off_s.max(0.0);
+                free.push(officer.peer);
+            }
             let is_over = if let Some(stays_s) = &mut officer.stays_s {
                 *stays_s -= dt;
                 *stays_s <= 0.0
@@ -1155,6 +1270,9 @@ impl PlayServer {
             }
             is_there && !is_over
         });
+        for peer in free {
+            self.has_broken_free(peer, context);
+        }
         for peer in taken_in {
             self.lets_go_at_station(peer, context);
         }

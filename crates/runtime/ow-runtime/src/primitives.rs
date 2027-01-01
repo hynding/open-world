@@ -1341,6 +1341,12 @@ pub(crate) fn figure_mesh_of(
         StandIn::Bees | StandIn::BeesRestless | StandIn::BeesRoused => {
             push_bees(&mut mesh, size, floor, color);
         }
+        StandIn::Drain => crate::drain_mesh::push_drain(&mut mesh, size, ground_drop),
+        StandIn::DrainChamber => crate::drain_mesh::push_drain_chamber(&mut mesh, size, color),
+        StandIn::OpenManhole => {
+            crate::drain_mesh::push_open_manhole(&mut mesh, size, floor, color);
+        }
+        StandIn::Tent => crate::drain_mesh::push_tent(&mut mesh, size, floor, color),
         StandIn::Sagging => push_sagging(&mut mesh, size, floor),
         StandIn::Sinkhole => push_sinkhole(&mut mesh, size, floor),
         StandIn::Flier | StandIn::Wingsuit => {

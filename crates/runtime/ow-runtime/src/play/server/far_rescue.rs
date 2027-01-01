@@ -289,10 +289,11 @@ impl Call {
 }
 
 impl Player {
-    /// Where they are, or were before a rescue crew took them up: what is kept of them, so
+    /// Where they are, or were before a rescue crew took them up, or the street over them: what is kept of them, so
     /// that nobody comes back in the air under a helicopter.
     pub(super) fn stood_at(&self) -> Geodetic {
-        self.fetched.map_or(self.place, |fetched| fetched.from)
+        let on_the_street = self.below().map_or(self.place, |below| below.over());
+        self.fetched.map_or(on_the_street, |fetched| fetched.from)
     }
 }
 

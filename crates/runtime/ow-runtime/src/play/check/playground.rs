@@ -7,7 +7,9 @@
 use super::strike::resource;
 use super::{Coast, Moment, RATE_HZ, Session, expect};
 use crate::play::PlaygroundWatch;
-use ow_built::{PavedKind, PlaythingKind, SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M, SWING_ASIDE_M};
+use ow_built::{
+    BARS_HALF_M, PavedKind, PlaythingKind, SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M, SWING_ASIDE_M,
+};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
 use std::f64::consts::FRAC_PI_2;
@@ -94,6 +96,8 @@ pub fn check_playground(
     let mut session = at_playground(physics(), (0.0, 1.0))?;
     swings(&mut session, &mut report)?;
     rides_a_seesaw(&mut session, &mut report)?;
+    goes_along_the_bars(&mut session)?;
+    climbs_the_dome(&mut session)?;
     if physics().capabilities().collisions {
         slides(&mut session, &mut report)?;
     }
@@ -237,6 +241,74 @@ fn rides_a_seesaw(session: &mut Session, report: &mut PlaygroundReport) -> Resul
     Ok(())
 }
 
+fn goes_along_the_bars(session: &mut Session) -> Result<(), String> {
+    let kind = PlaythingKind::Bars;
+    // To one end from aside, looking along them.
+    let aside = by(session, kind, (-BARS_HALF_M - 0.5, 1.6))?;
+    goes_to(session, "walking to the bars", aside)?;
+    let end = by(session, kind, (-BARS_HALF_M - 0.5, 0.0))?;
+    goes_to(session, "walking to their end", end)?;
+    let (from, to) = (end, by(session, kind, (BARS_HALF_M, 0.0))?);
+    let heading_rad = (to.0 - from.0).atan2(to.1 - from.1) as f32;
+    session.set(|input| input.heading_rad = heading_rad);
+    session.run("standing there", 0.5)?;
+    let offered = session.status().prompt;
+    expect(offered == "Press E to take hold of the bars", || {
+        format!("before the bars: {offered:?}")
+    })?;
+    presses_use(session);
+    session.set(|input| input.forward = 1.0);
+    let hangs = session.run("taking hold", 0.5)?;
+    expect(
+        hangs.activity == PlayerActivity::OnBars && hangs.figure == Some(StandIn::OnRings),
+        || format!("not on the bars: {hangs:?}"),
+    )?;
+    let over = session.run("going along them", 7.0)?;
+    let gone_m = over.distance_m(&hangs);
+    expect(
+        gone_m > 2.0 && resource::<PlaygroundWatch>(session).bars == 1,
+        || format!("went {gone_m:.1} m along the bars"),
+    )?;
+    session.set(|input| input.forward = 0.0);
+    presses_use(session);
+    session.until("letting go", 3.0, |m| m.activity == PlayerActivity::OnFoot)?;
+    Ok(())
+}
+
+fn climbs_the_dome(session: &mut Session) -> Result<(), String> {
+    let side = by(session, PlaythingKind::Dome, (-2.4, 0.0))?;
+    let ground = goes_to(session, "walking to the dome", side)?;
+    session.run("standing there", 0.5)?;
+    let offered = session.status().prompt;
+    expect(offered == "Press E to climb the dome", || {
+        format!("before the dome: {offered:?}")
+    })?;
+    presses_use(session);
+    session.set(|input| input.forward = 1.0);
+    let climbs = session.run("climbing", 1.5)?;
+    expect(climbs.figure == Some(StandIn::Climbing), || {
+        format!("not climbing: {climbs:?}")
+    })?;
+    let top = session.run("climbing to the top", 4.0)?;
+    let up_m = top.height_m - ground.height_m;
+    expect(
+        top.activity == PlayerActivity::OnDome
+            && top.figure == Some(StandIn::Sitting)
+            && (0.9..1.4).contains(&up_m),
+        || format!("not on top of the dome: {top:?}"),
+    )?;
+    session.set(|input| input.forward = 0.0);
+    presses_use(session);
+    session.run("turning back", 0.3)?;
+    presses_use(session);
+    session.until("jumping down", 3.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    expect(resource::<PlaygroundWatch>(session).domes == 1, || {
+        "nobody came to the top of the dome".to_owned()
+    })
+}
+
 fn slides(session: &mut Session, report: &mut PlaygroundReport) -> Result<(), String> {
     let kind = PlaythingKind::Slide;
     for at in [
@@ -319,7 +391,9 @@ mod tests {
             .unwrap();
             session.run("a while", 4.0).unwrap();
             let watch: PlaygroundWatch = resource(&session);
-            (watch.things.len(), watch.visitors)
+            let has_people = |kind| !matches!(kind, PlaythingKind::Dome | PlaythingKind::Bars);
+            let for_people = watch.things.iter().filter(|(kind, ..)| has_people(*kind));
+            (for_people.count(), watch.visitors)
         };
         let (things, visitors) = count("time.fixed_hour", 14.0);
         assert!(things >= 3 && visitors == things, "{things} {visitors}");

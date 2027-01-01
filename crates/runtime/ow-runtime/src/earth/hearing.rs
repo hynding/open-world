@@ -328,6 +328,7 @@ impl Surroundings {
         trees.sort_by(|a, b| a.0.total_cmp(&b.0));
         trees.truncate(MOST_TREES);
         let mut around = Around {
+            whirls: Vec::new(),
             frame,
             ear: (0.0, 0.0, place.height_m + EAR_ABOVE_M),
             blocks,

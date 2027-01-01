@@ -54,6 +54,8 @@ const WAIST_M: f64 = 1.0;
 /// How far above the ground someone still counts as standing on it, in metres.
 const ON_THE_GROUND_M: f32 = 0.5;
 /// What a phone says that cannot reach a mast.
+/// How far under the ground the roadway of a tunnel is at least, in metres.
+const UNDER_ROOF_M: f64 = 3.0;
 const NO_SIGNAL: &str = "There is no signal.";
 /// How long what the phone says is shown, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
@@ -202,6 +204,17 @@ impl PlayServer {
         turns(now, |at| sun_elevation_rad(at, place) <= RISES_AT_RAD)
     }
 
+    /// Whether the phone of a player has a signal: there is none under the ground.
+    pub(super) fn has_signal(&self, player: &super::Player) -> bool {
+        let (at, rules) = (player.place, &self.signal_rules);
+        let roof_m = || self.ground.height_m(at.latitude_rad, at.longitude_rad);
+        let is_deep = player.is_below()
+            || self.ground.cave_floor_m(at).is_some()
+            || (self.ground.has_tunnel(at.latitude_rad, at.longitude_rad)
+                && roof_m().is_some_and(|roof_m| roof_m - at.height_m > UNDER_ROOF_M));
+        self.masts.has_signal(rules) && (rules.can_fail < 0.5 || !is_deep)
+    }
+
     /// The lines of a phone.
     pub(super) fn phone_lines(
         &self,
@@ -212,7 +225,7 @@ impl PlayServer {
     ) -> Vec<String> {
         let now = self.world_time(seconds);
         let clock = |at: WorldTime| clock_text(self.weather_model.local_hour(at));
-        let has_signal = self.masts.has_signal(&self.signal_rules);
+        let has_signal = self.has_signal(player);
         let mut heading = format!("Phone, {}", clock(now));
         if !has_signal {
             heading.push_str(", no signal");
@@ -330,7 +343,7 @@ impl PlayServer {
             .cab_offers(place)
             .get(line)
             .map(|(name, to, cents)| ((*name).to_owned(), *to, *cents));
-        let has_signal = self.masts.has_signal(&self.signal_rules);
+        let has_signal = (self.players.get(&peer)).is_some_and(|player| self.has_signal(player));
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -407,6 +420,10 @@ impl PlayServer {
     pub(super) fn step_phones(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         self.masts.step(dt, self.power.is_on());
         let seconds = context.clock.simulated_seconds();
+        self.masts.blown(self.weather.gust_m_s, &self.signal_rules);
+        if ow_assembly::Masts::fails_at(seconds, self.config.weather_seed, &self.signal_rules) {
+            self.masts.failed();
+        }
         let clock = clock_text(self.hour(seconds));
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         if let Some(members) = context.world.resource::<crate::Members>() {
@@ -564,8 +581,8 @@ impl PlayServer {
             .map(crate::Groups::take_going)
             .unwrap_or_default();
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
-        let has_signal = self.masts.has_signal(&self.signal_rules);
         for (peer, friend) in going {
+            let has_signal = (self.players.get(&peer)).is_some_and(|it| self.has_signal(it));
             let to = To::Friend(friend);
             let Some(stop) = self.stop_at(to) else {
                 continue;

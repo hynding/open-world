@@ -447,6 +447,9 @@ impl Own {
             | PlayerActivity::OnSlide
             | PlayerActivity::OnSeesaw
             | PlayerActivity::InTree
+            | PlayerActivity::InDrain
+            | PlayerActivity::OnBars
+            | PlayerActivity::OnDome
             | PlayerActivity::Sleeping
             | PlayerActivity::AtGame
             | PlayerActivity::OnCarousel

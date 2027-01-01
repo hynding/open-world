@@ -280,6 +280,7 @@ impl PlayServer {
             .chain(self.trams.oncoming(TRAFFIC_REACH_M))
             .chain(self.railway.oncoming(TRAFFIC_REACH_M))
             .chain(self.slides.oncoming(TRAFFIC_REACH_M))
+            .chain(self.astray().map(|astray| astray.oncoming(TRAFFIC_REACH_M)))
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
             .collect()
     }

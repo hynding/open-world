@@ -12,9 +12,10 @@ use crate::ServerContext;
 use crate::dates::clock_text;
 use crate::play::server::{PlayServer, Player, PlayerInputs};
 use ow_geo::Geodetic;
+use ow_math::SeededRng;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::Police;
+use ow_session::{PlayerActivity, Police};
 
 /// The number of seconds in an hour.
 const SECONDS_PER_HOUR: f64 = 3_600.0;
@@ -33,6 +34,117 @@ pub(super) enum Until {
     Morning,
     /// Until the evening.
     Evening,
+}
+
+/// What somebody may dream of, by what they did that day.
+const DREAMS: [(&[PlayerActivity], &str); 14] = [
+    (
+        &[PlayerActivity::InDrain],
+        "You dreamt of a tunnel that came out on the moon.",
+    ),
+    (
+        &[PlayerActivity::InTree],
+        "You dreamt that the tree went for a walk with you in it.",
+    ),
+    (
+        &[PlayerActivity::Flying, PlayerActivity::Helicopter],
+        "You dreamt that you flew over the town, and everybody waved.",
+    ),
+    (
+        &[
+            PlayerActivity::Freefall,
+            PlayerActivity::Wingsuit,
+            PlayerActivity::Parachute,
+        ],
+        "You dreamt that you fell, and fell, and landed in your own bed.",
+    ),
+    (
+        &[PlayerActivity::Swimming, PlayerActivity::Diving],
+        "You dreamt that you could breathe under water.",
+    ),
+    (
+        &[
+            PlayerActivity::Surfing,
+            PlayerActivity::Paddling,
+            PlayerActivity::Windsurfing,
+        ],
+        "You dreamt of a wave that never broke.",
+    ),
+    (
+        &[
+            PlayerActivity::Boating,
+            PlayerActivity::Sailing,
+            PlayerActivity::Kayaking,
+        ],
+        "You dreamt of an island that is on no map.",
+    ),
+    (
+        &[PlayerActivity::DrivingTrain, PlayerActivity::OnTrain],
+        "You dreamt that the train stopped at the school you went to.",
+    ),
+    (
+        &[PlayerActivity::OnWheel, PlayerActivity::OnCarousel],
+        "You dreamt that the big wheel rolled off along the beach.",
+    ),
+    (
+        &[
+            PlayerActivity::OnSwing,
+            PlayerActivity::OnSlide,
+            PlayerActivity::OnSeesaw,
+        ],
+        "You dreamt that you were small again.",
+    ),
+    (
+        &[PlayerActivity::AtGame],
+        "You dreamt of a bear made of plush, as large as a house.",
+    ),
+    (
+        &[PlayerActivity::Riding],
+        "You dreamt of a road that had no end.",
+    ),
+    (
+        &[PlayerActivity::Driving],
+        "You dreamt that every light was green.",
+    ),
+    (
+        &[PlayerActivity::OnFoot],
+        "You dreamt of a street with a door you had never seen.",
+    ),
+];
+/// The last of them are of what is done every day, and are dreamt only without any other.
+const EVERYDAY: usize = 3;
+/// Keeps what is dreamt from following other choices made with the same number.
+const DREAM_SALT: u64 = 0x00d4_ea35;
+
+/// What somebody did since they last slept: the numbers of [`DREAMS`] that go with it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(in crate::play::server) struct Lived(u16);
+
+impl Lived {
+    fn add(&mut self, activity: PlayerActivity) {
+        for (number, (when, _)) in DREAMS.iter().enumerate() {
+            if when.contains(&activity) {
+                self.0 |= 1 << number;
+            }
+        }
+    }
+
+    /// What they dream after such a day, by a number of the night.
+    fn dream(self, night: u64) -> Option<&'static str> {
+        let had = |number: &usize| self.0 & (1 << number) != 0;
+        let rare: Vec<usize> = (0..DREAMS.len() - EVERYDAY).filter(had).collect();
+        let of = if rare.is_empty() {
+            (DREAMS.len() - EVERYDAY..DREAMS.len())
+                .filter(had)
+                .collect()
+        } else {
+            rare
+        };
+        let share = SeededRng::new(night ^ DREAM_SALT).next_f64();
+        of.get((share * of.len() as f64) as usize)
+            .and_then(|number| DREAMS.get(*number))
+            .map(|(_, dream)| *dream)
+    }
 }
 
 /// Somebody who lies asleep.
@@ -196,6 +308,15 @@ impl PlayServer {
                 }
             }
         }
+        let did: Vec<(PeerId, PlayerActivity)> = (self.players.iter())
+            .filter(|(_, player)| player.asleep.is_none())
+            .map(|(peer, player)| (*peer, self.activity(player)))
+            .collect();
+        for (peer, activity) in did {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.lived.add(activity);
+            }
+        }
         let now_s = context.clock.simulated_seconds();
         let sleeps = |player: &Player| {
             let asleep = player.asleep.as_ref();
@@ -247,6 +368,9 @@ impl PlayServer {
                 } else {
                     format!("You wake as good as new. It is {clock}.")
                 };
+                let night = u64::from(self.sleep_watch.nights) ^ self.config.weather_seed;
+                let dream = std::mem::take(&mut player.lived).dream(night);
+                let said = dream.map_or(said.clone(), |dream| format!("{said} {dream}"));
                 player.said = Some((said, now_s + TOLD_FOR_S));
             }
         }
@@ -281,5 +405,33 @@ mod tests {
         assert!((night_h(12.0, 8.0) - 20.0).abs() < 1e-9);
         assert!((night_h(7.5, 8.0) - 24.5).abs() < 1e-9);
         assert!((night_h(8.0, 8.0) - 24.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn what_was_rare_that_day_is_what_one_dreams_of() {
+        let mut day = Lived::default();
+        assert_eq!(day.dream(1), None);
+        day.add(PlayerActivity::OnFoot);
+        assert!(day.dream(1).unwrap().contains("a door you had never seen"));
+        day.add(PlayerActivity::Driving);
+        day.add(PlayerActivity::InDrain);
+        for night in 0..9 {
+            assert!(day.dream(night).unwrap().contains("the moon"));
+        }
+        day.add(PlayerActivity::Swimming);
+        let dreams: std::collections::BTreeSet<_> = (0..40).map(|it| day.dream(it)).collect();
+        assert_eq!(dreams.len(), 2);
+    }
+
+    #[test]
+    fn every_dream_is_in_every_book() {
+        use crate::settings::Language;
+        for (_, dream) in DREAMS {
+            for language in [Language::Spanish, Language::Arabic] {
+                let said = format!("Good morning! It is 08:00. {dream}");
+                let other = language.line(&said);
+                assert!(!other.contains("dream"), "{language:?}: {other}");
+            }
+        }
     }
 }

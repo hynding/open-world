@@ -3,7 +3,8 @@
 //! Whoever stands, swims or holds on to a cliff under the helicopter of a friend, which hangs
 //! nearly still over them, can take its line with the use control. They come up on it wherever
 //! the helicopter goes meanwhile, and then ride along like anybody who got in on the ground.
-//! It is theirs to say, not the pilot's: nobody is lifted away who did not ask for it.
+//! It is theirs to say, not the pilot's: nobody is lifted away who did not ask for it. In the
+//! same way whoever rides along goes down on the line, to the ground, a roof or the water.
 
 use super::super::craft::{Craft, CraftUnit};
 use super::super::noise::winches_sound;
@@ -34,7 +35,12 @@ pub(super) struct Haul {
     vehicle: NetId,
     seat: usize,
     line: Line,
+    /// Whether they are on their way down.
+    is_down: bool,
 }
+
+/// How near to what is under them somebody steps off the line, in metres.
+const STEPS_OFF_M: f64 = 0.15;
 
 /// A helicopter that is in the air, and could be hung from.
 fn flies(unit: &CraftUnit) -> bool {
@@ -46,6 +52,12 @@ fn flies(unit: &CraftUnit) -> bool {
             ..
         }
     )
+}
+
+/// Whether somebody is on their way down on a line.
+fn hauls_down(hauls: &[Haul], peer: PeerId) -> bool {
+    let mut hauls = hauls.iter();
+    hauls.any(|haul| haul.peer == peer && haul.is_down)
 }
 
 impl PlayServer {
@@ -107,13 +119,25 @@ impl PlayServer {
         physics: &dyn PhysicsPort,
     ) -> Option<String> {
         if self.far.hauls.iter().any(|haul| haul.peer == peer) {
-            return Some("You are coming up on the line. Press E to let go".to_owned());
+            let goes_down = hauls_down(&self.far.hauls, peer);
+            return Some(
+                if goes_down {
+                    "You are going down on the line. Press E to let go"
+                } else {
+                    "You are coming up on the line. Press E to let go"
+                }
+                .to_owned(),
+            );
         }
         if let Some(unit) = self.ridden(player).filter(|unit| flies(unit)) {
             let mut hauls = self.far.hauls.iter();
             if let Some(haul) = hauls.find(|haul| haul.vehicle == unit.net_id) {
                 let name = self.friends.name(peer, haul.peer);
-                return Some(format!("{name} is coming up on the line. Hold still"));
+                return Some(if haul.is_down {
+                    format!("{name} is going down on the line. Hold still")
+                } else {
+                    format!("{name} is coming up on the line. Hold still")
+                });
             }
             return self.friends.of(peer).iter().find_map(|(friend, _)| {
                 let below = self.players.get(friend)?;
@@ -174,11 +198,79 @@ impl PlayServer {
             vehicle,
             seat,
             line,
+            is_down: false,
         });
         context.ports.telemetry.log(
             Severity::Info,
             "play",
             "a player took the line of a friend's helicopter",
+        );
+        true
+    }
+
+    /// The helicopter on whose line a player who rides along could go down, their seat, and how
+    /// high what is under it is, in metres.
+    pub(in crate::play::server) fn could_go_down(
+        &self,
+        peer: PeerId,
+    ) -> Option<(NetId, usize, f64)> {
+        let along = self.players.get(&peer)?.along?;
+        let mut crafts = self.crafts.iter();
+        let unit = crafts.find(|unit| unit.net_id == along.vehicle && flies(unit))?;
+        let velocity = unit.craft.velocity();
+        let under_m = self.under_m(unit.place)?;
+        let up_m = unit.place.height_m - under_m;
+        let may = (LINE_M.0..=LINE_M.1).contains(&up_m)
+            && hypot(velocity.x, velocity.z) < SLOW_M_S
+            && self
+                .far
+                .hauls
+                .iter()
+                .all(|haul| haul.vehicle != unit.net_id);
+        may.then_some((unit.net_id, along.seat, under_m))
+    }
+
+    /// How high the ground, a roof or the water under a place is, in metres.
+    fn under_m(&self, at: Geodetic) -> Option<f64> {
+        let (latitude, longitude) = (at.latitude_rad, at.longitude_rad);
+        let ground_m = self.ground.surface_m(latitude, longitude, at.height_m);
+        ground_m.map(|ground_m| ground_m.max(self.config.ocean.level_m()))
+    }
+
+    /// Has a player who rides along go down on the line of a helicopter that hangs nearly
+    /// still. Returns whether they do.
+    pub(in crate::play::server) fn goes_down(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let Some((vehicle, seat, _)) = self.could_go_down(peer) else {
+            return false;
+        };
+        let Some(over) = self.crafts.iter().find(|unit| unit.net_id == vehicle) else {
+            return false;
+        };
+        let hook = raised(over.place, -HOOK_DOWN_M);
+        let line = Line::from(hook, ABOARD_AT_M, context.world);
+        self.is_put_out(peer);
+        if let Some(player) = self.players.get_mut(&peer) {
+            let from = raised(hook, -ABOARD_AT_M - HELD_UP_M);
+            player.place = from;
+            player.world_known = true;
+            player.fetched = Some(Fetched { from });
+        }
+        self.far.hauls.push(Haul {
+            peer,
+            vehicle,
+            seat,
+            line,
+            is_down: true,
+        });
+        let log = &mut context.ports.telemetry;
+        log.log(
+            Severity::Info,
+            "play",
+            "a player goes down on the line of a friend's helicopter",
         );
         true
     }
@@ -208,11 +300,12 @@ impl PlayServer {
                 self.lets_go_of_line(haul, context);
                 continue;
             };
-            haul.line.out_m -= self.far.rules.winch_m_s * dt;
+            let winds_m = self.far.rules.winch_m_s * dt;
+            haul.line.out_m += if haul.is_down { winds_m } else { -winds_m };
             if winches_sound(context.clock) {
                 self.noise.make(NoiseKind::Winch, over.to_ecef(), 0.0);
             }
-            if haul.line.out_m <= ABOARD_AT_M {
+            if !haul.is_down && haul.line.out_m <= ABOARD_AT_M {
                 haul.line.take_in(context.world);
                 if let Some(player) = self.players.get_mut(&haul.peer) {
                     player.fetched = None;
@@ -224,6 +317,11 @@ impl PlayServer {
             haul.line.show(hook, context.world);
             let feet = raised(hook, -haul.line.out_m - HELD_UP_M);
             self.is_carried_to(haul.peer, feet, dt);
+            let under_m = self.under_m(over).unwrap_or(f64::MIN);
+            if haul.is_down && feet.height_m <= under_m + STEPS_OFF_M {
+                self.lets_go_of_line(haul, context);
+                continue;
+            }
             self.show_on_line(haul.peer, feet, facing_rad, context);
             self.far.hauls.push(haul);
         }

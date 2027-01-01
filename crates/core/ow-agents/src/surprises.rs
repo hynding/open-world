@@ -5,6 +5,27 @@ use crate::street::is_one_of_the_days;
 use ow_rules::rule_struct;
 
 rule_struct! {
+    /// Drivers who have turned into a street the wrong way.
+    pub struct WrongWayRules under "wrong_way" {
+        /// About how many seconds pass while somebody is near a street before a driver comes
+        /// along it the wrong way; 0 for never.
+        every_s: 1_500.0,
+        /// How long somebody has to have played before the first does, in seconds.
+        not_before_s: 300.0,
+        /// How fast they go until they notice, in metres per second.
+        speed_m_s: 8.5,
+        /// How hard they brake then, in metres per second for each second.
+        brakes_m_s2: 5.0,
+        /// How near somebody comes toward them before they notice, in metres.
+        notices_within_m: 27.0,
+        /// How long they need to gather their wits, in seconds.
+        gathers_s: 2.5,
+        /// How long they take to turn round, in seconds.
+        turns_s: 6.0,
+    }
+}
+
+rule_struct! {
     /// Walkers who have lost their way in the hills, whom a player can look for.
     pub struct LostHikerRules under "lost_hiker" {
         /// About how many seconds pass while somebody is on foot in the hills before a walker

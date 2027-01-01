@@ -50,7 +50,7 @@ pub use running::{RaceResult, RunRules};
 pub use shows::{ShowRules, month_and_day};
 pub use speech::{Topic, compass_words, say};
 pub use street::StreetRules;
-pub use surprises::{Cause, LostHikerRules, MarchRules};
+pub use surprises::{Cause, LostHikerRules, MarchRules, WrongWayRules};
 pub use theft::TheftRules;
 pub use visits::{Caller, Drawer, VisitRules, Welcome, is_asleep};
 pub use walker::{Walker, WalkerStep, going_round};

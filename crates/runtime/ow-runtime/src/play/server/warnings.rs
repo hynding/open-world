@@ -83,13 +83,11 @@ impl PlayServer {
     /// is dangerous once.
     pub(super) fn warn_of_weather(&mut self, seconds: f64) {
         let now = self.world_time(seconds);
-        if !self.masts.has_signal(&self.signal_rules) {
-            return;
-        }
         let due: Vec<_> = self
             .players
             .iter()
             .filter(|(_, player)| player.world_known && player.phone.alerts.is_due(seconds, now))
+            .filter(|(_, player)| self.has_signal(player))
             .map(|(peer, player)| (*peer, player.place))
             .collect();
         for (peer, place) in due {

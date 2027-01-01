@@ -14,6 +14,7 @@ mod block;
 
 mod brawl;
 mod buskers;
+mod camp;
 mod chats;
 mod company;
 mod concert;
@@ -70,6 +71,8 @@ pub use bay_doors::BayWatch;
 pub(super) use brawl::Fighter;
 pub use brawl::StrikeWatch;
 pub use buskers::StreetWatch;
+pub(super) use camp::Camp;
+pub use camp::CampWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
 pub use doings::DailyWatch;
@@ -97,7 +100,7 @@ pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
 pub use sleep::SleepWatch;
-pub(super) use sleep::{Asleep, Bed, sleep_prompt};
+pub(super) use sleep::{Asleep, Bed, Lived, sleep_prompt};
 pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
@@ -2834,6 +2837,7 @@ impl PlayServer {
                 | Effect::Fell
                 | Effect::Look
                 | Effect::Line
+                | Effect::Tent
                 | Effect::Skateboard
                 | Effect::Skates
                 | Effect::Light { .. }

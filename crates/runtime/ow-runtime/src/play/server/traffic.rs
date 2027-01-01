@@ -9,6 +9,7 @@
 //! vanish out of the players' way, so the same streets are busy wherever
 //! the players go without the whole city being driven.
 
+mod astray;
 mod bays;
 mod block;
 mod breakdowns;
@@ -945,7 +946,7 @@ pub(super) fn car_body(
 
 /// Where the balance point of what stands on the road at `place` is, which is
 /// `ground_drop` metres up.
-fn stood_on(place: Geodetic, ground_drop: f32) -> Geodetic {
+pub(super) fn stood_on(place: Geodetic, ground_drop: f32) -> Geodetic {
     Geodetic {
         height_m: place.height_m + f64::from(ground_drop),
         ..place
@@ -3279,7 +3280,7 @@ impl PlayServer {
         let mut in_the_way: Vec<InTheWay> = self
             .players
             .values()
-            .filter(|player| player.bus.is_none())
+            .filter(|player| player.bus.is_none() && !player.is_below())
             .map(|player| InTheWay {
                 half_m: None,
                 place: player.place,
@@ -3327,6 +3328,16 @@ impl PlayServer {
             moving: false,
             speed_m_s: 0.0,
             heading_rad: None,
+        }));
+        in_the_way.extend(self.astray().map(|astray| InTheWay {
+            half_m: Some(astray.half_m),
+            place: astray.place,
+            track: Track::None,
+            parked: false,
+            driven: false,
+            moving: astray.speed_m_s > 0.1,
+            speed_m_s: 0.0,
+            heading_rad: Some(astray.heading_rad),
         }));
         in_the_way.extend(self.traffic.riders_in_the_way());
         in_the_way.extend(self.works.in_the_way());

@@ -29,6 +29,7 @@ mod along;
 mod animals;
 mod apart;
 mod asking;
+mod astray;
 mod attempt;
 mod attempt_mission;
 #[cfg(test)]
@@ -48,6 +49,7 @@ mod built;
 mod bus;
 mod buskers;
 mod cab;
+mod camp;
 mod carousel;
 mod carpentry;
 mod cave;
@@ -75,6 +77,7 @@ mod deck;
 mod detector;
 mod dig;
 mod dock;
+mod drains;
 mod drive_lead;
 mod drop;
 mod equipment;
@@ -102,6 +105,7 @@ mod halls;
 mod handover;
 mod haul;
 mod haulout;
+mod held;
 mod helicopter;
 mod hitch;
 mod home;
@@ -224,6 +228,7 @@ mod warmth;
 mod water_main;
 mod waves;
 mod wheel;
+mod whirls;
 #[cfg(test)]
 mod window_cleaners;
 mod windsurfer;
@@ -236,6 +241,7 @@ pub use along::{AlongReport, check_along};
 pub use animals::{AnimalsReport, check_animals};
 pub use apart::{ApartReport, check_apart};
 pub use asking::{AskingReport, check_asking};
+pub use astray::{AstrayReport, check_astray};
 pub use attempt::{Attempt, attempt_scenario};
 pub use attempt_mission::{MissionAttempt, attempt_mission};
 pub use bench::{BenchReport, check_bench};
@@ -253,6 +259,7 @@ pub use built::{BuiltReport, check_built, check_built_together, check_map_change
 pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
+pub use camp::{CampReport, check_camp};
 pub use carousel::{CarouselReport, check_carousel};
 pub use carpentry::{CarpentryReport, check_carpentry};
 pub use cave::{CaveReport, check_caves};
@@ -281,6 +288,7 @@ pub use deck::{DeckReport, check_deck};
 pub use detector::{DetectorReport, check_detector};
 pub use dig::{DigReport, check_dig};
 pub use dock::{DockReport, check_dock};
+pub use drains::{DrainReport, check_drains};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
@@ -311,6 +319,7 @@ pub use halls::{HallReport, check_halls};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
 pub use haulout::{HauloutReport, check_haulout};
+pub use held::{HeldReport, check_held};
 pub use helicopter::{HelicopterReport, check_helicopter};
 pub use hitch::{HitchReport, check_hitch};
 pub use home::{HomeReport, check_home};
@@ -422,6 +431,7 @@ pub use warmth::{WarmthReport, check_warmth};
 pub use water_main::{WaterMainReport, check_water_main};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
+pub use whirls::{WhirlReport, check_whirls};
 pub use windsurfer::{WindsurferReport, check_windsurfer};
 pub use wishes::{WishReport, check_wishes};
 pub use works::{WorksReport, check_works};
@@ -2694,7 +2704,9 @@ impl Session {
             } else {
                 FEET_SLACK_M
             };
-            if moment.clearance_m < -slack - self.dug_m {
+            // Whoever is in a storm drain is meant to be under the street.
+            let is_below = moment.activity == PlayerActivity::InDrain;
+            if moment.clearance_m < -slack - self.dug_m && !is_below {
                 return Err(format!(
                     "fell through the ground on frame {}: {moment:?}",
                     self.frames

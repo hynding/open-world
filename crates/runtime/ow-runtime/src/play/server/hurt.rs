@@ -87,18 +87,18 @@ impl PlayServer {
         player.is_some_and(|player| player.hurt.is_some())
     }
 
-    /// Has whoever lies there badly hurt, or is taken in by the police, move nothing, whatever they press.
-    pub(super) fn still_the_hurt(&self, inputs: &mut super::PlayerInputs) {
-        for (peer, _) in self
-            .players
-            .iter()
-            .filter(|(peer, it)| it.hurt.is_some() || self.is_taken_in(**peer))
-        {
-            if let Some(mut input) = inputs.of(*peer).copied() {
+    /// Has whoever lies there badly hurt, or is in the hands of the police, move nothing, whatever they press.
+    pub(super) fn still_the_hurt(&mut self, inputs: &mut super::PlayerInputs) {
+        let still = self.players.iter();
+        let still = still.filter(|(peer, it)| it.hurt.is_some() || self.is_held_by_police(**peer));
+        let still: Vec<PeerId> = still.map(|(peer, _)| *peer).collect();
+        for peer in still {
+            if let Some(mut input) = inputs.of(peer).copied() {
+                self.struggles(peer, input.jump);
                 (input.forward, input.right) = (0.0, 0.0);
                 (input.sprint, input.jump, input.crouch) = (false, false, false);
                 input.guard = false;
-                inputs.set(*peer, input);
+                inputs.set(peer, input);
             }
         }
     }

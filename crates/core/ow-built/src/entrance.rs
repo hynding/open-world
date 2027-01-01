@@ -24,6 +24,7 @@ use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan, is_paving_beside, is_street_on_foot};
 use crate::room::{ASIDE_M, DEEP_M};
 use crate::ruin::clear_ruins;
+use crate::solar_tables::add_solar_tables;
 use crate::tile::{
     Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Purpose, Road, RoadKind, Roof,
 };
@@ -504,6 +505,7 @@ fn add_on_walls(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32)
     add_balconies(mesh, tile, lost_walls);
     add_trims(mesh, tile, lost_walls);
     add_billboards(mesh, tile, true);
+    add_solar_tables(mesh, tile, lost_walls, true);
     add_murals(mesh, tile, lost_walls);
     let Some(streets) = Streets::of(tile) else {
         return;

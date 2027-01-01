@@ -36,4 +36,4 @@ pub use model::{DayWeather, Site, WeatherModel, WeatherRules};
 pub use relief::LandWind;
 pub use state::Weather;
 pub use warning::{Danger, Warning, WarningRules};
-pub use whirl::{Whirl, whirl_in};
+pub use whirl::{Whirl, whirl_in, whirls_near};

@@ -566,3 +566,10 @@ core crate, and any exception to the engineering standards.
 | [1250](1250-awnings-are-kept-by-the-dozen.md) | Awnings and balconies are kept by the dozen, with a ball round each dozen |
 | [1251](1251-the-room-in-a-street-is-looked-for-once.md) | The room in a tile's streets is looked for once |
 | [1252](1252-far-off-things-are-ruled-out-before-they-are-measured.md) | Tunnels, pools and roads far off are ruled out before they are measured |
+| [1330](1330-storm-drains-are-worked-out-from-the-covers.md) | Storm drains are worked out from the covers in the streets |
+| [1331](1331-a-tent-stays-in-the-bag-that-it-came-from.md) | A tent stays in the bag it came from, and dreams are of the day |
+| [1332](1332-a-driver-who-goes-the-wrong-way-is-not-traffic.md) | A driver who goes the wrong way is a surprise and not traffic |
+| [1333](1333-an-officer-holds-whom-they-have-stopped.md) | An officer holds whom they have stopped |
+| [1334](1334-a-phone-has-no-signal-under-the-ground.md) | A phone has no signal under the ground or in a storm |
+| [1335](1335-dust-devils-are-the-same-for-the-server.md) | Dust devils are worked out by the server as well |
+| [1336](1336-solar-tables-lie-on-wide-flat-roofs.md) | Solar tables lie on wide flat roofs |

@@ -368,6 +368,14 @@ pub fn lit_billboards(tile: &BuiltTile) -> BuiltMesh {
     mesh
 }
 
+/// The buildings of a tile that have a billboard on them, by their places in its list.
+pub(crate) fn with_billboards(tile: &BuiltTile) -> BTreeSet<usize> {
+    billboards(tile)
+        .iter()
+        .map(|board| board.building)
+        .collect()
+}
+
 /// Goes over both sides of all billboards of a tile, each with the place of what is on it in
 /// the list.
 fn with_faces(tile: &BuiltTile, mut each: impl FnMut(Face<'_>, usize)) {

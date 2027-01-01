@@ -71,6 +71,7 @@ mod ruin;
 mod runoff;
 mod shopfront;
 mod solar;
+mod solar_tables;
 mod solid;
 mod species;
 mod speed_sign;
@@ -184,9 +185,9 @@ pub use parking::{
 };
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use playground::{
-    Plaything, PlaythingKind, SEESAW_PIVOT_M, SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M,
-    SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M, SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M,
-    playthings,
+    BARS_ASIDE_M, BARS_HALF_M, BARS_UP_M, DOME_RINGS_M, Plaything, PlaythingKind, SEESAW_PIVOT_M,
+    SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M, SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M,
+    SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M, playthings,
 };
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};

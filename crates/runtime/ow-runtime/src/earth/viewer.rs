@@ -1,5 +1,6 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+use super::drains::DrainLayer;
 use super::globe_clouds::GlobeClouds;
 use crate::airliners::AirRoute;
 use crate::body::Fineness;
@@ -148,6 +149,8 @@ const MACHINES_HEARD_M: f64 = 20.0;
 /// How far off fountains are seen and heard, in metres.
 const FOUNTAIN_SEEN_M: f64 = 400.0;
 const FOUNTAIN_HEARD_M: f64 = 60.0;
+/// The farthest off a dust devil is heard, in metres.
+const WHIRL_HEARD_M: f64 = 60.0;
 /// How long something said stays on the screen, in seconds.
 const TALK_SHOWN_S: f64 = 10.0;
 /// How tall most of what shadows fall on is, in metres.
@@ -490,6 +493,8 @@ pub struct EarthViewer {
     flags: FlagLayer,
     /// The steps of escalators.
     escalators: EscalatorLayer,
+    /// The storm drains the player is in.
+    drains: DrainLayer,
     /// What everything near stands on.
     stands_on: StandsOn,
     hoses: HoseLayer,
@@ -984,6 +989,7 @@ impl EarthViewer {
             kites: KiteLayer::default(),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
+            drains: DrainLayer::default(),
             stands_on: StandsOn::default(),
             hoses: HoseLayer::default(),
             footing: FootingLayer::default(),
@@ -1134,10 +1140,12 @@ impl EarthViewer {
                 .is_some_and(|play| play.surroundings.is_shaded(sun_direction))
     }
 
-    /// Whether `eye`, in Earth-centred metres, is under the ceiling of a tunnel or a cave.
+    /// Whether `eye`, in Earth-centred metres, is under the ceiling of a tunnel, a storm drain
+    /// or a cave.
     fn in_tunnel(&self, eye: DVec3) -> bool {
         let terrain = self.terrain.as_ref();
-        terrain.is_some_and(|terrain| terrain.is_in_tunnel(Geodetic::from_ecef(eye)))
+        self.drains.holds(eye)
+            || terrain.is_some_and(|terrain| terrain.is_in_tunnel(Geodetic::from_ecef(eye)))
     }
 
     /// Whether `eye`, in Earth-centred metres, is in a tunnel or a cave, or in a room of a
@@ -1710,10 +1718,17 @@ impl EarthViewer {
             return false;
         };
         let place = Geodetic::from_ecef(followed.transform.translation);
+        self.drains.look(&context.snapshot.entities);
         let terrain = self.terrain.as_ref();
+        let drains = &self.drains;
+        let is_below = status.activity == PlayerActivity::InDrain;
         // To whoever is in a tunnel its roadway is the ground, and not the hill above.
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             let near_m = place.height_m;
+            if is_below {
+                let at = Geodetic::new(latitude_rad, longitude_rad, near_m + 1.0);
+                return Some(drains.floor_m(at).unwrap_or(near_m));
+            }
             terrain.and_then(|terrain| terrain.ground_under_m(latitude_rad, longitude_rad, near_m))
         };
         // A train or a carousel turns whoever is on it.
@@ -1831,6 +1846,7 @@ impl EarthViewer {
                 .chain(thing)
                 .chain(landmarks.met_m(from, to))
                 .chain(rock_m(from, to))
+                .chain(drains.wall_between(from, to))
                 .min_by(f64::total_cmp)
         };
         let room = CameraRoom {
@@ -2299,12 +2315,19 @@ impl EarthViewer {
             &self.config.landmarks,
             &ground_m,
         );
-        let cave = (self.terrain.as_ref()).and_then(|terrain| terrain.cave_near(place));
+        let cave = self.drains.cave_near(place).or_else(|| {
+            let terrain = self.terrain.as_ref();
+            terrain.and_then(|terrain| terrain.cave_near(place))
+        });
         around.go_by_a_cave(cave);
         around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });
+        let whirls = self.whirls.places().iter().map(|at| at.to_ecef());
+        around.whirls = whirls
+            .filter(|at| at.distance(ear.translation) < WHIRL_HEARD_M)
+            .collect();
         around.fountains = match &self.terrain {
             Some(terrain) if status.power_on => terrain
                 .fountains_near(place.to_ecef(), FOUNTAIN_HEARD_M)
@@ -3098,6 +3121,9 @@ impl EarthViewer {
 
     /// How far under `sea` the eye is, in metres, when it is.
     fn depth_of_eye_m(&self, sea: &SeaDesc) -> Option<f64> {
+        if self.drains.holds(self.camera.eye()) {
+            return None;
+        }
         let eye = Geodetic::from_ecef(self.camera.eye());
         let ground = self.terrain.as_ref().and_then(|terrain| {
             terrain.ground_under_m(eye.latitude_rad, eye.longitude_rad, eye.height_m)
@@ -4825,6 +4851,7 @@ impl ClientModule for EarthViewer {
                 landmarks: &self.landmarks,
                 tunnels: self.terrain.as_ref(),
                 stages: &stages,
+                drains: &self.drains,
             },
             eye,
             &light,
