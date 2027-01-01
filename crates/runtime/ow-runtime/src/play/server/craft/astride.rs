@@ -22,6 +22,8 @@ const SHOVE_LEAST_M_S: f64 = 1.5;
 /// How much faster than what shoved it a shoved thing leaves, as a
 /// share of that speed.
 const SHOVE_AHEAD_SHARE: f64 = 1.3;
+/// How fast a bike has to go to leave the ground, in metres per second.
+const FLIES_FROM_M_S: f64 = 1.0;
 /// The share of its speed that a rider who comes off meets the ground at.
 const SPILLS_AT_SHARE: f64 = 0.5;
 /// How far short of what is in its way a ride stops, in metres.
@@ -174,14 +176,20 @@ fn fly(
 ) -> f64 {
     let gear = tick.gear;
     let gravity_m_s2 = gear.nature.gravity_m_s2;
-    // It went on from where it was as the ground went down under it.
-    let (at_m, met_m_s) = bike.flight.step(
-        tick.dt,
-        tick.height_m,
-        ground_m,
-        gravity_m_s2,
-        rules.springs_follow_m_s,
-    );
+    let (at_m, met_m_s) = if !bike.flight.is_up && bike.speed_m_s.abs() < FLIES_FROM_M_S {
+        // One that stands is not thrown up by who gets on it, or by what is put under it.
+        bike.flight.climb_m_s = 0.0;
+        (ground_m, None)
+    } else {
+        // It went on from where it was as the ground went down under it.
+        bike.flight.step(
+            tick.dt,
+            tick.height_m,
+            ground_m,
+            gravity_m_s2,
+            rules.springs_follow_m_s,
+        )
+    };
     let weight = tick.input.as_ref().map(weight_of).unwrap_or_default();
     let seen = (slope, bike.speed_m_s, met_m_s.is_some());
     let spill = bike.flight.tilt(tick.dt, seen, &weight, &gear.stunts);

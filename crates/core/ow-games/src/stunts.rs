@@ -25,6 +25,8 @@ rule_struct! {
         stoppie_m: 4.0,
         /// The shortest time in the air, in seconds.
         jump_s: 0.7,
+        /// The least length of a jump, in metres.
+        jump_m: 4.0,
         /// The shortest slide of a car, in metres.
         drift_m: 20.0,
         /// How far aside of its nose a car has to go to slide, in radians.
@@ -303,6 +305,7 @@ impl StuntTally {
             stretch.paused_s += moved.dt_s;
         } else if let Some((stretch, turned)) = self.aloft.take()
             && stretch.seconds >= rules.jump_s
+            && stretch.metres >= rules.jump_m
             && moved.is_well
             && matches!(moved.doing, Doing::OnWheels { .. } | Doing::Driving { .. })
         {
@@ -406,6 +409,13 @@ mod tests {
             ..moved(DOWN, 20.0)
         };
         assert!(run(&mut tally, 0.1, hurt).is_empty());
+        // Nor is one on the spot.
+        run(
+            &mut tally,
+            1.5,
+            moved(Doing::Aloft { turned_rad: 0.0 }, 0.1),
+        );
+        assert!(run(&mut tally, 0.1, moved(DOWN, 0.1)).is_empty());
     }
 
     #[test]

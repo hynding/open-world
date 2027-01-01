@@ -194,7 +194,8 @@ pub fn check_chosen(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Chosen
         || format!("leaving on the bicycle went wrong: {left:?}"),
     )?;
     session.set(|input| input.use_presses += 1);
-    session.until("getting off", 5.0, |m| m.activity == PlayerActivity::OnFoot)?;
+    let off = session.until("getting off", 5.0, |m| m.activity == PlayerActivity::OnFoot);
+    off.map_err(|why| format!("{why}; the player is told {:?}", session.status().prompt))?;
     session.run("the bicycle going", 0.5)?;
     expect(bikes(&session) == bikes_before, || {
         "the bicycle of a challenge that was left stays about".to_owned()
