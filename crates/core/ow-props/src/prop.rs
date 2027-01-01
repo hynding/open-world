@@ -1491,7 +1491,7 @@ props! {
     /// A trampoline with a net.
     Trampoline "trampoline" (2.92, 2.54, 2.95) outdoors::trampoline;
     /// A play tower with a slide.
-    PlayTower "play-tower" (1.32, 2.87, 3.14) outdoors::play_tower;
+    PlayTower "play-tower" (1.32, 2.87, 3.13) outdoors::play_tower;
     /// A paddling pool.
     PaddlingPool "paddling-pool" (1.8, 0.454, 1.79) outdoors::paddling_pool;
     /// A sandpit.
