@@ -6,6 +6,12 @@ use ow_rules::rule_struct;
 rule_struct! {
     /// How music is played on the streets.
     pub struct StreetRules under "street" {
+        /// How many people live and walk about for each one of the usual.
+        people: 1.0 => (0.0, 200.0),
+        /// 1 has those on paths walk spread over the whole width and go slower the closer
+        /// together they are, as real crowds do; 0 has everyone keep to the edge at their own
+        /// pace.
+        crowding: 0.0 => (0.0, 1.0),
         /// 1 has people play outside shops; 0 has nobody.
         buskers: 1.0,
         /// The share of shops that have somebody play outside at a time,

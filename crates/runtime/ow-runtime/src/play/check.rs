@@ -693,7 +693,7 @@ type GroundLaid = (PavedKind, (f64, f64), (f64, f64));
 
 /// The made-up coast.
 pub(super) struct Coast {
-    start: Geodetic,
+    pub(in crate::play) start: Geodetic,
     tiles: Vec<TerrainTile>,
     /// Whether the coast has a shop and a street with people on it.
     town: bool,
@@ -1600,6 +1600,14 @@ impl Coast {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
         }
+    }
+
+    /// The made-up coast with its deck, whose middle is a distance north of the start.
+    #[cfg(test)]
+    pub(super) fn with_a_deck(middle_north_m: f64) -> Result<Self, String> {
+        let mut coast = Self::new()?;
+        coast.deck_north_m = Some(middle_north_m);
+        Ok(coast)
     }
 
     /// The made-up deck: wide and flat, with its middle a distance north

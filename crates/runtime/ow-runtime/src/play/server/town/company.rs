@@ -511,6 +511,7 @@ impl Town {
             runs: false,
             races: false,
             on_wide_path: false,
+            on_path: false,
             heard: None,
             at_market: false,
             home: None,

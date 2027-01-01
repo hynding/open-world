@@ -445,8 +445,10 @@ impl Traffic {
             .into_iter()
             .find_map(|(from, side)| {
                 self.lanes_on(from)
-                    .filter(|(_, lane, _)| {
-                        lane.length_m >= SHORTEST_LANE_M && lane.index + 1 == lane.of
+                    .filter(|(key, lane, _)| {
+                        lane.length_m >= SHORTEST_LANE_M
+                            && lane.index + 1 == lane.of
+                            && !self.is_shut(*key)
                     })
                     .filter_map(|(key, lane, along)| {
                         let last_m = lane.length_m - lane.end_back_m - FROM_LANE_ENDS_M;

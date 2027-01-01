@@ -701,6 +701,7 @@ impl PlayServer {
                     .cars
                     .iter()
                     .any(|other| other.parks.is_some_and(|parks| parks.key == key))
+                && !self.traffic.is_shut(here)
                 && !Traffic::is_closed(&self.traffic.closed, lane, here, along_m);
             let at_m = lane.gone_m(along_m);
             // Nor before a stop, where a bus would have to stand in the street.
@@ -777,7 +778,7 @@ impl Traffic {
         let lane = self.lanes.get(&tile)?.get(number)?;
         let long_m = (aside_m * PULLS_OUT_ALONG).max(ALONG_LEAST_M);
         let has_room = at_m + long_m + BEFORE_END_M < lane.length_m - lane.end_back_m;
-        has_room.then_some((number, at_m, aside_m, long_m))
+        (has_room && !self.is_shut((tile, number))).then_some((number, at_m, aside_m, long_m))
     }
 
     fn leaves_kerb(

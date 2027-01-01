@@ -17,8 +17,8 @@ use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins,
-    Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, ShopWindow, StreetLight, StreetRoom,
-    barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
+    Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, Roof, ShopWindow, StreetLight,
+    StreetRoom, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
     drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks, house_doors,
     is_fallen, kerb_bins_in, lifts, manholes, potholes, reach_of, shop_windows, solid_as,
     street_lights_in,
@@ -1620,6 +1620,41 @@ impl GroundTiles {
         Some(highest_m)
     }
 
+    /// The height of what somebody of the town walks on at a place, in metres above the
+    /// ellipsoid, if they are `near_m` metres high: the deck of a pier or of a car park if they
+    /// are on one, or else what [`Self::surface_m`] gives.
+    pub(super) fn walked_on_m(
+        &self,
+        latitude_rad: f64,
+        longitude_rad: f64,
+        near_m: f64,
+    ) -> Option<f64> {
+        let surface_m = self.surface_m(latitude_rad, longitude_rad, near_m)?;
+        // Nearly everybody is on the ground, and for them nothing has to be looked for.
+        if near_m - surface_m < STEP_ONTO_DECK_M {
+            return Some(surface_m);
+        }
+        let at = Geodetic::new(latitude_rad, longitude_rad, near_m);
+        let point = (at.longitude_deg(), at.latitude_deg());
+        let decks = self
+            .built_tiles_near(at, 1.0)
+            .flat_map(|tile| &tile.buildings)
+            .filter(|building| building.roof == Roof::Deck);
+        let deck_m = decks
+            .map(|deck| (deck, f64::from(deck.base_m) + f64::from(deck.height_m)))
+            .filter(|(_, top_m)| *top_m > surface_m && *top_m <= near_m + STEP_ONTO_DECK_M)
+            .filter(|(deck, _)| {
+                let corners = deck.footprint.iter();
+                let corners: Vec<(f64, f64)> = corners
+                    .map(|corner| (corner.longitude_deg, corner.latitude_deg))
+                    .collect();
+                super::inside_footprint(&corners, point)
+            })
+            .map(|(_, top_m)| top_m)
+            .fold(surface_m, f64::max);
+        Some(deck_m)
+    }
+
     /// True when everything solid around a place has arrived: the terrain,
     /// and the buildings if the world has any there.
     pub fn is_ready_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
@@ -2052,6 +2087,31 @@ mod tests {
             assert!(ground.is_ready_at(place.latitude_rad, place.longitude_rad));
         }
         assert!(has_town(&ground));
+    }
+
+    #[test]
+    fn who_is_on_a_deck_walks_on_it_and_who_is_under_it_on_the_ground() {
+        let coast = Coast::with_a_deck(0.0).unwrap();
+        let mut geodata = coast.geodata();
+        let place = coast.place(0.0, 0.0);
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        pass(&mut ground, &mut geodata, place, 5.0);
+        let on = |at: Geodetic, near_m: f64| {
+            let walked_on = ground.walked_on_m(at.latitude_rad, at.longitude_rad, near_m);
+            walked_on.unwrap()
+        };
+        let low_m = ground
+            .surface_m(place.latitude_rad, place.longitude_rad, -50.0)
+            .unwrap();
+        let top_m = on(place, low_m + 100.0);
+        assert!(top_m > low_m + 2.0, "{top_m} over {low_m}");
+        assert_eq!(on(place, top_m), top_m);
+        // A little under its top is still on it, and by the ground is not.
+        assert_eq!(on(place, top_m - 0.5), top_m);
+        assert_eq!(on(place, low_m), low_m);
+        // Beside it there is nothing to walk on but the ground.
+        let beside = coast.place(200.0, 0.0);
+        assert!(on(beside, top_m) < top_m - 1.0);
     }
 
     #[test]

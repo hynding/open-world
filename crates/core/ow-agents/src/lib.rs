@@ -14,6 +14,7 @@ mod asking;
 mod beat;
 mod composure;
 mod crossing;
+mod crowd;
 mod daily;
 mod festival;
 mod gala;
@@ -41,6 +42,7 @@ pub use asking::{Goal, Question, asks_the_way, goal_of, plain_words, understand}
 pub use beat::{Beat, BeatPlace, BeatStop};
 pub use composure::{Composure, ConflictRules, Thrown};
 pub use crossing::{Crossing, Oncoming};
+pub use crowd::{crowd_pace, room_round_m2};
 pub use daily::{DailyRules, Seen, ShopVisit, meal_appeal};
 pub use festival::{Festival, FestivalRules, Held};
 pub use gala::{GalaPhase, GalaRules};

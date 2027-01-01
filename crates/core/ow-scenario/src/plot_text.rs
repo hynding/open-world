@@ -105,7 +105,7 @@ fn whole_line_effect(rest: &str) -> Result<Option<Effect>, String> {
 }
 
 /// Something that happens around the player, and how strong it is where it can be told.
-fn happening(words: &mut std::str::SplitWhitespace<'_>) -> Result<Happening, String> {
+pub(crate) fn happening(words: &mut std::str::SplitWhitespace<'_>) -> Result<Happening, String> {
     let word = words.next().ok_or("it does not say what happens")?;
     let kind = Happening::ALL
         .into_iter()
