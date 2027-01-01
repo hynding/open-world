@@ -275,6 +275,10 @@ impl PlayServer {
     }
 
     fn tell_of_growing(&mut self, context: &mut ServerContext<'_>) {
+        // A recording that is played back has nobody to tell.
+        if self.playback.is_some() {
+            return;
+        }
         let here = &self.players;
         self.growth.told.retain(|peer, _| here.contains_key(peer));
         for peer in here.keys() {
