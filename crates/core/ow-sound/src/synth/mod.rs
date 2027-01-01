@@ -3,16 +3,19 @@
 mod blows;
 mod errands;
 mod fair;
+mod festival;
 mod indoors;
 mod life;
 mod machines;
 mod moves;
 mod outdoors;
+mod playground;
 mod rails;
 mod roadside;
 mod ruin;
 mod steps;
 mod surprises;
+mod town;
 mod weather;
 
 use crate::Recipe;
@@ -198,6 +201,24 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         ArcadeTune => fair::arcade_tune(),
         BallRolls => fair::ball_rolls(),
         SchoolBell => errands::school_bell(),
+        SwingCreak => playground::swing_creak(),
+        Chute => playground::chute(),
+        Seesaw => playground::seesaw(),
+        Boughs => playground::boughs(),
+        Snip => playground::snip(),
+        Paper => playground::paper(),
+        StationTones => town::station_tones(),
+        BayDoor => town::bay_door(),
+        Puddle => town::puddle(),
+        CoastSiren => town::coast_siren(),
+        Chirp => town::chirp(),
+        FittingOut => town::fitting_out(),
+        Snore => town::snore(),
+        RipCurrent => town::rip_current(),
+        LanternTune => festival::lanterns(),
+        BlossomTune => festival::blossom(),
+        SeasideTune => festival::seaside(),
+        HarvestTune => festival::harvest(),
 
         Tick => fair::tick(),
         Open => fair::open(),

@@ -2,6 +2,7 @@
 //! people, rides.
 
 use super::mixer::{Mixer, Sounding};
+use super::outings::{chute, in_boughs};
 use super::own::{tyres, wash, with_speed};
 use super::radio::Passing;
 use super::scene::{Around, Ride, SoundScene, Underfoot};
@@ -85,6 +86,10 @@ const ROLLS_DB: f32 = 7.0;
 const SLIDES_AT_M_S: f32 = 5.0;
 /// A kayak that goes slower than this is not paddled, in metres per second.
 const PADDLED_FROM_M_S: f64 = 0.7;
+/// How far somebody swims with each stroke, in metres, and how slow they can be without taking
+/// any, in metres per second.
+const STROKE_M: f64 = 1.3;
+const SWIMS_FROM_M_S: f64 = 0.35;
 /// How far off what people do is heard, in metres.
 const MOVES_WITHIN_M: f64 = 40.0;
 /// The speeds a horse goes over from a walk to a trot at, and from a trot to a gallop, in
@@ -495,6 +500,27 @@ impl Others {
                         ..begins
                     });
                 }
+                let climbs = |kind: StandIn| kind == StandIn::Climbing;
+                if mover.kind.is_some_and(|was| climbs(was) != climbs(*kind))
+                    && let Some(boughs) = in_boughs(&scene.around.trees, at, away_m)
+                {
+                    mixer.once(boughs);
+                }
+                if *kind == StandIn::GoingDown
+                    && let Some(chute) = chute(mover.velocity.length() as f32)
+                {
+                    let from = Some((at, mover.velocity.as_vec3()));
+                    mixer.hold(("chute", entity.id.0), Sounding { from, ..chute });
+                }
+                if *kind == StandIn::Swimming
+                    && mover.velocity.length() > SWIMS_FROM_M_S
+                    && mover.stride_m > STROKE_M
+                {
+                    if let Some(held) = self.movers.get_mut(&(false, entity.id.0)) {
+                        held.stride_m = 0.0;
+                    }
+                    mixer.once(Sounding::at(Recipe::Stroke, at));
+                }
                 if *kind == StandIn::Sliding {
                     let velocity = mover.velocity.as_vec3();
                     mixer.hold(
@@ -892,6 +918,8 @@ pub(super) fn beeps(kind: StandIn, size: Vec3) -> bool {
         | StandIn::Sweeper
         | StandIn::FireEngine
         | StandIn::FireEngineHurrying
+        | StandIn::Ambulance
+        | StandIn::AmbulanceHurrying
         | StandIn::Bus => true,
         _ => false,
     }

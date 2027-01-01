@@ -572,3 +572,4 @@ core crate, and any exception to the engineering standards.
 | [1280](1280-rip-currents-go-by-the-tide.md) | Rip currents are strong at low water and weak at high water, and take townspeople too |
 | [1281](1281-the-tide-runs-along-the-coast.md) | The tide runs up the coast while it rises and down while it falls |
 | [1282](1282-rip-currents-are-seen.md) | Sandy water, foam, signs and flags show a rip current |
+| [1310](1310-festivals-playgrounds-and-rips-are-heard.md) | Stations, playgrounds, festivals, coast sirens and rip currents have sounds |

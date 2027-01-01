@@ -328,6 +328,9 @@ pub(crate) struct DrawnBuilt {
     buildings_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
+    /// Those of its shops that are being fitted out to open soon: a place in the doorway of each,
+    /// in Earth-centred metres.
+    fitted_out: Vec<DVec3>,
     /// The awnings over its shops, and its balconies.
     awnings: Awnings,
     /// The rooms of its shops.
@@ -2153,6 +2156,7 @@ struct Making {
 #[derive(Default)]
 struct Found {
     signs: Vec<ShopSign>,
+    fitted_out: Vec<DVec3>,
     awnings: Awnings,
     rooms: Vec<Room>,
     home_rooms: Vec<Room>,
@@ -2242,6 +2246,7 @@ const FINDING: [Act<Making>; 8] = [
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
+        found.fitted_out = fitted_out(tile);
         let places = tile.places.iter();
         found.rooms = places
             .filter_map(|place| {
@@ -2283,6 +2288,24 @@ fn name_of(place: &Place) -> Option<String> {
     }
     let kind = ShopKind::from_index(place.kind)?;
     Some(shop_name(kind, u64::from(place.seed)))
+}
+
+/// How high over its step somebody in a doorway works, in metres.
+const WORKS_UP_M: f64 = 1.3;
+
+/// The shops of a tile that are being fitted out to open soon: a place in the doorway of each,
+/// in Earth-centred metres.
+fn fitted_out(tile: &BuiltTile) -> Vec<DVec3> {
+    let soon = |place: &&Place| place.letting.stage == Stage::OpeningSoon;
+    let doors = tile.places.iter().filter(soon);
+    doors
+        .filter_map(|place| door_of(tile, place))
+        .map(|door| {
+            let (latitude, longitude) = (door.point.latitude_deg, door.point.longitude_deg);
+            let height_m = f64::from(door.floor_m) + WORKS_UP_M;
+            Geodetic::from_degrees(latitude, longitude, height_m).to_ecef()
+        })
+        .collect()
 }
 
 /// The names over the doors of a tile's shops and halls.
@@ -2559,6 +2582,7 @@ fn made_of(making: Making) -> MadeBuilt {
     let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
     let Found {
         signs,
+        fitted_out,
         awnings,
         rooms,
         home_rooms,
@@ -2605,6 +2629,7 @@ fn made_of(making: Making) -> MadeBuilt {
                 .collect(),
             roads: Arc::new(tile.roads),
             signs,
+            fitted_out,
             awnings,
             rooms,
             home_rooms,
@@ -3856,6 +3881,16 @@ impl BuiltLayer {
             .flat_map(|(_, drawn, _)| ow_built::bells(&drawn.buildings))
             .map(|bell| bell.to_ecef())
             .filter(|bell| bell.distance(at) < within_m)
+            .collect()
+    }
+
+    /// The shops nearer to a place in Earth-centred metres than `within_m` that are being fitted
+    /// out to open soon: a place in the doorway of each.
+    pub(crate) fn fitted_out_near(&self, at: DVec3, within_m: f64) -> Vec<DVec3> {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown
+            .flat_map(|(_, drawn, _)| drawn.fitted_out.iter().copied())
+            .filter(|shop| shop.distance(at) < within_m)
             .collect()
     }
 

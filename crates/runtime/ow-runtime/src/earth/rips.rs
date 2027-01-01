@@ -30,6 +30,10 @@ const LEAST_FOAM: f64 = 0.12;
 /// in what steps.
 const LOOKED_M: f64 = 420.0;
 const STEP_M: f64 = 4.0;
+/// How far off a rip is heard, and how far out from the edge of the sea it is loudest, where it
+/// runs against the waves, in metres.
+const HEARD_WITHIN_M: f64 = 90.0;
+const HEARD_OUT_M: f64 = 60.0;
 /// The depths between which foam is on the way out, in metres.
 const FOAM_DEPTH_M: (f64, f64) = (0.5, 6.5);
 /// The ways out are looked for again once the eye has gone so far, in metres, the sea has risen
@@ -433,12 +437,22 @@ pub(crate) struct RipLayer {
     signs_shown: usize,
     /// Whether the signs have to be drawn anew.
     stale_signs: bool,
+    /// The place of a rip that is nearest to the eye, in Earth-centred metres, and how strong
+    /// the rips are, 0 to 1.
+    nearest: Option<(DVec3, f32)>,
 }
 
 impl RipLayer {
     /// How many rips are drawn, and how many signs.
     pub(crate) fn count(&self) -> (usize, usize) {
         (self.rips.len(), self.signs_shown)
+    }
+
+    /// The place of a rip that is nearest to the eye, in Earth-centred metres, and how strong it
+    /// is, 0 to 1, if there is one near enough to be heard at `ear`.
+    pub(crate) fn heard(&self, ear: DVec3) -> Option<(DVec3, f32)> {
+        self.nearest
+            .filter(|(at, _)| at.distance(ear) < HEARD_WITHIN_M)
     }
 
     /// Draws the rips round `eye`, `dt` seconds after the last time.
@@ -452,6 +466,7 @@ impl RipLayer {
     ) {
         let render = ports.render.as_mut();
         erase(render, &mut self.foam);
+        self.nearest = None;
         let waves_m = f64::from(now.sea.swell_m);
         let strongest_m_s = now.laws.rips.strongest_m_s(waves_m, &now.tide);
         let place = Geodetic::from_ecef(eye);
@@ -520,6 +535,19 @@ impl RipLayer {
             rip.draw(&mut mesh, now.laws, &frame, (&ocean, seconds));
         }
         self.foam = show(render, mesh, foam, &frame);
+        let along = |rip: &Rip| {
+            let (edge_m, middle_m) = (rip.edge_m, rip.middle_m);
+            let steps = (HEARD_OUT_M.min(rip.long_m()) / STEP_M) as u32;
+            (0..=steps).map(move |step| {
+                let out_m = f64::from(step) * STEP_M;
+                let at = place_at(now.laws, edge_m - out_m, middle_m);
+                let height_m = now.level_m;
+                Geodetic { height_m, ..at }.to_ecef()
+            })
+        };
+        let places = self.rips.iter().flat_map(along);
+        let nearest = places.min_by(|a, b| a.distance(eye).total_cmp(&b.distance(eye)));
+        self.nearest = nearest.map(|at| (at, strong as f32));
     }
 
     /// Looks for the rips round a place, if that was not done near there just before.
@@ -620,6 +648,9 @@ mod tests {
         let (rips, signs) = layer.count();
         assert!(rips > 0 && signs == rips, "{rips} rips and {signs} signs");
         assert!(layer.foam.is_some());
+        // It is heard near by and not from far off.
+        assert!(layer.heard(eye).is_some_and(|(_, strong)| strong > 0.0));
+        assert_eq!(layer.heard(eye * 1.0001), None);
         let out_m = |layer: &RipLayer| {
             let rip = &layer.rips[0];
             let young = rip.flecks.iter().filter(|fleck| fleck.age_s < 5.0);
