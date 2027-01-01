@@ -1,5 +1,6 @@
 //! Coarser copies of a mesh, for what is too far off for its small parts to be seen.
 
+use super::hand::Hand;
 use super::{Looks, Part};
 use crate::errands::SOUNDS_PRIORITY;
 use ow_math::{DVec3, Vec3};
@@ -141,6 +142,8 @@ impl Fineness {
     pub(crate) fn plainer(self, part: Part) -> Part {
         match (self, part) {
             (Self::Middle | Self::Far, Part::Head(face)) => Part::Head(face.of_anybody()),
+            (Self::Middle | Self::Far, Part::Forearm(_)) => Part::Forearm(Hand::STRAIGHT),
+            (Self::Middle | Self::Far, Part::Hand(_)) => Part::Hand(Hand::STRAIGHT),
             (Self::Far, Part::Chest(worn)) => Part::Chest(worn.seen_afar()),
             _ => part,
         }

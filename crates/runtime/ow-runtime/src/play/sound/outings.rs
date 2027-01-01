@@ -86,7 +86,7 @@ pub(super) struct Outings {
 }
 
 /// How far something leans about its own right, in radians: above 0 with its front up.
-fn leans_rad(entity: &ReplicatedEntity) -> f32 {
+pub(super) fn leans_rad(entity: &ReplicatedEntity) -> f32 {
     let up = entity.transform.translation.normalize_or(DVec3::Y);
     let back = entity.transform.rotation.rotate(Vec3::Z).as_dvec3();
     -(back.dot(up).clamp(-1.0, 1.0).asin() as f32)

@@ -10,6 +10,7 @@ use super::dress::{
     Trunk, Worn, hanging, push_bag, push_shoulders, push_skirt, push_top, push_under,
 };
 use super::form::{Own, PLAIN, Place, light_from_ahead, push_form};
+use super::hand::Hand;
 use super::head::{
     Face, HAIR_OUT, SKULL, SKULL_M, push_beard, push_eyes, push_glasses, push_hair, push_hat,
     push_head, push_helmet, push_mouth, push_shut_lids,
@@ -85,10 +86,10 @@ pub(crate) enum Part {
     UpperArm,
     /// One without a sleeve.
     BareArm,
-    Forearm,
+    Forearm(Hand),
     /// The lower half of a long sleeve, and the hand that comes out of it.
     Sleeve,
-    Hand,
+    Hand(Hand),
     Thigh,
     Shin,
     /// The leg of short trousers, the knee under it and the bare shin.
@@ -129,8 +130,8 @@ impl Part {
             | Self::ShutLids
             | Self::Shoulders(_)
             | Self::BareArm
-            | Self::Forearm
-            | Self::Hand
+            | Self::Forearm(_)
+            | Self::Hand(_)
             | Self::Knee
             | Self::BareShin
             | Self::Foot => Cloth::Skin,
@@ -194,7 +195,7 @@ impl Part {
             let hung =
                 |part: Self, joint: Joint| Self::worn_as(part, looks).map(move |p| (p, joint));
             hung(Self::UpperArm, Joint::Shoulder(side))
-                .chain(hung(Self::Forearm, Joint::Elbow(side)))
+                .chain(hung(Self::Forearm(looks.hand(side)), Joint::Elbow(side)))
                 .chain(hung(Self::Thigh, Joint::Hip(side)))
                 .chain(hung(Self::Shin, Joint::Knee(side)))
                 .chain(hung(Self::Shoe(looks.footwear()), Joint::Ankle(side)))
@@ -245,7 +246,9 @@ impl Part {
         let has_skirt = matches!(bottom, Bottom::Skirt | Bottom::Dress);
         let (first, second) = match self {
             Self::UpperArm if looks.top() == Top::Vest => (Self::BareArm, None),
-            Self::Forearm if looks.has_long_sleeves() => (Self::Sleeve, Some(Self::Hand)),
+            Self::Forearm(hand) if looks.has_long_sleeves() => {
+                (Self::Sleeve, Some(Self::Hand(hand)))
+            }
             Self::Thigh if has_skirt => (Self::Knee, None),
             Self::Thigh if bottom == Bottom::Shorts => (Self::ShortLeg, Some(Self::Knee)),
             Self::Shin if has_skirt || bottom == Bottom::Shorts => (Self::BareShin, None),
@@ -269,13 +272,14 @@ impl Part {
             }
             Self::UpperArm | Self::BareArm => round(of(ARMS) * if is_curved { 0.84 } else { 1.0 }),
             Self::Sleeve => round(of(ARMS).sqrt() * if is_curved { 0.88 } else { 1.0 }),
-            Self::Forearm | Self::Hand => {
+            Self::Forearm(_) | Self::Hand(_) => {
                 round(of(ARMS).sqrt() * if is_curved { 0.86 } else { 1.0 })
             }
-            Self::Thigh | Self::ShortLeg | Self::Knee => {
+            // Both halves of a leg are as wide where they meet.
+            Self::Thigh | Self::ShortLeg | Self::Shin => {
                 round(of(LEGS) * if is_curved { 0.98 } else { 1.0 })
             }
-            Self::Shin | Self::BareShin => {
+            Self::Knee | Self::BareShin => {
                 round(of(LEGS).sqrt() * if is_curved { 0.92 } else { 1.0 })
             }
             Self::Shoe(_) | Self::Foot if is_curved => Vec3::new(0.88, 1.0, 0.9),
@@ -386,10 +390,10 @@ impl Part {
                     (out_m, bright * cuff)
                 },
             ),
-            Self::Hand => {
+            Self::Hand(hand) => {
                 let wrist = [(-0.2, 0.0, 0.024, 0.027), (-0.26, 0.0, 0.021, 0.026)];
                 push_tube(&mut mesh, &wrist, WHITE);
-                push_hand(&mut mesh);
+                hand.push(&mut mesh);
             }
             Self::ShortLeg => push_form(
                 &mut mesh,
@@ -430,18 +434,19 @@ impl Part {
                 ],
                 WHITE,
             ),
-            Self::Forearm => {
+            Self::Forearm(hand) => {
                 push_tube(
                     &mut mesh,
                     &[
                         (0.05, 0.0, 0.037, 0.039),
                         (0.0, 0.0, 0.038, 0.041),
                         (-0.08, 0.0, 0.037, 0.039),
-                        (-0.23, 0.0, 0.025, 0.028),
+                        (-0.225, 0.0, 0.0245, 0.0275),
+                        (-0.262, 0.0, 0.018, 0.024),
                     ],
                     WHITE,
                 );
-                push_hand(&mut mesh);
+                hand.push(&mut mesh);
             }
             Self::Thigh => push_form(
                 &mut mesh,
@@ -524,9 +529,6 @@ fn sleeve_folds(place: Place) -> Own {
     let hem = if place.up_m < -0.225 { 0.88 } else { 1.0 };
     (out_m + at_elbow, bright * by_elbow * hem)
 }
-
-/// The middle of a hand and half its size, from the elbow, in metres.
-const HAND: Vec3 = Vec3::new(0.0, -0.31, -0.006);
 
 /// The colours of a guitar: its sides, its top, its neck and its hole.
 const WOOD: [f32; 4] = [0.2, 0.075, 0.025, 1.0];
@@ -747,57 +749,6 @@ fn push_umbrella(mesh: &mut MeshData) {
     add(mesh, &cloth, (top, turned(CLOTH_LEANS)), Vec3::ONE, WHITE);
 }
 
-/// Where each finger begins ahead of the middle of the hand, how long it is and how thick, from
-/// the first to the last, in metres.
-const FINGERS_M: [(f32, f32, f32); 4] = [
-    (-0.03, 0.074, 0.0092),
-    (-0.0105, 0.084, 0.0095),
-    (0.009, 0.078, 0.009),
-    (0.0265, 0.06, 0.008),
-];
-/// How high over the middle of the hand the fingers begin, in metres.
-const KNUCKLES_M: f32 = -0.004;
-
-/// A palm with four fingers, and the thumb ahead of it.
-fn push_hand(mesh: &mut MeshData) {
-    let knuckles_m = HAND.y + KNUCKLES_M;
-    push_form(
-        mesh,
-        (10, 2),
-        &[
-            (HAND.y + 0.075, HAND.z + 0.004, 0.02, 0.025),
-            (HAND.y + 0.045, HAND.z, 0.0195, 0.034),
-            (HAND.y + 0.015, HAND.z, 0.017, 0.0405),
-            (knuckles_m - 0.004, HAND.z, 0.0135, 0.039),
-        ],
-        WHITE,
-        |_| PLAIN,
-    );
-    for (ahead_m, long_m, thick_m) in FINGERS_M {
-        let ring = |share: f32, thick: f32| {
-            // They are a little closer together at their tips.
-            let back_m = HAND.z + ahead_m * (1.0 - 0.12 * share);
-            let thick_m = thick_m * thick;
-            (knuckles_m - long_m * share, back_m, thick_m, thick_m)
-        };
-        push_form(
-            mesh,
-            (6, 1),
-            &[
-                ring(-0.1, 0.9),
-                ring(0.2, 1.0),
-                ring(0.5, 0.94),
-                ring(0.8, 0.86),
-                ring(1.0, 0.55),
-            ],
-            WHITE,
-            |_| PLAIN,
-        );
-    }
-    let thumb = HAND + Vec3::new(0.0, 0.016, -0.041);
-    push_blob(mesh, thumb, Vec3::new(0.0105, 0.04, 0.0125), WHITE, |_| 1.0);
-}
-
 /// How many corners the rings of a part have, and how many rings a blob has
 /// from top to bottom.
 const SIDES: usize = 10;
@@ -1009,7 +960,7 @@ pub(super) fn squared(way: Vec3) -> f32 {
 pub(crate) fn limb_mesh(part: Part, length_m: f32, looks: Looks, shirt: [f32; 4]) -> MeshData {
     let made_m = match part {
         Part::UpperArm => UPPER_ARM_M,
-        Part::Forearm => FOREARM_M - PALM_M,
+        Part::Forearm(_) => FOREARM_M - PALM_M,
         Part::Thigh => THIGH_M,
         _ => SHIN_M + ANKLE_M,
     };
@@ -1079,7 +1030,7 @@ mod tests {
     fn a_limb_by_itself_fills_the_length_between_its_joints() {
         for (part, past_m) in [
             (Part::UpperArm, 0.06),
-            (Part::Forearm, 0.19),
+            (Part::Forearm(Hand::STRAIGHT), 0.19),
             (Part::Thigh, 0.07),
             (Part::Shin, 0.05),
         ] {
@@ -1108,9 +1059,9 @@ mod tests {
                 Part::BareArm,
                 Part::Skirt,
                 Part::SmallPhone,
-                Part::Forearm,
+                Part::Forearm(Hand::STRAIGHT),
                 Part::Sleeve,
-                Part::Hand,
+                Part::Hand(Hand::STRAIGHT),
                 Part::Thigh,
                 Part::Shin,
                 Part::ShortLeg,

@@ -152,7 +152,7 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
         PlayerActivity::OnRings => &[("Let go", Key::E)],
         PlayerActivity::AtGame => &[("Play", Key::Q), ("Leave", Key::E)],
         PlayerActivity::OnSwing => &[
-            ("Higher", Key::W),
+            ("Forward", Key::W),
             ("Slower", Key::S),
             ("Leap", Key::Space),
             ("Off", Key::E),
@@ -165,11 +165,21 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
         PlayerActivity::OnDome => &[("Down", Key::E)],
         PlayerActivity::Sleeping => &[("Get up", Key::E)],
         PlayerActivity::Surfing => &[("Jump", Key::Space), ("Off", Key::C)],
-        PlayerActivity::Driving | PlayerActivity::Riding => &[
+        PlayerActivity::Driving => &[
             ("Go", Key::W),
             ("Brake", Key::S),
             ("Out", Key::E),
             ("Drift", Key::Space),
+        ],
+        // On two wheels the weight of whoever rides counts: back lifts the front wheel, and
+        // forward with the brake the back one.
+        PlayerActivity::Riding => &[
+            ("Go", Key::W),
+            ("Brake", Key::S),
+            ("Out", Key::E),
+            ("Drift", Key::Space),
+            ("Lift", Key::C),
+            ("Lean", Key::ShiftLeft),
         ],
         PlayerActivity::Boating
         | PlayerActivity::JetSkiing

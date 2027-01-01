@@ -353,6 +353,7 @@ impl Surroundings {
             things: built.map_or_else(Vec::new, |built| {
                 built.sounding_near(world, THINGS_WITHIN_M)
             }),
+            grills: Vec::new(),
             harbor: Harbor::default(),
             rip: None,
             underfoot: underfoot(&standing, &flat, ground, deck, sea_m),

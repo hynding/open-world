@@ -698,6 +698,9 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             });
         }
         port.set_environment(EnvironmentDesc {
+            ambient_from: ow_math::Vec3::new(0.2, 0.0, -0.3),
+            ambient_below: [1.1, 1.0, 0.8],
+            corner_shade: 0.7,
             shimmer: Some(Shimmer {
                 wavers: 1.0,
                 mirrors: 0.5,

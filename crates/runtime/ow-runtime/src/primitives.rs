@@ -4,6 +4,7 @@ use crate::apart::Marks;
 use crate::beasts::push_beast;
 use crate::bike_mesh::push_bike;
 use crate::body::Costume;
+use crate::body::Hand;
 use crate::body::{
     Cloth, Fineness, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh,
 };
@@ -1514,7 +1515,7 @@ pub(crate) fn figure_mesh_of(
                 StandIn::Head => head_mesh(size, looks, color),
                 StandIn::Hips => torso_mesh(size, looks.color(Cloth::Trousers, color)),
                 StandIn::UpperArm => limb(Part::UpperArm),
-                StandIn::Forearm => limb(Part::Forearm),
+                StandIn::Forearm => limb(Part::Forearm(Hand::STRAIGHT)),
                 StandIn::Thigh => limb(Part::Thigh),
                 StandIn::Shin => limb(Part::Shin),
                 _ => torso_mesh(size, color),

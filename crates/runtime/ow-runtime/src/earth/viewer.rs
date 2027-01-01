@@ -111,6 +111,7 @@ use crate::play::{
 };
 use crate::play::{is_marker, round_of_tile};
 use crate::sea::swell_trains;
+use crate::speed_page::{Shown, SpeedPage};
 use crate::telescope_mesh::LOOKS_FROM_M;
 use crate::voyages::SeaRoute;
 use crate::{
@@ -140,7 +141,7 @@ use ow_traffic::Lamp;
 use ow_viewer::{MapStyle, ground_at};
 use ow_weather::{Climate, Weather};
 use ow_wildlife::Outdoors;
-use ow_world::{DeviceReport, Governor, QualitySettings, QualityTier, Resolution};
+use ow_world::{DeviceReport, Governor, QualitySettings, QualityTier, Resolution, Saver};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::f64::consts::FRAC_PI_3;
@@ -183,6 +184,8 @@ const CLEAR_COVER: f64 = 0.1;
 /// Once detail is this many times coarser than the tier's own, because the
 /// device cannot keep up, the sun's shadows go too.
 const NO_SHADOWS_FROM_SCALE: f64 = 3.0;
+/// The key that shows how fast the game is, and hides it again.
+const SPEED_KEY: Key = Key::F3;
 /// How long the device has to keep up in full detail before they come back,
 /// in seconds.
 const SHADOWS_BACK_AFTER_S: f64 = 60.0;
@@ -546,6 +549,8 @@ pub struct EarthViewer {
     squirrels: Squirrels,
     kerb_bins: BinLayer,
     holidays: HolidayLayer,
+    /// What is cooked on the grills in gardens near by, in Earth-centred metres.
+    hot_grills: Vec<DVec3>,
     garlands: GarlandLights,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
@@ -574,6 +579,10 @@ pub struct EarthViewer {
     /// stand.
     turning: Vec<BigWheel>,
     governor: Governor,
+    /// What spares the battery.
+    saver: Saver,
+    /// The page that shows how fast the game is, while the player wants it.
+    speed: SpeedPage,
     /// The most dots the tier draws, what share of the screen's that is now, and what the
     /// renderer was last told.
     most_px: f64,
@@ -1047,6 +1056,7 @@ impl EarthViewer {
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             holidays: HolidayLayer::default(),
+            hot_grills: Vec::new(),
             garlands: GarlandLights::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
@@ -1070,6 +1080,8 @@ impl EarthViewer {
                 .map(|wheel| BigWheel::new(wheel.shape.clone()))
                 .collect(),
             governor: Governor::new(60.0),
+            saver: Saver::default(),
+            speed: SpeedPage::default(),
             most_px: f64::INFINITY,
             resolution: Resolution::default(),
             sharpness: 1.0,
@@ -2421,6 +2433,8 @@ impl EarthViewer {
         around.go_by_a_cave(cave);
         around.rip = self.rips.heard(ear.translation);
         around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
+        around.placed.extend_from_slice(self.holidays.heard());
+        around.grills.clone_from(&self.hot_grills);
         if let Some(built) = &self.built {
             around.harbor = self.docks.heard(ear.translation, HARBOR_HEARD_M, built);
         }
@@ -2484,6 +2498,8 @@ impl EarthViewer {
                 quiet: self.landmarks.ruined(),
             }),
         };
+        let telemetry = &mut context.ports.telemetry;
+        let span = telemetry.begin_span("view.sound");
         let audio = context.ports.audio.as_mut();
         if film.as_ref().is_some_and(|film| film.is_made) {
             let fixed = &self.config.fixed_sounds;
@@ -2494,6 +2510,7 @@ impl EarthViewer {
         } else {
             play.sound.update(audio, &scene);
         }
+        telemetry.end_span(span);
         true
     }
 
@@ -3328,6 +3345,37 @@ impl EarthViewer {
             .collect()
     }
 
+    /// Puts the page over the game that shows how fast it is, or takes it down.
+    fn show_speed(&mut self, context: &mut ClientContext<'_>, widgets: &mut Vec<PlacedWidget>) {
+        if Self::pressed(context.input, SPEED_KEY) {
+            context.settings.shows_speed = !context.settings.shows_speed;
+        }
+        if !context.settings.shows_speed {
+            self.speed.close();
+            return;
+        }
+        let fineness = Shown {
+            tier: self.tier.name(),
+            for_time: self.governor.scale(),
+            for_battery: self.saver.scale(),
+            sharpness: self.sharpness,
+            tile_memory_bytes: self.tile_memory_bytes as f64 * BUILT_AND_TERRAIN_SHARES,
+        };
+        let text_scale = context.settings.text_scale(context.viewport);
+        let ports = &*context.ports;
+        let tell = || {
+            let recent = ports.telemetry.recent();
+            (recent, ports.render.stats(), fineness)
+        };
+        widgets.extend_from_slice(self.speed.widgets(
+            context.real_seconds,
+            (context.viewport, text_scale),
+            &self.interpreter,
+            tell,
+            context.health,
+        ));
+    }
+
     /// Opens the settings, takes what is chosen in them, and closes them.
     /// `busy` is whether the keys are for something else. Returns whether they
     /// were open.
@@ -3386,6 +3434,16 @@ impl EarthViewer {
                     Pressed::Save(wish) => {
                         self.menu = None;
                         context.wish_save(wish);
+                        break;
+                    }
+                    Pressed::WriteSpeed => {
+                        self.menu = None;
+                        context.health.ask_to_write();
+                        break;
+                    }
+                    Pressed::Report(is_kept) => {
+                        self.menu = None;
+                        context.end_report(is_kept);
                         break;
                     }
                     Pressed::Leave => {
@@ -4310,16 +4368,21 @@ impl ClientModule for EarthViewer {
         }
 
         let error_scale = if self.config.adaptive_detail {
+            let power = context.health.vitals().power;
+            let charge = power
+                .running_down()
+                .filter(|_| context.settings.spares_battery);
             self.governor.frame(context.real_seconds)
+                * self.saver.frame(charge, context.real_seconds)
         } else {
             1.0
         };
         self.set_sharpness(context, error_scale);
         // Detail far off goes first, then some of the dots, then the shadows, which come back when
         // there is time to spare again.
-        if error_scale > NO_SHADOWS_FROM_SCALE {
+        if self.governor.scale() > NO_SHADOWS_FROM_SCALE {
             self.no_shadows_s = SHADOWS_BACK_AFTER_S;
-        } else if error_scale <= 1.0 {
+        } else if self.governor.scale() <= 1.0 {
             self.no_shadows_s = (self.no_shadows_s - context.elapsed_seconds).max(0.0);
         }
         // From higher over the ground than they reach there is nothing for
@@ -4612,10 +4675,8 @@ impl ClientModule for EarthViewer {
             if turned_round {
                 Hud::mirror(&mut own, text_scale - 1.0);
             }
-            if self.play.is_some() {
-                let told = own.iter().chain(context.on_screen);
-                super::pins::clear_of_told(&mut widgets, told, (wide_px, high_px));
-            }
+            let told = own.iter().chain(context.on_screen);
+            super::pins::clear_of_told(&mut widgets, told, (wide_px, high_px));
             widgets.append(&mut own);
             widgets.extend(self.over_the_middle(
                 context.status,
@@ -4633,16 +4694,21 @@ impl ClientModule for EarthViewer {
                 },
             };
             interface.widgets.extend(self.studio.beside(context));
+            self.show_speed(context, &mut interface.widgets);
             interface.widgets.extend_from_slice(context.on_screen);
             interface
         };
         let _ = context.ports.ui.submit(interface);
         context.ports.telemetry.end_span(span);
+        // What follows is told apart for whoever looks at how fast the game is.
+        let mut part = None;
+        context.ports.next_span(&mut part, "view.sky");
         let sea = self.sea(context);
         context.ports.render.set_sea(sea);
         self.under_sea_m = self.depth_of_eye_m(&sea);
         self.sky.set_under_sea(self.under_sea_m);
         self.sky.set_deep(self.drains.holds(self.camera.eye()));
+        self.sky.set_roofed(self.indoors(self.camera.eye()));
         let shade = self
             .sky
             .toward()
@@ -4665,9 +4731,13 @@ impl ClientModule for EarthViewer {
         self.show_airliners(context, &light);
         self.show_voyages(context, &sea);
         // Nothing of the sky is seen from under the water.
+        context.ports.next_span(&mut part, "view.plants");
         self.grow_plants(context);
+        context.ports.next_span(&mut part, "view.life");
         self.show_small_life(context, self.camera.eye(), by_light_rad);
+        context.ports.next_span(&mut part, "view.effects");
         self.shade_under_things(context, self.camera.eye());
+        context.ports.next_span(&mut part, "view.sky");
         let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         // The deck off the sea is drawn where it is, and the other clouds over it.
@@ -4718,6 +4788,7 @@ impl ClientModule for EarthViewer {
             .draw(context, eye, elapsed, &|latitude_rad, longitude_rad| {
                 terrain?.ground_height_m(latitude_rad, longitude_rad)
             });
+        context.ports.next_span(&mut part, "view.sea");
         self.wakes.update(
             context.ports,
             (context.snapshot, self.voyages.hulls()),
@@ -4821,6 +4892,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.fish", self.bay.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
+        context.ports.next_span(&mut part, "view.effects");
         if let Some(from) = self.config.fireworks_from {
             let is_seen = self.under_sea_m.is_none() && !context.settings.calm_lights;
             let on = context
@@ -4883,7 +4955,9 @@ impl ClientModule for EarthViewer {
             let rain_mm_h = weather.map_or(0.0, |weather| weather.rain_mm_h);
             let hot = (built.grills_near(eye, grills::COOKING_WITHIN_M).into_iter())
                 .filter(|at| grills::is_hot(*at, local_hours, rain_mm_h));
-            fires.extend(hot.map(grills::over_grill));
+            let hot: Vec<Fire> = hot.map(grills::over_grill).collect();
+            self.hot_grills = hot.iter().map(|fire| fire.crown).collect();
+            fires.extend(hot);
             fires.extend(grills::over_trucks(context.snapshot, eye));
         }
         for noise in context.noises {
@@ -5134,6 +5208,7 @@ impl ClientModule for EarthViewer {
                 things,
             );
         }
+        context.ports.next_span(&mut part, "view.near");
         if let Some(built) = self.built.as_mut() {
             built.let_fall(context.ports.render.as_mut(), elapsed);
             built.detail_near(context.ports, &mut self.inbox, eye);
@@ -5153,6 +5228,7 @@ impl ClientModule for EarthViewer {
                 .telemetry
                 .gauge("built.escalators", self.escalators.count() as f64);
         }
+        context.ports.next_span(&mut part, "view.effects");
         let stages: Vec<Transform> = context
             .snapshot
             .entities
@@ -5189,6 +5265,7 @@ impl ClientModule for EarthViewer {
             &light,
             power,
         );
+        context.ports.end_spans(&mut part);
         let under = if self.indoors(eye) {
             Overhead::Room
         } else if self.is_shaded(light.sun_direction) {

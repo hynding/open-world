@@ -3,7 +3,8 @@
 //! which is drawn apart because it turns.
 
 use crate::apart::Marks;
-use crate::car_mesh::{push_face, push_post};
+use crate::car_mesh::{push_line, push_post};
+use crate::loft::{Oval, oval, places_along, push_loft, smoothed};
 use crate::primitives::{push_box, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
@@ -43,8 +44,9 @@ const fn ring(back: f32, wide: f32, low: f32, high: f32) -> Ring {
 }
 
 /// The body from the nose to the end of the tail.
-const RINGS: [Ring; 11] = [
-    ring(-NOSE_SHARE, 0.22, 0.27, 0.36),
+const RINGS: [Ring; 12] = [
+    ring(-NOSE_SHARE, 0.05, 0.31, 0.335),
+    ring(-0.2315, 0.22, 0.27, 0.38),
     ring(-0.215, 0.6, 0.2, 0.46),
     ring(-0.165, 0.88, 0.16, 0.6),
     ring(-0.1, 1.0, 0.145, 0.73),
@@ -56,27 +58,95 @@ const RINGS: [Ring; 11] = [
     ring(0.68, 0.09, 0.555, 0.615),
     ring(0.7, 0.05, 0.57, 0.6),
 ];
-/// The pieces of the body, from the nose, whose sides and top are glass.
-const GLAZED: usize = 4;
+/// How far along glass reaches, from the nose back, and where the posts between its panes are, as
+/// shares of the length behind the balance point.
+const GLASS_BACK: (f32, f32) = (-0.222, 0.055);
+const POSTS: [f32; 2] = [-0.108, -0.024];
+/// How wide such a post is, as a share of the length.
+const POST_SHARE: f32 = 0.007;
+/// From how far up glass begins and to where it reaches, from -1 at the belly to 1 at the roof,
+/// and from how far back the roof is not glass.
+const GLASS_UP: (f32, f32) = (-0.3, 0.9);
+const ROOF_FROM: f32 = -0.108;
+/// How near to the tip the nose is a lamp, as a share of the length.
+const LAMP_SHARE: f32 = 0.0035;
+/// How square the body is across: 1 for an oval, less for a box.
+const SQUARE: f32 = 0.82;
+/// The cowl round the mast, as the body is.
+const COWL: [Ring; 5] = [
+    ring(-0.075, 0.1, 0.7, 0.74),
+    ring(-0.055, 0.42, 0.68, 0.82),
+    ring(0.0, 0.52, 0.66, 0.88),
+    ring(0.07, 0.44, 0.64, 0.84),
+    ring(0.14, 0.16, 0.6, 0.68),
+];
 
-/// The eight corners of a ring, counter-clockwise seen from behind, from the
-/// lower right.
-fn corners(ring: &Ring, size: Vec3, floor: f32) -> [Vec3; 8] {
-    let half = ring.wide * size.z * CABIN_SHARE * 0.5;
-    let (low, high) = (floor + ring.low * size.y, floor + ring.high * size.y);
-    let tall = high - low;
-    let z = ring.back * size.z;
-    let at = |x: f32, up: f32| Vec3::new(half * x, low + tall * up, z);
-    [
-        at(0.55, 0.0),
-        at(1.0, 0.24),
-        at(0.94, 0.68),
-        at(0.5, 1.0),
-        at(-0.5, 1.0),
-        at(-0.94, 0.68),
-        at(-1.0, 0.24),
-        at(-0.55, 0.0),
-    ]
+/// A ring as an oval for one of `size` that stands on `floor`.
+fn across(ring: &Ring, size: Vec3, floor: f32) -> Oval {
+    oval(
+        ring.back * size.z,
+        (
+            ring.wide * size.z * CABIN_SHARE * 0.5,
+            (ring.high - ring.low) * size.y * 0.5,
+        ),
+        floor + (ring.high + ring.low) * 0.5 * size.y,
+    )
+}
+
+/// Adds the cabin with its glass, the tail and the cowl round the mast, all as one round body.
+fn push_body(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    let l = size.z;
+    let body = RINGS.each_ref().map(|ring| across(ring, size, floor));
+    let mut places = places_along(&body, 4, l * 0.1);
+    let edges = POSTS.iter().flat_map(|post| {
+        let half = POST_SHARE * 0.5;
+        [(post - half) * l, (post + half) * l]
+    });
+    places.extend(edges.chain([GLASS_BACK.0 * l, GLASS_BACK.1 * l]));
+    places.sort_by(f32::total_cmp);
+    places.dedup_by(|a, b| (*a - *b).abs() < l * 0.001);
+    let body = smoothed(&body, places);
+    let under = shade(color, 0.75);
+    push_loft(mesh, &body, (0.0, SQUARE), |number, (_, up)| {
+        let middle = match (body.get(number), body.get(number + 1)) {
+            (Some(from), Some(to)) => (from.z + to.z) * 0.5 / l,
+            // The end of the nose is a lamp, and that of the tail is not.
+            (_, _) => return color,
+        };
+        if number == 0 || middle < LAMP_SHARE - NOSE_SHARE {
+            return LAMP;
+        }
+        let is_post = POSTS
+            .iter()
+            .any(|post| (middle - post).abs() < POST_SHARE * 0.5);
+        let is_glass = (GLASS_BACK.0..GLASS_BACK.1).contains(&middle)
+            && up > GLASS_UP.0
+            && (up < GLASS_UP.1 || middle < ROOF_FROM)
+            && !is_post;
+        if is_glass {
+            GLASS
+        } else if up < -0.6 {
+            under
+        } else {
+            color
+        }
+    });
+    // The post down the middle of the front.
+    let front = body.iter().filter(|own| {
+        let along = own.z / l;
+        (GLASS_BACK.0..=ROOF_FROM + POST_SHARE).contains(&along)
+    });
+    let front: Vec<Vec3> = front
+        .map(|own| Vec3::new(0.0, own.up + own.half.1, own.z))
+        .collect();
+    for pair in front.windows(2) {
+        if let [from, to] = pair {
+            push_line(mesh, POST_SHARE * l * 0.7, (*from, *to), color);
+        }
+    }
+    let cowl = COWL.each_ref().map(|ring| across(ring, size, floor));
+    let cowl = smoothed(&cowl, places_along(&cowl, 3, l));
+    push_loft(mesh, &cowl, (0.0, SQUARE), |_, _| shade(color, 0.85));
 }
 
 /// Adds a helicopter without its main rotor. `size` is the rotor's width, the
@@ -89,60 +159,11 @@ pub(crate) fn push_helicopter(
     marks: &mut Marks,
 ) {
     let (h, l) = (size.y, size.z);
-    let rings = RINGS.map(|ring| corners(&ring, size, floor));
-    for (piece, pair) in rings.windows(2).enumerate() {
-        let [front, back] = pair else { continue };
-        for side in 0..8 {
-            let next = (side + 1) % 8;
-            // Side 0 and 6 are the lower flanks, 7 the belly.
-            let glass = piece < GLAZED && (1..=5).contains(&side) && !(piece == 3 && side == 3);
-            let paint = match side {
-                _ if glass => GLASS,
-                7 => shade(color, 0.7),
-                0 | 6 => shade(color, 0.9),
-                _ => color,
-            };
-            push_face(
-                mesh,
-                [front[side], front[next], back[next], back[side]],
-                paint,
-            );
-        }
-    }
-    // The ends of the nose and the tail.
-    for (ends, ahead) in [(&rings[0], true), (&rings[RINGS.len() - 1], false)] {
-        for step in [1, 3, 5] {
-            let (a, b, c, d) = (ends[0], ends[step], ends[step + 1], ends[(step + 2) % 8]);
-            let face = if ahead { [d, c, b, a] } else { [a, b, c, d] };
-            push_face(mesh, face, if ahead { LAMP } else { color });
-        }
-    }
-    // Frames between the panes, and the doors' edge.
+    push_body(mesh, size, floor, color);
     let half = l * CABIN_SHARE * 0.5;
-    for piece in [2, 3, 4] {
-        for side in [2_usize, 5] {
-            let ring = &rings[piece];
-            let (from, to) = if side == 2 {
-                (ring[1], ring[2])
-            } else {
-                (ring[6], ring[5])
-            };
-            push_post(mesh, from, to, color);
-        }
-        push_post(mesh, rings[piece][2], rings[piece][3], color);
-        push_post(mesh, rings[piece][5], rings[piece][4], color);
-    }
-    push_post(mesh, rings[1][3], rings[3][3], color);
-    push_post(mesh, rings[1][4], rings[3][4], color);
 
-    // The mast in its cowl, up to the rotor's hub.
+    // The mast, up to the rotor's hub.
     let up = |share: f32| floor + share * h;
-    push_box(
-        mesh,
-        Vec3::new(0.0, (up(0.72) + up(0.86)) * 0.5, l * 0.02),
-        Vec3::new(half * 0.7, up(0.86) - up(0.72), l * 0.1),
-        shade(color, 0.85),
-    );
     push_box(
         mesh,
         Vec3::new(0.0, (up(0.8) + up(1.0)) * 0.5, 0.0),

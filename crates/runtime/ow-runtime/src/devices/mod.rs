@@ -1580,6 +1580,9 @@ mod tests {
         let lifted = "Press Q to fill your balloons. C with Q for more";
         let car = labels(PlayerActivity::Driving, lifted);
         assert!(has(&car, "Q") && has(&car, "C"), "{car:?}");
+        // What a rider does with their weight has no key that is asked for, and no stick.
+        let bike = labels(PlayerActivity::Riding, "");
+        assert!(has(&bike, "Lift") && has(&bike, "Lean"), "{bike:?}");
     }
 
     #[test]

@@ -18,6 +18,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PlayerInput};
+use ow_sound::NoiseKind;
 use ow_weather::Weather;
 use std::collections::HashSet;
 
@@ -70,6 +71,8 @@ pub(super) struct Toll {
     pub(super) thrown: Vec<(PeerId, usize, f64)>,
     /// What is written in the log.
     pub(super) told: Vec<String>,
+    /// What was heard of it where it is, each with how hard in joules.
+    pub(super) heard: Vec<(NoiseKind, f64)>,
     /// What riders are told on the screen.
     pub(super) said: Vec<(PeerId, &'static str)>,
     /// Loose things that were run into, and the push each is given, in kilogram metres per
@@ -279,6 +282,9 @@ impl PlayServer {
             said.extend(toll.said);
             shoved.extend(toll.shoved);
             unit.place = place_of(&frame, position);
+            for (kind, energy_j) in toll.heard {
+                self.noise.make(kind, unit.place.to_ecef(), energy_j);
+            }
             if rider.is_some() {
                 unit.burn(toll.power_w, dt, &self.garage.fuel);
             }

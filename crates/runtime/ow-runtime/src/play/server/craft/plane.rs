@@ -17,6 +17,7 @@ use ow_flight::{FlightControls, FlightReport, Flyer, PlaneMake, PlaneRules, Rigg
 use ow_math::{DVec3, Vec3};
 use ow_port_physics::Shape;
 use ow_session::Rigged;
+use ow_sound::NoiseKind;
 use ow_vehicles::{Parts, plane_part};
 
 /// A bank steeper than this wrecks an aeroplane that lands with it, in radians.
@@ -47,6 +48,9 @@ const JET_NOSE_HALF_M: Vec3 = Vec3::new(0.55, 0.45, 0.8);
 const WALL_LEANS: f32 = 0.7;
 /// The share of a car's strength that coming down on its belly costs a jet.
 const BELLY_COSTS: f64 = 0.08;
+/// The wheels of an aeroplane that comes down faster than the first of these and goes faster than
+/// the second are heard to meet the runway, in metres per second.
+const CHIRPS_FROM_M_S: (f64, f64) = (0.25, 12.0);
 /// Below this speed an aeroplane that nobody flies stands, in metres per second.
 const STANDS_BELOW_M_S: f64 = 0.5;
 /// How far an aeroplane without its nose wheel stands on its nose, in radians.
@@ -238,6 +242,12 @@ fn meet(
             "an aeroplane came down on its belly at {speed:.0} m/s"
         ));
         return;
+    }
+    if flown.on_wheels && !flown.is_on_water {
+        let (sinks_m_s, goes_m_s) = CHIRPS_FROM_M_S;
+        if sink > sinks_m_s && speed > goes_m_s {
+            toll.heard.push((NoiseKind::TyreChirp, 0.0));
+        }
     }
     // The bed of the sea is not what floats come down on.
     let level = if flown.is_on_water { 1.0 } else { flown.level };

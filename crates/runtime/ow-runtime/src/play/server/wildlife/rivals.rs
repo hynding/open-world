@@ -3,6 +3,7 @@
 use super::{GroupUnit, Wildlife};
 use ow_geo::Geodetic;
 use ow_math::{DVec3, SeededRng};
+use ow_sound::NoiseKind;
 use ow_wildlife::{Species, Stand};
 
 /// How far off a neighbour may live for one to stray onto its ground, in metres.
@@ -11,6 +12,10 @@ const NEIGHBOURS_WITHIN_M: f64 = 420.0;
 const SEEN_WITHIN_M: f64 = 220.0;
 /// How often it is asked who strays, in seconds.
 const ASKS_EVERY_S: f64 = 2.0;
+/// How often two that are at each other make themselves heard, in seconds, and how much later the
+/// one answers the other, as a share of that.
+const CALLS_EVERY_S: f64 = 1.9;
+const ANSWERS_AFTER: f64 = 0.45;
 /// Mixed into the number of the question for the answer.
 const STRAY_SALT: u64 = 0x0073_7472_6179;
 
@@ -26,8 +31,23 @@ struct One {
 pub(super) enum Told {
     /// One has set off after another of a kind, at a place.
     SetsOff(Species, Species, Geodetic),
+    /// One of a kind makes itself heard at another, at a place in Earth-centred metres.
+    Calls(Species, DVec3),
     /// One of a kind has gone off to the ground of a neighbour so far away, in metres.
     Strays(Species, f64),
+}
+
+/// What is heard of one of a kind that is at odds with another, if it has a voice.
+pub(super) fn voice_of(species: Species) -> Option<NoiseKind> {
+    Some(match species {
+        Species::Cat => NoiseKind::Yowl,
+        Species::Raccoon => NoiseKind::Chitter,
+        Species::Coyote | Species::Bobcat | Species::MountainLion => NoiseKind::Growl,
+        Species::Crow => NoiseKind::Caw,
+        Species::Hawk => NoiseKind::Shriek,
+        Species::Owl => NoiseKind::Hoot,
+        _ => return None,
+    })
 }
 
 fn middle_of(unit: &GroupUnit) -> DVec3 {
@@ -133,7 +153,23 @@ impl Wildlife {
             let Some(animal) = unit.group.animals.get_mut(one.index) else {
                 continue;
             };
-            match animal.holds_against(at, one.species, &self.territory, dt) {
+            let stand = animal.holds_against(at, one.species, &self.territory, dt);
+            let meets_a_stray =
+                (self.groups.get(rival.unit)).is_some_and(|theirs| theirs.group.is_straying());
+            if stand != Stand::LetsBe && meets_a_stray {
+                // Each has its own time, and no two pairs the same.
+                let apart = SeededRng::new(one.unit as u64).next_f64();
+                let turn =
+                    |seconds: f64, after: f64| (seconds / CALLS_EVERY_S - apart - after).floor();
+                let calls = |after: f64| turn(seconds, after) > turn(seconds - dt, after);
+                if calls(0.0) || stand == Stand::SetsOff {
+                    told.push(Told::Calls(one.species, one.at));
+                }
+                if calls(ANSWERS_AFTER) {
+                    told.push(Told::Calls(rival.species, rival.at));
+                }
+            }
+            match stand {
                 Stand::Stares => stared_at.push((rival.unit, rival.index, one.at)),
                 Stand::SetsOff => {
                     driven.push((rival.unit, rival.index, one.at));

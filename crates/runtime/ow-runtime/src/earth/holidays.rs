@@ -6,6 +6,7 @@
 
 use crate::ClientPorts;
 use crate::car_mesh::push_face;
+use crate::play::sound::is_heard;
 use crate::primitives::{push_box, shade};
 use ow_agents::{Holiday, HolidayRules};
 use ow_built::{Building, GeoPoint, HouseDoor};
@@ -189,6 +190,7 @@ pub(crate) struct HolidayLayer {
     looked: Option<(DVec3, u8, usize)>,
     houses: Vec<(Facade, f64)>,
     trees: Vec<Trunk>,
+    heard: Vec<(Prop, DVec3)>,
     holiday: Option<Holiday>,
     is_lit: bool,
     is_stale: bool,
@@ -261,6 +263,8 @@ struct Dressing {
     cloth: MeshData,
     shining: MeshData,
     is_lit: bool,
+    /// What of it is heard, and where its middle is.
+    heard: Vec<(Prop, Vec3)>,
 }
 
 impl Dressing {
@@ -345,6 +349,9 @@ impl Dressing {
             let size = prop.size_m();
             let at = before.at(side * (aside_m + size.x * 0.5), ground_m, LAWN_OUT_M);
             self.model(before, *prop, at, *color);
+            if is_heard(*prop) {
+                self.heard.push((*prop, at + Vec3::Y * (size.y * 0.5)));
+            }
             aside_m += size.x + LAWN_GAP_M;
         }
     }
@@ -569,6 +576,12 @@ impl HolidayLayer {
         self.houses.len() + self.trees.len()
     }
 
+    /// What stands on the lawns of the houses that are dressed and is heard, and where, in
+    /// Earth-centred metres.
+    pub(crate) fn heard(&self) -> &[(Prop, DVec3)] {
+        &self.heard
+    }
+
     /// Whether it is time to look which are near `eye`, when it is so near a holiday and so many
     /// `tiles` of the map are there.
     pub(crate) fn wants_a_look(&self, eye: DVec3, holiday: Option<Holiday>, tiles: usize) -> bool {
@@ -647,6 +660,7 @@ impl HolidayLayer {
             cloth: MeshData::default(),
             shining: MeshData::default(),
             is_lit,
+            heard: Vec::new(),
         };
         for (facade, ground_m) in &self.houses {
             let (sin, cos) = facade.faces_rad.sin_cos();
@@ -660,6 +674,10 @@ impl HolidayLayer {
         for (foot, trunk) in &self.trees {
             dressing.tree(middle.to_local(foot.to_ecef()).as_vec3(), *trunk);
         }
+        let heard = dressing.heard.into_iter();
+        self.heard = heard
+            .map(|(prop, at)| (prop, middle.to_world(at.as_dvec3())))
+            .collect();
         let at = Transform::from_translation(middle.origin)
             .with_rotation(middle.orientation().as_quat());
         for (mesh, shines) in [(dressing.cloth, false), (dressing.shining, true)] {
@@ -702,6 +720,7 @@ impl HolidayLayer {
     }
 
     fn clear(&mut self, render: &mut dyn RenderPort) {
+        self.heard.clear();
         for (mesh, instance) in self.drawn.drain(..) {
             let _ = render.despawn_instance(instance);
             let _ = render.destroy_mesh(mesh);
@@ -828,6 +847,7 @@ mod tests {
             cloth: MeshData::default(),
             shining: MeshData::default(),
             is_lit: true,
+            heard: Vec::new(),
         };
         for set in DECEMBER_LAWNS.iter().chain(&HALLOWEEN_LAWNS) {
             dressing.lawn(before, (1.0, 0.0), Some(set));

@@ -17,6 +17,10 @@ const KNOCK_J: f32 = 10.0;
 /// plank, in joules.
 const CRASH_J: f32 = 100_000.0;
 const SNAP_J: f32 = 2_000.0;
+/// The same for what goes into the water, in joules, a person who jumps in, and for a bike that
+/// comes down on its wheels, from about a metre.
+const PLUNGE_J: f32 = 1_500.0;
+const SPRINGS_J: f32 = 2_500.0;
 /// The energy at which a building's own sound is as loud as [`Recipe::level_db`] says, in
 /// joules: a house of two storeys. What breaks timber or walls with less than the second
 /// number is part of a building, and more is one that comes down whole.
@@ -157,12 +161,36 @@ pub enum NoiseKind {
     AlarmOff,
     /// A flower was cut.
     Snip,
+    /// The wheels of an aeroplane met the ground.
+    TyreChirp,
+    /// A bike came down on its wheels. Its energy says how hard.
+    SpringsLand,
+    /// A tree begins to come down.
+    TreeCreaks,
+    /// A tree came down.
+    TreeLands,
+    /// Somebody saws with a chain saw. It is said anew each second that they do.
+    Saws,
+    /// A horn set off a race.
+    AirHorn,
+    /// A cat yowled at another.
+    Yowl,
+    /// A raccoon scolded another.
+    Chitter,
+    /// A coyote or a large cat growled.
+    Growl,
+    /// A crow cawed at something.
+    Caw,
+    /// A hawk shrieked at another.
+    Shriek,
+    /// An owl hooted at another.
+    Hoot,
 }
 
 impl NoiseKind {
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 56] = [
+    const PLAIN: [(Self, Recipe); 68] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -219,6 +247,18 @@ impl NoiseKind {
         (Self::CoastSiren, Recipe::CoastSiren),
         (Self::AlarmOff, Recipe::Chirp),
         (Self::Snip, Recipe::Snip),
+        (Self::TyreChirp, Recipe::TyreChirp),
+        (Self::SpringsLand, Recipe::SpringsLand),
+        (Self::TreeCreaks, Recipe::TreeCreaks),
+        (Self::TreeLands, Recipe::CrownLands),
+        (Self::Saws, Recipe::ChainSaw),
+        (Self::AirHorn, Recipe::AirHorn),
+        (Self::Yowl, Recipe::Yowl),
+        (Self::Chitter, Recipe::Chitter),
+        (Self::Growl, Recipe::Growl),
+        (Self::Caw, Recipe::Crow),
+        (Self::Shriek, Recipe::Hawk),
+        (Self::Hoot, Recipe::Hoot),
     ];
 
     fn numbers(self) -> [u8; 3] {
@@ -253,8 +293,9 @@ pub struct Noise {
     pub kind: NoiseKind,
     /// Where, in metres of the world.
     pub at: DVec3,
-    /// How hard, in joules, of what knocks, what breaks and what goes off. Of a building
-    /// that creaks, with how much it would come down. Of anything else it says nothing.
+    /// How hard, in joules, of what knocks, what breaks, what goes off, what goes into the
+    /// water and a bike that lands. Of a building that creaks, with how much it would come down.
+    /// Of anything else it says nothing.
     pub energy_j: f32,
 }
 
@@ -342,6 +383,15 @@ impl Noise {
                 };
                 let broken = Voicing::with_energy(Recipe::Broken(material), energy_j, usual_j);
                 (broken, None)
+            }
+            // Of a splash that says nothing of it, nothing is known but that there was one.
+            NoiseKind::Splash if energy_j > 0.0 => {
+                let plunge = Voicing::with_energy(Recipe::Splash, energy_j, PLUNGE_J);
+                (plunge, None)
+            }
+            NoiseKind::SpringsLand => {
+                let lands = Voicing::with_energy(Recipe::SpringsLand, energy_j, SPRINGS_J);
+                (lands, None)
             }
             plain => {
                 let recipe = NoiseKind::PLAIN
@@ -529,6 +579,27 @@ mod tests {
         };
         assert_eq!(creaks(0.0), Recipe::Creak);
         assert_eq!(creaks(1.0e9), Recipe::Groan);
+    }
+
+    #[test]
+    fn a_coin_in_a_fountain_is_not_a_person_who_jumps_in() {
+        let first = |kind: NoiseKind, energy_j: f32| {
+            let noise = Noise {
+                kind,
+                ..struck(Material::Wood, Material::Wood, energy_j)
+            };
+            noise.voicings().next().unwrap()
+        };
+        let usual = Voicing::plain(Recipe::Splash);
+        assert_eq!(first(NoiseKind::Splash, 0.0), usual);
+        let coin = first(NoiseKind::Splash, 0.4);
+        assert!(coin.level_db < usual.level_db - 25.0 && coin.pitch > usual.pitch);
+        let chest = first(NoiseKind::Splash, 9_000.0);
+        assert!(chest.level_db > usual.level_db + 5.0);
+        // A wheel that is let down is not a leap off a hump.
+        let wheel = first(NoiseKind::SpringsLand, 300.0);
+        let leap = first(NoiseKind::SpringsLand, 4_000.0);
+        assert!(leap.level_db > wheel.level_db + 8.0);
     }
 
     #[test]

@@ -51,6 +51,7 @@ ow-scenario = { path = "crates/core/ow-scenario", version = "0.1.0" }
 ow-wire = { path = "crates/core/ow-wire", version = "0.1.0" }
 ow-entity = { path = "crates/core/ow-entity", version = "0.1.0" }
 ow-time = { path = "crates/core/ow-time", version = "0.1.0" }
+ow-speed = { path = "crates/core/ow-speed", version = "0.1.0" }
 ow-session = { path = "crates/core/ow-session", version = "0.1.0" }
 ow-port-render = { path = "crates/ports/ow-port-render", version = "0.1.0" }
 ow-port-physics = { path = "crates/ports/ow-port-physics", version = "0.1.0" }

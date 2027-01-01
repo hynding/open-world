@@ -633,6 +633,11 @@ core crate, and any exception to the engineering standards.
 | [1462](1462-players-tell-of-other-players.md) | Players tell of other players |
 | [1463](1463-watching-instead-of-playing.md) | Players watch instead of playing |
 | [1464](1464-places-where-nobody-can-be-harmed.md) | Places where nobody can be harmed |
+| [1470](1470-adapters-own-the-clock-of-what-is-measured.md) | What the parts of a frame take is gathered in the core and timed by the adapter |
+| [1471](1471-versions-are-held-against-each-other-by-turns.md) | Two versions are held against each other on one machine, by turns |
+| [1472](1472-a-long-run-is-judged-by-its-lows.md) | A run of hours is judged by its lowest values |
+| [1473](1473-a-report-of-a-stop-stays-with-the-player.md) | The report of a stop stays on the player's computer |
+| [1474](1474-detail-drops-on-battery.md) | Detail drops while a battery is run down |
 | [1480](1480-a-mod-changes-another-in-its-text.md) | A mod changes another in its text, before anybody is told of either |
 | [1481](1481-events-and-panels-of-mods.md) | Events and panels are lines of a mod, and what comes of them is its script's |
 | [1482](1482-a-bundle-is-a-zip-that-packs-nothing.md) | A bundle is a ZIP archive that packs nothing |
@@ -656,5 +661,12 @@ core crate, and any exception to the engineering standards.
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
+| [1530](1530-no-aircraft-stands-in-a-market.md) | No aircraft is parked where a market is held |
+| [1560](1560-light-from-all-around-has-a-direction.md) | Light from all around has a direction, and corners are darker |
+| [1561](1561-fingers-close-round-what-is-held.md) | Fingers bend, and close round what is held |
+| [1562](1562-light-aircraft-are-round-and-shops-in-brick-have-painted-fronts.md) | Light aircraft are round, and shops in brick have painted fronts |
+| [1570](1570-a-seventh-library-of-models.md) | A seventh library of models, for the unkept and the working parts of a town |
+| [1571](1571-rubbish-stands-behind-the-building-it-is-from.md) | Rubbish stands behind the building it is from |
+| [1590](1590-what-happens-is-told-and-what-goes-on-is-seen.md) | What happens at once is told by the server, and what goes on is worked out from what is shown |
 | [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
