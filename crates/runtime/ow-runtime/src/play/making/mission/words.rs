@@ -1,6 +1,8 @@
 //! What is in a mission that is being made, in words for a list.
 
-use ow_scenario::{Effect, Goal, Happening, MissionDraft, Need, Next, Part, Pose, minutes};
+use ow_scenario::{
+    Effect, Goal, Happening, MissionDraft, Need, Next, Part, Pose, StuntKind, minutes,
+};
 
 /// The items a mission can have to do with, by their short names and what they are called.
 pub(super) const ITEMS: [(&str, &str); 31] = [
@@ -84,6 +86,7 @@ pub(super) fn when_words(draft: &MissionDraft, goal: Goal, item: &str) -> String
         Goal::Swim(_) => "After a swim".to_owned(),
         Goal::Drive(_) => "After a drive".to_owned(),
         Goal::Speed(_) => "At that speed".to_owned(),
+        Goal::Stunt(..) => "After a stunt".to_owned(),
         Goal::Look(_) | Goal::Script | Goal::Talk(_) => "Then".to_owned(),
     }
 }
@@ -101,10 +104,13 @@ pub(super) fn amount_words(goal: Goal) -> Option<String> {
         }
         Goal::Wait(seconds) | Goal::Sprint(seconds) => format!("For {}", minutes(seconds)),
         Goal::Far { beyond_m, .. } => format!("More than {beyond_m:.0} m away"),
-        Goal::Travel(metres) | Goal::Swim(metres) | Goal::Drive(metres) => {
-            format!("For {metres:.0} m")
+        Goal::Jump(count) | Goal::Have(count) | Goal::Stunt(StuntKind::Flips, count) => {
+            format!("How many: {count:.0}")
         }
-        Goal::Jump(count) | Goal::Have(count) => format!("How many: {count:.0}"),
+        Goal::Travel(metres)
+        | Goal::Swim(metres)
+        | Goal::Drive(metres)
+        | Goal::Stunt(_, metres) => format!("For {metres:.0} m"),
         Goal::Speed(m_s) => format!("At {:.0} km/h", m_s * KMH),
         _ => return None,
     })

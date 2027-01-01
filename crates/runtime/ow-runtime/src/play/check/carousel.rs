@@ -166,12 +166,7 @@ pub fn check_carousel(
         off.activity == OnFoot && let_off_m < 2.0 && off.clearance_m.abs() < 0.5,
         || format!("the ride ended at {off:?}"),
     )?;
-    let seen = ride
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<TrainWatch>())
-        .copied()
-        .unwrap_or_default();
+    let seen = ride.watched::<TrainWatch>();
     expect(
         seen.got_on == 1 && seen.got_off == 1 && seen.aboard == 0,
         || format!("one ride is not what the carousel says it gave: {seen:?}"),

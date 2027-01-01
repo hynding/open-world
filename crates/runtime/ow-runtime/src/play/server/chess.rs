@@ -15,11 +15,11 @@ use ow_character::Mode;
 use ow_entity::{Entity, World};
 use ow_games::{Chess, ChessMove, ChessPiece, ChessRules, ChessSide, ChessState, square_name};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, Dents, StandIn};
+use ow_session::{Appearance, StandIn};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
@@ -688,7 +688,7 @@ impl PlayServer {
             };
             let foot = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);
             let stands = Self::person_transform(foot, placed.faces_rad);
-            let look = figure(
+            let look = Appearance::figure(
                 StandIn::ChessTable,
                 crate::chess_mesh::CHESS_TABLE_M,
                 [1.0; 4],
@@ -745,7 +745,7 @@ impl PlayServer {
                 let color = COATS[rng.index(COATS.len())];
                 let skill = rng.next_f64();
                 let best = rules.best_sees.clamp(1.0, 3.0);
-                let look = figure(StandIn::Sitting, person_m, color);
+                let look = Appearance::figure(StandIn::Sitting, person_m, color);
                 let stands = Self::person_transform(at, looks_rad);
                 table.sitters[*stool] = Some(Sitter {
                     who,
@@ -778,14 +778,4 @@ impl PlayServer {
 fn thinks_s(rules: &ChessRules, rng: &mut SeededRng) -> f64 {
     let least_s = rules.thinks_least_s.max(0.0);
     least_s + (rules.thinks_most_s - least_s).max(0.0) * rng.next_f64()
-}
-
-fn figure(kind: StandIn, size: Vec3, color: [f32; 4]) -> Appearance {
-    Appearance::Figure {
-        kind,
-        size,
-        color,
-        ground_drop: 0.0,
-        dents: Dents::NONE,
-    }
 }

@@ -2,6 +2,7 @@
 
 use crate::timing::minutes;
 use crate::{Effect, Goal, Leaves, Need, Next, Outcome, Scenario, Talk};
+use ow_games::StuntKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The mean radius of the Earth in metres, for distances between two places.
@@ -68,6 +69,8 @@ pub struct Observation {
     /// True when the scenario's script says the step in progress is
     /// done. Only a `script` step reads it.
     pub script_done: bool,
+    /// A stunt that ended, and how large it was, in metres, or turns for flips.
+    pub stunt: Option<(StuntKind, f64)>,
 }
 
 /// Something the runner has to tell.
@@ -707,6 +710,7 @@ impl Runner {
             | Goal::Exit
             | Goal::Reach { .. }
             | Goal::Script
+            | Goal::Stunt(..)
             | Goal::Talk(_)
             | Goal::Arrive { .. }
             | Goal::Far { .. }
@@ -912,6 +916,9 @@ impl Runner {
                 }
                 *progress >= m_s
             }
+            Goal::Stunt(kind, amount) => all()
+                .filter_map(|one| one.stunt)
+                .any(|(did, how_much)| did == kind && how_much >= amount),
             Goal::Script => seen.script_done,
             Goal::Enter => all().any(|one| one.activity == Activity::Driving),
             Goal::Exit => was == Activity::Driving && seen.activity != Activity::Driving,
@@ -1180,6 +1187,26 @@ mod tests {
         assert_eq!(direction(from, (34.0, -117.9)), "east");
         assert_eq!(direction(from, (33.9, -118.0)), "south");
         assert_eq!(direction(from, (34.1, -118.12)), "north-west");
+    }
+
+    #[test]
+    fn a_stunt_counts_when_it_is_of_the_kind_and_large_enough() {
+        let text = "scenario s\nstep stunt wheelie 40 | Ride on the back wheel.\n\
+                    step stunt flips 1 | Turn right over.\n";
+        let scenario = Scenario::parse(text).unwrap();
+        assert_eq!(Scenario::parse(&scenario.to_text()).unwrap(), scenario);
+        assert!(Scenario::parse("scenario s\nstep stunt dance 4 | No.\n").is_err());
+        let mut runner = Runner::new(scenario);
+        let did = |kind, amount| Observation {
+            stunt: Some((kind, amount)),
+            ..tick()
+        };
+        assert!(runner.observe(&did(StuntKind::Wheelie, 39.0)).is_empty());
+        assert!(runner.observe(&did(StuntKind::Drift, 90.0)).is_empty());
+        let done = runner.observe(&did(StuntKind::Wheelie, 41.0));
+        assert_eq!(done, [ScenarioEvent::StepDone(0)]);
+        assert!(!runner.observe(&did(StuntKind::Flips, 1.0)).is_empty());
+        assert!(runner.is_finished());
     }
 
     #[test]

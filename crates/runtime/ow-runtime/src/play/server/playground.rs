@@ -16,11 +16,11 @@ use ow_character::Mode;
 use ow_entity::{Entity, World};
 use ow_games::{PlaygroundRules, SeatSwing, SeesawPlank, SlideRun};
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DQuat, DVec3, SeededRng, Transform};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
-use ow_session::{Appearance, Dents, PlayerActivity, PrimitiveShape, StandIn};
+use ow_session::{Appearance, PlayerActivity, PrimitiveShape, StandIn};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -411,16 +411,6 @@ fn model(prop: Prop, color: [f32; 4]) -> Appearance {
     }
 }
 
-fn figure(kind: StandIn, size: Vec3, color: [f32; 4]) -> Appearance {
-    Appearance::Figure {
-        kind,
-        size,
-        color,
-        ground_drop: 0.0,
-        dents: Dents::NONE,
-    }
-}
-
 impl PlayServer {
     /// Whether nobody has a seat of a thing yet.
     fn is_free(&self, key: Key, seat: usize) -> bool {
@@ -524,7 +514,10 @@ impl PlayServer {
                     "Somebody has to sit at the other end. Press E to get off"
                 }
                 On::Seesaw(..) => "Hold forward to kick off the ground. Press E to get off",
-                On::Bars(..) => "Keep going forward to go on hand over hand. Press E to let go",
+                On::Bars(_, along) if along.can_go_on() => {
+                    "Keep going forward to go on hand over hand. Press E to let go"
+                }
+                On::Bars(..) => "Press E to let go",
                 On::Dome(_, over) if over.is_on_top() => "Press E to climb down",
                 On::Dome(..) => "Hold forward to climb up. Press E to jump down",
                 On::Branch(_) => "Press E to climb down, or Space to jump off",
@@ -958,7 +951,7 @@ impl PlayServer {
             Does::Sits => (thing.on_plank(visitor.seat), StandIn::Riding),
         };
         let _ = context.world.insert(visitor.entity, shown);
-        let look = figure(kind, person_m, visitor.color);
+        let look = Appearance::figure(kind, person_m, visitor.color);
         if context.world.get::<Appearance>(visitor.entity) != Some(&look) {
             let _ = context.world.insert(visitor.entity, look);
         }
@@ -1090,7 +1083,7 @@ impl PlayServer {
             };
             let (at, left_rad) = thing.rests_at(seat);
             let stands = Self::person_transform(thing.at(at), thing.laid.heading_rad - left_rad);
-            let look = figure(StandIn::Person, person_m, color);
+            let look = Appearance::figure(StandIn::Person, person_m, color);
             thing.visitor = Some(Visitor {
                 entity: spawn_replicated(context.world, stands, look).0,
                 color,

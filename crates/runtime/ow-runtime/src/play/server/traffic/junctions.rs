@@ -11,7 +11,9 @@ use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::{Appearance, StandIn};
-use ow_traffic::{Arm, Control, Lamp, RoadClass, TrafficRules, controls, place_on};
+use ow_traffic::{
+    Arm, Control, Lamp, RoadClass, SignalFaultRules, TrafficRules, controls, place_on,
+};
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
@@ -105,10 +107,10 @@ pub(in crate::play::server) struct Stop {
 }
 
 impl Stop {
-    /// How the junction is run now: with the power out, one that has
-    /// lights is one where everyone stops.
-    pub(super) fn run(mut self, dark: bool) -> Self {
-        if dark && matches!(self.control, Control::Lights(_)) {
+    /// How the junction is run now: one whose lights are out or fail is one where everyone
+    /// stops.
+    pub(super) fn run(mut self, dark: Dark) -> Self {
+        if dark.is_at(&self) && matches!(self.control, Control::Lights(_)) {
             self.control = Control::AllStop;
         }
         self
@@ -150,6 +152,25 @@ impl Stop {
     /// How far this junction's lights are ahead of the clock, in seconds.
     fn offset_s(&self, rules: &TrafficRules) -> f64 {
         (self.junction % 1_024) as f64 / 1_024.0 * rules.light_cycle_s
+    }
+}
+
+/// Which traffic lights do not run the junctions they stand at.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(in crate::play::server) struct Dark {
+    /// Whether the power is out, and every one is dark.
+    pub(super) everywhere: bool,
+    /// The junction whose lights fail, if any do, and how.
+    fails: Option<(u64, SignalFaultRules)>,
+}
+
+impl Dark {
+    /// Whether the lights do not run the junction of a stop.
+    pub(in crate::play::server) fn is_at(&self, stop: &Stop) -> bool {
+        self.everywhere
+            || self
+                .fails
+                .is_some_and(|(junction, _)| junction == stop.junction)
     }
 }
 
@@ -628,7 +649,7 @@ struct GoingRound {
 
 impl Junctions {
     /// Notes where the cars are. `dark` is whether the lights are out.
-    pub(super) fn of(cars: &[TrafficCar], lanes: &BTreeMap<TileId, Vec<Lane>>, dark: bool) -> Self {
+    pub(super) fn of(cars: &[TrafficCar], lanes: &BTreeMap<TileId, Vec<Lane>>, dark: Dark) -> Self {
         let mut found = Self::default();
         let lane_of = |(tile, number): (TileId, usize)| lanes.get(&tile)?.get(number);
         for car in cars.iter().filter(|car| !car.is_off_the_lanes()) {
@@ -936,6 +957,34 @@ pub(super) fn is_left(from_rad: f64, to_rad: f64) -> bool {
 }
 
 impl Traffic {
+    /// Has the lights of a junction fail from now on, or those that did work again.
+    pub(in crate::play::server) fn lights_fail_at(
+        &mut self,
+        fails: Option<(u64, SignalFaultRules)>,
+    ) {
+        self.dark.fails = fails;
+    }
+
+    /// The junction with lights that is nearest to one of some places in Earth-centred metres,
+    /// at most so many metres off: its number and where it is.
+    pub(in crate::play::server) fn lights_near(
+        &self,
+        players: &[DVec3],
+        within_m: f64,
+    ) -> Option<(u64, Geodetic)> {
+        let lights = self.lights.values().flatten();
+        lights
+            .filter(|light| light.shown.is_some())
+            .map(|light| {
+                let at = light.place.to_ecef();
+                let away_m = players.iter().map(|player| player.distance(at));
+                (away_m.fold(f64::INFINITY, f64::min), light)
+            })
+            .filter(|(away_m, _)| *away_m <= within_m)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, light)| (light.stop.junction, light.place))
+    }
+
     /// Puts up the lights near `players`, takes down those far from all
     /// of them, and has every one show what it should.
     pub(super) fn step_lights(
@@ -955,8 +1004,12 @@ impl Traffic {
                 .iter()
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
-            let shows = if self.dark {
+            let shows = if self.dark.everywhere {
                 Shows::default()
+            } else if let Some((_, faults)) =
+                self.dark.fails.filter(|_| self.dark.is_at(&light.stop))
+            {
+                Shows::new(faults.flashes(seconds), false)
             } else {
                 light.shows(&rules, seconds)
             };

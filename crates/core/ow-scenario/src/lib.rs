@@ -53,6 +53,7 @@ pub use builtin::{BUILT_IN, built_in};
 pub use draft::{Draft, DraftPlace, MAX_PLACES};
 pub use mission_draft::{MissionDraft, NEAR_M, Part, Refused, Spot, Trace, TraceSample};
 pub use mission_rules::MissionRules;
+pub use ow_games::StuntKind;
 pub use parse::ScenarioError;
 pub use plot::{
     Answer, Effect, Ending, Failure, Happening, Leaves, MAX_TALK_CHARS, MAX_TALK_LINES, Member,
@@ -88,6 +89,8 @@ pub enum Goal {
     Drive(f64),
     /// Reach a speed in a vehicle, in metres per second.
     Speed(f64),
+    /// Do a stunt of a kind that is at least so large: in metres, or in turns for flips.
+    Stunt(StuntKind, f64),
     /// Get out of a vehicle.
     Exit,
     /// Come within a distance, in metres, of a place given in degrees.

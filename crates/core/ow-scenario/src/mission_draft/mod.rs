@@ -19,7 +19,7 @@ use crate::sharing::{
 };
 use crate::{
     Answer, Effect, Ending, Failure, Goal, MAX_TALK_CHARS, MAX_TALK_LINES, Member, Need, Next,
-    Prop, PropKind, Scenario, Start, Step, Talk, Thing, Way, When,
+    Prop, PropKind, Scenario, Start, Step, StuntKind, Talk, Thing, Way, When,
 };
 
 /// How many digits a latitude and a longitude are kept with: to the decimetre.
@@ -639,6 +639,16 @@ impl MissionDraft {
             Goal::Exit => "Get out.".to_owned(),
             Goal::Reach { .. } => "Go where the marker is.".to_owned(),
             Goal::Wait(_) => "Wait.".to_owned(),
+            Goal::Stunt(kind, _) => match kind {
+                StuntKind::Wheelie => "Ride on the back wheel.",
+                StuntKind::Stoppie => "Ride on the front wheel.",
+                StuntKind::Jump => "Jump through the air on wheels.",
+                StuntKind::Flips => "Turn over in the air on wheels.",
+                StuntKind::Drift => "Drift.",
+                StuntKind::BaseJump => "Jump off something high and land under a canopy.",
+                StuntKind::Skim => "Fly low over the ground in a wingsuit.",
+            }
+            .to_owned(),
             Goal::Script => String::new(),
             Goal::Talk(member) => format!("Talk to {}.", who(member)),
             Goal::Arrive { member, .. } => format!("Bring {} where the marker is.", who(member)),

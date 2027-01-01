@@ -974,6 +974,7 @@ pub fn check_handover(
         errand: None,
         work: ow_session::KeptWork::default(),
         regard: Vec::new(),
+        stunts: ow_session::KeptStunts::default(),
         homes: Vec::new(),
         company: Vec::new(),
         missions: ow_session::KeptMissions::default(),

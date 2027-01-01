@@ -5,7 +5,10 @@
 //! about on them is drawn near the eye only, each kind once for all of its kind.
 
 use crate::earth::built::BuiltLayer;
-use ow_built::{BuiltMesh, BuiltTile, DockThing, dock_things, docks_mesh, has_docks};
+use crate::play::sound::{Harbor, is_heard};
+use ow_built::{
+    BuiltMesh, BuiltTile, DockThing, dock_things, docks_mesh, floats, has_docks, moored_masts,
+};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
@@ -33,6 +36,9 @@ struct Drawn {
     /// What stands on the docks, each with its middle at the level of the ellipsoid, in
     /// Earth-centred metres.
     things: Vec<(DockThing, DVec3)>,
+    /// Places along the docks that float and the masts moored at them, for the ear.
+    floats: Vec<Geodetic>,
+    masts: Vec<(Geodetic, f64)>,
 }
 
 /// One thing on a dock that is drawn: its tile, its number there, and how high the sea was it
@@ -126,22 +132,56 @@ impl DockLayer {
         let gone = built.boats_gone(id);
         let mesh = docks_mesh(&tile, sea_m, &gone);
         let held = self.make(render, mesh);
-        let things = match self.drawn.get_mut(&id) {
-            Some(old) => std::mem::take(&mut old.things),
-            None => dock_things(&tile)
-                .into_iter()
-                .map(|thing| (thing, place_of(&thing, 0.0).translation))
-                .collect(),
+        let (things, floats, masts) = match self.drawn.get_mut(&id) {
+            Some(old) => (
+                std::mem::take(&mut old.things),
+                std::mem::take(&mut old.floats),
+                std::mem::take(&mut old.masts),
+            ),
+            None => {
+                let things = dock_things(&tile).into_iter();
+                let placed = things.map(|thing| (thing, place_of(&thing, 0.0).translation));
+                (placed.collect(), floats(&tile), moored_masts(&tile))
+            }
         };
         let now = Drawn {
             held,
             sea_m,
             gone,
             things,
+            floats,
+            masts,
         };
         if let Some(old) = self.drawn.insert(id, now) {
             release(render, &old);
         }
+    }
+
+    /// What is heard of the docks within `within_m` metres of an ear at `ear`, in Earth-centred
+    /// metres.
+    pub(crate) fn heard(&self, ear: DVec3, within_m: f64) -> Harbor {
+        let mut harbor = Harbor::default();
+        let up = ear.normalize_or(DVec3::Y);
+        let is_near = |at: &DVec3| at.distance(ear) < within_m;
+        let over_sea = |at: &Geodetic, sea_m: f64, up_m: f64| {
+            let height_m = sea_m + up_m;
+            Geodetic { height_m, ..*at }.to_ecef()
+        };
+        for drawn in self.drawn.values() {
+            let sea_m = drawn.sea_m;
+            let floats = drawn.floats.iter().map(|at| over_sea(at, sea_m, 0.0));
+            harbor.floats.extend(floats.filter(is_near));
+            let masts = drawn.masts.iter();
+            let halfway = masts.map(|(at, top_m)| over_sea(at, sea_m, top_m * 0.5));
+            harbor.masts.extend(halfway.filter(is_near));
+            let things = drawn.things.iter().filter(|(of, _)| is_heard(of.model));
+            harbor.things.extend(
+                things
+                    .map(|(of, at)| (of.model, *at + up * sea_m))
+                    .filter(|(_, at)| is_near(at)),
+            );
+        }
+        harbor
     }
 
     /// Draws what stands on the docks near the eye, at the height of the sea, and nothing

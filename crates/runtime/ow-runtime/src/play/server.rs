@@ -60,6 +60,7 @@ mod footing;
 mod friends;
 mod garage;
 mod grunion;
+mod guessing;
 mod handover;
 mod haul;
 mod haulout;
@@ -101,6 +102,7 @@ mod stage;
 mod stands;
 mod struck;
 mod stuck;
+mod stunts;
 mod surf;
 mod surge;
 mod surprises;
@@ -190,6 +192,7 @@ pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
 pub use pier::PierWatch;
 pub use places::PlaceWatch;
+pub use stunts::StuntWatch;
 pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
 /// whoever comes down from a rescue helicopter.
@@ -243,8 +246,9 @@ pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
     FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
-    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch,
-    StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
+    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SiteWatch,
+    SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch,
+    VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -462,6 +466,8 @@ pub struct PlayConfig {
     pub start_time: WorldTime,
     /// The climate the weather is drawn from.
     pub climate: Climate,
+    /// What guides, teachers and books tell of the world.
+    pub lore: ow_agents::Lore,
     /// What players start with besides the usual: items, by what the
     /// catalogue calls them, and how many of each. What can be held or worn
     /// is in the hand or on them, the last named where two would be.
@@ -554,7 +560,8 @@ impl PlayConfig {
             aloft_m: None,
             deck_m: None,
             start_time: DEFAULT_START,
-            climate: Climate::santa_monica(),
+            climate: Climate::sample(),
+            lore: ow_agents::Lore::sample(),
             carries: Vec::new(),
             weather_seed: 0,
             lockstep: false,
@@ -635,6 +642,8 @@ struct Player {
     phone: phone::Phone,
     /// Whether they get on, and what is done if they do not.
     stuck: stuck::Stuck,
+    /// The stunts they do and the best they did.
+    stunts: stunts::Stunts,
     strike_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
@@ -971,6 +980,8 @@ struct Parked {
     injuries: ow_bodies::Injuries,
     /// How much attention of the law they had drawn.
     heat: f64,
+    /// The best stunts they did.
+    stunts: ow_games::StuntBests,
     inventory: Inventory,
     /// The errand they were on.
     errand: Option<town::Errand>,
@@ -1434,6 +1445,7 @@ pub struct PlayServer {
     pier: pier::Pier,
     rings: rings::Rows,
     playgrounds: playground::Playgrounds,
+    stunt_counts: ow_games::StuntCounts,
     treetops: treetops::Treetops,
     underground: drains::Underground,
     camp: town::Camp,
@@ -1696,6 +1708,7 @@ impl PlayServer {
         let mut round_rules = ow_economy::RoundRules::default();
         let mut till_rules = ow_economy::TillRules::default();
         let mut tenancy_rules = ow_economy::TenancyRules::default();
+        let mut rebuild_rules = ow_economy::RebuildRules::default();
         let mut festival_rules = ow_agents::FestivalRules::default();
         let mut supply_rules = ow_economy::SupplyRules::default();
         let mut trade_rules = ow_economy::TradeRules::default();
@@ -1784,6 +1797,7 @@ impl PlayServer {
         let mut pier_rules = ow_games::PierRules::default();
         let mut playground_rules = ow_games::PlaygroundRules::default();
         let mut drain_rules = ow_assembly::DrainRules::default();
+        let mut stunt_counts = ow_games::StuntCounts::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
@@ -1826,6 +1840,7 @@ impl PlayServer {
             .and_then(|()| till_rules.apply(&rules))
             .and_then(|()| trade_rules.apply(&rules))
             .and_then(|()| tenancy_rules.apply(&rules))
+            .and_then(|()| rebuild_rules.apply(&rules))
             .and_then(|()| supply_rules.apply(&rules))
             .and_then(|()| festival_rules.apply(&rules))
             .and_then(|()| mission_rules.apply(&rules))
@@ -1849,6 +1864,9 @@ impl PlayServer {
             .and_then(|()| surprise_rules.sinkhole.apply(&rules))
             .and_then(|()| whirl_rules.apply(&rules))
             .and_then(|()| surprise_rules.wrong_way.apply(&rules))
+            .and_then(|()| surprise_rules.windfall.apply(&rules))
+            .and_then(|()| surprise_rules.signals.apply(&rules))
+            .and_then(|()| surprise_rules.getaway.apply(&rules))
             .and_then(|()| surprise_rules.air_show.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
@@ -1917,6 +1935,7 @@ impl PlayServer {
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| playground_rules.apply(&rules))
             .and_then(|()| drain_rules.apply(&rules))
+            .and_then(|()| stunt_counts.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
@@ -2008,7 +2027,7 @@ impl PlayServer {
                 ),
             )
             .with_halls(hall_rules)
-            .with_turnover((tenancy_rules, supply_rules), festival_rules),
+            .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
             traffic: {
                 let mut traffic = traffic::Traffic::new(
                     traffic_rules,
@@ -2049,6 +2068,7 @@ impl PlayServer {
             pier,
             rings: rings::Rows::new(rings_rules),
             playgrounds: playground::Playgrounds::new(playground_rules),
+            stunt_counts,
             treetops: treetops::Treetops::default(),
             underground: drains::Underground::new(drain_rules),
             camp: town::Camp::default(),
@@ -2254,6 +2274,10 @@ impl PlayServer {
             self.surprises.rules.sinkhole.rule_set(),
             self.surprises.rules.wrong_way.rule_set(),
             self.whirls.rules.rule_set(),
+            self.surprises.rules.windfall.rule_set(),
+            self.surprises.rules.signals.rule_set(),
+            self.surprises.rules.getaway.rule_set(),
+            self.stunt_counts.rule_set(),
             self.surprises.rules.air_show.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
@@ -2286,37 +2310,6 @@ impl PlayServer {
         self.players.len()
     }
 
-    /// Where a player's feet are, if that player is in the session.
-    pub fn player_place(&self, peer: PeerId) -> Option<Geodetic> {
-        self.players.get(&peer).map(|player| player.place)
-    }
-
-    /// The broad way a player is moving.
-    pub fn player_activity(&self, peer: PeerId) -> Option<PlayerActivity> {
-        self.players.get(&peer).map(|player| self.activity(player))
-    }
-
-    /// A player's health, 0 to 1.
-    pub fn player_health(&self, peer: PeerId) -> Option<f64> {
-        self.players
-            .get(&peer)
-            .map(|player| player.character.health / self.character_rules.health.max(1.0))
-    }
-
-    /// Where the aeroplane, the boat, the submersible and the motorcycle are, those that
-    /// have been put out, with what a player in each would be doing.
-    pub fn craft_places(&self) -> Vec<(PlayerActivity, Geodetic)> {
-        self.crafts
-            .iter()
-            .map(|unit| (unit.craft_activity(), unit.place))
-            .collect()
-    }
-
-    /// Where each car is.
-    pub fn car_places(&self) -> Vec<Geodetic> {
-        self.car_spots().collect()
-    }
-
     /// Where each car that is still on this server stands.
     fn car_spots(&self) -> impl Iterator<Item = Geodetic> + '_ {
         self.cars
@@ -2328,11 +2321,6 @@ impl PlayServer {
     /// The height of the terrain under a place, once it has arrived.
     pub fn ground_height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
         self.ground.height_m(latitude_rad, longitude_rad)
-    }
-
-    /// How many static bodies the streamed world has in the physics adapter.
-    pub fn world_body_count(&self) -> usize {
-        self.ground.body_count()
     }
 
     /// The index of the step of the scenario a player is on, counted from 0,
@@ -2502,6 +2490,7 @@ impl PlayServer {
         let mut errand = None;
         let mut work = town::Work::default();
         let mut heat = 0.0;
+        let mut bests = ow_games::StuntBests::default();
         let mut missions = ow_session::KeptMissions::default();
         let mut regard = ow_agents::Regard::default();
         let mut homes = Vec::new();
@@ -2518,6 +2507,7 @@ impl PlayServer {
         if let Some(save) = own.filter(|_| is_the_hosts) {
             fighter.injuries = lasting::injuries_of(&save.bearing);
             heat = save.bearing.heat.into();
+            bests = ow_games::StuntBests(save.stunts);
             character.health = f64::from(save.health) * self.character_rules.health;
             // It may be more than there is room for until whoever helps carry
             // it is there. Nothing of it is lost for that.
@@ -2583,6 +2573,7 @@ impl PlayServer {
             character.health = parked.health;
             fighter.injuries = parked.injuries;
             heat = parked.heat;
+            bests = parked.stunts;
             inventory = parked.inventory;
             errand = parked.errand;
             work = parked.work;
@@ -2638,6 +2629,7 @@ impl PlayServer {
                 phone_presses: 0,
                 phone: phone::Phone::default(),
                 stuck: stuck::Stuck::default(),
+                stunts: stunts::Stunts::new(bests),
                 strike_presses: 0,
                 digs_from_s: 0.0,
                 builds: ow_carpentry::PieceKind::Floor,
@@ -2803,6 +2795,7 @@ impl PlayServer {
                     health: player.character.health,
                     injuries: player.fighter.injuries,
                     heat: player.attention.heat(),
+                    stunts: player.stunts.bests,
                     left_s: context.clock.simulated_seconds(),
                     last_here_s,
                     inventory: player.inventory.clone(),
@@ -3752,6 +3745,14 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_ice_cream(peer, context) {
             return;
         }
+        // At the booths of a festival there is a crowd as well.
+        let at_booth = self
+            .players
+            .get(&peer)
+            .is_some_and(|it| self.is_at_booth(it));
+        if !in_a_car && !panel_open && at_booth && self.use_pier(peer, context) {
+            return;
+        }
         // A car within reach comes before a passer-by, as the prompt
         // says it does: whoever stands by a car door means the car. An
         // open panel is closed first all the same.
@@ -4224,6 +4225,10 @@ impl PlayServer {
                 .or_else(|| self.placed_person_prompt(player))
                 .or_else(|| self.train_prompt(player, seconds))
                 .or_else(|| self.ice_cream_prompt(player))
+                .or_else(|| {
+                    let at_booth = player.panel == Panel::Closed && self.is_at_booth(player);
+                    at_booth.then(|| self.pier_prompt(player, hour)).flatten()
+                })
                 .or_else(|| self.town_prompt(peer, player, (hour, seconds)))
                 .or_else(|| self.pet_prompt(player, peer))
                 .or_else(|| self.court_prompt(player))
@@ -4768,6 +4773,7 @@ impl PlayServer {
                 latitude_deg: player.place.latitude_rad.to_degrees(),
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
+                stunt: None,
             });
         }
         for (peer, ridden_m, came_off) in rides_ended {
@@ -4833,6 +4839,7 @@ impl PlayServer {
             let craft = self.ridden(player);
             let along = player.along.map(|along| along.vehicle);
             let dressed_for = self.dressed_for(seconds);
+            let fireworks = self.fireworks_of(context.clock.simulated_seconds());
             let status = PlayerStatus {
                 tick,
                 follow: along.or(Some(craft.map_or_else(
@@ -4904,7 +4911,8 @@ impl PlayServer {
                 dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
                 close_up: self.close_up(player),
-                has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
+                has_fireworks: fireworks.is_some(),
+                fireworks_of: fireworks.unwrap_or_default(),
                 has_air_show: self.has_air_show(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
@@ -5070,6 +5078,7 @@ impl ServerModule for PlayServer {
 
         self.settle_renewed(context);
         self.settle_records(context);
+        self.step_builders(has_time_to_look, step_s, context);
 
         // Gravity points at the middle of the Earth from where play is, and
         // the physics origin stays near it.
@@ -5255,6 +5264,7 @@ impl ServerModule for PlayServer {
             self.step_limp_players(dt, context);
             self.walk(&inputs, dt, context);
             self.step_stuck(&inputs, dt, context);
+            self.step_stunts(dt, context);
         });
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);
@@ -5263,6 +5273,7 @@ impl ServerModule for PlayServer {
             self.step_laps(dt, context);
             self.step_occasions(dt, context);
             self.step_surprises(dt, context);
+            self.keep_what_was_told(context.clock.simulated_seconds());
             self.step_berths(context);
             self.step_quake(context);
             self.step_slides(dt, context);

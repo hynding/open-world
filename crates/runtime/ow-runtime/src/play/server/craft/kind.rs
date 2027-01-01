@@ -1,0 +1,440 @@
+//! What a player can ride or wear that is not a car, and one of each as it is in the world.
+
+use super::rules::GearRules;
+use crate::play::server::parts::Wear;
+use ow_entity::Entity;
+use ow_flight::{Canopy, Flyer, Freefall, Helicopter, Jetpack};
+use ow_geo::Geodetic;
+use ow_math::DVec3;
+use ow_port_net::PeerId;
+use ow_port_physics::BodyId;
+use ow_session::{NetId, PlayerActivity};
+use ow_terrain::Ground;
+use ow_vehicles::{
+    Bike, Boat, Dinghy, Flight, FuelRules, JetSki, Leap, Paddleboard, Sub, Windsurfer,
+};
+
+/// How a player is off the ground without a vehicle.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) enum Air {
+    Freefall(Freefall),
+    Wingsuit(Flyer),
+    Parachute(Canopy),
+    Jetpack(Jetpack),
+    /// On a grappling line hooked at a place in the world, with this much
+    /// line out, moving this fast in the player's local frame.
+    Swinging {
+        anchor: DVec3,
+        length_m: f64,
+        velocity: DVec3,
+    },
+}
+
+impl Air {
+    pub(in crate::play::server) fn activity(&self) -> PlayerActivity {
+        match self {
+            Self::Freefall(_) => PlayerActivity::Freefall,
+            Self::Wingsuit(_) => PlayerActivity::Wingsuit,
+            Self::Parachute(_) => PlayerActivity::Parachute,
+            Self::Jetpack(_) => PlayerActivity::Jetpack,
+            Self::Swinging { .. } => PlayerActivity::Swinging,
+        }
+    }
+
+    /// Stops it going further into a wall that faces `normal`, and gives how
+    /// fast it was going into it, in metres per second.
+    pub(in crate::play::server) fn stop_against(&mut self, normal: DVec3) -> f64 {
+        let velocity = match self {
+            Self::Freefall(fall) => &mut fall.velocity,
+            Self::Wingsuit(suit) => &mut suit.velocity,
+            Self::Parachute(canopy) => &mut canopy.velocity,
+            Self::Jetpack(pack) => &mut pack.velocity,
+            Self::Swinging { velocity, .. } => velocity,
+        };
+        let into_m_s = (-velocity.dot(normal)).max(0.0);
+        *velocity += normal * into_m_s;
+        into_m_s
+    }
+
+    pub(in crate::play::server) fn velocity(&self) -> DVec3 {
+        match self {
+            Self::Freefall(fall) => fall.velocity,
+            Self::Wingsuit(suit) => suit.velocity,
+            Self::Parachute(canopy) => canopy.velocity,
+            Self::Jetpack(pack) => pack.velocity,
+            Self::Swinging { velocity, .. } => *velocity,
+        }
+    }
+}
+
+/// A vehicle moved by its own arithmetic.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) enum Craft {
+    Plane {
+        flyer: Flyer,
+        /// It stands on floats and not on wheels alone.
+        floats: bool,
+        throttle: f64,
+        on_ground: bool,
+        wrecked: bool,
+    },
+    Helicopter {
+        machine: Helicopter,
+        on_ground: bool,
+        wrecked: bool,
+    },
+    Boat(Boat),
+    Dinghy(Dinghy),
+    JetSki(JetSki),
+    /// A board somebody stands on with a paddle.
+    Paddleboard(Paddleboard),
+    /// A board somebody stands on who holds on to its sail.
+    Windsurfer(Windsurfer),
+    /// A kayak: a narrower hull that is paddled as a paddleboard is.
+    Kayak(Paddleboard),
+    Bike(Bike),
+    /// A dirt bike, which leaves the ground over a hump.
+    DirtBike(Bike),
+    /// A bicycle: it moves as a motorcycle does, on its rider's legs.
+    Cycle(Bike),
+    /// A bicycle on hire from a dock.
+    DockCycle(Bike),
+    /// An electric scooter on hire.
+    Scooter(Bike),
+    /// A skateboard, for as long as somebody is on it.
+    Skateboard(Bike),
+    /// A pair of roller skates, for as long as somebody has them on.
+    Skates(Bike),
+    /// A horse, saddled.
+    Horse {
+        horse: Bike,
+        /// Which coat it has, by its number.
+        coat: u8,
+        /// How it is off the ground, when it jumps.
+        leap: Leap,
+    },
+    Sub(Sub),
+}
+
+impl Craft {
+    /// How it is off the ground or on one wheel, for what can be.
+    pub(in crate::play::server) fn flight(&self) -> Option<&Flight> {
+        match self {
+            Self::Bike(bike) | Self::DirtBike(bike) | Self::Cycle(bike) | Self::DockCycle(bike) => {
+                Some(&bike.flight)
+            }
+            _ => None,
+        }
+    }
+
+    /// Whether it comes out of the bag of whoever rides it, and goes back into it.
+    pub(in crate::play::server) fn is_from_a_bag(&self) -> bool {
+        matches!(self, Self::Skateboard(_) | Self::Skates(_))
+    }
+
+    /// Whether it is one that lies on the water: a boat, or an aeroplane on floats.
+    pub(super) fn is_of_water(&self) -> bool {
+        matches!(
+            self,
+            Self::Boat(_)
+                | Self::Dinghy(_)
+                | Self::JetSki(_)
+                | Self::Paddleboard(_)
+                | Self::Windsurfer(_)
+                | Self::Kayak(_)
+                | Self::Sub(_)
+                | Self::Plane { floats: true, .. }
+        )
+    }
+
+    /// What it is called to leave it: whoever sits astride gets off.
+    pub(super) fn left_by(&self) -> &'static str {
+        match self {
+            Self::JetSki(_)
+            | Self::Paddleboard(_)
+            | Self::Windsurfer(_)
+            | Self::Bike(_)
+            | Self::DirtBike(_)
+            | Self::Cycle(_)
+            | Self::DockCycle(_)
+            | Self::Scooter(_)
+            | Self::Horse { .. } => "get off",
+            _ => "get out",
+        }
+    }
+
+    pub(super) fn activity(&self) -> PlayerActivity {
+        match self {
+            Self::Plane { .. } => PlayerActivity::Flying,
+            Self::Helicopter { .. } => PlayerActivity::Helicopter,
+            Self::Boat(_) => PlayerActivity::Boating,
+            Self::Dinghy(_) => PlayerActivity::Sailing,
+            Self::JetSki(_) => PlayerActivity::JetSkiing,
+            Self::Paddleboard(_) => PlayerActivity::Paddling,
+            Self::Windsurfer(_) => PlayerActivity::Windsurfing,
+            Self::Kayak(_) => PlayerActivity::Kayaking,
+            Self::Bike(_)
+            | Self::DirtBike(_)
+            | Self::Cycle(_)
+            | Self::DockCycle(_)
+            | Self::Scooter(_)
+            | Self::Skateboard(_)
+            | Self::Skates(_)
+            | Self::Horse { .. } => PlayerActivity::Riding,
+            Self::Sub(_) => PlayerActivity::Submerged,
+        }
+    }
+
+    pub(in crate::play::server) fn velocity(&self) -> DVec3 {
+        match self {
+            Self::Plane { flyer, .. } => flyer.velocity,
+            Self::Helicopter { machine, .. } => machine.flyer.velocity,
+            Self::Boat(boat) => boat.velocity(),
+            Self::Dinghy(dinghy) => dinghy.hull.velocity(),
+            Self::JetSki(ski) => ski.hull.velocity(),
+            Self::Paddleboard(board) | Self::Kayak(board) => board.hull.velocity(),
+            Self::Windsurfer(surfer) => surfer.board.hull.velocity(),
+            Self::Bike(bike)
+            | Self::Cycle(bike)
+            | Self::DockCycle(bike)
+            | Self::Scooter(bike)
+            | Self::Skateboard(bike)
+            | Self::Skates(bike)
+            | Self::DirtBike(bike)
+            | Self::Horse { horse: bike, .. } => bike.velocity(),
+            Self::Sub(sub) => sub.velocity(),
+        }
+    }
+
+    pub(super) fn name(&self) -> &'static str {
+        match self {
+            Self::Plane { floats: true, .. } => "fly the seaplane",
+            Self::Plane { .. } => "fly",
+            Self::Helicopter { .. } => "fly the helicopter",
+            Self::Boat(_) => "take the boat",
+            Self::Dinghy(_) => "sail the dinghy",
+            Self::JetSki(_) => "ride the jet ski",
+            Self::Paddleboard(_) => "stand up on the paddleboard",
+            Self::Windsurfer(_) => "go windsurfing",
+            Self::Kayak(_) => "take the kayak",
+            Self::DirtBike(_) => "ride the dirt bike",
+            Self::Bike(_) => "ride",
+            Self::Cycle(_) | Self::DockCycle(_) => "ride the bicycle",
+            Self::Scooter(_) => "ride the scooter",
+            Self::Skateboard(_) => "ride the skateboard",
+            Self::Skates(_) => "skate",
+            Self::Horse { .. } => "mount the horse",
+            Self::Sub(_) => "take the submersible",
+        }
+    }
+}
+
+impl Craft {
+    /// An aeroplane standing on its wheels with its balance point `height_m` metres up.
+    pub(in crate::play::server) fn parked_plane(height_m: f64, heading_rad: f64) -> Self {
+        Self::Plane {
+            flyer: Flyer {
+                position: DVec3::new(0.0, height_m, 0.0),
+                velocity: DVec3::ZERO,
+                heading_rad,
+                pitch_rad: 0.0,
+                bank_rad: 0.0,
+            },
+            floats: false,
+            throttle: 0.0,
+            on_ground: true,
+            wrecked: false,
+        }
+    }
+
+    /// A helicopter standing with its rotor still and its balance point
+    /// `height_m` metres up.
+    pub(in crate::play::server) fn parked_helicopter(height_m: f64, heading_rad: f64) -> Self {
+        Self::Helicopter {
+            machine: Helicopter::new(DVec3::new(0.0, height_m, 0.0), heading_rad),
+            on_ground: true,
+            wrecked: false,
+        }
+    }
+
+    /// A seaplane at rest on water at `at`, its balance point `stands_m` metres over it.
+    pub(in crate::play::server) fn moored_seaplane(
+        at: DVec3,
+        stands_m: f64,
+        heading_rad: f64,
+    ) -> Self {
+        Self::Plane {
+            flyer: Flyer {
+                position: at + DVec3::Y * stands_m,
+                velocity: DVec3::ZERO,
+                heading_rad,
+                pitch_rad: 0.0,
+                bank_rad: 0.0,
+            },
+            floats: true,
+            throttle: 0.0,
+            on_ground: true,
+            wrecked: false,
+        }
+    }
+
+    /// The compass direction it points, in radians.
+    pub(in crate::play::server) fn heading_rad(&self) -> f64 {
+        match self {
+            Self::Plane { flyer, .. } => flyer.heading_rad,
+            Self::Helicopter { machine, .. } => machine.flyer.heading_rad,
+            Self::Boat(boat)
+            | Self::Dinghy(Dinghy { hull: boat, .. })
+            | Self::JetSki(JetSki { hull: boat, .. })
+            | Self::Paddleboard(Paddleboard { hull: boat, .. })
+            | Self::Kayak(Paddleboard { hull: boat, .. })
+            | Self::Windsurfer(Windsurfer {
+                board: Dinghy { hull: boat, .. },
+                ..
+            }) => boat.heading_rad,
+            Self::Bike(bike)
+            | Self::DirtBike(bike)
+            | Self::Cycle(bike)
+            | Self::DockCycle(bike)
+            | Self::Scooter(bike)
+            | Self::Skateboard(bike)
+            | Self::Skates(bike)
+            | Self::Horse { horse: bike, .. } => bike.heading_rad,
+            Self::Sub(sub) => sub.heading_rad,
+        }
+    }
+
+    /// How wide and how long the hull of a boat is, in metres. Nothing for what is none.
+    pub(in crate::play::server) fn hull_size_m(&self, gear: &GearRules) -> Option<(f64, f64)> {
+        match self {
+            Self::Boat(_) => Some((gear.boat.width_m, gear.boat.length_m)),
+            Self::Dinghy(_) => Some((gear.dinghy.width_m, gear.dinghy.length_m)),
+            Self::JetSki(_) => Some((gear.jet_ski.width_m, gear.jet_ski.length_m)),
+            Self::Paddleboard(_) => Some((gear.paddleboard.width_m, gear.paddleboard.length_m)),
+            Self::Windsurfer(_) => Some((gear.windsurfer.width_m, gear.windsurfer.length_m)),
+            Self::Kayak(_) => Some((gear.kayak.width_m, gear.kayak.length_m)),
+            _ => None,
+        }
+    }
+
+    /// How heavy what [`Self::hull_size_m`] measures is, in kilograms.
+    pub(in crate::play::server) fn hull_mass_kg(&self, gear: &GearRules) -> f64 {
+        match self {
+            Self::Boat(_) => gear.boat.mass_kg,
+            Self::Dinghy(_) => gear.dinghy.mass_kg,
+            Self::JetSki(_) => gear.jet_ski.mass_kg,
+            Self::Paddleboard(_) => gear.paddleboard.mass_kg,
+            Self::Kayak(_) => gear.kayak.mass_kg,
+            _ => 0.0,
+        }
+    }
+
+    /// Leaves a boat this share of its speed through the water, 0 to 1.
+    pub(in crate::play::server) fn slow_hull(&mut self, keeps: f64) {
+        let hull = match self {
+            Self::Boat(hull)
+            | Self::Dinghy(Dinghy { hull, .. })
+            | Self::JetSki(JetSki { hull, .. })
+            | Self::Paddleboard(Paddleboard { hull, .. })
+            | Self::Kayak(Paddleboard { hull, .. }) => hull,
+            _ => return,
+        };
+        hull.speed_m_s *= keeps;
+        hull.drift_m_s *= keeps;
+    }
+
+    /// How high its place is above the ground it stands on, in metres.
+    pub(in crate::play::server) fn stands_m(&self, gear: &GearRules) -> f64 {
+        match self {
+            Self::Plane { floats, .. } => gear.plane_on(*floats).gear_height_m,
+            Self::Helicopter { .. } => gear.helicopter.gear_height_m,
+            _ => 0.0,
+        }
+    }
+
+    /// Leaves the engine idling, for what keeps its throttle where it is
+    /// put.
+    pub(super) fn close_throttle(&mut self) {
+        if let Self::Plane { throttle, .. } = self {
+            *throttle = 0.0;
+        }
+    }
+}
+
+/// One such vehicle in the world.
+pub(in crate::play::server) struct CraftUnit {
+    pub(in crate::play::server) craft: Craft,
+    pub(in crate::play::server) entity: Entity,
+    pub(in crate::play::server) net_id: NetId,
+    pub(in crate::play::server) rider: Option<PeerId>,
+    pub(in crate::play::server) place: Geodetic,
+    /// How full its tank is, 0 to 1, if it has one.
+    pub(in crate::play::server) fuel: f64,
+    /// What is under its wheels, if it has two and somebody rides it.
+    pub(in crate::play::server) ground: Ground,
+    /// What others stand on and come up against, if it is a boat with a deck.
+    pub(in crate::play::server) solid: Option<BodyId>,
+    /// How whole it is.
+    pub(in crate::play::server) wear: Wear,
+    /// The second of play at which somebody last got on, if anyone has.
+    pub(in crate::play::server) used_s: Option<f64>,
+}
+
+impl CraftUnit {
+    /// Whether it is an aircraft that will not fly again until it is mended.
+    pub(in crate::play::server) fn is_wrecked(&self) -> bool {
+        matches!(
+            self.craft,
+            Craft::Plane { wrecked: true, .. } | Craft::Helicopter { wrecked: true, .. }
+        )
+    }
+
+    /// Puts it back as it was made.
+    pub(in crate::play::server) fn mend(&mut self) {
+        self.wear.health = 1.0;
+        if let Some(fixings) = &mut self.wear.fixings {
+            fixings.mend();
+        }
+        if let Craft::Plane { wrecked, .. } | Craft::Helicopter { wrecked, .. } = &mut self.craft {
+            *wrecked = false;
+        }
+    }
+
+    /// How much its tank holds, in litres. Nothing for what burns no petrol.
+    pub(in crate::play::server) fn tank_l(&self, rules: &FuelRules) -> Option<f64> {
+        let holds_l = match self.craft {
+            Craft::Bike(_) | Craft::DirtBike(_) => rules.bike_tank_l,
+            Craft::Boat(_) => rules.boat_tank_l,
+            Craft::JetSki(_) => rules.jet_ski_tank_l,
+            Craft::Plane { .. } => rules.plane_tank_l,
+            Craft::Helicopter { .. } => rules.helicopter_tank_l,
+            Craft::Dinghy(_)
+            | Craft::Paddleboard(_)
+            | Craft::Windsurfer(_)
+            | Craft::Kayak(_)
+            | Craft::Cycle(_)
+            | Craft::DockCycle(_)
+            | Craft::Scooter(_)
+            | Craft::Skateboard(_)
+            | Craft::Skates(_)
+            | Craft::Horse { .. }
+            | Craft::Sub(_) => return None,
+        };
+        rules.is_burnt().then_some(holds_l.max(1.0))
+    }
+
+    /// Whether it has a tank with nothing in it, or is on hire and nobody pays
+    /// for it any more.
+    pub(in crate::play::server) fn is_dry(&self, rules: &FuelRules) -> bool {
+        let is_hired = matches!(self.craft, Craft::Scooter(_) | Craft::DockCycle(_));
+        self.fuel <= 0.0 && (is_hired || self.tank_l(rules).is_some())
+    }
+
+    /// Takes what an engine that gives `power_w` watts burnt in `dt` seconds
+    /// out of the tank.
+    pub(super) fn burn(&mut self, power_w: f64, dt: f64, rules: &FuelRules) {
+        if let Some(holds_l) = self.tank_l(rules) {
+            self.fuel = (self.fuel - rules.burnt_l(power_w, dt) / holds_l).max(0.0);
+        }
+    }
+}

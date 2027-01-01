@@ -400,6 +400,44 @@ pub enum Recipe {
     /// The tune of the festival in autumn.
     HarvestTune,
 
+    /// The cover of a manhole dragged aside or back.
+    ManholeLid,
+    /// A shoe on an iron rung in the wall of a shaft.
+    Rung,
+    /// A hand that takes hold of a bar of steel.
+    Grip,
+    /// A tent that is pitched, or taken down.
+    TentUp,
+    /// The zip of a tent.
+    Zip,
+    /// Rain on the cloth of a tent, for whoever lies in it.
+    RainOnTent,
+    /// Storm water that rushes through a drain.
+    Culvert,
+    /// A firework that is let off: its shell leaves the pipe.
+    Mortar,
+    /// The sparks of a firework that crackle as they go out.
+    Crackle,
+    /// A firework that whistles on its way up.
+    ShellWhistle,
+    /// People who look up at a firework.
+    Ooh,
+    /// Something that fries on a hot plate.
+    Sizzle,
+    /// Jets of water that fall back on stone.
+    Jets,
+    /// Lines that the wind knocks against hollow masts.
+    Halyards,
+    /// A floating dock: water under it, and the hinges it hangs on.
+    Dock,
+    /// A small bell of brass that the wind rings.
+    ShipBell,
+    /// An old house that is taken apart by hand.
+    TearingDown,
+    /// The timber frame of a house that goes up: a saw and a nail gun.
+    Framing,
+    /// A cement mixer at work.
+    CementMixer,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -433,7 +471,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 191] = [
+        const PLAIN: [Recipe; 210] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -621,6 +659,25 @@ impl Recipe {
             BlossomTune,
             SeasideTune,
             HarvestTune,
+            ManholeLid,
+            Rung,
+            Grip,
+            TentUp,
+            Zip,
+            RainOnTent,
+            Culvert,
+            Mortar,
+            Crackle,
+            ShellWhistle,
+            Ooh,
+            Sizzle,
+            Jets,
+            Halyards,
+            Dock,
+            ShipBell,
+            TearingDown,
+            Framing,
+            CementMixer,
             Tick,
             Open,
             Coins,
@@ -715,6 +772,15 @@ impl Recipe {
                 | BlossomTune
                 | SeasideTune
                 | HarvestTune
+                | RainOnTent
+                | Culvert
+                | Sizzle
+                | Jets
+                | Halyards
+                | Dock
+                | TearingDown
+                | Framing
+                | CementMixer
         )
     }
 
@@ -921,6 +987,25 @@ impl Recipe {
             BlossomTune => 86.0,
             SeasideTune => 87.0,
             HarvestTune => 87.0,
+            ManholeLid => 86.0,
+            Rung => 68.0,
+            Grip => 62.0,
+            TentUp => 70.0,
+            Zip => 62.0,
+            RainOnTent => 64.0,
+            Culvert => 75.0,
+            Mortar => 118.0,
+            Crackle => 132.0,
+            ShellWhistle => 110.0,
+            Ooh => 82.0,
+            Sizzle => 64.0,
+            Jets => 68.0,
+            Halyards => 72.0,
+            Dock => 62.0,
+            ShipBell => 80.0,
+            TearingDown => 82.0,
+            Framing => 88.0,
+            CementMixer => 80.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1263,6 +1348,25 @@ impl Recipe {
             BlossomTune => like((10.0, 18.0), (200.0, 1_400.0), (0.0, 0.2)),
             SeasideTune => like((6.0, 18.0), (250.0, 1_600.0), (0.0, 0.3)),
             HarvestTune => like((6.0, 18.0), (250.0, 2_200.0), (0.0, 0.2)),
+            ManholeLid => like((1.0, 2.6), (250.0, 1_500.0), (0.0, 0.6)),
+            Rung => like((0.1, 0.5), (300.0, 1_300.0), (0.0, 0.6)),
+            Grip => like((0.1, 0.5), (500.0, 2_500.0), (0.0, 0.7)),
+            TentUp => like((1.5, 3.0), (700.0, 3_000.0), (0.0, 0.7)),
+            Zip => like((0.5, 1.5), (1_800.0, 5_000.0), (0.0, 0.7)),
+            RainOnTent => like((3.0, 8.0), (400.0, 2_500.0), (0.0, 0.8)),
+            Culvert => like((4.0, 8.0), (120.0, 900.0), (0.0, 0.7)),
+            Mortar => like((0.2, 0.7), (80.0, 700.0), (0.0, 0.6)),
+            Crackle => like((1.5, 3.0), (1_800.0, 5_500.0), (0.1, 0.9)),
+            ShellWhistle => like((1.0, 2.5), (1_800.0, 3_500.0), (0.0, 0.3)),
+            Ooh => like((1.0, 2.6), (200.0, 1_500.0), (0.0, 0.3)),
+            Sizzle => like((4.0, 8.0), (2_500.0, 6_500.0), (0.1, 0.9)),
+            Jets => like((4.0, 8.0), (500.0, 2_800.0), (0.1, 0.9)),
+            Halyards => like((6.0, 10.0), (900.0, 3_000.0), (0.0, 0.5)),
+            Dock => like((6.0, 12.0), (200.0, 1_000.0), (0.0, 0.6)),
+            ShipBell => like((1.0, 3.0), (900.0, 2_600.0), (0.0, 0.2)),
+            TearingDown => like((8.0, 14.0), (200.0, 1_800.0), (0.0, 0.6)),
+            Framing => like((8.0, 14.0), (500.0, 3_200.0), (0.0, 0.6)),
+            CementMixer => like((6.0, 10.0), (350.0, 2_200.0), (0.0, 0.8)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
             Coins => like((0.2, 1.2), (2_500.0, 9_000.0), (0.0, 0.4)),
@@ -1357,6 +1461,13 @@ impl Recipe {
             CoastSiren => "the sirens of the coast",
             Chirp => "a car chirping",
             Snore => "somebody snoring",
+            ManholeLid => "a manhole cover dragged",
+            Rung => "steps on a ladder",
+            TentUp => "a tent being pitched",
+            Zip => "a zip",
+            Culvert => "water rushing",
+            Ooh => "a crowd marvelling",
+            ShipBell => "a small bell",
             PoliceRadio => "a police radio",
             DoorBell => "a doorbell",
             Buzz => "a phone buzzing",
@@ -1491,6 +1602,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 185 + 28);
+        assert_eq!(Recipe::all().count(), 204 + 28);
     }
 }

@@ -4,6 +4,7 @@
 //! A game is seen from where it is played (`ow_games::PierGame`): -Z leads away from the
 //! player. The front of a stand is therefore on its +Z side here.
 
+use ow_agents::Festival;
 use ow_assembly::{Piece, PieceShape};
 use ow_games::{PierGameKind, PierLook};
 use ow_math::{Quat, Vec3};
@@ -28,6 +29,8 @@ pub enum GameStand {
     Game(PierGameKind),
     /// Change tickets for prizes.
     Prizes,
+    /// Guess what a festival asks, for a prize.
+    Guess(Festival),
 }
 
 /// Where a game is played, or prizes are given, on a landmark.
@@ -82,6 +85,8 @@ impl GameSpot {
                     stand(Prop::GameCabinet, -0.37, color);
                 }
             },
+            // What is guessed from is put out by whoever minds it.
+            GameStand::Guess(_) => stand(Prop::FairStall, -1.38, color),
             GameStand::Prizes => {
                 let mut block = |middle: [f32; 3], size: [f32; 3], color: [f32; 4]| {
                     let (middle, size) = (Vec3::from_array(middle), Vec3::from_array(size));

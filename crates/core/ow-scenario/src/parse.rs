@@ -2,6 +2,7 @@
 
 use crate::plot_text::{PlotReader, mission_goal, mission_goal_words};
 use crate::{Goal, Medal, Plot, Prop, PropKind, Scenario, Start, Step, Timing};
+use ow_games::StuntKind;
 use ow_rules::RuleSet;
 use std::fmt;
 
@@ -70,6 +71,11 @@ pub(crate) fn goal(words: &str, plot: &Plot) -> Result<(Goal, String), String> {
         "enter" => Goal::Enter,
         "drive" => Goal::Drive(positive(words.next(), "the distance in metres")?),
         "speed" => Goal::Speed(positive(words.next(), "the speed in km/h")? / 3.6),
+        "stunt" => {
+            let word = words.next().ok_or("the kind of stunt is missing")?;
+            let kind = StuntKind::of_word(word).ok_or(format!("unknown stunt {word:?}"))?;
+            Goal::Stunt(kind, positive(words.next(), "how large it is")?)
+        }
         "exit" => Goal::Exit,
         "wait" => Goal::Wait(positive(words.next(), "the time in seconds")?),
         "reach" | "stand" => Goal::Reach {
@@ -194,6 +200,7 @@ pub(crate) fn goal_words(goal: Goal, function: &str, plot: &Plot) -> String {
         Goal::Enter => "enter".to_owned(),
         Goal::Drive(m) => format!("drive {m}"),
         Goal::Speed(m_s) => format!("speed {}", m_s * 3.6),
+        Goal::Stunt(kind, amount) => format!("stunt {} {amount}", kind.word()),
         Goal::Exit => "exit".to_owned(),
         Goal::Reach {
             latitude_deg,

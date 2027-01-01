@@ -1,7 +1,7 @@
 //! How much of something a mission asks for or does, a step more or less at a time: what is
 //! chosen from a list has no room for numbers to type.
 
-use crate::{Effect, Goal, Happening};
+use crate::{Effect, Goal, Happening, StuntKind};
 
 /// How near counts as having come somewhere, in metres.
 const NEAR_M: [f64; 7] = [3.0, 5.0, 8.0, 12.0, 20.0, 40.0, 80.0];
@@ -50,8 +50,10 @@ pub(super) fn step_goal(goal: Goal, more: bool) -> Option<Goal> {
         Goal::Reach { within_m, .. } | Goal::Arrive { within_m, .. } => (within_m, &NEAR_M),
         Goal::Near { for_s, .. } | Goal::Wait(for_s) | Goal::Sprint(for_s) => (for_s, &WAIT_S),
         Goal::Far { beyond_m, .. } => (beyond_m, &AWAY_M),
-        Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) => (m, &FAR_M),
-        Goal::Jump(count) | Goal::Have(count) => (count, &COUNT),
+        Goal::Jump(count) | Goal::Have(count) | Goal::Stunt(StuntKind::Flips, count) => {
+            (count, &COUNT)
+        }
+        Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) | Goal::Stunt(_, m) => (m, &FAR_M),
         Goal::Speed(m_s) => {
             *m_s = beside(&FAST_KMH, *m_s * KMH, more) / KMH;
             return Some(goal);

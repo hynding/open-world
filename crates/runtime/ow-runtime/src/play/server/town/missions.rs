@@ -404,6 +404,10 @@ impl Player {
     /// Takes in what they did in a tick, for what they are on: a mission comes
     /// before what the session is about, which waits.
     pub(in crate::play::server) fn did(&mut self, seen: &Observation) {
+        let seen = &Observation {
+            stunt: self.stunts.next_done(),
+            ..*seen
+        };
         if self.jobs.with.is_some() {
             self.jobs.seen = Some(*seen);
             return;

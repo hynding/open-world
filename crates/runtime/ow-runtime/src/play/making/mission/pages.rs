@@ -5,7 +5,7 @@ use super::words::{
     scene_words, when_words,
 };
 use super::{About, Act, Asks, Desk, Gone, ItemFor, NoteFor, Placed, Sheet, Target, Typed};
-use ow_scenario::{Effect, Goal, Happening, Need, Next, Part, Pose, PropKind};
+use ow_scenario::{Effect, Goal, Happening, Need, Next, Part, Pose, PropKind, StuntKind};
 use ow_weather::WeatherKind;
 
 /// How many choices a sheet has at the most: with what is over and under them they fit the
@@ -20,6 +20,8 @@ const DRIVE_M: f64 = 800.0;
 const SWIM_M: f64 = 50.0;
 const RUN_S: f64 = 10.0;
 const SPEED_M_S: f64 = 50.0 / 3.6;
+/// How many metres a stunt goes on for to begin with.
+const STUNT_M: f64 = 10.0;
 const JUMPS: f64 = 3.0;
 const WAIT_S: f64 = 30.0;
 const TOO_LATE_S: f64 = 120.0;
@@ -63,6 +65,7 @@ fn listed(
 /// What something has to be to be done, chosen for a scene, another way on or a happening.
 fn goal_kinds(target: Target) -> Vec<Offer> {
     let goal = |words: &str, goal: Goal| act(words, Act::Goal(target, goal, String::new()));
+    let stunt = |words: &str, kind: StuntKind, size: f64| goal(words, Goal::Stunt(kind, size));
     let with = |words: &str, about: About| go(words, Sheet::Who(Asks::Goal(target, about), 0));
     let is_scene = matches!(target, Target::NewScene | Target::On(Part::Scene(_)));
     let wait = if is_scene {
@@ -94,6 +97,15 @@ fn goal_kinds(target: Target) -> Vec<Offer> {
         goal("Swim some way", Goal::Swim(SWIM_M)),
         goal("Drive some way", Goal::Drive(DRIVE_M)),
         goal("Reach a speed", Goal::Speed(SPEED_M_S)),
+        stunt("Ride on the back wheel", StuntKind::Wheelie, STUNT_M),
+        stunt("Jump through the air on wheels", StuntKind::Jump, STUNT_M),
+        stunt("Turn over in the air on wheels", StuntKind::Flips, 1.0),
+        stunt("Drift", StuntKind::Drift, STUNT_M),
+        stunt(
+            "Jump off something high and land under a canopy",
+            StuntKind::BaseJump,
+            STUNT_M,
+        ),
     ]);
     kinds
 }
