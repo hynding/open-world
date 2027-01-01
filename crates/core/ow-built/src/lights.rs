@@ -8,6 +8,7 @@
 use crate::changes::TakenKind;
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{Footing, Plan, is_street_on_foot, square, squares};
+use crate::street_room::StreetRoom;
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use crate::verge::verge_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
@@ -205,6 +206,16 @@ struct Near {
 }
 
 impl Clear {
+    /// What a tile leaves clear, in the plan of the frame at its middle.
+    pub(crate) fn of(tile: &BuiltTile) -> Self {
+        let frame = LocalFrame::at(tile.id.bounds().center());
+        Self::new(tile, &|point: GeoPoint| {
+            let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
+            let at = frame.to_local(at.to_ecef());
+            (at.x, -at.z)
+        })
+    }
+
     pub(crate) fn new(tile: &BuiltTile, local: &dyn Fn(GeoPoint) -> Plan) -> Self {
         let mut near: BTreeMap<(i64, i64), Near> = BTreeMap::new();
         for (number, road) in tile.roads.iter().enumerate() {
@@ -302,7 +313,12 @@ impl Clear {
 
 /// The street lights of a tile.
 pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
-    let mut lights = lights_of_the_map(tile);
+    street_lights_in(tile, &StreetRoom::default())
+}
+
+/// The [`street_lights`] of a tile, with what is known of its streets.
+pub fn street_lights_in(tile: &BuiltTile, room: &StreetRoom) -> Vec<StreetLight> {
+    let mut lights = room.lights(tile).to_vec();
     if !tile.changed.by.is_empty() && tile.id.level >= STREET_LIGHTS_FROM_LEVEL {
         lights.retain(|light| !tile.changed.has_taken(TakenKind::Light, light.point));
         lights.extend(tile.changed.lights());
@@ -310,9 +326,8 @@ pub fn street_lights(tile: &BuiltTile) -> Vec<StreetLight> {
     lights
 }
 
-/// The street lights of a tile as the map has them, those too that somebody has taken away: no
-/// bench is to come in their place.
-pub(crate) fn lights_of_the_map(tile: &BuiltTile) -> Vec<StreetLight> {
+/// Finds what [`StreetRoom::lights`] tells of.
+pub(crate) fn find_lights(tile: &BuiltTile, room: &StreetRoom) -> Vec<StreetLight> {
     if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
         return Vec::new();
     }
@@ -325,7 +340,7 @@ pub(crate) fn lights_of_the_map(tile: &BuiltTile) -> Vec<StreetLight> {
         );
         (at.x, -at.z)
     };
-    let clear = Clear::new(tile, &local);
+    let clear = room.clear(tile);
     let mut lights = Vec::new();
     let mut number = 0;
     // Those in streets for people on foot come last, so that the rest keep the numbers they

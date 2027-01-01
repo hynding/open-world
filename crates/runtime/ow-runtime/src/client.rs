@@ -1786,7 +1786,9 @@ impl Client {
             self.session
                 .line
                 .drew(self.view.seconds(false) - drawn_s, elapsed_seconds);
-            let own = self.status.as_ref().and_then(|status| status.follow);
+            let own = (self.status.as_ref())
+                .filter(|status| !goes_with_a_seat(status.activity))
+                .and_then(|status| status.follow);
             self.snapshot = self.view.snapshot(own);
             self.lead_own_player(elapsed_seconds);
             self.smooth_own_steps(elapsed_seconds);
@@ -2267,6 +2269,12 @@ pub(crate) fn towed_m(entities: &[ReplicatedEntity], own: NetId) -> f64 {
         .filter_map(car_in)
         .find(|behind| held_at(&ahead, behind).is_some())
         .map_or(0.0, |(_, rules, ..)| rules.length_m)
+}
+
+/// Whether somebody is on a seat that the server moves, and which is drawn a little in the past
+/// as everything is. Drawn where they are by now, they would be ahead of it.
+fn goes_with_a_seat(activity: PlayerActivity) -> bool {
+    matches!(activity, PlayerActivity::OnSwing | PlayerActivity::OnSeesaw)
 }
 
 /// Has what a car pulls, and whoever sits on it in the open, keep up with it as it is drawn

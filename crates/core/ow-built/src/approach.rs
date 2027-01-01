@@ -11,6 +11,7 @@ use crate::entrance::{
 };
 use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, PATH_COLOR, PAVEMENT_COLOR, Plan};
+use crate::solar::add_panels;
 use crate::solid::{At, add_arched_wall, add_beam, add_post};
 use crate::style::{Look, Porch as PorchKind};
 use crate::tile::{Building, BuiltTile, GeoPoint, Road, Roof};
@@ -154,15 +155,17 @@ pub struct PavedWay {
     pub kind: WayKind,
 }
 
-/// Adds the porches and chimneys of the houses of a tile that nobody trades in.
+/// Adds the porches, chimneys and solar panels of the houses of a tile that nobody trades in.
 /// `lost_walls` names the wall sections knocked out of a building, one bit each: a broken
-/// house has neither.
+/// house has none of them.
 pub fn add_porches(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
     each_house(tile, &mut |index, lot, doors, corners| {
         let lost = lost_walls(index);
         if lost & ((1 << OPEN_DOOR) - 1) == 0 {
             lot.porch(mesh, doors);
             lot.chimney(mesh, doors, corners);
+            let seed = (f64::from(variation(lot.building.footprint[0])) * 3e9) as u64;
+            add_panels(mesh, &lot.site, lot.building, corners, seed);
         }
     });
     mesh.bare_from_here();

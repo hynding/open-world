@@ -1,12 +1,12 @@
 //! The names of the models.
 
 use crate::models::{
-    attire, backyard, balls, building_site, burrows, civic, decor, dress, dwelling, feast,
-    fixtures, food, gadgets, gates, gear, harbor, home, house, kerb, larder, leisure, living,
-    machines, monuments, music, outdoors, pantry, parkland, pastimes, patio, pavement, pier, play,
-    porch, public, rooms, rooms_bath, rooms_play, rooms_show, rooms_work, sand, serving, shed,
-    shelf, sidewalk, site_kit, strand, street, sweets_and_drinks, tools, trade, wear, wilds,
-    workshop, workshop_kit, worktop, world_food, yard,
+    attire, backyard, balls, building_site, burrows, children, civic, decor, dress, dwelling,
+    feast, fixtures, food, gadgets, gates, gear, harbor, home, house, kerb, larder, leisure,
+    living, machines, monuments, music, outdoors, pantry, parkland, pastimes, patio, pavement,
+    pier, play, porch, public, rooms, rooms_bath, rooms_play, rooms_show, rooms_work, sand,
+    serving, shed, shelf, sidewalk, site_kit, strand, street, sweets_and_drinks, tools, trade,
+    wear, wilds, workshop, workshop_kit, worktop, world_food, yard,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -1287,6 +1287,14 @@ props! {
     StationDoor "station-door" (3.8, 3.6, 0.08) public::station_door;
     /// A rack with the coats, trousers, boots and helmets of a fire crew.
     TurnoutRack "turnout-rack" (2.0, 2.0, 0.5) public::turnout_rack;
+    /// The seat of a swing on its chains.
+    SwingSeat "swing-seat" (0.54, 1.94, 0.24) outdoors::swing_seat;
+    /// The plank of a seesaw with its seats and handles.
+    SeesawPlank "seesaw-plank" (0.4, 0.6, 3.56) outdoors::seesaw_plank;
+    /// A limb of a tree.
+    TreeLimb "tree-limb" (0.75, 0.43, 2.4) outdoors::tree_limb;
+    /// A flower with its stem.
+    CutFlower "cut-flower" (0.09, 0.31, 0.09) outdoors::cut_flower;
     // The fourth library.
     /// A lifeguard's high chair.
     LifeguardChair "lifeguard-chair" (1.65, 3.66, 1.6) strand::lifeguard_chair;
@@ -1487,23 +1495,23 @@ props! {
     /// A door mat.
     DoorMat "door-mat" (0.75, 0.027, 0.45) porch::door_mat;
     /// A basketball hoop on wheels.
-    BasketballHoop "basketball-hoop" (1.2, 3.6, 1.73) outdoors::basketball_hoop;
+    BasketballHoop "basketball-hoop" (1.2, 3.6, 1.73) children::basketball_hoop;
     /// A trampoline with a net.
-    Trampoline "trampoline" (2.92, 2.54, 2.95) outdoors::trampoline;
+    Trampoline "trampoline" (2.92, 2.54, 2.95) children::trampoline;
     /// A play tower with a slide.
-    PlayTower "play-tower" (1.32, 2.87, 3.13) outdoors::play_tower;
+    PlayTower "play-tower" (1.32, 2.87, 3.13) children::play_tower;
     /// A paddling pool.
-    PaddlingPool "paddling-pool" (1.8, 0.454, 1.79) outdoors::paddling_pool;
+    PaddlingPool "paddling-pool" (1.8, 0.454, 1.79) children::paddling_pool;
     /// A sandpit.
-    Sandpit "sandpit" (1.64, 0.639, 1.64) outdoors::sandpit;
+    Sandpit "sandpit" (1.64, 0.639, 1.64) children::sandpit;
     /// A child's tricycle.
-    Tricycle "tricycle" (0.49, 0.594, 0.86) outdoors::tricycle;
+    Tricycle "tricycle" (0.49, 0.594, 0.86) children::tricycle;
     /// A child's bicycle on its stand.
-    ChildBike "child-bike" (0.521, 0.737, 1.3) outdoors::child_bike;
+    ChildBike "child-bike" (0.521, 0.737, 1.3) children::child_bike;
     /// A small wagon to pull.
-    PullWagon "pull-wagon" (0.5, 0.804, 1.29) outdoors::pull_wagon;
+    PullWagon "pull-wagon" (0.5, 0.804, 1.29) children::pull_wagon;
     /// A small ramp to jump from.
-    SkateRamp "skate-ramp" (1.16, 0.6, 1.5) outdoors::skate_ramp;
+    SkateRamp "skate-ramp" (1.16, 0.6, 1.5) children::skate_ramp;
     /// A hot tub.
     HotTub "hot-tub" (2.04, 0.988, 2.54) backyard::hot_tub;
     /// A clothes line with washing.

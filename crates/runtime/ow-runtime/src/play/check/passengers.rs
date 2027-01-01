@@ -5,14 +5,15 @@
 //! when she stops. She drives him to where a neighbouring server has the world, and he is
 //! still in the car there. Where two golf carts stand side by side and Ada is in one, he gets in
 //! with her from her side, and is offered the free one from the other. He then sits behind her on a motorcycle, where she sees him, and jumps out
-//! of her helicopter.
+//! of her helicopter. Last he takes its line from the ground, lets go of it, and takes it again
+//! and comes up to her.
 
 use super::handover::{CROSSER, Pair, pair_on};
 use super::sharing::{ADA, BO, Two, befriend};
 use super::{Coast, expect, lock};
 use crate::play::{Yard, YardKind};
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity::{Driving, Freefall, OnFoot, Passenger};
+use ow_session::PlayerActivity::{Driving, Freefall, OnFoot, Passenger, Rescued};
 
 /// Where the car, the motorcycle and the helicopter stand, in metres east and north of the
 /// start.
@@ -45,6 +46,8 @@ pub struct PassengersReport {
     pub behind_m: f64,
     /// How high they were when Bo jumped, in metres above the ground.
     pub jumped_from_m: f64,
+    /// How long Bo came up on the line of the helicopter, in seconds.
+    pub wound_in_s: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -60,12 +63,14 @@ pub fn check_passengers(
     let in_carts = in_one_of_two_carts(&coast, physics())?;
     let (behind_m, second) = on_a_motorcycle(&coast, physics())?;
     let (jumped_from_m, third) = out_of_a_helicopter(&coast, physics())?;
+    let (wound_in_s, fourth) = up_on_a_line(&coast, physics())?;
     Ok(PassengersReport {
         driven_m,
         out_apart_m,
         behind_m,
         jumped_from_m,
-        frames: first + taken_over + in_carts + second + third,
+        wound_in_s,
+        frames: first + taken_over + in_carts + second + third + fourth,
     })
 }
 
@@ -253,6 +258,47 @@ fn out_of_a_helicopter(coast: &Coast, physics: Box<dyn PhysicsPort>) -> Result<(
         "Ada fell out as well".to_owned()
     })?;
     Ok((jumped_from_m, two.table.frames))
+}
+
+/// How high over the beach Ada hangs when Bo takes her line, in metres.
+const HANGS_AT_M: f32 = 18.0;
+
+/// Ada's helicopter hangs over Bo, who comes up on its line: once he lets go, once he gets in.
+fn up_on_a_line(coast: &Coast, physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
+    let mut two = Two::friends(coast, physics, |config| {
+        let _ = config.rules.set("traffic.density", 0.0);
+    })?;
+    two.walk(ADA, HELICOPTER_M, 3.0)?;
+    two.press(ADA);
+    two.walk(BO, HELICOPTER_M, 5.5)?;
+    two.set(ADA, |input| input.jump = true);
+    two.until("the helicopter rising", ADA, 60.0, |told| {
+        told.above_m > HANGS_AT_M
+    })?;
+    two.set(ADA, |input| input.jump = false);
+    two.run(4.0);
+    let told = two.status(ADA).prompt;
+    expect(told.contains("Bo can take your line"), || {
+        format!("Ada over Bo is told {told:?}")
+    })?;
+    two.uses(BO, "Press E to go up on the line to Ada")?;
+    two.doing("Bo taking the line", BO, 3.0, Rescued)?;
+    two.run(1.5);
+    let told = two.status(ADA).prompt;
+    expect(told.contains("Bo is coming up on the line"), || {
+        format!("with Bo on the line Ada is told {told:?}")
+    })?;
+    two.uses(BO, "You are coming up on the line. Press E to let go")?;
+    two.doing("Bo dropping onto his feet", BO, 8.0, OnFoot)?;
+    two.run(1.0);
+    two.uses(BO, "Press E to go up on the line to Ada")?;
+    two.doing("Bo taking the line again", BO, 3.0, Rescued)?;
+    let up_s = two.until("Bo being wound in", BO, 30.0, |told| {
+        told.activity == Passenger
+    })?;
+    two.uses(BO, "Press E to jump out")?;
+    two.doing("Bo falling", BO, 3.0, Freefall)?;
+    Ok((up_s, two.table.frames))
 }
 
 #[cfg(test)]

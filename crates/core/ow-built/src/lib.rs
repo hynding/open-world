@@ -11,6 +11,7 @@
 //! floats or sinks.
 
 mod approach;
+mod awnings;
 mod barrier;
 mod bays;
 mod bike_lane;
@@ -60,6 +61,7 @@ mod pads;
 mod paint;
 mod parking;
 mod piles;
+mod playground;
 mod prune;
 mod rings;
 mod roof;
@@ -67,10 +69,12 @@ mod room;
 mod ruin;
 mod runoff;
 mod shopfront;
+mod solar;
 mod solid;
 mod species;
 mod speed_sign;
 mod stock;
+mod street_room;
 mod street_sign;
 mod style;
 mod tall_walls;
@@ -89,6 +93,7 @@ pub use approach::{
     Frontages, PavedWay, WayKind, add_porches, front_paths, front_paths_of_houses, frontages,
     paved_ways,
 };
+pub use awnings::Awnings;
 pub use barrier::{
     Panel, RAIL_DEEP_M, barriers_mesh, barriers_mesh_as, is_of_a_line, panels, timber_poles,
 };
@@ -102,7 +107,9 @@ pub use changes::{
     OUTLINE_REACHES_M, Shell, Taken, TakenKind,
 };
 pub use cladding::{CladdingPicture, cladding_picture};
-pub use collection::{BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before};
+pub use collection::{
+    BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before, kerb_bins_in,
+};
 pub use display::{Goods, Sells, add_displays};
 pub use docks::{
     BerthedBoat, BoatPiece, OpenBoat, berthed_boats, boat_under_way, dock_piles, docks_mesh,
@@ -118,7 +125,7 @@ pub use facade::{
 };
 pub use fittings::{
     FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fitting_models,
-    add_fittings, fittings,
+    add_fittings, fittings, fittings_in,
 };
 pub use flats::{
     FLATS_ON_A_STOREY, Flat, FlatsInside, FlatsStorey, MOST_OPEN_FLATS, OPEN_HALL, flats_inside,
@@ -130,7 +137,7 @@ pub use garage::{
     DoorPart, GARAGE_RISE_M, GARAGE_UP, GaragePart, HomeParts, MOST_GARAGE_UP, OPEN_GARAGE,
     RAMP_DOWN, Spot, TapKind, TapPart, home_parts, with_garage,
 };
-pub use garden::gardens_look_alike;
+pub use garden::{Blossom, Flower, gardens_look_alike};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
@@ -138,7 +145,7 @@ pub use hall::{
     HALL_FLOOR_LIFT_M, Hall, HallDesk, HallDoor, HallInside, HallSeat, hall_inside, hall_looks,
     hall_room_m, halls,
 };
-pub use hedge::hedges_mesh;
+pub use hedge::{blossoms, hedges_mesh};
 pub use holes::{Pothole, add_puddles, potholes};
 pub use home::{HomeRoom, InnerWall, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
@@ -148,7 +155,7 @@ pub use leaves::{LeafPicture, leaf_picture};
 pub use lettering::add_shop_names;
 pub use lights::{
     POST_RADIUS_M, STREET_LIGHTS_FROM_LEVEL, StreetLight, StreetLightMeshes, street_lights,
-    street_lights_meshes,
+    street_lights_in, street_lights_meshes,
 };
 pub use machines::{Machine, machines};
 pub use mesh::linear as linear_color;
@@ -173,23 +180,29 @@ pub use parking::{
     parking_places_near,
 };
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
+pub use playground::{
+    Plaything, PlaythingKind, SEESAW_PIVOT_M, SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M,
+    SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M, SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M,
+    playthings,
+};
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use runoff::runoff_mesh;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use species::{Dress, TreeSpecies};
-pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs};
+pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
 pub use stock::add_stock;
-pub use street_sign::{StreetSign, add_street_signs, street_signs};
+pub use street_room::StreetRoom;
+pub use street_sign::{StreetSign, add_street_signs, street_signs, street_signs_in};
 pub use style::Style;
 pub use tall_walls::{TallWall, tall_walls};
-pub use terrace::{CHAIR_OUT_M, street_tables};
+pub use terrace::{CHAIR_OUT_M, street_tables, street_tables_in};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
     PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Round, Standing, Trains, Tree, TreeKind,
 };
-pub use tree::trunk_tapers;
+pub use tree::{Perch, hides_climbers, perch_in, trunk_tapers};
 pub use trim::balconies;
 pub use verge::{Planting, planting_at, verge_beside_m};
 pub use wares::Wares;

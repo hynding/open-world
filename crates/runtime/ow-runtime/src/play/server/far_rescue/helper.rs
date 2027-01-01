@@ -23,8 +23,8 @@ use ow_sound::NoiseKind;
 const REACHES_UP_M: f64 = 3.0;
 /// From how high over somebody at least and at most a helicopter lets a line down to them,
 /// in metres, and how fast it and a boat may go then, in metres per second.
-const LINE_M: (f64, f64) = (3.0, 45.0);
-const SLOW_M_S: f64 = 5.0;
+pub(super) const LINE_M: (f64, f64) = (3.0, 45.0);
+pub(super) const SLOW_M_S: f64 = 5.0;
 /// How far behind a player on foot or swimming somebody comes along, in metres, how fast
 /// at most, in metres per second, and how far they may be left behind.
 const COMES_BEHIND_M: f64 = 1.1;

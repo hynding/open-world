@@ -417,6 +417,86 @@ price 0.75
 effect eat 0.04 6
 look round 0.075 0.075 0.075 0.9 0.32 0.03
 
+item rose
+name Rose
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.09 0.31 0.09 0.56 0.02 0.03
+held
+
+item daisy
+name Daisy
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.09 0.27 0.09 0.86 0.82 0.7
+held
+
+item geranium
+name Geranium
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.1 0.24 0.1 0.62 0.04 0.08
+held
+
+item lavender
+name Sprig of lavender
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.06 0.32 0.06 0.26 0.16 0.5
+held
+
+item lily-of-the-nile
+name Lily of the Nile
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.12 0.42 0.12 0.13 0.18 0.58
+held
+
+item bird-of-paradise
+name Bird of paradise
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.13 0.45 0.13 0.85 0.24 0.02
+held
+
+item poppy
+name California poppy
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.08 0.25 0.08 0.9 0.27 0.01
+held
+
+item mustard-flower
+name Sprig of mustard
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.08 0.36 0.08 0.8 0.6 0.03
+held
+
+item sand-verbena
+name Sand verbena
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.07 0.2 0.07 0.55 0.06 0.3
+held
+
+item brittlebush-daisy
+name Brittlebush daisy
+mass 0.02
+price 0.50
+effect none
+look cut-flower 0.08 0.28 0.08 0.85 0.55 0.02
+held
+
 item ice-cream
 name Ice cream cone
 mass 0.15
@@ -1449,7 +1529,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 80);
+        assert_eq!(catalogue.len(), 90);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1548,7 +1628,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 81);
+        assert_eq!(catalogue.len(), 91);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

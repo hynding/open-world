@@ -7,11 +7,13 @@
 
 use crate::car_park::bays_to_park_in;
 use crate::hall::Hall;
-use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, street_lights, within_of_stretch};
+use crate::lights::{Clear, STREET_LIGHTS_FROM_LEVEL, street_lights_in, within_of_stretch};
 use crate::mesh::door_of;
+use crate::street_room::StreetRoom;
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{hypot, shorter_2d};
+use std::sync::Arc;
 
 /// The length and width of the car a place has room for, in metres.
 pub const PARKED_CAR_M: (f64, f64) = (4.6, 1.9);
@@ -64,7 +66,7 @@ pub struct ParkingPlace {
 /// parks, which take a while to find.
 pub struct ParkingRoom {
     frame: LocalFrame,
-    clear: Clear,
+    clear: Arc<Clear>,
     /// Its street lights, from west to east.
     lights: Vec<(f64, f64)>,
     /// From each shop's door straight out.
@@ -83,15 +85,20 @@ fn local(frame: &LocalFrame, point: GeoPoint) -> (f64, f64) {
 impl ParkingRoom {
     /// The room a tile leaves.
     pub fn new(tile: &BuiltTile) -> Self {
+        Self::within(tile, &StreetRoom::default())
+    }
+
+    /// The room a tile leaves, with what is known of its streets.
+    pub fn within(tile: &BuiltTile, room: &StreetRoom) -> Self {
         let frame = LocalFrame::at(tile.id.bounds().center());
         let here = |point: GeoPoint| local(&frame, point);
-        let clear = Clear::new(tile, &here);
+        let clear = Arc::clone(room.clear(tile));
         let mut bays = if tile.id.level >= STREET_LIGHTS_FROM_LEVEL {
             bays_to_park_in(tile, &clear)
         } else {
             Vec::new()
         };
-        let lights = street_lights(tile);
+        let lights = street_lights_in(tile, room);
         let mut lights: Vec<(f64, f64)> = lights.iter().map(|light| here(light.point)).collect();
         lights.sort_by(|a, b| a.0.total_cmp(&b.0));
         let mut ways_out = Vec::new();
@@ -317,7 +324,7 @@ fn kerb_places(
 mod tests {
     use super::*;
     use crate::lights::tests::street;
-    use crate::{Road, RoadPoint, Tree, TreeSpecies};
+    use crate::{Road, RoadPoint, Tree, TreeSpecies, street_lights};
 
     /// How far north of the middle of the test street a place is, in metres.
     fn north_m(place: &ParkingPlace) -> f64 {

@@ -32,6 +32,9 @@ const STOREY_M: f64 = 3.3;
 pub(crate) const SHORTEST_M: f64 = 2.0;
 /// A wall lower than this has no windows, in metres.
 const LOWEST_M: f64 = 2.2;
+/// The shortest wall that has the boards or bricks of its front, in metres: a pier or a corner
+/// cut off, too short for a window.
+const NARROWEST_M: f64 = 0.2;
 /// Where a pane begins and ends across its bay, in pixels.
 const PANE_ACROSS_PX: (u32, u32) = (34, 94);
 /// Where a pane begins and ends down its storey, in pixels.
@@ -1181,6 +1184,22 @@ impl WallWindows {
         })
     }
 
+    /// The boards or bricks of a wall that is too short for a window, or `None` for one with
+    /// windows or with next to no length.
+    pub(crate) fn narrow(
+        front: Front,
+        length_m: f64,
+        heights_m: (f64, f64),
+        draw: f64,
+        wall: usize,
+    ) -> Option<Self> {
+        if !(NARROWEST_M..SHORTEST_M).contains(&length_m) {
+            return None;
+        }
+        // As a piece of a wall one bay long.
+        Self::on(front, BAY_M, heights_m, draw, wall).map(Self::shut)
+    }
+
     /// The same where the ground is so high at the wall's left end and at its right end, in
     /// metres above its foot.
     pub(crate) fn on_ground(self, (left_m, right_m): (f64, f64), length_m: f64) -> Self {
@@ -1450,6 +1469,19 @@ mod tests {
         assert!((end.1 - start.1 - 3.0).abs() < 1e-9, "{start:?} {end:?}");
         assert!(on(1.0, 9.0).is_none());
         assert!(on(f64::NAN, 9.0).is_none());
+    }
+
+    #[test]
+    fn a_wall_too_short_for_a_window_has_the_boards_of_its_front_at_their_own_size() {
+        let on = |length_m| WallWindows::narrow(Front::Shingled, length_m, (0.0, 6.6), 0.37, 2);
+        assert!(on(0.1).is_none() && on(SHORTEST_M).is_none());
+        let wall = on(1.6).unwrap();
+        assert_eq!(wall.panes(1.6), []);
+        let pieces = wall.pieces((0.0, 1.6, 0.0, 6.6));
+        assert_eq!(pieces.len(), 2);
+        let across = f64::from(pieces[0].1[1][0] - pieces[0].1[0][0]) * f64::from(ALL_CELLS);
+        // Half a bay of the two that are drawn without windows, less their edges.
+        assert!((across - 0.5).abs() < 0.05, "{across}");
     }
 
     #[test]

@@ -5,7 +5,7 @@
 //! solid, and everybody who holds the same tile sees the same ones.
 
 use crate::entrance::{Streets, Wall, corners_of, front_of};
-use crate::garden::{CLIMBER_FOOT_M, DRY, FLOWERS, Small};
+use crate::garden::{Blossom, CLIMBER_FOOT_M, DRY, FLOWERS, Small};
 use crate::leaves::{SOLID_UV, leaf_uv};
 use crate::mesh::{BuiltMesh, Site, linear, variation};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
@@ -93,7 +93,7 @@ pub fn hedges_mesh(tile: &BuiltTile, day_of_year: f64) -> BuiltMesh {
     let trades: BTreeSet<u32> = tile.places.iter().map(|place| place.building).collect();
     for (index, building) in (0_u32..).zip(&tile.buildings) {
         if building.roof != Roof::Deck && !trades.contains(&index) {
-            plant(&mut mesh, &streets, building, day_of_year);
+            plant(&mut mesh, &streets, building, day_of_year, &mut Vec::new());
         }
     }
     mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
@@ -104,9 +104,51 @@ pub fn hedges_mesh(tile: &BuiltTile, day_of_year: f64) -> BuiltMesh {
     mesh
 }
 
+/// The plants in flower in the beds before the houses of a tile that stand within so many metres
+/// of a place, given in Earth-centred metres, on a day counted from the turn of the year. They
+/// are those [`hedges_mesh`] draws.
+pub fn blossoms(tile: &BuiltTile, day_of_year: f64, near: DVec3, within_m: f64) -> Vec<Blossom> {
+    let mut found = Vec::new();
+    if tile.id.level < PAINT_FROM_LEVEL {
+        return found;
+    }
+    let is_near = |building: &Building| {
+        let base_m = f64::from(building.base_m);
+        building.footprint.iter().any(|corner| {
+            let at = Site::at(*corner, base_m).world(0.0, 0.0, 0.0);
+            at.distance(near) < within_m
+        })
+    };
+    let near: Vec<(u32, &Building)> = (0_u32..)
+        .zip(&tile.buildings)
+        .filter(|(_, building)| building.roof != Roof::Deck && is_near(building))
+        .collect();
+    if near.is_empty() {
+        return found;
+    }
+    let Some(streets) = Streets::of(tile) else {
+        return found;
+    };
+    let mut mesh = BuiltMesh::new(tile);
+    for (index, building) in near {
+        if tile.places.iter().any(|place| place.building == index) {
+            continue;
+        }
+        let mut own = Vec::new();
+        plant(&mut mesh, &streets, building, day_of_year, &mut own);
+        found.extend(own.into_iter().map(|blossom| Blossom {
+            building: index,
+            ..blossom
+        }));
+    }
+    found
+}
+
 /// Something that grows before a wall.
 pub(crate) struct Bed<'a> {
     pub(crate) mesh: &'a mut BuiltMesh,
+    /// What of it is in flower and can be cut.
+    pub(crate) blossoms: &'a mut Vec<Blossom>,
     site: Site,
     from: Plan,
     along: Plan,
@@ -134,7 +176,13 @@ fn ground_at(building: &Building, site: &Site, corner: Plan) -> f64 {
         .map_or(LEVEL_GROUND_M, |(_, ground_m)| ground_m)
 }
 
-fn plant(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, day_of_year: f64) {
+fn plant(
+    mesh: &mut BuiltMesh,
+    streets: &Streets,
+    building: &Building,
+    day_of_year: f64,
+    blossoms: &mut Vec<Blossom>,
+) {
     let Some(first) = building.footprint.first().copied() else {
         return;
     };
@@ -183,6 +231,7 @@ fn plant(mesh: &mut BuiltMesh, streets: &Streets, building: &Building, day_of_ye
         }
         let mut bed = Bed {
             mesh,
+            blossoms,
             site: Site::at(first, f64::from(building.base_m)),
             from,
             along: front.along,
@@ -566,6 +615,7 @@ impl Bed<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::garden::Flower;
     use crate::tile::tests::sample;
     use ow_math::Vec3;
 
@@ -633,7 +683,9 @@ mod tests {
             let site = Site::at(building.footprint[0], f64::from(building.base_m));
             let mut mesh = BuiltMesh::new(&tile);
             let wall = (site.world(0.0, 0.0, 0.0) - mesh.center).as_vec3();
+            let mut cut = Vec::new();
             let mut bed = Bed {
+                blossoms: &mut cut,
                 mesh: &mut mesh,
                 site,
                 from: (0.0, 0.0),
@@ -660,5 +712,37 @@ mod tests {
         far.places.clear();
         far.id.level = PAINT_FROM_LEVEL - 1;
         assert!(hedges_mesh(&far, 200.0).is_empty());
+    }
+
+    #[test]
+    fn what_can_be_cut_is_in_flower_and_stands_before_its_house() {
+        let mut tile = crate::tile::tests::sample();
+        tile.places.clear();
+        let house = tile.buildings[0].clone();
+        let base = Site::at(house.footprint[0], f64::from(house.base_m)).world(0.0, 0.0, 0.0);
+        let mut seen = std::collections::BTreeSet::new();
+        // Houses a little apart each have a garden of their own.
+        for step in 0..160 {
+            let mut one = tile.clone();
+            for corner in &mut one.buildings[0].footprint {
+                corner.longitude_deg += f64::from(step) * 1e-7;
+            }
+            for blossom in blossoms(&one, 160.0, base, 60.0) {
+                assert_eq!(blossom.building, 0);
+                assert!((blossom.out.length() - 1.0).abs() < 1e-6);
+                assert!(blossom.foot.distance(base) < 60.0);
+                seen.insert(blossom.flower);
+            }
+            assert!(blossoms(&one, 160.0, base + DVec3::X * 900.0, 60.0).is_empty());
+            // Nothing blooms in a bed whose season is over.
+            let lilies = |day| {
+                let all = blossoms(&one, day, base, 60.0);
+                all.iter()
+                    .filter(|it| it.flower == Flower::LilyOfTheNile)
+                    .count()
+            };
+            assert_eq!(lilies(20.0), 0);
+        }
+        assert!(seen.len() >= 3, "{seen:?}");
     }
 }

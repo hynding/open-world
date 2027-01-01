@@ -45,5 +45,11 @@ rule_struct! {
         /// How many oranges can be picked from one tree in a day while they are ripe; 0 has
         /// nobody pick any.
         oranges: 8.0,
+        /// How many flowers can be picked from one plant in a day while it is in flower; 0 has
+        /// nobody pick any.
+        flowers: 3.0,
+        /// The share of the houses with flowers before them, 0 to 1, where somebody is out
+        /// cutting some on a day.
+        gardeners: 0.12,
     }
 }

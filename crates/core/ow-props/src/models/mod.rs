@@ -6,6 +6,7 @@ pub(crate) mod balls;
 pub(crate) mod bits;
 pub(crate) mod building_site;
 pub(crate) mod burrows;
+pub(crate) mod children;
 pub(crate) mod civic;
 pub(crate) mod decor;
 pub(crate) mod dress;

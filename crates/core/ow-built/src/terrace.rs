@@ -6,6 +6,7 @@ use crate::lights::{Clear, ON_FOOT_LIGHTS_M, ON_FOOT_OUT_M};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, Plan, is_street_on_foot};
 use crate::shopfront::{AWNING_M, each_front};
+use crate::street_room::StreetRoom;
 use crate::tile::{BuiltTile, GeoPoint, Place, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot};
@@ -105,6 +106,16 @@ pub fn street_tables(
     others: &[Fitting],
     serve: &dyn Fn(u8) -> bool,
 ) -> Vec<Fitting> {
+    street_tables_in(tile, others, serve, &StreetRoom::default())
+}
+
+/// The [`street_tables`] of a tile, with what is known of its streets.
+pub fn street_tables_in(
+    tile: &BuiltTile,
+    others: &[Fitting],
+    serve: &dyn Fn(u8) -> bool,
+    room: &StreetRoom,
+) -> Vec<Fitting> {
     let has_shop = tile.places.iter().any(|place| serve(place.kind));
     let has_street = tile.roads.iter().any(is_street_on_foot);
     if tile.id.level < PAINT_FROM_LEVEL || !(has_shop || has_street) {
@@ -112,10 +123,10 @@ pub fn street_tables(
     }
     let plan = TilePlan::of(tile);
     let local = |point| plan.local(point);
-    let clear = Clear::new(tile, &local);
+    let clear = room.clear(tile);
     let mut taken: Vec<Plan> = others.iter().map(|other| local(other.point)).collect();
     taken.extend(
-        crate::lights::street_lights(tile)
+        crate::lights::street_lights_in(tile, room)
             .iter()
             .map(|light| local(light.point)),
     );
@@ -178,7 +189,7 @@ pub fn street_tables(
             }
         });
     }
-    planters(tile, &plan, &clear, &mut taken, &mut found);
+    planters(tile, &plan, clear, &mut taken, &mut found);
     found
 }
 

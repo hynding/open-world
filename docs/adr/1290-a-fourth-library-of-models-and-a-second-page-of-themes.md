@@ -4,7 +4,7 @@ Date: 2027-01-01. Status: accepted. Adds to 1210.
 
 ## Context
 
-The plan asks for some 3,460 models and the library had 618. The editor's list of themes was full at
+The plan asks for some 3,460 models and the library had 622. The editor's list of themes was full at
 nine lines, and finding one thing among hundreds by paging had become slow.
 
 ## Decision

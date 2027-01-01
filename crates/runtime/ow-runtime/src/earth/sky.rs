@@ -4,7 +4,9 @@ use crate::ClientPorts;
 use crate::earth::deep::under_water;
 use crate::earth::shade::CloudShade;
 use ow_math::{DVec3, Transform, Vec3, smoothstep};
-use ow_port_render::{EnvironmentDesc, LightDesc, LightHandle, LightKind, Shimmer};
+use ow_port_render::{
+    EnvironmentDesc, LightDesc, LightHandle, LightKind, MAX_PLUMES, Plume, Shimmer,
+};
 use ow_port_telemetry::Severity;
 use ow_sky::{SkyLight, WorldTime, sky_light};
 use ow_weather::Weather;
@@ -142,10 +144,37 @@ pub(super) fn shimmer(
     (wavers > 0.02).then(|| Shimmer {
         wavers: wavers as f32,
         mirrors: (wavers * smoothstep(MIRRORS_FROM_SEA_M.0, MIRRORS_FROM_SEA_M.1, coast_m)) as f32,
+        ..still_air(up, seconds)
+    })
+}
+
+/// Air that wavers nowhere, at a time in seconds.
+fn still_air(up: DVec3, seconds: f64) -> Shimmer {
+    Shimmer {
+        wavers: 0.0,
+        mirrors: 0.0,
         up: up.as_vec3(),
         // What is left of an hour is enough for air, and exact in 32 bits.
         seconds: seconds.rem_euclid(3_600.0) as f32,
-    })
+        plumes: [Plume::NONE; MAX_PLUMES],
+    }
+}
+
+/// The air over hot ground with that over fires in it, if there is either.
+pub(super) fn over_fires(
+    air: Option<Shimmer>,
+    plumes: [Plume; MAX_PLUMES],
+    up: DVec3,
+    seconds: f64,
+) -> Option<Shimmer> {
+    if plumes[0].is_there() {
+        Some(Shimmer {
+            plumes,
+            ..air.unwrap_or_else(|| still_air(up, seconds))
+        })
+    } else {
+        air
+    }
 }
 
 /// The light while lightning lights up so much of the sky, 0 to 1: the

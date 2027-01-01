@@ -553,6 +553,19 @@ core crate, and any exception to the engineering standards.
 | [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
 | [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
 | [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |
+| [1220](1220-sleepers-lie-in-their-beds.md) | Whoever sleeps at home is seen lying in bed |
+| [1221](1221-friends-go-up-on-the-line.md) | A friend can go up on the line of a helicopter |
+| [1222](1222-car-alarms-are-stopped.md) | A car alarm stops when somebody stops it |
+| [1224](1224-hot-air-over-fires.md) | The air trembles over fires |
+| [1225](1225-solar-panels-on-roofs.md) | Some houses have solar panels |
+| [1230](1230-nobody-reaches-through-a-deck.md) | Nobody reaches through a deck to what stands under it |
+| [1231](1231-a-screen-has-what-a-prompt-asks-for.md) | A screen has a button for every letter a prompt asks for |
+| [1240](1240-a-playground-is-a-frame-and-what-moves-in-it.md) | A playground is a frame and what moves in it |
+| [1241](1241-a-tree-is-climbed-to-its-first-branch.md) | A tree is climbed to its first branch, and one sits there |
+| [1242](1242-flowers-are-picked-from-what-is-drawn.md) | Flowers are picked from what is drawn |
+| [1250](1250-awnings-are-kept-by-the-dozen.md) | Awnings and balconies are kept by the dozen, with a ball round each dozen |
+| [1251](1251-the-room-in-a-street-is-looked-for-once.md) | The room in a tile's streets is looked for once |
+| [1252](1252-far-off-things-are-ruled-out-before-they-are-measured.md) | Tunnels, pools and roads far off are ruled out before they are measured |
 | [1290](1290-a-fourth-library-of-models-and-a-second-page-of-themes.md) | A fourth library of models, and a second page of themes |
 | [1291](1291-yards-have-things-of-their-own.md) | Yards have things of their own |
 | [1292](1292-building-sites-rooms-and-the-tide-line-hold-more.md) | Building sites, rooms and the tide line hold more |
