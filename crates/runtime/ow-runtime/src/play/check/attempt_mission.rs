@@ -55,6 +55,8 @@ const DIRECTS_FROM_RAD: f64 = 0.4;
 const OTHER_TEAM: &str = "Go over to the other team";
 /// How near somebody it is to harm them, in metres.
 const PUSHES_AT_M: f64 = 1.0;
+/// How near what it guards somebody has to come for it to go at them, in metres.
+const GUARDS_WITHIN_M: f64 = 12.0;
 /// How far off the place is that it heads for to leave somebody behind, in
 /// metres.
 const AWAY_M: f64 = 600.0;
@@ -383,10 +385,20 @@ impl MissionPilot {
             let at = it.map(|it| (it.latitude_deg, it.longitude_deg));
             (at.unwrap_or_default(), size)
         };
-        // Those who are after something, the nearest first.
+        // Those who are after something, the nearest first. It does not run after those who
+        // are still far from what it guards.
+        let guards = match goal {
+            Goal::Defend { object: it, .. } => object(it).0,
+            _ => (0.0, 0.0),
+        };
+        let guards = Geodetic::from_degrees(guards.0, guards.1, 0.0);
         let raider = (0..state.raids.len())
             .filter(|member| state.raids.get(*member) == Some(&true))
             .map(place)
+            .filter(|raider| {
+                let (east, north) = towards(guards, *raider);
+                east.hypot(north) < GUARDS_WITHIN_M
+            })
             .min_by(|one, other| away_m(*one).total_cmp(&away_m(*other)));
         let mut steps = match goal {
             Goal::Talk(member) => {
