@@ -9,7 +9,7 @@
 
 use super::near_tiles::NearTiles;
 use super::road_marks;
-use super::server::{Post, mail_on_foot, posts_beside, posts_of};
+use super::server::{Afloat, Post, mail_on_foot, posts_afloat, posts_beside, posts_of};
 use crate::again::Again;
 use crate::earth::{put_cleared, read_cleared, street_things};
 use crate::errands;
@@ -155,6 +155,8 @@ pub(crate) struct BuiltWork {
     room: StreetRoom,
     /// What stands on a trunk or a post, but for the trees.
     pub(super) posts: Vec<Post>,
+    /// What stands on its floating docks.
+    pub(super) afloat: Vec<Afloat>,
     /// The street lights that cars can be charged at.
     pub(super) chargers: Vec<StreetLight>,
     /// The room there is to park.
@@ -207,7 +209,10 @@ impl Collidable for BuiltTile {
             let stops = things.iter().filter(is_stop);
             work.bus_stops = stops.map(|thing| thing.point).collect();
         },
-        |tile, work| work.posts.extend(posts_beside(tile)),
+        |tile, work| {
+            work.posts.extend(posts_beside(tile));
+            work.afloat = posts_afloat(tile);
+        },
         |tile, work| work.parking = Some(Arc::new(ParkingRoom::within(tile, &work.room))),
         |tile, work| {
             work.doors = house_doors(tile);
@@ -1093,6 +1098,23 @@ impl GroundTiles {
     /// on it.
     pub(super) fn set_sea(&mut self, sea_m: f64) {
         self.sea_m = sea_m;
+    }
+
+    /// How high the sea is that the docks float on, in metres above the ellipsoid.
+    pub(super) fn sea_m(&self) -> f64 {
+        self.sea_m
+    }
+
+    /// What stands on the floating docks of each tile that has some, where the sea has it now.
+    pub(super) fn posts_afloat(&self) -> Vec<(TileId, Vec<Post>)> {
+        let tiles = self.built_worked().filter(|(_, it)| !it.afloat.is_empty());
+        let lifted = |(mut post, _): Afloat| {
+            post.1.1 += self.sea_m as f32;
+            post
+        };
+        tiles
+            .map(|(tile, it)| (tile.id, it.afloat.iter().copied().map(lifted).collect()))
+            .collect()
     }
 
     /// Has these boats, and no others, be gone from their berths.

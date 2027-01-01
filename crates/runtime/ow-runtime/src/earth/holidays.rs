@@ -14,6 +14,7 @@ use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
+use ow_props::Prop;
 use std::f32::consts::{PI, TAU};
 
 /// How far from the eye houses and trees are dressed, in metres.
@@ -60,19 +61,58 @@ const MANY: [[f32; 4]; 5] = [
 ];
 const NEEDLES: [f32; 4] = [0.02, 0.1, 0.03, 1.0];
 const RIBBON: [f32; 4] = [0.5, 0.01, 0.015, 1.0];
-const SNOW: [f32; 4] = [0.8, 0.82, 0.86, 1.0];
 const COAL: [f32; 4] = [0.02, 0.02, 0.02, 1.0];
-const CARROT: [f32; 4] = [0.8, 0.22, 0.02, 1.0];
 const PUMPKIN: [f32; 4] = [0.72, 0.2, 0.015, 1.0];
 const STALK: [f32; 4] = [0.1, 0.12, 0.03, 1.0];
 const CANDLE: [f32; 4] = [1.0, 0.6, 0.12, 1.0];
-const SHEET: [f32; 4] = [0.72, 0.72, 0.7, 1.0];
-const GRAVE: [f32; 4] = [0.2, 0.2, 0.21, 1.0];
 const WEB: [f32; 4] = [0.65, 0.65, 0.68, 1.0];
 const RED: [f32; 4] = [0.45, 0.008, 0.035, 1.0];
 const WHITE: [f32; 4] = [0.8, 0.8, 0.78, 1.0];
 const BLUE: [f32; 4] = [0.012, 0.02, 0.12, 1.0];
 const WOOD: [f32; 4] = [0.32, 0.2, 0.1, 1.0];
+
+/// The share of the houses with things on the lawn, how far from the middle of the path to the
+/// door the first is, how far apart they are and how far out from the wall, in metres.
+const ON_LAWNS: f64 = 0.75;
+const BESIDE_PATH_M: f32 = 1.3;
+const LAWN_GAP_M: f32 = 0.35;
+const LAWN_OUT_M: f32 = 2.7;
+
+/// What stands on a lawn, from the path outwards, each with its main colour, linear.
+type Lawn = &'static [(Prop, [f32; 4])];
+
+const GREEN: [f32; 4] = [0.02, 0.13, 0.04, 1.0];
+const SCARLET: [f32; 4] = [0.6, 0.02, 0.02, 1.0];
+const DECEMBER_LAWNS: [Lawn; 8] = [
+    &[(Prop::ChristmasTree, GREEN)],
+    &[
+        (Prop::PileOfGifts, SCARLET),
+        (Prop::ChristmasTree, [0.03, 0.17, 0.08, 1.0]),
+    ],
+    &[(Prop::Snowman, [0.8, 0.82, 0.86, 1.0])],
+    &[(Prop::WireReindeer, WARM), (Prop::WireReindeer, WARM)],
+    &[(Prop::CandyCanes, SCARLET), (Prop::PileOfGifts, GREEN)],
+    &[(Prop::RedSleigh, SCARLET), (Prop::WireReindeer, WARM)],
+    &[(Prop::ToySoldier, SCARLET), (Prop::ToySoldier, BLUE)],
+    &[(Prop::HanukkahLamp, [0.03, 0.12, 0.5, 1.0])],
+];
+const HALLOWEEN_LAWNS: [Lawn; 6] = [
+    &[(Prop::ClothGhost, [0.72, 0.72, 0.7, 1.0])],
+    &[
+        (Prop::ToyGravestones, [0.2, 0.2, 0.21, 1.0]),
+        (Prop::ToyGravestones, [0.26, 0.25, 0.23, 1.0]),
+    ],
+    &[(Prop::GiantSpider, [0.02, 0.018, 0.02, 1.0])],
+    &[
+        (Prop::BubblingCauldron, [0.03, 0.03, 0.035, 1.0]),
+        (Prop::HauntedSign, [0.2, 0.12, 0.06, 1.0]),
+    ],
+    &[(Prop::CornAndPumpkins, PUMPKIN)],
+    &[
+        (Prop::HauntedSign, [0.2, 0.12, 0.06, 1.0]),
+        (Prop::ClothGhost, [0.6, 0.62, 0.6, 1.0]),
+    ],
+];
 
 /// The front of a house for things to hang on.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -291,71 +331,49 @@ impl Dressing {
             let bow = before.at(0.0, 1.42, 0.14);
             push_box(&mut self.cloth, bow, Vec3::splat(0.09), RIBBON);
         }
-        let (aside, out) = (side * 2.3, 2.6);
-        if on_lawn < 0.4 {
-            // A small tree with lights on it.
-            let foot = before.at(aside, ground_m, out);
-            for (up, wide, high) in [(0.25, 0.62, 0.8), (0.75, 0.48, 0.7), (1.2, 0.32, 0.65)] {
-                push_cone(
-                    &mut self.cloth,
-                    foot + Vec3::Y * up,
-                    (wide, high),
-                    7,
-                    NEEDLES,
-                );
-            }
-            push_box(
-                &mut self.cloth,
-                foot + Vec3::Y * 0.13,
-                Vec3::new(0.09, 0.3, 0.09),
-                WOOD,
-            );
-            for number in 0..34_u16 {
-                let up = f32::from(number) / 34.0;
-                let (sin, cos) = (f32::from(number) * 2.4).sin_cos();
-                let wide = 0.62 * (1.0 - up) + 0.03;
-                let at = foot + Vec3::new(cos * wide, 0.32 + up * 1.5, sin * wide);
-                self.bulb(at, color(usize::from(number)));
-            }
-            self.bulb(foot + Vec3::Y * 1.9, WARM);
-        } else if on_lawn < 0.65 {
-            // A snowman, blown up, in a town without snow.
-            let foot = before.at(aside, ground_m, out);
-            for (up, wide) in [(0.36, 0.4), (0.92, 0.29), (1.34, 0.2)] {
-                push_round(
-                    &mut self.cloth,
-                    foot + Vec3::Y * up,
-                    Vec3::splat(wide),
-                    0,
-                    SNOW,
-                );
-            }
-            let on = |aside: f32, up: f32, out: f32| {
-                foot + before.right * aside + Vec3::Y * up + before.out * out
+        if on_lawn < ON_LAWNS {
+            let sets = &DECEMBER_LAWNS;
+            let number = (on_lawn / ON_LAWNS * sets.len() as f64) as usize;
+            self.lawn(before, (side, ground_m), sets.get(number).copied());
+        }
+    }
+
+    /// Puts a set of things on the lawn beside the path to a door.
+    fn lawn(&mut self, before: Before, (side, ground_m): (f32, f32), set: Option<Lawn>) {
+        let mut aside_m = BESIDE_PATH_M;
+        for (prop, color) in set.into_iter().flatten() {
+            let size = prop.size_m();
+            let at = before.at(side * (aside_m + size.x * 0.5), ground_m, LAWN_OUT_M);
+            self.model(before, *prop, at, *color);
+            aside_m += size.x + LAWN_GAP_M;
+        }
+    }
+
+    /// Puts a model with its foot at a place, its front the way the door looks.
+    fn model(&mut self, before: Before, prop: Prop, foot: Vec3, color: [f32; 4]) {
+        let solid = prop.solid(color);
+        let turned = |[x, y, z]: [f32; 3]| before.right * x + Vec3::Y * y - before.out * z;
+        for corners in solid.indices.as_chunks::<3>().0 {
+            let face = corners.map(|corner| {
+                let corner = corner as usize;
+                let (at, normal) = (solid.positions.get(corner)?, solid.normals.get(corner)?);
+                Some((*at, *normal, *solid.colors.get(corner)?))
+            });
+            let [Some(a), Some(b), Some(c)] = face else {
+                continue;
             };
-            for (at, size, color) in [
-                (on(-0.07, 1.4, 0.18), 0.035, COAL),
-                (on(0.07, 1.4, 0.18), 0.035, COAL),
-                (on(0.0, 1.33, 0.23), 0.06, CARROT),
-                (on(0.0, 0.98, 0.28), 0.04, COAL),
-                (on(0.0, 0.84, 0.28), 0.04, COAL),
-            ] {
-                push_box(&mut self.cloth, at, Vec3::splat(size), color);
+            let shines = self.is_lit && prop.shines(a.2, color);
+            let mesh = if shines {
+                &mut self.shining
+            } else {
+                &mut self.cloth
+            };
+            for (at, normal, color) in [a, b, c] {
+                mesh.indices.push(mesh.positions.len() as u32);
+                mesh.positions.push((foot + turned(at)).to_array());
+                mesh.normals.push(turned(normal).to_array());
+                mesh.colors.push(color);
             }
-            let scarf = Vec3::new(0.42, 0.09, 0.42);
-            push_box(&mut self.cloth, on(0.0, 1.17, 0.0), scarf, RIBBON);
-            push_box(
-                &mut self.cloth,
-                on(0.0, 1.52, 0.0),
-                Vec3::new(0.46, 0.03, 0.46),
-                COAL,
-            );
-            push_box(
-                &mut self.cloth,
-                on(0.0, 1.65, 0.0),
-                Vec3::new(0.28, 0.24, 0.28),
-                COAL,
-            );
         }
     }
 
@@ -369,52 +387,10 @@ impl Dressing {
             self.pumpkin(before, middle, wide, number == 0 || rng.chance(0.5));
         }
         let on_lawn = rng.next_f64();
-        if on_lawn < 0.45 {
-            // A ghost on a stake: a sheet over a ball.
-            let foot = before.at(side * 2.4, ground_m, 2.4);
-            push_box(
-                &mut self.cloth,
-                foot + Vec3::Y * 0.5,
-                Vec3::new(0.04, 1.0, 0.04),
-                WOOD,
-            );
-            push_cone(
-                &mut self.cloth,
-                foot + Vec3::Y * 0.32,
-                (0.42, 1.25),
-                9,
-                SHEET,
-            );
-            let head = foot + Vec3::Y * 1.38;
-            push_round(&mut self.cloth, head, Vec3::splat(0.2), 0, SHEET);
-            for aside in [-0.07, 0.07] {
-                let eye = head + before.right * aside + before.out * 0.18 + Vec3::Y * 0.03;
-                push_box(&mut self.cloth, eye, Vec3::splat(0.055), COAL);
-            }
-        } else if on_lawn < 0.75 {
-            for number in 0..3_u8 {
-                let aside = side * (2.0 + f32::from(number) * 0.85);
-                let out = 2.2 + f32::from(number % 2) * 0.8;
-                let high = 0.5 + f32::from(number) * 0.07;
-                let foot = before.at(aside, ground_m, out);
-                // It leans a little, and is thin the way the door looks.
-                let (half_w, half_d) = (before.right * 0.2, before.out * 0.05);
-                let lean = before.right * (f32::from(number) - 1.0) * 0.06;
-                push_slab(
-                    &mut self.cloth,
-                    foot - Vec3::Y * 0.1,
-                    (half_w, half_d),
-                    lean + Vec3::Y * (high + 0.1),
-                    GRAVE,
-                );
-                push_slab(
-                    &mut self.cloth,
-                    foot + lean + Vec3::Y * high,
-                    (half_w * 0.62, half_d),
-                    Vec3::Y * 0.1,
-                    GRAVE,
-                );
-            }
+        if on_lawn < ON_LAWNS {
+            let sets = &HALLOWEEN_LAWNS;
+            let number = (on_lawn / ON_LAWNS * sets.len() as f64) as usize;
+            self.lawn(before, (side, ground_m), sets.get(number).copied());
         }
         if rng.chance(0.4) {
             // A web in the corner over the door.
@@ -587,55 +563,6 @@ impl Dressing {
     }
 }
 
-/// Adds a cone that stands on `foot`, half as wide at it as the first number and as high as the
-/// second, in metres.
-fn push_cone(
-    mesh: &mut MeshData,
-    foot: Vec3,
-    (wide, high): (f32, f32),
-    sides: usize,
-    color: [f32; 4],
-) {
-    let top = foot + Vec3::Y * high;
-    let rim = |side: usize| {
-        let (sin, cos) = (side as f32 / sides as f32 * TAU).sin_cos();
-        foot + Vec3::new(cos * wide, 0.0, sin * wide)
-    };
-    for side in 0..sides {
-        let (a, b) = (rim(side), rim(side + 1));
-        push_face(mesh, [b, a, top, top], color);
-        push_face(mesh, [a, b, foot, foot], shade(color, 0.6));
-    }
-}
-
-/// Adds a slab that stands on `foot`, by half its width and its depth as ways, and the way to
-/// its top.
-fn push_slab(
-    mesh: &mut MeshData,
-    foot: Vec3,
-    (wide, deep): (Vec3, Vec3),
-    up: Vec3,
-    color: [f32; 4],
-) {
-    // Going round clockwise from above, whichever way its width runs.
-    let turns = wide.cross(deep).y > 0.0;
-    let mut corners = [
-        foot - wide - deep,
-        foot + wide - deep,
-        foot + wide + deep,
-        foot - wide + deep,
-    ];
-    if turns {
-        corners.reverse();
-    }
-    for (number, a) in corners.iter().enumerate() {
-        let b = corners[(number + 1) % corners.len()];
-        push_face(mesh, [b, *a, *a + up, b + up], color);
-    }
-    let [a, b, c, d] = corners.map(|corner| corner + up);
-    push_face(mesh, [d, c, b, a], color);
-}
-
 impl HolidayLayer {
     /// How many houses and trees are dressed.
     pub(crate) fn count(&self) -> usize {
@@ -784,6 +711,7 @@ impl HolidayLayer {
 
 #[cfg(test)]
 mod tests {
+    const SNOWY: [f32; 4] = [0.8, 0.8, 0.8, 1.0];
     use super::*;
 
     /// A row of houses 9 m wide that face north, each with a door in the middle.
@@ -876,10 +804,6 @@ mod tests {
     fn what_there_is_faces_outwards() {
         let mut mesh = MeshData::default();
         push_round(&mut mesh, Vec3::ZERO, Vec3::new(0.3, 0.2, 0.3), 8, PUMPKIN);
-        push_cone(&mut mesh, Vec3::Y, (0.4, 1.0), 7, NEEDLES);
-        for (wide, deep) in [(Vec3::X, Vec3::Z), (Vec3::Z, Vec3::X)] {
-            push_slab(&mut mesh, Vec3::Y * 3.0, (wide, deep), Vec3::Y, GRAVE);
-        }
         assert_eq!(mesh.validate(), Ok(()));
         let mut volume = 0.0;
         for triangle in mesh.indices.chunks(3) {
@@ -890,7 +814,42 @@ mod tests {
             assert!(face.length() < 1e-6 || face.dot(normal) > 0.0);
             volume += a.dot(b.cross(c)) / 6.0;
         }
-        // Two slabs of eight cubic metres each and the rest.
-        assert!((16.0..16.6).contains(&volume), "{volume}");
+        assert!((0.04..0.08).contains(&volume), "{volume}");
+    }
+
+    #[test]
+    fn what_is_on_a_lawn_looks_the_way_the_door_does() {
+        let before = Before {
+            origin: Vec3::ZERO,
+            right: -Vec3::Z,
+            out: -Vec3::X,
+        };
+        let mut dressing = Dressing {
+            cloth: MeshData::default(),
+            shining: MeshData::default(),
+            is_lit: true,
+        };
+        for set in DECEMBER_LAWNS.iter().chain(&HALLOWEEN_LAWNS) {
+            dressing.lawn(before, (1.0, 0.0), Some(set));
+        }
+        for mesh in [&dressing.cloth, &dressing.shining] {
+            assert_eq!(mesh.validate(), Ok(()));
+            assert!(!mesh.indices.is_empty());
+            // Nothing stands in the path or against the wall.
+            let is_clear = |at: &[f32; 3]| at[2] < -BESIDE_PATH_M + 0.3 && at[0] < -0.8;
+            assert!(mesh.positions.iter().all(is_clear));
+        }
+        // A ghost has its eyes in front.
+        dressing.cloth = MeshData::default();
+        let solid = Prop::ClothGhost.solid(SNOWY);
+        dressing.model(before, Prop::ClothGhost, Vec3::ZERO, SNOWY);
+        let front = |at: f32| (at * 1e3).round();
+        let theirs = solid
+            .positions
+            .iter()
+            .map(|at| front(at[2]))
+            .fold(0.0, f32::min);
+        let ours = dressing.cloth.positions.iter().map(|at| front(at[0]));
+        assert!((ours.fold(0.0, f32::min) - theirs).abs() < 2.0);
     }
 }

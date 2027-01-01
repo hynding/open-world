@@ -4,15 +4,19 @@
 //! The map knows nothing of it. What stands where follows from the dock's own place, so that
 //! everybody who holds the tile sees the same, and nothing of it is in a tile's file. Nothing
 //! stands where another dock leads off or goes across, nor at an end, where people step on and off.
+//!
+//! What somebody puts down on a floating dock while building goes up and down with it too.
 
 use crate::car_park::{Laid, dot, each_area, left_of, point_at};
-use crate::docks::{AFLOAT_M, NARROW_M, has_docks};
+use crate::changes::TakenKind;
+use crate::docks::{AFLOAT_M, NARROW_M, PAST_BOATS, has_docks};
+use crate::fittings::{Fitting, FittingKind};
 use crate::grounds::seed_of;
+use crate::outdoors::OutdoorKind;
 use crate::paint::Plan;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind};
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{SeededRng, hypot};
-use ow_props::Prop;
 
 /// How far apart the places for things on a wide dock are, and how far from its ends the
 /// first and the last may be, in metres.
@@ -30,51 +34,49 @@ const FLOATS_APART_M: f64 = 12.0;
 /// The share of the narrow docks that have something on them.
 const ON_NARROW: f64 = 0.45;
 
-/// A kind of thing: how likely it is, what it is, its main colour, linear, and whether one can
-/// run into it.
-type Kind = (f64, Prop, [f32; 3], bool);
+/// The number of the first thing on the docks of a tile, past those of the boats there.
+const FIRST_NUMBER: u32 = PAST_BOATS;
+
+/// A kind of thing: how likely it is, what it is, and whether one can run into it.
+type Kind = (f64, OutdoorKind, bool);
 
 /// What stands along the wide docks. What is left over is a gap.
 const ON_WIDE: [Kind; 15] = [
-    (0.2, Prop::DockBox, [0.72, 0.72, 0.7], true),
-    (0.06, Prop::DockSteps, [0.7, 0.7, 0.68], true),
-    (0.05, Prop::WaterHosePost, [0.1, 0.25, 0.4], false),
-    (0.05, Prop::ShorePowerPost, [0.7, 0.72, 0.72], false),
-    (0.05, Prop::LifeRingPost, [0.75, 0.74, 0.7], false),
-    (0.04, Prop::BoatFenders, [0.75, 0.75, 0.72], false),
-    (0.04, Prop::DockCart, [0.1, 0.25, 0.4], true),
-    (0.03, Prop::CrabPot, [0.25, 0.2, 0.1], false),
-    (0.03, Prop::FishCrates, [0.1, 0.3, 0.45], false),
-    (0.03, Prop::NetHeap, [0.05, 0.25, 0.2], false),
-    (0.03, Prop::RopeMat, [0.55, 0.45, 0.28], false),
-    (0.02, Prop::FishCleaningTable, [0.5, 0.52, 0.53], true),
-    (0.02, Prop::RopeBarrel, [0.33, 0.2, 0.1], true),
-    (0.015, Prop::BuoyHeap, [0.75, 0.2, 0.03], false),
-    (0.01, Prop::BaitTank, [0.1, 0.3, 0.4], true),
+    (0.2, OutdoorKind::DockBox, true),
+    (0.06, OutdoorKind::DockSteps, true),
+    (0.05, OutdoorKind::WaterHosePost, false),
+    (0.05, OutdoorKind::ShorePowerPost, false),
+    (0.05, OutdoorKind::LifeRingPost, false),
+    (0.04, OutdoorKind::BoatFenders, false),
+    (0.04, OutdoorKind::DockCart, true),
+    (0.03, OutdoorKind::CrabPot, false),
+    (0.03, OutdoorKind::FishCrates, false),
+    (0.03, OutdoorKind::NetHeap, false),
+    (0.03, OutdoorKind::RopeMat, false),
+    (0.02, OutdoorKind::FishCleaningTable, true),
+    (0.02, OutdoorKind::RopeBarrel, true),
+    (0.015, OutdoorKind::BuoyHeap, false),
+    (0.01, OutdoorKind::BaitTank, true),
 ];
 
 /// What lies on the narrow ones, as shares of those that have something.
 const ON_NARROW_ONES: [Kind; 5] = [
-    (0.4, Prop::RopeMat, [0.55, 0.45, 0.28], false),
-    (0.2, Prop::DockSteps, [0.7, 0.7, 0.68], false),
-    (0.15, Prop::CrabPot, [0.25, 0.2, 0.1], false),
-    (0.15, Prop::FishCrates, [0.55, 0.3, 0.05], false),
-    (0.1, Prop::DockCleat, [0.3, 0.31, 0.32], false),
+    (0.4, OutdoorKind::RopeMat, false),
+    (0.2, OutdoorKind::DockSteps, false),
+    (0.15, OutdoorKind::CrabPot, false),
+    (0.15, OutdoorKind::FishCrates, false),
+    (0.1, OutdoorKind::DockCleat, false),
 ];
+
+/// Something lower than this can be stepped over, in metres.
+const STEPPED_OVER_M: f64 = 0.3;
 
 /// One thing on a dock.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DockThing {
-    /// What it is drawn as.
-    pub model: Prop,
-    /// Its main colour, linear.
-    pub color: [f32; 4],
-    /// Where it stands.
-    pub point: GeoPoint,
-    /// How high over the sea the deck under it is, in metres.
-    pub deck_m: f32,
-    /// The compass direction it faces, in radians clockwise from north.
-    pub heading_rad: f64,
+    /// What it is and where. Its foot is not over the ellipsoid as that of other things is, but
+    /// over the sea, in metres: the dock floats.
+    pub thing: Fitting,
     /// Whether one can run into it.
     pub is_solid: bool,
 }
@@ -162,8 +164,10 @@ pub fn floats(tile: &BuiltTile) -> Vec<Geodetic> {
 }
 
 /// Everything that stands on the floating docks of a tile.
+///
+/// What was taken away is not among them, and what was put down on them is.
 pub fn dock_things(tile: &BuiltTile) -> Vec<DockThing> {
-    let mut things = Vec::new();
+    let mut things: Vec<DockThing> = Vec::new();
     if !has_docks(tile) {
         return things;
     }
@@ -186,23 +190,23 @@ pub fn dock_things(tile: &BuiltTile) -> Vec<DockThing> {
         let all: Vec<Stretch> = floating.map(|(stretch, _)| stretch).collect();
         let count = all.len();
         for (number, stretch) in all.iter().enumerate() {
-            let long_m = apart_m(stretch.from, stretch.to);
-            if long_m < OFF_ENDS_M * 2.0 {
+            let length_m = apart_m(stretch.from, stretch.to);
+            if length_m < OFF_ENDS_M * 2.0 {
                 continue;
             }
             let along = (
-                (stretch.to.0 - stretch.from.0) / long_m,
-                (stretch.to.1 - stretch.from.1) / long_m,
+                (stretch.to.0 - stretch.from.0) / length_m,
+                (stretch.to.1 - stretch.from.1) / length_m,
             );
             let left = left_of(along);
             let is_narrow = stretch.wide_m < NARROW_M;
             let places: Vec<f64> = if !is_narrow {
-                let steps = ((long_m - OFF_ENDS_M * 2.0) / APART_M).floor() as u32;
+                let steps = ((length_m - OFF_ENDS_M * 2.0) / APART_M).floor() as u32;
                 (0..=steps)
                     .map(|step| OFF_ENDS_M + f64::from(step) * APART_M)
                     .collect()
             } else if number + 1 == count && rng.chance(ON_NARROW) {
-                vec![long_m - OFF_TIP_M]
+                vec![length_m - OFF_TIP_M]
             } else {
                 Vec::new()
             };
@@ -210,16 +214,16 @@ pub fn dock_things(tile: &BuiltTile) -> Vec<DockThing> {
                 let kinds: &[Kind] = if is_narrow { &ON_NARROW_ONES } else { &ON_WIDE };
                 let drawn = rng.next_f64();
                 let side = if rng.chance(0.5) { 1.0 } else { -1.0 };
-                let Some(&(_, model, [red, green, blue], is_solid)) = pick(kinds, drawn) else {
+                let Some(&(_, kind, is_solid)) = pick(kinds, drawn) else {
                     continue;
                 };
-                let size = model.size_m().as_dvec3();
-                let aside_m = side * (stretch.wide_m * 0.5 - size.z * 0.5 - OFF_EDGE_M).max(0.0);
+                let (long_m, deep_m, _) = kind.size_m();
+                let aside_m = side * (stretch.wide_m * 0.5 - deep_m * 0.5 - OFF_EDGE_M).max(0.0);
                 let at = (
                     stretch.from.0 + along.0 * ahead_m + left.0 * aside_m,
                     stretch.from.1 + along.1 * ahead_m + left.1 * aside_m,
                 );
-                let half_m = size.x * 0.5;
+                let half_m = long_m * 0.5;
                 let is_in_the_way = decks.iter().any(|(of, from, to, wide_m)| {
                     *of != index && off_m(at, (*from, *to)) < wide_m + half_m + CLEAR_M
                 }) || (taken.iter())
@@ -231,24 +235,61 @@ pub fn dock_things(tile: &BuiltTile) -> Vec<DockThing> {
                 let way = (-left.0 * side, -left.1 * side);
                 taken.push((at, half_m));
                 things.push(DockThing {
-                    model,
-                    color: [red, green, blue, 1.0],
-                    point: point_at(frame, at),
-                    deck_m: stretch.deck_m,
-                    heading_rad: way.0.atan2(way.1),
+                    thing: Fitting {
+                        number: FIRST_NUMBER + things.len() as u32,
+                        kind: FittingKind::Outdoor(kind),
+                        point: point_at(frame, at),
+                        base_m: stretch.deck_m,
+                        heading_rad: way.0.atan2(way.1),
+                    },
                     is_solid,
                 });
             }
         }
     });
+    let changed = &tile.changed;
+    things.retain(|DockThing { thing, .. }| {
+        !changed.has_taken(TakenKind::Fitting(thing.kind), thing.point)
+    });
+    let added = changed.added_things().into_iter().filter_map(|thing| {
+        let base_m = floating_deck_m(tile, thing.point)?;
+        Some(DockThing {
+            thing: Fitting { base_m, ..thing },
+            is_solid: thing.kind.size_m().2 > STEPPED_OVER_M,
+        })
+    });
+    things.extend(added);
     things
+}
+
+/// How high over the sea the deck of the floating dock at a place is, in metres. `None` where
+/// there is none.
+pub(crate) fn floating_deck_m(tile: &BuiltTile, at: GeoPoint) -> Option<f32> {
+    if !has_docks(tile) {
+        return None;
+    }
+    let place = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, 0.0).to_ecef();
+    let mut found = None;
+    each_area(tile, &mut |_, laid, frame: &LocalFrame| {
+        if laid.area.kind != PavedKind::Dock || found.is_some() {
+            return;
+        }
+        let here = frame.to_local(place);
+        let here = (here.x, -here.z);
+        let on = spans(laid)
+            .into_iter()
+            .find(|(it, floats)| *floats && off_m(here, (it.from, it.to)) <= it.wide_m * 0.5);
+        found = on.map(|(it, _)| it.deck_m);
+    });
+    found
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::changes::{Added, Changes, MapThing, Taken};
     use crate::tile::{PavedArea, RoadPoint};
-    use ow_geo::{LocalFrame, TileId};
+    use ow_geo::TileId;
     use ow_math::DVec3;
 
     /// A long dock to the north with a gangway at its start and narrow docks to the east.
@@ -303,26 +344,26 @@ mod tests {
         let things = dock_things(&tile);
         assert!((14..45).contains(&things.len()), "{}", things.len());
         assert_eq!(things, dock_things(&tile));
-        for thing in &things {
+        for DockThing { thing, .. } in &things {
             let at =
                 Geodetic::from_degrees(thing.point.latitude_deg, thing.point.longitude_deg, 0.0);
             let at = frame.to_local(at.to_ecef());
             let (east, north) = (at.x, -at.z);
-            let size = thing.model.size_m().as_dvec3();
-            assert_eq!(thing.deck_m, 0.5);
+            let (long_m, deep_m, _) = thing.kind.size_m();
+            assert_eq!(thing.base_m, 0.5);
             if east > 1.3 {
                 // At the tip of a narrow one.
                 assert!((10.0..11.5).contains(&east), "{thing:?} {east}");
                 continue;
             }
             assert!(
-                east.abs() + size.z * 0.5 < 1.2,
+                east.abs() + deep_m * 0.5 < 1.2,
                 "{thing:?} is over the edge"
             );
             assert!((2.0..198.0).contains(&north), "{thing:?} {north}");
             let off_m = (north / 14.0 - (north / 14.0).round()).abs() * 14.0;
             assert!(
-                off_m > 0.5 + size.x * 0.5 || north > 190.0,
+                off_m > 0.5 + long_m * 0.5 || north > 190.0,
                 "{thing:?} {off_m}"
             );
             // It has its back to the water.
@@ -339,5 +380,46 @@ mod tests {
             }
         }
         assert!(dock_things(&tile).is_empty());
+    }
+
+    #[test]
+    fn a_thing_taken_from_a_dock_and_put_down_on_it_floats_with_it() {
+        let (mut tile, frame) = harbour();
+        let before = dock_things(&tile);
+        let was = before[3].thing;
+        let place = |(east, north): Plan| {
+            let at = Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)));
+            GeoPoint::new(at.longitude_deg(), at.latitude_deg())
+        };
+        let (on_dock, ashore) = (place((0.3, 101.0)), place((0.0, -30.0)));
+        let put = |at| Added {
+            thing: MapThing::Fitting {
+                kind: was.kind,
+                like: was.number,
+            },
+            at,
+            base_m: -33.0,
+            facing_rad: 1.0,
+        };
+        tile.change(&Changes {
+            lets: None,
+            taken: vec![Taken {
+                kind: TakenKind::Fitting(was.kind),
+                at: was.point,
+            }],
+            added: vec![put(on_dock), put(ashore)],
+        });
+        let after = dock_things(&tile);
+        assert_eq!(after.len(), before.len());
+        assert!(after.iter().all(|it| it.thing.number != was.number));
+        // The others keep their numbers.
+        assert_eq!(after[3], before[4]);
+        let moved = after.last().unwrap().thing;
+        assert_eq!((moved.point, moved.base_m), (on_dock, 0.5));
+        // What is ashore is one of the things that stand on the ground, and it alone.
+        let mut things = Vec::new();
+        tile.change_things(&mut things);
+        assert_eq!(things.len(), 1);
+        assert_eq!((things[0].point, things[0].base_m), (ashore, -33.0));
     }
 }

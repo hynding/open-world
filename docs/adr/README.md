@@ -640,6 +640,9 @@ core crate, and any exception to the engineering standards.
 | [1490](1490-headphones-hear-through-a-computed-head.md) | Who wears headphones hears through a head that is worked out, not measured |
 | [1491](1491-a-step-is-of-the-ground-and-of-the-shoe.md) | A step is made of the ground and of the shoe |
 | [1492](1492-a-score-is-written-as-it-is-played.md) | The score is written as it is played, and follows what happens |
+| [1500](1500-a-sixth-library-of-models.md) | A sixth library of models, for gardens, farms, roads and feasts |
+| [1501](1501-tiles-write-kinds-of-things-in-wide-numbers.md) | Tiles write kinds of things in wide numbers |
+| [1502](1502-things-on-docks-come-down-and-move.md) | Things on docks come down and can be moved |
 | [1520](1520-car-parks-get-their-roofs-and-arms-from-their-own-shape.md) | Car parks get their solar roofs and barrier arms from their own shape |
 | [1521](1521-grass-is-trampled-where-it-is-drawn.md) | Grass is trampled where it is drawn |
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |

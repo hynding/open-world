@@ -230,6 +230,10 @@ impl PlayServer {
         let least_m_s = self.town.conflict.knock_least_m_s;
         self.every_vehicle(physics)
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
+            .filter(|vehicle| {
+                let is_safe = |middle| self.safety.covers(Geodetic::from_ecef(middle));
+                self.safety.is_nowhere() || !is_safe(vehicle.middle)
+            })
             .collect()
     }
 
@@ -309,15 +313,6 @@ impl PlayServer {
             .chain(self.railway.oncoming(TRAFFIC_REACH_M))
             .chain(self.slides.oncoming(TRAFFIC_REACH_M))
             .chain(self.astray().map(|astray| astray.oncoming(TRAFFIC_REACH_M)))
-<<<<<<< HEAD
-            .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
-            .filter(|vehicle| {
-                let is_safe = |middle| self.safety.covers(Geodetic::from_ecef(middle));
-                self.safety.is_nowhere() || !is_safe(vehicle.middle)
-            })
-            .collect()
-=======
->>>>>>> pr/133
     }
 
     /// Knocks down the players on foot whom a vehicle has reached.

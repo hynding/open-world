@@ -2353,7 +2353,9 @@ impl EarthViewer {
         around.go_by_a_cave(cave);
         around.rip = self.rips.heard(ear.translation);
         around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
-        around.harbor = self.docks.heard(ear.translation, HARBOR_HEARD_M);
+        if let Some(built) = &self.built {
+            around.harbor = self.docks.heard(ear.translation, HARBOR_HEARD_M, built);
+        }
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });
@@ -3528,11 +3530,12 @@ impl EarthViewer {
         let looks_rad = play.controls.rig().heading_rad;
         let lens_rad = self.camera.view(context.viewport).fov_y_rad;
         let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let sea_m = self.sea_level_m;
         let site = Site {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
-            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, (far_m, sea_m)),
             stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         let (told, spelling) =
@@ -4523,11 +4526,12 @@ impl ClientModule for EarthViewer {
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.runs.draw(context, eye, elapsed);
         let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let sea_m = self.sea_level_m;
         let site = Site {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
-            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, (far_m, sea_m)),
             stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         self.builder.draw(context, eye, elapsed, &site);

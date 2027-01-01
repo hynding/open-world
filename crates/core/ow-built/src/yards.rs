@@ -56,6 +56,42 @@ const BEHIND: &[(OutdoorKind, Stands, f64)] = &[
     (OutdoorKind::Sandpit, Stands::AnyWay, 0.45),
     (OutdoorKind::PaddlingPool, Stands::AnyWay, 0.5),
     (OutdoorKind::BirdFeeder, Stands::AnyWay, 0.5),
+    (OutdoorKind::GardenGazebo, Stands::Free, 0.35),
+    (OutdoorKind::TreeHouse, Stands::Facing, 0.35),
+    (OutdoorKind::PottingBench, Stands::AtWall, 0.5),
+    (OutdoorKind::KoiPond, Stands::AnyWay, 0.4),
+    (OutdoorKind::OutdoorKitchen, Stands::AtWall, 0.5),
+    (OutdoorKind::OutdoorShower, Stands::Free, 0.3),
+    (OutdoorKind::CoolingUnit, Stands::AtWall, 1.0),
+    (OutdoorKind::PropaneTank, Stands::Free, 0.25),
+    (OutdoorKind::StandbyGenerator, Stands::AtWall, 0.35),
+    (OutdoorKind::PoolPump, Stands::AtWall, 0.3),
+    (OutdoorKind::HomeBattery, Stands::AtWall, 0.4),
+    (OutdoorKind::RaisedHenHouse, Stands::Facing, 0.3),
+    (OutdoorKind::BarrelSmoker, Stands::AtWall, 0.4),
+    (OutdoorKind::DrinksTub, Stands::AnyWay, 0.25),
+    (OutdoorKind::PartyLights, Stands::Free, 0.5),
+    (OutdoorKind::BirthdayTable, Stands::AnyWay, 0.25),
+    (OutdoorKind::BounceCastle, Stands::Facing, 0.15),
+    (OutdoorKind::HangingTire, Stands::Free, 0.3),
+    (OutdoorKind::ClimbingDome, Stands::AnyWay, 0.25),
+    (OutdoorKind::SandDigger, Stands::AnyWay, 0.25),
+    (OutdoorKind::ArcheryTarget, Stands::Facing, 0.12),
+    (OutdoorKind::GrindRail, Stands::Free, 0.12),
+    (OutdoorKind::KickerRamp, Stands::AnyWay, 0.15),
+    (OutdoorKind::TomatoPlants, Stands::AnyWay, 0.5),
+    (OutdoorKind::GrapeVines, Stands::Free, 0.25),
+    (OutdoorKind::BeanPoles, Stands::AnyWay, 0.35),
+    (OutdoorKind::PumpkinPatch, Stands::AnyWay, 0.25),
+    (OutdoorKind::LettuceRows, Stands::AnyWay, 0.35),
+    (OutdoorKind::HerbSpiral, Stands::AnyWay, 0.25),
+    (OutdoorKind::StrawberryTower, Stands::AnyWay, 0.25),
+    (OutdoorKind::BambooClump, Stands::AnyWay, 0.4),
+    (OutdoorKind::ElephantEars, Stands::AnyWay, 0.4),
+    (OutdoorKind::OleanderBush, Stands::AnyWay, 0.4),
+    (OutdoorKind::ButterflyBush, Stands::AnyWay, 0.35),
+    (OutdoorKind::ClimbingRoses, Stands::AtWall, 0.5),
+    (OutdoorKind::Hollyhocks, Stands::AtWall, 0.35),
     (OutdoorKind::Scarecrow, Stands::Free, 0.1),
 ];
 
@@ -74,12 +110,43 @@ const BEFORE: &[(OutdoorKind, Stands, f64)] = &[
     (OutdoorKind::ChildBike, Stands::AnyWay, 0.7),
     (OutdoorKind::BasketballHoop, Stands::Free, 0.3),
     (OutdoorKind::PorchSwing, Stands::Free, 0.25),
+    (OutdoorKind::PorchLanternPost, Stands::AnyWay, 0.6),
+    (OutdoorKind::NumberStone, Stands::Free, 0.5),
+    (OutdoorKind::PorchBench, Stands::AtWall, 0.8),
+    (OutdoorKind::ParcelDropBox, Stands::AtWall, 0.4),
+    (OutdoorKind::MilkCratePlanter, Stands::AtWall, 0.35),
+    (OutdoorKind::WelcomePlank, Stands::AtWall, 0.4),
+    (OutdoorKind::PathLight, Stands::AnyWay, 0.5),
+    (OutdoorKind::HibiscusBush, Stands::AnyWay, 0.8),
+    (OutdoorKind::AzaleaBush, Stands::AnyWay, 0.7),
+    (OutdoorKind::LantanaBush, Stands::AnyWay, 0.6),
+    (OutdoorKind::CamelliaBush, Stands::AnyWay, 0.5),
+    (OutdoorKind::RosemaryBush, Stands::AnyWay, 0.4),
+    (OutdoorKind::ManzanitaBush, Stands::AnyWay, 0.3),
+    (OutdoorKind::ParadiseClump, Stands::AnyWay, 0.6),
+    (OutdoorKind::SpanishYucca, Stands::AnyWay, 0.4),
+    (OutdoorKind::AloePlant, Stands::AnyWay, 0.7),
+    (OutdoorKind::SagoPalm, Stands::AnyWay, 0.5),
+    (OutdoorKind::BlueFescue, Stands::AnyWay, 0.4),
+    (OutdoorKind::IrisBed, Stands::AnyWay, 0.35),
+    (OutdoorKind::AfricanLilies, Stands::AnyWay, 0.7),
+    (OutdoorKind::GoldenPoppies, Stands::AnyWay, 0.5),
+    (OutdoorKind::Daffodils, Stands::AnyWay, 0.3),
+    (OutdoorKind::Marigolds, Stands::AnyWay, 0.35),
+    (OutdoorKind::GeraniumBed, Stands::AnyWay, 0.5),
+    (OutdoorKind::Dahlias, Stands::AnyWay, 0.3),
+    (OutdoorKind::Foxgloves, Stands::AnyWay, 0.25),
+    (OutdoorKind::ClippedHedge, Stands::Free, 0.5),
+    (OutdoorKind::FloweringHedge, Stands::Free, 0.4),
+    (OutdoorKind::SpiralTopiary, Stands::AnyWay, 0.3),
+    (OutdoorKind::ConeTopiary, Stands::AnyWay, 0.4),
+    (OutdoorKind::RabbitTopiary, Stands::Free, 0.12),
     (OutdoorKind::RockGroup, Stands::AnyWay, 0.5),
 ];
 
-/// How likely there is a first, a second and a third thing behind a house, and one before it.
-const CHANCES_BEHIND: [f64; 3] = [0.7, 0.45, 0.2];
-const CHANCE_BEFORE: f64 = 0.35;
+/// How likely there is a first, a second and a further thing behind a house, and before it.
+const CHANCES_BEHIND: [f64; 4] = [0.75, 0.5, 0.3, 0.15];
+const CHANCES_BEFORE: [f64; 2] = [0.5, 0.25];
 /// How many places are tried for each.
 const TRIES: usize = 5;
 /// The largest house that has any, by its ground in square metres and its height in metres.
@@ -415,13 +482,11 @@ fn furnish(
     let wanted = CHANCES_BEHIND
         .iter()
         .map(|chance| (rear, BEHIND, *chance, OUT_BEHIND_M, FROM_ROADS_M))
-        .chain([(
-            Some(front.0),
-            BEFORE,
-            CHANCE_BEFORE,
-            OUT_BEFORE_M,
-            FROM_STREETS_M,
-        )]);
+        .chain(
+            CHANCES_BEFORE
+                .iter()
+                .map(|chance| (Some(front.0), BEFORE, *chance, OUT_BEFORE_M, FROM_STREETS_M)),
+        );
     let mut has: Vec<OutdoorKind> = Vec::new();
     for (wall, kinds, chance, out_m, roads_m) in wanted {
         // Drawn whether it is wanted or not, so that one does not change the next.
