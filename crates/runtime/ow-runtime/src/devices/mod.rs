@@ -1162,6 +1162,51 @@ mod tests {
     }
 
     #[test]
+    fn a_gamepad_and_a_screen_work_every_control_of_a_machine() {
+        let working = status(PlayerActivity::Operating, "Press F to dig", &[]);
+        let mut devices = Devices::default();
+        let pushed = [
+            axis(GamepadAxis::LeftStickY, 1.0),
+            axis(GamepadAxis::LeftStickX, 1.0),
+            axis(GamepadAxis::LeftTrigger, 1.0),
+            button(GamepadButton::RightShoulder, true),
+            button(GamepadButton::North, true),
+            button(GamepadButton::West, true),
+        ];
+        let (keys, steering) = read(&mut devices, &working, &pushed);
+        assert!(
+            steering.forward > 0.5 && steering.right > 0.5,
+            "{steering:?}"
+        );
+        for wanted in [Key::C, Key::G, Key::F, Key::E] {
+            assert!(keys.contains(&key(wanted, true)), "{wanted:?} in {keys:?}");
+        }
+        let raised = [
+            axis(GamepadAxis::LeftTrigger, 0.0),
+            axis(GamepadAxis::RightTrigger, 1.0),
+        ];
+        let (keys, _) = read(&mut devices, &working, &raised);
+        assert!(keys.contains(&key(Key::Space, true)), "{keys:?}");
+
+        let mut devices = Devices::new(true);
+        let pushed = [
+            touch(1, TouchPhase::Started, 120.0, 560.0),
+            touch(1, TouchPhase::Moved, 150.0, 480.0),
+        ];
+        let (_, steering) = read(&mut devices, &working, &pushed);
+        assert!(
+            steering.forward > 0.5 && steering.right > 0.1,
+            "{steering:?}"
+        );
+        let aside = Aside::default();
+        let moment = Moment::of(Some(&working), Viewport::default(), &aside);
+        let names = [Key::Space, Key::C, Key::G, Key::F, Key::E].map(|key| {
+            touch::name_of(key, &moment).unwrap_or_else(|| panic!("{key:?} has no button"))
+        });
+        assert_eq!(names, ["Up", "Down", "Hook", "Dig", "Out"]);
+    }
+
+    #[test]
     fn a_gamepad_goes_through_a_list() {
         let mut devices = Devices::default();
         let shop = status(

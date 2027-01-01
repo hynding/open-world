@@ -526,7 +526,7 @@ impl PlayServer {
                 }
                 let next = if holds.is_some() {
                     // Nearer to where it began one time, and farther away the next.
-                    let to_m = if worker.moved % 2 == 0 {
+                    let to_m = if worker.moved.is_multiple_of(2) {
                         from_m - TAKES_M
                     } else {
                         from_m + TAKES_M

@@ -666,3 +666,4 @@ core crate, and any exception to the engineering standards.
 | [1641](1641-a-digger-digs-the-holes-of-a-spade.md) | A digger digs the holes of a spade, and does not reshape the ground |
 | [1642](1642-the-arm-of-a-tower-crane-is-no-building.md) | The arm of a tower crane is no building |
 | [1643](1643-townspeople-work-machines-with-real-loads.md) | Townspeople work machines, with real loads |
+| [1644](1644-a-car-carrier-holds-a-car-by-its-wheels.md) | A car carrier holds a car by its four wheels |
