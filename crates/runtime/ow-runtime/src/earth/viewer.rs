@@ -19,6 +19,7 @@ use crate::earth::burials::BurialLayer;
 use crate::earth::characters::CharacterLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
+use crate::earth::cranes::CraneLayer;
 use crate::earth::crawlers::{self, Crawlers};
 use crate::earth::cross::Cross;
 use crate::earth::curtains::Curtains;
@@ -482,6 +483,7 @@ pub struct EarthViewer {
     litter: LitterLayer,
     burials: BurialLayer,
     docks: DockLayer,
+    cranes: CraneLayer,
     lawn: LawnLayer,
     clouds: CloudLayer,
     globe_clouds: GlobeClouds,
@@ -1010,6 +1012,7 @@ impl EarthViewer {
             litter: LitterLayer::default(),
             burials: BurialLayer::default(),
             docks: DockLayer::default(),
+            cranes: CraneLayer::default(),
             lawn: LawnLayer::default(),
             clouds: CloudLayer::new(),
             globe_clouds: GlobeClouds::default(),
@@ -1836,6 +1839,16 @@ impl EarthViewer {
         // In a storm drain the camera follows along its middle.
         let mut seen_at = followed.transform;
         seen_at.translation = (self.drains).followed(seen_at.translation, context.elapsed_seconds);
+        let hook = crate::machine_mesh::watched(followed, &context.snapshot.entities);
+        if let Some(hook) = &hook {
+            seen_at = hook.at;
+            let down = hook.bare_from.and_then(|from| {
+                let [top, end] = [from, seen_at.translation].map(Geodetic::from_ecef);
+                let roof_m = self.built.as_ref()?.wall_between(top, end)?;
+                Some(from + (seen_at.translation - from).normalize_or(DVec3::Y) * roof_m)
+            });
+            seen_at.translation = down.unwrap_or(seen_at.translation);
+        }
         let terrain = self.terrain.as_ref();
         let drains = &self.drains;
         let is_below = status.activity == PlayerActivity::InDrain;
@@ -1974,7 +1987,10 @@ impl EarthViewer {
                 || status.planned.is_some()
                 || !status.panel.is_empty(),
             low_m: low_m(&followed.appearance),
-            towed_m: crate::client::towed_m(things, followed.id),
+            towed_m: hook.as_ref().map_or_else(
+                || crate::client::towed_m(things, followed.id),
+                |hook| hook.back_m,
+            ),
             leans: leans_out(followed).dot(heads_right(place, play.controls.rig().heading_rad)),
             is_beneath: place.height_m < self.sea_level_m
                 && built.is_some_and(|built| {
@@ -2683,6 +2699,8 @@ impl EarthViewer {
             // most of what they do.
             let turns = self.flora_told.then_some(self.frames % GROUND_LAYERS);
             let looks = |turn, layer| turn == 0 && turns.is_none_or(|whose| whose == layer);
+            let render = context.ports.render.as_mut();
+            self.cranes.update(render, eye, context.snapshot, built);
             for turn in 0..self.pace {
                 if looks(turn, 0) || !self.docks.is_settled() {
                     let render = context.ports.render.as_mut();

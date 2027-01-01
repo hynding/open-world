@@ -172,6 +172,10 @@ fn extent(appearance: &Appearance) -> Option<(Vec3, f32)> {
             StandIn::Sitting => (Vec3::new(size.x, size.y * 0.75, size.z * 2.0), 0.0),
             _ => (*size, -ground_drop),
         }),
+        Appearance::Machine { kind, .. } => {
+            let [wide, high, long] = kind.body_m().map(|size| size as f32);
+            Some((Vec3::new(wide, high, long), 0.0))
+        }
         Appearance::Screen { size, .. } => Some(in_the_middle(Vec3::new(size[0], size[1], 0.05))),
         Appearance::Carried { size, .. } => Some(in_the_middle(*size)),
         Appearance::Hidden | Appearance::Model { .. } | Appearance::Chessmen { .. } => None,

@@ -11,7 +11,7 @@ use crate::lights::STREET_LIGHTS_FROM_LEVEL;
 use crate::outdoors::OutdoorKind;
 use crate::tile::{
     Barrier, BarrierKind, Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, RoadPoint,
-    Roof, Standing,
+    Roof, SiteCrane, Standing,
 };
 use ow_math::polygon::{holds_point, signed_area_m2};
 use ow_math::{SeededRng, hypot};
@@ -46,12 +46,17 @@ const LEVEL_WITHIN_M: f64 = 1.5;
 const CRANE_FROM_M: f32 = 11.0;
 /// How far over the finished roof the arm of a crane is, in metres.
 const CRANE_OVER_M: f32 = 9.0;
-/// How wide its mast and its arm are, in metres.
-const CRANE_WIDE_M: (f64, f64) = (1.5, 1.1);
-/// How far its arm reaches ahead and behind, in metres.
-const CRANE_REACH_M: (f64, f64) = (30.0, 10.0);
-/// How deep the arm is, in metres.
-const CRANE_ARM_M: f32 = 1.3;
+/// How wide its mast is, in metres.
+const CRANE_WIDE_M: f64 = 1.5;
+/// What lies on the highest floor for the crane to lift.
+const ON_TOP: [OutdoorKind; 4] = [
+    OutdoorKind::BrickStack,
+    OutdoorKind::TimberStack,
+    OutdoorKind::PipeStack,
+    OutdoorKind::CementBags,
+];
+/// How near the mast that lies, in metres: the hook does not come closer.
+const ON_TOP_FROM_M: f64 = 5.0;
 /// Fresh concrete and a crane's paint, as sRGB red, green and blue.
 pub(crate) const CONCRETE: [u8; 3] = [168, 166, 160];
 const CRANE: [u8; 3] = [222, 176, 40];
@@ -479,6 +484,35 @@ fn stood_about(tile: &BuiltTile, site: &Chosen) -> Vec<(Stood, f32)> {
     found
 }
 
+/// What lies on the highest floor of a site with a crane, in line with its arm or across it.
+fn loads_on_top(site: &Chosen, turned: f64) -> Vec<Stood> {
+    let mut rng = SeededRng::new(site.drawn ^ 1);
+    let mut found: Vec<Stood> = Vec::new();
+    for kind in ON_TOP {
+        for _ in 0..TRIES {
+            let to = site.corners[rng.index(site.corners.len())];
+            let share = rng.next_f64().sqrt();
+            let off = (
+                (to.0 - site.middle.0) * share,
+                (to.1 - site.middle.1) * share,
+            );
+            let at = (site.middle.0 + off.0, site.middle.1 + off.1);
+            let across = rng.index(2) as f64 * std::f64::consts::FRAC_PI_2;
+            let stood = Stood::new(kind, at, turned + across);
+            let is_held = (stood.places(IN_FROM_EDGE_M).iter())
+                .all(|place| holds_point(&site.corners, *place));
+            if is_held
+                && hypot(off.0, off.1) > ON_TOP_FROM_M
+                && found.iter().all(|other| stood.is_apart(other))
+            {
+                found.push(stood);
+                break;
+            }
+        }
+    }
+    found
+}
+
 /// Whether nothing is where something would stand outside a hoarding: no street with its
 /// pavement, no other building, no tree and nothing the map knows of.
 fn is_open_ground(tile: &BuiltTile, site: &Chosen, stood: &Stood) -> bool {
@@ -566,6 +600,28 @@ pub fn begin_sites(tile: &mut BuiltTile) -> usize {
     begin_sites_of(tile, ONE_IN)
 }
 
+/// The cranes of a tile whose masts still stand, when blocks have been cleared or changed since
+/// its building sites were begun.
+pub fn standing_cranes(tile: &BuiltTile) -> Vec<SiteCrane> {
+    let is_held = |crane: &SiteCrane| {
+        let plan = Plan::at(crane.point);
+        tile.buildings.iter().any(|building| {
+            building.footprint.len() == 4
+                && (building.base_m + building.height_m - crane.base_m - crane.jib_m).abs() < 0.1
+                && {
+                    let outline: Vec<(f64, f64)> =
+                        (building.footprint.iter().map(|point| plan.metres(*point))).collect();
+                    holds_point(&outline, (0.0, 0.0))
+                }
+        })
+    };
+    tile.cranes
+        .iter()
+        .filter(|it| is_held(it))
+        .copied()
+        .collect()
+}
+
 fn begin_sites_of(tile: &mut BuiltTile, one_in: u64) -> usize {
     if tile.id.level < STREET_LIGHTS_FROM_LEVEL {
         return 0;
@@ -603,18 +659,29 @@ fn begin_sites_of(tile: &mut BuiltTile, one_in: u64) -> usize {
             });
         }
         if height_m >= CRANE_FROM_M {
-            let (mast, arm) = CRANE_WIDE_M;
+            let mast = CRANE_WIDE_M;
             let top_m = base_m + height_m + CRANE_OVER_M;
-            let turned = (site.drawn >> 40) as f64 % 360.0;
-            let (sin, cos) = turned.to_radians().sin_cos();
+            let turned = ((site.drawn >> 40) as f64 % 360.0).to_radians();
+            let (sin, cos) = turned.sin_cos();
             let on = |metres: f64| (site.middle.0 + sin * metres, site.middle.1 + cos * metres);
             let foot = (on(-mast / 2.0), on(mast / 2.0));
             tile.buildings
                 .push(beam(&site.plan, foot, mast, (base_m, top_m - base_m)));
-            let (ahead, behind) = CRANE_REACH_M;
-            let reach = (on(-behind), on(ahead));
-            tile.buildings
-                .push(beam(&site.plan, reach, arm, (top_m, CRANE_ARM_M)));
+            tile.cranes.push(SiteCrane {
+                point: site.plan.point(site.middle),
+                base_m,
+                jib_m: top_m - base_m,
+                heading_rad: turned,
+            });
+            let deck_m = (up - 1) as f32 * STOREY_M + SLAB_M;
+            let loads = loads_on_top(site, turned);
+            tile.standing
+                .extend(loads.into_iter().map(|stood| Standing {
+                    kind: FittingKind::Outdoor(stood.kind),
+                    point: site.plan.point(stood.at),
+                    base_m: base_m + deck_m,
+                    heading_rad: Some(stood.heading_rad),
+                }));
         }
         tile.barriers.push(Barrier {
             kind: BarrierKind::Fence,
@@ -673,17 +740,18 @@ mod tests {
         let mut tile = town();
         assert_eq!(begin_sites_of(&mut tile, 1), 1);
         assert!(tile.buildings.iter().all(|part| part.roof == Roof::Deck));
-        // The lowest floor is where the building was, and a mast and an arm
-        // come last.
+        // The lowest floor is where the building was, and a mast comes last with its arm on top.
         assert_eq!(
             (tile.buildings[0].base_m, tile.buildings[0].height_m),
             (20.0, SLAB_M)
         );
-        let floors = tile.buildings.len() - 2;
+        let floors = tile.buildings.len() - 1;
         assert!((2..=5).contains(&floors), "{floors}");
         assert!((tile.buildings[1].base_m - 20.0 - STOREY_M).abs() < 1e-4);
-        let arm = &tile.buildings[floors + 1];
-        assert!((arm.base_m - 46.0).abs() < 1e-3);
+        assert_eq!(standing_cranes(&tile), tile.cranes);
+        let (mast, arm) = (&tile.buildings[floors], &tile.cranes[0]);
+        assert!((arm.base_m + arm.jib_m - 46.0).abs() < 1e-3);
+        assert!((mast.base_m + mast.height_m - 46.0).abs() < 1e-3);
         let fence = &tile.barriers[0];
         let plan = Plan::at(GeoPoint::new(-118.49, 34.01));
         let line: Vec<(f64, f64)> = fence.points.iter().map(|p| plan.metres(p.point)).collect();
@@ -702,7 +770,8 @@ mod tests {
         let mut tile = town();
         begin_sites_of(&mut tile, 1);
         let plan = Plan::at(GeoPoint::new(-118.49, 34.01));
-        let (mut at_wall, mut on_floor, mut outside) = (0, 0, 0);
+        let (mut at_wall, mut on_floor, mut outside, mut on_deck) = (0, 0, 0, 0);
+        let floors = tile.buildings.len() - 1;
         for thing in &tile.standing {
             let FittingKind::Outdoor(kind) = thing.kind else {
                 unreachable!("{thing:?}");
@@ -715,7 +784,11 @@ mod tests {
             } else if in_m > 0.0 {
                 on_floor += 1;
                 assert!(in_m > kind.size_m().1 * 0.5, "{thing:?}");
-                assert!((thing.base_m - 20.0 - SLAB_M).abs() < 1e-4);
+                // On the lowest floor, or on the highest for the crane.
+                let up_m = thing.base_m - 20.0 - SLAB_M;
+                let on_top = (up_m / STOREY_M - (floors - 1) as f32).abs() < 1e-3;
+                assert!(up_m.abs() < 1e-4 || on_top && ON_TOP.contains(&kind));
+                on_deck += usize::from(on_top);
             } else {
                 outside += 1;
                 assert!(in_m < -HOARDING_OUT_M, "{thing:?}");
@@ -723,8 +796,8 @@ mod tests {
             }
         }
         assert!(
-            at_wall >= 3 && on_floor >= 3 && outside >= 3,
-            "{at_wall} {on_floor} {outside}"
+            at_wall >= 3 && on_floor >= 3 && outside >= 3 && on_deck >= 2,
+            "{at_wall} {on_floor} {outside} {on_deck}"
         );
     }
 

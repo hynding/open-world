@@ -223,7 +223,8 @@ pub use terrace::{CHAIR_OUT_M, parasols, street_tables, street_tables_in};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
-    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Round, Standing, Trains, Tree, TreeKind,
+    PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Round, SiteCrane, Standing, Trains, Tree,
+    TreeKind,
 };
 pub use tree::{Perch, TREE_LIMBS, hides_climbers, limb_at, perch_in, trunk_tapers};
 pub use trim::balconies;
@@ -233,5 +234,5 @@ pub use wings::{
     ComingDown, Wing, Wings, coming_down, has_wings_down, is_down_at, is_large, standing_parts,
     wings_down, wings_of,
 };
-pub use works::begin_sites;
+pub use works::{begin_sites, standing_cranes};
 pub use yards::{YardThing, yard_things};

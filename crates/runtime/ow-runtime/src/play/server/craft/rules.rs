@@ -12,8 +12,8 @@ use ow_nature::NatureRules;
 use ow_rules::{RuleError, RuleSet};
 use ow_vehicles::{
     BicycleRules, BikeRules, BoatRules, Build, DinghyRules, DirtBikeRules, DockRules, Handling,
-    HorseRules, JetSkiRules, KayakRules, PaddleboardRules, PartRules, Parts, ScooterRules,
-    SkateRules, SkateboardRules, StuntRules, SubRules, WindsurferRules,
+    HorseRules, JetSkiRules, KayakRules, MachineRules, PaddleboardRules, PartRules, Parts,
+    ScooterRules, SkateRules, SkateboardRules, StuntRules, SubRules, WindsurferRules,
 };
 use ow_weather::Weather;
 
@@ -48,6 +48,7 @@ pub(crate) struct GearRules {
     pub(crate) dock: DockRules,
     pub(crate) skateboard: SkateboardRules,
     pub(crate) skates: SkateRules,
+    pub(crate) machine: MachineRules,
     pub(crate) horse: HorseRules,
     pub(crate) sub: SubRules,
     pub(crate) parts: PartRules,
@@ -88,6 +89,7 @@ impl GearRules {
                 dock: DockRules::default(),
                 skateboard: SkateboardRules::default(),
                 skates: SkateRules::default(),
+                machine: MachineRules::default(),
                 horse: HorseRules::default(),
                 sub: SubRules::arcade(),
                 parts: PartRules::default(),
@@ -121,6 +123,7 @@ impl GearRules {
                 dock: DockRules::default(),
                 skateboard: SkateboardRules::default(),
                 skates: SkateRules::default(),
+                machine: MachineRules::default(),
                 horse: HorseRules::default(),
                 sub: SubRules::realistic(),
                 parts: PartRules::default(),
@@ -308,6 +311,7 @@ impl GearRules {
         self.dock.apply(rules)?;
         self.skateboard.apply(rules)?;
         self.skates.apply(rules)?;
+        self.machine.apply(rules)?;
         self.horse.apply(rules)?;
         self.bike.apply(rules)
     }
@@ -340,6 +344,7 @@ impl GearRules {
             self.dock.rule_set(),
             self.skateboard.rule_set(),
             self.skates.rule_set(),
+            self.machine.rule_set(),
             self.sub.rule_set(),
             self.parts.rule_set(),
             self.nature.rule_set(),

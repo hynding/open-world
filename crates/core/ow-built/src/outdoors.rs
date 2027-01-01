@@ -1126,6 +1126,51 @@ impl OutdoorKind {
         (size.x, size.z, size.y)
     }
 
+    /// Whether a crane or a forklift can take it from where it stands: it is fixed to nothing
+    /// and holds together when it is lifted.
+    pub fn is_lifted(self) -> bool {
+        matches!(
+            self,
+            Self::LogStore
+                | Self::RainBarrel
+                | Self::StoneLion
+                | Self::SiteCabin
+                | Self::WasteSkip
+                | Self::PipeStack
+                | Self::TimberStack
+                | Self::CementBags
+                | Self::CementMixer
+                | Self::BrickStack
+                | Self::PortableToilet
+                | Self::LightTower
+                | Self::FieldStone
+                | Self::FallenLog
+                | Self::LobsterTrapStack
+                | Self::BuoyHeap
+                | Self::GiantPropeller
+                | Self::ChainHeap
+                | Self::OysterBaskets
+                | Self::RopeBarrel
+                | Self::MooringRingStone
+                | Self::BoatOnStands
+                | Self::DinghyTrailer
+                | Self::ShipAnchor
+                | Self::WaterBarrier
+                | Self::RoadPlates
+                | Self::TrafficDrum
+                | Self::RoadLightTrailer
+                | Self::PlanterBarrier
+                | Self::PropaneTank
+                | Self::StandbyGenerator
+                | Self::WaterTrough
+                | Self::RoundHayBale
+                | Self::HayWagon
+                | Self::DockBox
+                | Self::FishCrates
+                | Self::BaitTank
+        )
+    }
+
     /// The main colour of the one with this number in its tile, as sRGB.
     pub(crate) fn color_of(self, number: u32) -> [u8; 3] {
         let others = match self {

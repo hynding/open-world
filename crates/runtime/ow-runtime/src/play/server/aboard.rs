@@ -4,7 +4,7 @@
 use super::craft::Craft;
 use super::{PlayServer, Player};
 use crate::ServerContext;
-use crate::seats::{aboard, seat};
+use crate::seats::{aboard, machine_seat, seat};
 use ow_entity::Entity;
 use ow_math::Transform;
 use ow_port_net::PeerId;
@@ -21,6 +21,10 @@ struct Mount {
 impl Mount {
     /// Where whoever has seat `number` is. Nothing where they are inside.
     fn seat(&self, number: usize) -> Option<Transform> {
+        if let Appearance::Machine { kind, joints, .. } = &self.look {
+            let (on, _) = (number == 0).then(|| machine_seat(*kind, &joints.joints()))?;
+            return Some(aboard(&self.at, &on));
+        }
         let Appearance::Figure {
             kind,
             size,
@@ -60,7 +64,7 @@ fn show(
 }
 
 /// A figure in another pose.
-fn posed(mut look: Appearance, pose: StandIn) -> Appearance {
+pub(super) fn posed(mut look: Appearance, pose: StandIn) -> Appearance {
     if let Appearance::Figure { kind, .. } = &mut look {
         *kind = pose;
     }
@@ -119,6 +123,14 @@ impl PlayServer {
                     Some(Craft::Paddleboard(_)) => StandIn::Paddling,
                     Some(Craft::Windsurfer(_)) => StandIn::Windsurfing,
                     Some(Craft::Kayak(_)) => StandIn::Kayaking,
+                    Some(Craft::Machine(worked)) => {
+                        let machine = &worked.machine;
+                        if machine_seat(machine.kind, &machine.joints).1 {
+                            StandIn::Sitting
+                        } else {
+                            StandIn::Person
+                        }
+                    }
                     None => StandIn::Sitting,
                     _ => StandIn::Riding,
                 };

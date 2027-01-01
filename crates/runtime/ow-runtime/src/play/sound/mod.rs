@@ -13,6 +13,7 @@ mod brought;
 mod camps;
 mod filmed;
 mod gatherings;
+mod machines;
 mod mixer;
 mod others;
 mod outings;

@@ -7,6 +7,11 @@
 //! The client half sends controls and follows its player with a camera; it
 //! is part of the Earth viewer.
 
+/// How thick the line of a machine is that something hangs on, in metres, and its colour as
+/// linear red, green, blue and alpha: the camera finds the load by them.
+pub(crate) const MACHINE_LINE_THICK_M: f32 = 0.045;
+pub(crate) const MACHINE_LINE_COLOR: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
+
 pub(crate) mod building;
 mod chase;
 pub mod check;
@@ -56,7 +61,7 @@ pub use server::{
     GolfWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch,
     HauloutWatch, HitchWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch,
     LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED,
-    MOD_FUNCTIONS, MedicsWatch, MendingWatch, MeterWatch, MissionState, MissionWatch,
+    MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendingWatch, MeterWatch, MissionState, MissionWatch,
     ModLookedOver, ModWatch, NightWatch, NoiseWatch, OF_SCENARIOS, OccasionWatch, OpenFlats,
     OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch, PlaceWatch, PlacedChessTable,
     PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer, PlaygroundWatch, PowerWatch,

@@ -205,6 +205,14 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
             ("Out", Key::E),
             ("Lift", Key::G),
         ],
+        // The left thumb drives, or turns and reaches with the arm of a crane.
+        PlayerActivity::Operating => &[
+            ("Up", Key::Space),
+            ("Down", Key::C),
+            ("Hook", Key::G),
+            ("Dig", Key::F),
+            ("Out", Key::E),
+        ],
         PlayerActivity::Submerged => &[("Up", Key::Space), ("Down", Key::C), ("Out", Key::E)],
         PlayerActivity::DrivingTrain => &[
             ("Go", Key::W),

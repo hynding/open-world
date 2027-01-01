@@ -848,6 +848,7 @@ impl PlayServer {
                     | Craft::Dinghy(_)
                     | Craft::Paddleboard(_)
                     | Craft::Kayak(_)
+                    | Craft::Machine(_)
                     | Craft::Windsurfer(_) => return None,
                 };
             } else if player.along.is_some() {

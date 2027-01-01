@@ -79,8 +79,8 @@ use ow_traffic::{
     weather_speed_factor,
 };
 use ow_vehicles::{
-    BOX_TRUCK_PAINTS, Build, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS,
-    VAN_PAINTS,
+    BOX_TRUCK_PAINTS, Build, CAR_CARRIER_PAINTS, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS,
+    TOW_TRUCK_PAINTS, VAN_PAINTS,
 };
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
@@ -419,12 +419,15 @@ const COLORS: [[f32; 4]; 8] = [
     [0.62, 0.55, 0.4, 1.0],
 ];
 
-/// Of so many cars, how many are sports cars, delivery vans and box trucks.
+/// Of so many cars, how many are sports cars, delivery vans, and
+/// trucks of each kind.
 const KIND_LOTS: u64 = 60;
 const SPORTS_LOTS: u64 = 4;
 const VAN_LOTS: u64 = 5;
 const BOX_TRUCK_LOTS: u64 = 2;
 const TOW_TRUCK_LOTS: u64 = 1;
+const CAR_CARRIER_LOTS: u64 = 1;
+const TRUCK_LOTS: u64 = BOX_TRUCK_LOTS + TOW_TRUCK_LOTS;
 
 /// How much more red and more blue there is in the paint of some cars.
 const TINTS: [[f32; 2]; 5] = [
@@ -920,8 +923,10 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
         &VAN_PAINTS
     } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS {
         &BOX_TRUCK_PAINTS
-    } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS + TOW_TRUCK_LOTS {
+    } else if lot < SPORTS_LOTS + VAN_LOTS + TRUCK_LOTS {
         &TOW_TRUCK_PAINTS
+    } else if lot < SPORTS_LOTS + VAN_LOTS + TRUCK_LOTS + CAR_CARRIER_LOTS {
+        &CAR_CARRIER_PAINTS
     } else {
         return plain_paint(id);
     };
@@ -2129,6 +2134,7 @@ impl Traffic {
             }
         }
         let on_lane = |lane: (TileId, usize)| on_lane.get(&lane).into_iter().flatten().copied();
+        let backing = self.ways_in();
         let players: Vec<(DVec3, f64)> = in_the_way
             .iter()
             .filter(|thing| thing.driven)
@@ -2492,6 +2498,19 @@ impl Traffic {
                 if standing {
                     let its_reach = reach(Some(placed.heading_rad), placed.half_m);
                     to_round(placed.at, its_reach, placed.half_m.1);
+                }
+            }
+            // Before the way of one that backs into its bay a driver waits, or it would wait
+            // for them.
+            for way in backing.iter().filter(|way| way.car != index) {
+                if let Some(gap_m) = way.gap_m(&from_car, half_m) {
+                    nearer(
+                        Ahead {
+                            gap_m,
+                            speed_m_s: 0.0,
+                        },
+                        false,
+                    );
                 }
             }
             // At speed a driver looks along the lane and into the next one,

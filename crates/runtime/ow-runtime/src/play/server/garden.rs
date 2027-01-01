@@ -600,18 +600,18 @@ impl PlayServer {
         let days = (now_s - self.gardens.until_s.unwrap_or(now_s)).max(0.0) / SECONDS_A_DAY;
         self.gardens.until_s = Some(now_s);
         let day_of_year = self.day_of_year(seconds);
-        let rain_mm = if days > LONG_DAYS {
+        let long_mm = (days > LONG_DAYS).then(|| {
             let day = (self.local_hours(seconds) / 24.0).floor() as i64;
             self.weather_model.day(day, true).rain_mm
-        } else {
-            self.weather.rain_mm_h * 24.0
-        };
+        });
+        let skies = self.skies();
         let rules = self.growth.rules;
         let watchers = self.watchers();
         let mut beds = std::mem::take(&mut self.gardens.beds);
         for unit in &mut beds {
             if let Some(bed) = &mut unit.bed {
-                bed.step(days, rain_mm, day_of_year, &rules);
+                let now_mm = skies.at(unit.at.to_ecef()).rain_mm_h * 24.0;
+                bed.step(days, long_mm.unwrap_or(now_mm), day_of_year, &rules);
             }
             let here = unit.at.to_ecef();
             let within_m = if unit.shown.is_some() {

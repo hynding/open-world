@@ -20,6 +20,8 @@ use ow_vehicles::{
 
 /// A car that stood higher over the ground than this was on a deck, in metres.
 const ON_A_DECK_ABOVE_M: f64 = 1.5;
+/// A car this near over the ground to another stood on its bed, in metres.
+const ON_ANOTHER_M: f64 = 3.0;
 /// What a garage asks for mending a car's flat tyres, in dollars.
 const TYRES_DOLLARS: f64 = 80.0;
 /// How long and how wide a car may be and be reached as a saloon is, in metres.
@@ -29,6 +31,11 @@ const WIDE_SALOON_M: f64 = 1.9;
 const FULL_ENOUGH: f64 = 0.98;
 /// What stands this near a player when the game is saved is kept with it, in metres.
 pub(super) const THEIRS_WITHIN_M: f64 = 60.0;
+
+/// Where a car stood when it was written down, as if on the ground.
+fn stood_at(car: &SavedCar) -> Geodetic {
+    Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0)
+}
 
 /// The rules of what goes into a car.
 #[derive(Default)]
@@ -111,6 +118,15 @@ impl PlayServer {
     /// Stands the other cars of the save a session was carried on from, and those that were
     /// written down since, where they were left, once the ground there has come.
     pub(super) fn stand_cars_due(&mut self, context: &mut ServerContext<'_>) {
+        // What stood on the bed of another car needs no deck of the map.
+        let all: Vec<Geodetic> = (self.cars_due.iter()).map(stood_at).collect();
+        let is_on_another = |car: &SavedCar| {
+            let here = stood_at(car).to_ecef();
+            let near = all
+                .iter()
+                .filter(|it| it.to_ecef().distance(here) < ON_ANOTHER_M);
+            near.count() > 1
+        };
         let (ready, due): (Vec<SavedCar>, Vec<SavedCar>) = std::mem::take(&mut self.cars_due)
             .into_iter()
             .partition(|car| {
@@ -121,6 +137,7 @@ impl PlayServer {
                     .zip(self.ground.height_m(latitude_rad, longitude_rad))
                     .map_or(0.0, |(stood_m, ground_m)| stood_m - ground_m);
                 let has_deck = stood_over_m < ON_A_DECK_ABOVE_M
+                    || is_on_another(car)
                     || self.ground.has_town_around(latitude_rad, longitude_rad);
                 has_deck
                     && self.is_come_by(latitude_rad, longitude_rad)

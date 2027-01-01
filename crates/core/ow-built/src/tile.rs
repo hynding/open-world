@@ -679,6 +679,23 @@ pub struct BuiltTile {
     pub crossroads: Vec<Crossroads>,
     /// What has been changed of it since it was read. Files do not hold it.
     pub changed: Changed,
+    /// The arms of the cranes over its building sites. Files do not hold them:
+    /// [`crate::begin_sites`] puts them up.
+    pub cranes: Vec<SiteCrane>,
+}
+
+/// The arm of a crane over a building site, which turns on top of a mast. The mast is one of the
+/// tile's buildings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SiteCrane {
+    /// Where the mast stands.
+    pub point: GeoPoint,
+    /// How high its foot is, in metres above the ellipsoid.
+    pub base_m: f32,
+    /// How high over the foot the arm is, in metres.
+    pub jib_m: f32,
+    /// The compass direction the arm points in while nobody works it, in radians.
+    pub heading_rad: f64,
 }
 
 macro_rules! coded {
@@ -974,6 +991,7 @@ impl BuiltTile {
             areas: Vec::new(),
             crossroads: Vec::new(),
             changed: Changed::default(),
+            cranes: Vec::new(),
         }
     }
 
@@ -1604,6 +1622,7 @@ impl BuiltTile {
         }
         Ok(Self {
             changed: Changed::default(),
+            cranes: Vec::new(),
             crossroads,
             id,
             buildings,
@@ -1730,6 +1749,7 @@ pub(crate) mod tests {
                     .to_vec(),
             }],
             changed: Changed::default(),
+            cranes: Vec::new(),
             crossroads: vec![Crossroads {
                 point: at(0.0, 0.0),
                 height_m: 12.4,

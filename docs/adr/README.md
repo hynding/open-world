@@ -683,6 +683,11 @@ core crate, and any exception to the engineering standards.
 | [1623](1623-what-a-player-has-done-is-kept-with-their-settings.md) | What a player has done is kept with their settings |
 | [1630](1630-the-longest-frames-are-kept-with-what-took-them.md) | The longest frames are kept with what took them |
 | [1631](1631-a-step-of-a-job-takes-a-page-a-few-milliseconds.md) | A step of a job takes a page a few milliseconds |
+| [1640](1640-machines-are-worked-on-the-server-and-their-loads-stay-bodies.md) | Machines are worked on the server, and their loads stay bodies |
+| [1641](1641-a-digger-digs-the-holes-of-a-spade.md) | A digger digs the holes of a spade, and does not reshape the ground |
+| [1642](1642-the-arm-of-a-tower-crane-is-no-building.md) | The arm of a tower crane is no building |
+| [1643](1643-townspeople-work-machines-with-real-loads.md) | Townspeople work machines, with real loads |
+| [1644](1644-a-car-carrier-holds-a-car-by-its-wheels.md) | A car carrier holds a car by its four wheels |
 | [1670](1670-trees-grow-from-a-list-and-the-day.md) | Trees grow from a list and the day |
 | [1671](1671-gales-tear-limbs-off.md) | Gales tear limbs off trees |
 | [1672](1672-players-sow-beds-and-plant-trees.md) | Players sow beds and plant trees of their own |

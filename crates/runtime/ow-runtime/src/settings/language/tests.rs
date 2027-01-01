@@ -1166,3 +1166,32 @@ fn what_grows_is_told() {
         }
     }
 }
+
+#[test]
+fn machines_are_told_of() {
+    for (text, said) in [
+        (
+            "Press E to drive the forklift",
+            "Pulsa E para conducir la carretilla elevadora",
+        ),
+        ("Press E to work the crane", "Pulsa E para manejar la grúa"),
+        (
+            "Press 1 to winch the car onto the bed, E to get out",
+            "Pulsa 1 para subir el auto a la plataforma, E para bajar",
+        ),
+        (
+            "C sets it down, Space lifts it higher",
+            "C lo baja, Espacio lo sube más",
+        ),
+        (
+            "The bucket is in the air. C lowers the arm.",
+            "La cuchara está en el aire. C baja el brazo.",
+        ),
+        (
+            "Bring the hook down to something. Press E to step away",
+            "Baja el gancho hasta algo. Pulsa E para apartarte",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}

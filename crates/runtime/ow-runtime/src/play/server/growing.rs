@@ -22,6 +22,7 @@ use ow_port_telemetry::Severity;
 use ow_props::Broken;
 use ow_session::{Growing, KeptGarden, PrimitiveShape};
 use ow_sound::NoiseKind;
+use ow_weather::Weather;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::TAU;
 
@@ -491,7 +492,17 @@ impl PlayServer {
     /// Has a gale tear a limb off a tree near somebody, now and then.
     fn tear_limbs(&mut self, context: &mut ServerContext<'_>) {
         let rules = self.growth.rules;
-        let over_m_s = self.weather.gust_m_s - rules.storms_from_m_s;
+        // It blows round one of the players, whom the lot picks where there are several.
+        let players = self.watchers();
+        let drawn = match players.len() {
+            0 | 1 => 0,
+            many => (self.growth.gales.next_f64() * many as f64) as usize,
+        };
+        let Some(here) = players.get(drawn).copied() else {
+            return;
+        };
+        let weather = self.weather_near(here);
+        let over_m_s = weather.gust_m_s - rules.storms_from_m_s;
         if rules.storms < 0.5 || over_m_s < 0.0 {
             return;
         }
@@ -499,7 +510,6 @@ impl PlayServer {
         if !self.growth.gales.chance(likely) {
             return;
         }
-        let players = self.watchers();
         let reach = (LIMBS_WITHIN_M, LEAST_TALL_M);
         let can = |tree: &Upright| {
             let (tile, object) = tree.key();
@@ -512,18 +522,24 @@ impl PlayServer {
                     .all(|at| at.distance(tree.foot_ecef) > LIMBS_NOT_WITHIN_M + tree.crown_m)
         };
         let tiles = self.ground.built_tiles();
-        let near: Vec<Upright> = (self.damage.upright(tiles, &players, reach))
+        let near: Vec<Upright> = (self.damage.upright(tiles, &[here], reach))
             .filter(can)
             .collect();
         let pick = (self.growth.gales.next_f64() * near.len() as f64) as usize;
         let first = (self.growth.gales.next_f64() * TREE_LIMBS as f64) as usize;
         if let Some(tree) = near.get(pick) {
-            self.tear_limb(tree, first, context);
+            self.tear_limb(tree, first, &weather, context);
         }
     }
 
     /// Tears a limb off a tree: the first it still has from a number on.
-    fn tear_limb(&mut self, tree: &Upright, first: usize, context: &mut ServerContext<'_>) {
+    fn tear_limb(
+        &mut self,
+        tree: &Upright,
+        first: usize,
+        weather: &Weather,
+        context: &mut ServerContext<'_>,
+    ) {
         let (tile, object) = tree.key();
         let mut condition = self.damage.book.condition(tile, object);
         let limb = (0..TREE_LIMBS)
@@ -539,17 +555,13 @@ impl PlayServer {
         self.growth.watch.limbs_torn += 1;
 
         // It comes down on the side away from the wind.
-        let wind = DVec3::new(
-            self.weather.wind_east_m_s,
-            0.0,
-            -self.weather.wind_north_m_s,
-        );
+        let wind = DVec3::new(weather.wind_east_m_s, 0.0, -weather.wind_north_m_s);
         let way = wind.normalize_or(DVec3::X);
         let (out, up) = limb_at(&of, limb);
         let frame = LocalFrame::at(tree.foot);
         let rotation = frame.orientation();
         let from = way * (out * tree.crown_m) + DVec3::Y * (up * tree.height_m);
-        let velocity = way * (self.weather.gust_m_s * WITH_THE_WIND);
+        let velocity = way * (weather.gust_m_s * WITH_THE_WIND);
         let velocity = (rotation * velocity).as_vec3();
         let spin = (rotation * DVec3::Y.cross(way)).as_vec3() * 1.5;
         let leaves_m = (tree.crown_m * 0.36).clamp(0.3, 1.0) as f32;

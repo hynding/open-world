@@ -696,6 +696,7 @@ impl PlayServer {
                     .iter()
                     .all(|truck| truck.distance(at) > FREE_FROM_M * 2.0)
                 && !self.traffic.is_swept_now(here.0, at)
+                && !self.traffic.is_before_a_bay(at, 0.0)
                 && !self
                     .traffic
                     .cars

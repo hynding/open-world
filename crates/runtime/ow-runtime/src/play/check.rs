@@ -138,6 +138,7 @@ mod lines;
 #[cfg(test)]
 mod looks;
 mod low;
+mod machines;
 mod made_mission;
 mod mail;
 mod manners;
@@ -365,6 +366,7 @@ pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
+pub use machines::{MachinesReport, WorkersReport, check_machine_workers, check_machines};
 pub use made_mission::{
     MadeMissionReport, MadeTogetherReport, check_made_mission, check_made_together,
 };
@@ -774,6 +776,11 @@ pub(super) struct Coast {
     /// Where a bench stands, in metres east and north of the start, if one
     /// does.
     bench_at_m: Option<(f64, f64)>,
+    /// The outdoor things of the map that stand there, each in metres east and north of the
+    /// start.
+    outdoors: Vec<(ow_built::OutdoorKind, (f64, f64))>,
+    /// A building that is being built, by the street it stands at.
+    site: Option<(Building, Road)>,
     /// Where a drinking fountain and a machine that sells drinks stand, in metres east and
     /// north of the start, if they do.
     drinks_at_m: Option<((f64, f64), (f64, f64))>,
@@ -925,6 +932,8 @@ impl Coast {
             offices_north_m: None,
             driveway: false,
             bench_at_m: None,
+            outdoors: Vec::new(),
+            site: None,
             drinks_at_m: None,
             hydrant_at_m: None,
             meter_at_m: None,
@@ -1809,6 +1818,16 @@ impl Coast {
                 things.buildings.push(self.block(east_m, north_m));
             }
         }
+        if let Some((building, road)) = &self.site
+            && building.footprint.first().is_some_and(|at| {
+                let (latitude_rad, longitude_rad) =
+                    (at.latitude_deg.to_radians(), at.longitude_deg.to_radians());
+                id == TileId::containing(LEVEL, latitude_rad, longitude_rad)
+            })
+        {
+            things.buildings.push(building.clone());
+            things.roads.push(road.clone());
+        }
         if let Some(north_m) = self.pier_north_m {
             let at = self.place(0.0, north_m);
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
@@ -2016,6 +2035,7 @@ impl Coast {
         ]
         .into_iter()
         .chain((self.pumps_at_m.iter()).map(|at| (FittingKind::Pump, Some(*at))))
+        .chain((self.outdoors.iter()).map(|(kind, at)| (FittingKind::Outdoor(*kind), Some(*at))))
         {
             let Some((east_m, north_m)) = at_m else {
                 continue;
@@ -2203,6 +2223,8 @@ struct Shared {
     /// Where everyone who sits or swings is, and the middle of every seat of a swing with its
     /// chains, in Earth-centred metres.
     on_swings: Vec<ow_math::DVec3>,
+    /// Where everything loose is that is a model of the library.
+    things: Vec<Geodetic>,
     swing_seats: Vec<ow_math::DVec3>,
     /// Where every car in traffic is: every car but the player's own.
     traffic: Vec<Geodetic>,
@@ -2322,6 +2344,16 @@ impl ClientModule for Scripted {
                 _ => {}
             }
         }
+        shared.things = (context.snapshot.entities.iter())
+            .filter(|entity| {
+                let shape = match entity.appearance {
+                    Appearance::Primitive { shape, .. } => shape,
+                    _ => return false,
+                };
+                matches!(shape, ow_session::PrimitiveShape::Prop(_))
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
         shared.people = context
             .snapshot
             .entities

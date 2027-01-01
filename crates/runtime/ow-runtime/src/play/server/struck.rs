@@ -18,6 +18,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
+use ow_vehicles::MachineKind;
 
 /// How far past the sides and ends of a vehicle a player drives someone is
 /// still struck by it, in metres: about half a person.
@@ -292,6 +293,17 @@ impl PlayServer {
                 Craft::JetSki(_) => ("a jet ski", JET_SKI_SIZE_M),
                 Craft::Paddleboard(_) => ("a paddleboard", PADDLEBOARD_SIZE_M),
                 Craft::Windsurfer(_) => ("a windsurfer", WINDSURFER_SIZE_M),
+                Craft::Machine(worked) => {
+                    let kind = worked.machine.kind;
+                    let name = match kind {
+                        MachineKind::Forklift => "a forklift",
+                        MachineKind::PalletTruck => "a pallet truck",
+                        MachineKind::Digger => "a digger",
+                        MachineKind::QuayCrane | MachineKind::TowerCrane => return None,
+                    };
+                    let [wide_m, _, long_m] = kind.body_m();
+                    (name, (wide_m as f32, long_m as f32))
+                }
                 Craft::Sub(_) => return None,
             };
             let transform = Self::person_transform(unit.place, heading_rad);
