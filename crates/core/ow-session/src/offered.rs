@@ -93,7 +93,7 @@ mod tests {
         assert_eq!(there_and_back(car), (3, car));
         let place = OfferedPlace {
             foot: DVec3::new(-2_518_000.37, -4_660_000.91, 3_547_000.13),
-            heading_rad: 6.28,
+            heading_rad: TAU - 0.003,
             size_m: [1.7, 0.85, 0.55],
         };
         let (bytes, read) = there_and_back(Some(Offered::Place(place)));
