@@ -523,8 +523,8 @@ impl<'a> Slopes<'a> {
 }
 
 /// How far from `from` towards `to` the first wall or roof of a building
-/// is, in metres, when the line meets one. Decks are open underneath and
-/// do not count.
+/// is, in metres, when the line meets one. Of a deck only its slab counts:
+/// it is open underneath.
 fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<f64> {
     let flat = Flat::around(from);
     let (east, north) = flat.of(GeoPoint {
@@ -538,14 +538,17 @@ fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<
             nearest = Some(share);
         }
     };
-    for building in buildings.iter().filter(|it| it.roof != Roof::Deck) {
+    for building in buildings {
+        let is_deck = building.roof == Roof::Deck;
         let base_m = f64::from(building.base_m);
         let top_m = base_m + f64::from(building.height_m);
         let rise_m = match building.roof {
             Roof::Flat | Roof::Deck => 0.0,
             Roof::Gabled | Roof::Hipped | Roof::Pyramid => f64::from(building.roof_height_m),
         };
-        if from.height_m.min(to.height_m) > top_m + rise_m {
+        if from.height_m.min(to.height_m) > top_m + rise_m
+            || is_deck && from.height_m.max(to.height_m) < base_m
+        {
             continue;
         }
         let over_m = if rise_m > 0.0 { OVERHANGS_M } else { 0.0 };
@@ -583,9 +586,13 @@ fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<
             }
         }
         if up != 0.0 {
-            let share = (top_m - from.height_m) / up;
-            if inside_footprint(&corners, (east * share, north * share)) {
-                meet(share);
+            // Under a deck there is room, and its planks are a ceiling.
+            let ceiling_m = is_deck.then_some(base_m);
+            for level_m in std::iter::once(top_m).chain(ceiling_m) {
+                let share = (level_m - from.height_m) / up;
+                if inside_footprint(&corners, (east * share, north * share)) {
+                    meet(share);
+                }
             }
         }
         if rise_m > 0.0 {
@@ -4209,9 +4216,13 @@ mod tests {
         assert!(eaves.is_some_and(|m| (2.3..2.9).contains(&m)), "{eaves:?}");
         let past_them = along(&house, at(5.0, -0.6, 23.0), at(5.0, -0.6, 28.0));
         assert_eq!(past_them, None);
-        // Under a pier's deck there is no wall.
-        house.roof = Roof::Deck;
-        assert_eq!(along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0)), None);
+        // Under a pier's deck there is no wall, but its planks are a ceiling.
+        (house.roof, house.roof_height_m) = (Roof::Deck, 0.0);
+        assert_eq!(along(&house, at(5.0, -2.0, 19.0), at(5.0, 4.0, 19.0)), None);
+        let planks = along(&house, at(5.0, 5.0, 18.5), at(5.0, 5.0, 21.0));
+        assert!(planks.is_some_and(|m| (m - 1.5).abs() < 0.01), "{planks:?}");
+        let edge = along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0));
+        assert!(edge.is_some_and(|m| (m - 2.0).abs() < 0.01), "{edge:?}");
     }
 
     /// Makes and places a tile, as the layer does.

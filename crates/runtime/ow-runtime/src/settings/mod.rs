@@ -20,7 +20,7 @@ pub use keys::{ACTIONS, KeyMap};
 pub(crate) use language::Interpreter;
 pub use language::Language;
 pub use menu::{Menu, Pressed};
-pub(crate) use menu::{Stands, Todo, Whereabouts};
+pub(crate) use menu::{OUTINGS_FIRST, Stands, Todo, Whereabouts};
 pub use pads::{Curve, PadProfile, Pads};
 pub use touch::{Tilting, TouchProfile};
 pub use units::Units;

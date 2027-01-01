@@ -5,7 +5,7 @@ use crate::client::{ClientContext, DoorStands};
 use crate::doable::way_word;
 use crate::earth::flat_distance_m;
 use crate::first_steps::{FirstStep, Seen, Watch};
-use crate::settings::{Stands, Todo};
+use crate::settings::{OUTINGS_FIRST, Stands, Todo};
 use ow_geo::Geodetic;
 use ow_session::{PlayerActivity, PlayerStatus};
 
@@ -22,10 +22,10 @@ const SEA_IN_SIGHT_M: f64 = 250.0;
 /// The shop that is known to be easily walked into is gone to from within this, in metres,
 /// and the nearest one from farther off.
 const SHOP_WITHIN_M: f64 = 1_200.0;
-/// How many of the things nearest by there are to do are offered at once, and how many of
+/// How many of the things nearest by there are to do are offered first, and how many of
 /// those farther off, so that somebody at the beach hears of the horses in the hills too.
-const NEAREST: usize = 4;
-const FARTHER: usize = 2;
+const FARTHER: usize = 1;
+const NEAREST: usize = OUTINGS_FIRST - FARTHER;
 /// Whoever is within this of something, in metres, need not be led there.
 const THERE_M: f64 = 40.0;
 
@@ -58,8 +58,8 @@ pub struct Newcomers {
 }
 
 impl Newcomers {
-    /// What there is to do from a place: what is nearest, then some of what is farther off,
-    /// each with how far off it is in metres.
+    /// What there is to do from a place: what is nearest, then some of what is farther off, then
+    /// all the others, each with how far off it is in metres.
     fn near(&self, here: Geodetic) -> Vec<(&Outing, f64)> {
         let mut near: Vec<(&Outing, f64)> = self
             .fairground
@@ -70,15 +70,19 @@ impl Newcomers {
             .map(|outing| (outing, flat_distance_m(here, outing.at)))
             .filter(|(_, far_m)| *far_m > THERE_M)
             .collect();
+        // Of the things that are called the same, the nearest is enough.
+        let all = near.clone();
+        near.retain(|(outing, far_m)| {
+            let nearer = |other: &(&Outing, f64)| other.0.words == outing.words && other.1 < *far_m;
+            !all.iter().any(nearer)
+        });
         let as_given = near.clone();
         near.sort_by(|a, b| a.1.total_cmp(&b.1));
-        near.truncate(NEAREST);
-        let farther = as_given
-            .into_iter()
-            .filter(|one| !near.contains(one))
-            .take(FARTHER)
-            .collect::<Vec<_>>();
-        near.extend(farther);
+        let rest = near.split_off(NEAREST.min(near.len()));
+        let is_far = |one: &(&Outing, f64)| rest.contains(one);
+        near.extend(as_given.into_iter().filter(is_far).take(FARTHER));
+        let others: Vec<_> = rest.into_iter().filter(|one| !near.contains(one)).collect();
+        near.extend(others);
         near
     }
 }
@@ -325,16 +329,32 @@ mod tests {
         let newcomers = Newcomers {
             fairground: Some(outing("Rides", 34.02)),
             shore: Some(outing("The sea", 34.001)),
-            outings: ["Horses", "Aeroplane", "Shops", "Chess", "Rings", "Here"]
-                .into_iter()
-                .zip([34.5, 34.4, 34.04, 34.03, 34.05, 34.0])
-                .map(|(words, latitude_deg)| outing(words, latitude_deg))
-                .collect(),
+            outings: [
+                "Horses",
+                "Aeroplane",
+                "Shops",
+                "Chess",
+                "Rings",
+                "Chess",
+                "Here",
+            ]
+            .into_iter()
+            .zip([34.5, 34.4, 34.04, 34.03, 34.05, 34.2, 34.0])
+            .map(|(words, latitude_deg)| outing(words, latitude_deg))
+            .collect(),
             ..Newcomers::default()
         };
         let near = newcomers.near(Geodetic::from_degrees(34.0, -118.5, 0.0));
         let words: Vec<&str> = near.iter().map(|(one, _)| one.words.as_str()).collect();
-        let expected = ["The sea", "Rides", "Chess", "Shops", "Horses", "Aeroplane"];
+        let expected = [
+            "The sea",
+            "Rides",
+            "Chess",
+            "Shops",
+            "Horses",
+            "Rings",
+            "Aeroplane",
+        ];
         assert_eq!(words, expected);
         let told = (far(near[0].1), far(near[1].1));
         assert_eq!(told, ("110 m".to_owned(), "2.2 km".to_owned()));
