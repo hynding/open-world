@@ -6,6 +6,7 @@
 //! purse, which one of them gets. Both answer at a guessing booth at once: one is told whether
 //! they are right, and the other, who has not seen the next question, pays nothing. Ada picks
 //! the flowers before a house, and they are not there again when the server is started again.
+//! Two who come back to one and the same place stay on the ground.
 
 use super::drains::covers;
 use super::sharing::{ADA, BO, Two};
@@ -21,11 +22,10 @@ use ow_session::SaveGame;
 use ow_sky::WorldTime;
 use std::sync::Arc;
 
-/// Which way Ada faces to pitch her tent, in radians, away from the car and the water, how far
-/// ahead of her it stands then, and how far beyond it Bo comes up to it, in metres.
+/// Which way Ada faces to pitch her tent, in radians, away from the car and the water, and how
+/// far to the side of its middle Bo comes up to it, in metres.
 const PITCHES_TOWARD_RAD: f64 = -0.7;
-const TENT_AHEAD_M: f64 = 2.3;
-const BEYOND_TENT_M: f64 = 1.9;
+const BESIDE_TENT_M: f64 = 1.7;
 /// The least two in one tent lie apart, in metres.
 const LIE_APART_M: f64 = 0.4;
 /// How far before a plant somebody stands who picks from it, in metres, and how many flowers
@@ -33,6 +33,13 @@ const LIE_APART_M: f64 = 0.4;
 const BEFORE_M: f64 = 0.7;
 const A_DAY: u32 = 1;
 const MOST_IN_REACH: u32 = 12;
+/// How near to the middle of a cover somebody comes who stops beside whoever stands on it, in
+/// metres.
+const BESIDE_COVER_M: f64 = 0.85;
+/// How near somebody comes to where they go before they slow down from a sprint, in metres.
+const STOPS_WITHIN_M: f64 = 4.0;
+/// The most somebody is raised who comes back to where another stands, in metres.
+const RISES_M: f64 = 1.0;
 /// What a guess costs, in cents.
 const GUESS_CENTS: i64 = 200;
 /// How far the drains go from a cover here, as a share of the way between two covers: as far as
@@ -48,6 +55,8 @@ pub struct FindsTogetherReport {
     pub purse_cents: i64,
     /// How many flowers were picked before the server was started again.
     pub picked: u32,
+    /// How far up either came of two who came back to one and the same place, in metres.
+    pub rose_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -86,15 +95,14 @@ fn in_one_tent(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
     let aside = (here.0 - 4.0, here.1);
     two.walk(BO, aside, 0.5)?;
     faces(&mut two, ADA, PITCHES_TOWARD_RAD);
-    let (from, (sin, cos)) = (two.at(ADA), PITCHES_TOWARD_RAD.sin_cos());
     two.set(ADA, |input| input.bag_presses += 1);
     let said = two.says(ADA, "Tent")?.panel;
     let tents = watched::<CampWatch>(&two).tents;
     expect(tents.len() == 1, || format!("no tent is up: {said:?}"))?;
     two.set(ADA, |input| input.bag_presses += 1);
     two.run(0.3);
-    let far_m = TENT_AHEAD_M + BEYOND_TENT_M;
-    two.walk(BO, (from.0 + sin * far_m, from.1 + cos * far_m), 0.4)?;
+    let middle = two.table.frame.to_local(tents[0].to_ecef());
+    two.walk(BO, (middle.x - BESIDE_TENT_M, -middle.z), 0.3)?;
     two.uses(BO, "Press E to sleep in this tent")?;
     two.doing("Bo sleeping", BO, 2.0, Sleeping)?;
     // She does not take it down over him.
@@ -162,6 +170,21 @@ fn one_purse(physics: Box<dyn PhysicsPort>) -> Result<(i64, u32), String> {
             ],
         );
     })?;
+    // Nobody is lifted off the street by whoever climbs through the cover under them.
+    two.walk(ADA, spots[0], 0.2)?;
+    two.walk(BO, spots[0], BESIDE_COVER_M)?;
+    let refused = two.uses(BO, "Press E to lift the cover and climb down")?;
+    expect(
+        refused.activity == OnFoot && refused.prompt.contains("standing on the cover"),
+        || format!("under somebody's feet: {refused:?}"),
+    )?;
+    let told = two.status(ADA).prompt;
+    expect(told.contains("the cover you are standing on"), || {
+        format!("whoever stands on the cover was told {told:?}")
+    })?;
+    two.set(BO, |input| input.sprint = true);
+    two.walk(BO, spots[2], STOPS_WITHIN_M)?;
+    two.set(BO, |input| input.sprint = false);
     for (seat, at) in [(ADA, spots[0]), (BO, spots[2])] {
         two.walk(seat, at, 0.25)?;
         two.uses(seat, "Press E to lift the cover and climb down")?;
@@ -269,6 +292,49 @@ fn one_question(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
     Ok(two.table.frames)
 }
 
+/// Two who come back to one and the same place, as a friend does who joins where the other
+/// stands: neither is put on the other's head, nor do they climb each other. Returns how far up
+/// either came, in metres, and how many frames it took.
+fn in_one_place(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
+    let coast = Coast::new()?;
+    let begin = |load: Option<SaveGame>| {
+        Two::strangers(&coast, physics(), |config| {
+            config.lasting = Lasting::ForAll;
+            config.load = load;
+            set_all(config, &[("traffic.density", 0.0)]);
+        })
+    };
+    let highest_m = |two: &Two| {
+        let seats = two.table.seats.iter();
+        seats
+            .filter_map(|seat| lock(&seat.shared).followed)
+            .map(|at| at.height_m)
+            .fold(f64::NEG_INFINITY, f64::max)
+    };
+    let mut two = begin(None)?;
+    two.run(2.0);
+    let stood_m = highest_m(&two);
+    let first = two.table.frames;
+    let game = two.table.server.world().resource::<SaveGame>().cloned();
+    let mut game = game.ok_or("the server keeps no world")?;
+    let [one, other] = game.players.as_mut_slice() else {
+        return Err(format!("{} players are kept", game.players.len()));
+    };
+    (other.latitude_rad, other.longitude_rad) = (one.latitude_rad, one.longitude_rad);
+    other.height_m = one.height_m;
+    drop(two);
+    let mut two = begin(Some(game))?;
+    let mut rose_m = highest_m(&two) - stood_m;
+    for _ in 0..30 {
+        two.run(0.1);
+        rose_m = rose_m.max(highest_m(&two) - stood_m);
+    }
+    expect(rose_m < RISES_M, || {
+        format!("two in one place climbed {rose_m:.1} m up each other")
+    })?;
+    Ok((rose_m, first + two.table.frames))
+}
+
 /// Two before some houses in June, in a world that is kept for all.
 fn by_flowers(physics: Box<dyn PhysicsPort>, load: Option<SaveGame>) -> Result<Two, String> {
     let mut coast = Coast::new()?;
@@ -348,11 +414,13 @@ pub fn check_finds_together(
     let (purse_cents, second) = one_purse(physics())?;
     let third = one_question(physics())?;
     let (picked, fourth) = picked_for_today(&physics)?;
+    let (rose_m, fifth) = in_one_place(&physics)?;
     Ok(FindsTogetherReport {
         lay_apart_m,
         purse_cents,
         picked,
-        frames: first + second + third + fourth,
+        rose_m,
+        frames: first + second + third + fourth + fifth,
     })
 }
 
@@ -378,6 +446,11 @@ mod tests {
     #[test]
     fn whoever_answers_what_is_asked_no_more_pays_nothing() {
         one_question(null()).unwrap();
+    }
+
+    #[test]
+    fn two_who_come_back_to_one_place_stay_on_the_ground() {
+        in_one_place(null).unwrap();
     }
 
     #[test]

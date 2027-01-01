@@ -15,6 +15,7 @@ use super::helper::{LINE_M, SLOW_M_S};
 use super::{ABOARD_AT_M, Fetched};
 use crate::ServerContext;
 use ow_character::Mode;
+use ow_entity::Entity;
 use ow_geo::Geodetic;
 use ow_math::{Transform, hypot};
 use ow_port_net::PeerId;
@@ -94,7 +95,8 @@ impl PlayServer {
             let is_over = flies(unit)
                 && over_m <= self.far.rules.craft_reach_m
                 && (LINE_M.0..=LINE_M.1).contains(&up_m)
-                && hypot(velocity.x, velocity.z) < SLOW_M_S;
+                && hypot(velocity.x, velocity.z) < SLOW_M_S
+                && !self.has_line_taken(unit.entity);
             let seat = is_over.then(|| self.free_seat_of(*friend, unit.net_id))??;
             Some((unit.net_id, seat, *friend))
         })
@@ -109,6 +111,18 @@ impl PlayServer {
             && physics
                 .raycast(from, way.normalize_or(way).as_vec3(), far_m, None)
                 .is_some()
+    }
+
+    /// Whether somebody goes up or down on the line of a helicopter, which then lifts nothing
+    /// else with it.
+    pub(in crate::play::server) fn has_somebody_on_line(&self, helicopter: NetId) -> bool {
+        let mut hauls = self.far.hauls.iter();
+        hauls.any(|haul| haul.vehicle == helicopter)
+    }
+
+    /// Whether a load or the water bucket hangs on the line of a helicopter.
+    fn has_line_taken(&self, helicopter: Entity) -> bool {
+        self.slings.carries(helicopter) || self.buckets.hangs_under(helicopter)
     }
 
     /// What somebody under or over a friend with a line, or on it, is told.
@@ -222,11 +236,8 @@ impl PlayServer {
         let up_m = unit.place.height_m - under_m;
         let may = (LINE_M.0..=LINE_M.1).contains(&up_m)
             && hypot(velocity.x, velocity.z) < SLOW_M_S
-            && self
-                .far
-                .hauls
-                .iter()
-                .all(|haul| haul.vehicle != unit.net_id);
+            && !self.has_somebody_on_line(unit.net_id)
+            && !self.has_line_taken(unit.entity);
         may.then_some((unit.net_id, along.seat, under_m))
     }
 

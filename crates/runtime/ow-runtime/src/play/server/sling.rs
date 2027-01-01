@@ -31,6 +31,8 @@ const LINE_THICK_M: f32 = 0.05;
 const LINE_COLOR: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
 /// How long word of it is shown, in seconds.
 const TOLD_FOR_S: f64 = 4.0;
+/// What a pilot is told who would lift something while somebody hangs on the line.
+pub(super) const ON_LINE: &str = "Wait until nobody is on the line.";
 
 /// What has been lifted in a session, kept as a resource of the server's world for checks and
 /// tools to read.
@@ -169,7 +171,10 @@ impl PlayServer {
             return Some("Press G to let go of what hangs on the line");
         }
         let (hook, _) = self.hook_under(&unit.craft, unit.place)?;
-        if self.slings.rules.enabled < 0.5 || self.buckets.hangs_under(unit.entity) {
+        if self.slings.rules.enabled < 0.5
+            || self.buckets.hangs_under(unit.entity)
+            || self.has_somebody_on_line(unit.net_id)
+        {
             return None;
         }
         self.below(physics, hook).map(|below| match below {
@@ -201,7 +206,9 @@ impl PlayServer {
         if self.slings.rules.enabled < 0.5 {
             return false;
         }
+        let is_climbed = self.has_somebody_on_line(unit.net_id);
         let words = match self.hook_under(&craft, place) {
+            Some(_) if is_climbed => ON_LINE.to_owned(),
             None => "Take off first, and hover over what you want to lift.".to_owned(),
             Some(_) if self.buckets.hangs_under(helicopter) => {
                 "Wind the water bucket in first.".to_owned()

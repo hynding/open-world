@@ -1077,7 +1077,7 @@ struct Around<'a> {
     carried_m_s: DVec3,
     /// The bodies of the cars in traffic and of trams, which come up to people of themselves.
     traffic: &'a [BodyId],
-    /// The bodies of the players, behind whom nobody hides.
+    /// The bodies of the players, behind whom nobody hides and whom nobody rises through.
     others: &'a [BodyId],
 }
 
@@ -1097,6 +1097,18 @@ impl Around<'_> {
             .physics
             .raycast(from, self.frame.up.as_vec3(), reach_m, self.ignore)?;
         (hit.distance_m > FOOTING_INSIDE_M).then_some(hit.distance_m)
+    }
+
+    /// The height at which the player stands who is the first thing under `below_m` over the
+    /// frame's middle, in metres, if it is a player.
+    fn stands_by_m(&self, below_m: f64) -> Option<f64> {
+        if !self.physics.capabilities().collisions {
+            return None;
+        }
+        let from = self.frame.to_world(DVec3::new(0.0, below_m, 0.0));
+        let down = (self.frame.up * -1.0).as_vec3();
+        let hit = (self.physics).raycast(from, down, FOOTING_REACH_M, self.ignore)?;
+        (self.others.contains(&hit.body)).then_some(below_m - hit.distance_m - self.rules.height_m)
     }
 
     /// What the physics adapter has in the way of a move.
@@ -1281,8 +1293,10 @@ impl Surroundings for Around<'_> {
             let from = self.frame.to_world(DVec3::new(east_m, below_m, south_m));
             let down = (self.frame.up * -1.0).as_vec3();
             if let Some(hit) = self.physics.raycast(from, down, drop, self.ignore) {
-                // Whoever a car in traffic has come over is not to rise through it.
-                let is_inside = hit.distance_m < INSIDE_M && self.traffic.contains(&hit.body);
+                // Whoever a car in traffic has come over is not to rise through it, and two
+                // people in one place are not to climb each other into the sky.
+                let gives_way = self.traffic.contains(&hit.body) || self.others.contains(&hit.body);
+                let is_inside = hit.distance_m < INSIDE_M && gives_way;
                 let height_m = if is_inside {
                     below_m - self.rules.step_height_m
                 } else {
@@ -4368,7 +4382,7 @@ impl PlayServer {
             .chain(self.trams.bodies())
             .chain(self.railway.bodies())
             .collect();
-        let others_bodies: Vec<BodyId> = self.players.values().filter_map(|p| p.body).collect();
+        let mut others_bodies: Vec<BodyId> = self.players.values().filter_map(|p| p.body).collect();
         let nudging = self.nudging();
         let stems: Vec<ladders::Stem> = self.damage.stems().collect();
         let conflict = self.town.conflict;
@@ -4390,6 +4404,10 @@ impl PlayServer {
                 .players
                 .get(&peer)
                 .is_some_and(|player| !player.world_known);
+            if is_new {
+                // Whoever came in before them this tick has a body since.
+                others_bodies = self.players.values().filter_map(|p| p.body).collect();
+            }
             let deck_wait_ticks = if is_new
                 && (self.is_in_a_home(peer)
                     || self.is_in_open_flats(peer)
@@ -4538,9 +4556,16 @@ impl PlayServer {
                         {
                             floor
                         } else {
+                            // Beside somebody, not on their head.
                             around
-                                .ground(0.0, 0.0, terrain + FOOTING_REACH_M)
-                                .map_or(terrain, |g| g.height_m)
+                                .stands_by_m(terrain + FOOTING_REACH_M)
+                                .map(|by_m| by_m.max(floor))
+                                .or_else(|| {
+                                    let highest =
+                                        around.ground(0.0, 0.0, terrain + FOOTING_REACH_M)?;
+                                    Some(highest.height_m)
+                                })
+                                .unwrap_or(terrain)
                         };
                         // Out at sea that is the water, and not the ground under it.
                         player.place.height_m = top.max(sea_level - rules.swim_depth_m);
