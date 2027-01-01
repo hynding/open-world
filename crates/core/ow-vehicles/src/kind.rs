@@ -26,6 +26,8 @@ pub enum CarKind {
     BoxTruck,
     /// A truck that lifts one end of another car and takes it along.
     TowTruck,
+    /// A long truck with a flat bed that winches a whole car up onto it.
+    CarCarrier,
     /// An electric cart for two without doors, as golfers have.
     GolfCart,
     /// An open trailer with a drawbar, which goes nowhere by itself.
@@ -46,6 +48,8 @@ pub const VAN_PAINTS: [[f32; 3]; 3] = [[0.84, 0.88, 0.86], [0.24, 0.17, 0.1], [0
 pub const BOX_TRUCK_PAINTS: [[f32; 3]; 2] = [[0.8, 0.86, 0.9], [0.74, 0.42, 0.06]];
 /// The paints of tow trucks.
 pub const TOW_TRUCK_PAINTS: [[f32; 3]; 2] = [[0.7, 0.03, 0.05], [0.05, 0.3, 0.16]];
+/// The paints of car carriers.
+pub const CAR_CARRIER_PAINTS: [[f32; 3]; 2] = [[0.9, 0.5, 0.1], [0.12, 0.34, 0.5]];
 /// The paints of golf carts.
 pub const GOLF_CART_PAINTS: [[f32; 3]; 2] = [[0.78, 0.79, 0.68], [0.03, 0.2, 0.09]];
 /// The paints of trailers.
@@ -59,7 +63,7 @@ const NUMBERS: u32 = 7;
 
 impl CarKind {
     /// Every kind.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::Saloon,
         Self::Hatchback,
         Self::Estate,
@@ -69,6 +73,7 @@ impl CarKind {
         Self::Van,
         Self::BoxTruck,
         Self::TowTruck,
+        Self::CarCarrier,
         Self::GolfCart,
         Self::Trailer,
     ];
@@ -87,11 +92,12 @@ impl CarKind {
                     .all(|(part, share)| (part / whole - share).abs() < SAME_SHARE)
             })
         };
-        let of_their_own: [(&[[f32; 3]], Self); 6] = [
+        let of_their_own: [(&[[f32; 3]], Self); 7] = [
             (&SPORTS_PAINTS, Self::Sports),
             (&VAN_PAINTS, Self::Van),
             (&BOX_TRUCK_PAINTS, Self::BoxTruck),
             (&TOW_TRUCK_PAINTS, Self::TowTruck),
+            (&CAR_CARRIER_PAINTS, Self::CarCarrier),
             (&GOLF_CART_PAINTS, Self::GolfCart),
             (&TRAILER_PAINTS, Self::Trailer),
         ];
@@ -115,6 +121,8 @@ impl CarKind {
     pub fn of_size(size_m: Vec3) -> Self {
         if size_m.z < 3.0 {
             Self::GolfCart
+        } else if size_m.z > 7.5 {
+            Self::CarCarrier
         } else if size_m.y > 2.9 {
             Self::BoxTruck
         } else if size_m.y > 2.1 && size_m.z > 5.9 {
@@ -150,6 +158,7 @@ impl CarKind {
             Self::Van => Vec3::new(1.13, 1.72, 1.27),
             Self::BoxTruck => Vec3::new(1.26, 2.2, 1.6),
             Self::TowTruck => Vec3::new(1.2, 1.6, 1.4),
+            Self::CarCarrier => Vec3::new(1.3, 1.72, 1.9),
             Self::GolfCart => Vec3::new(0.68, 1.26, 0.57),
             Self::Trailer => Vec3::new(1.08, 0.7, 0.8),
         }
@@ -175,7 +184,10 @@ impl CarKind {
     /// Whether it needs more of a kerb than a car does: it is longer, or something has to get
     /// to its front.
     pub fn needs_room(self) -> bool {
-        matches!(self, Self::BoxTruck | Self::TowTruck | Self::Trailer)
+        matches!(
+            self,
+            Self::BoxTruck | Self::TowTruck | Self::CarCarrier | Self::Trailer
+        )
     }
 
     /// Whether somebody can drive it.
@@ -209,6 +221,7 @@ impl CarKind {
             Self::Van => "this van",
             Self::BoxTruck => "this truck",
             Self::TowTruck => "this tow truck",
+            Self::CarCarrier => "this car carrier",
             Self::GolfCart => "this golf cart",
             Self::Trailer => "this trailer",
         }
@@ -334,6 +347,23 @@ impl CarKind {
                 max_steer_rad: made.max_steer_rad * 1.1,
                 ..heavier(2.9)
             },
+            Self::CarCarrier => CarRules {
+                engine_torque_n_m: made.engine_torque_n_m * 3.6,
+                red_line_rpm: made.red_line_rpm * 0.5,
+                rear_drive: 1.0,
+                balance_height_m: made.balance_height_m * 1.6,
+                wheel_radius_m: made.wheel_radius_m * 1.26,
+                suspension_travel_m: made.suspension_travel_m * 1.3,
+                wheelbase_m: made.wheelbase_m * 1.9,
+                track_m: made.track_m * 1.28,
+                front_weight_share: 0.42,
+                drag_area_m2: made.drag_area_m2 * 3.4,
+                tyre_grip: made.tyre_grip * 0.8,
+                steer_rate_rad_s: made.steer_rate_rad_s * 0.65,
+                max_steer_rad: made.max_steer_rad * 1.25,
+                brake_force_n: made.brake_force_n * 2.5,
+                ..heavier(3.7)
+            },
             Self::GolfCart => CarRules {
                 // It gives up at 24 km/h or so.
                 red_line_rpm: made.red_line_rpm * 0.28,
@@ -388,6 +418,7 @@ mod tests {
             .chain(VAN_PAINTS)
             .chain(BOX_TRUCK_PAINTS)
             .chain(TOW_TRUCK_PAINTS)
+            .chain(CAR_CARRIER_PAINTS)
             .chain(GOLF_CART_PAINTS)
             .chain(TRAILER_PAINTS)
         {

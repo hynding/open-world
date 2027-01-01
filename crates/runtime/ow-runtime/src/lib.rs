@@ -17,6 +17,7 @@ mod blocks;
 mod body;
 mod breaker_mesh;
 mod bus_sign;
+mod car_carrier_mesh;
 mod car_mesh;
 mod carried;
 mod challenges;

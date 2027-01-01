@@ -1032,6 +1032,10 @@ fn machines_are_told_of() {
         ),
         ("Press E to work the crane", "Pulsa E para manejar la grúa"),
         (
+            "Press 1 to winch the car onto the bed, E to get out",
+            "Pulsa 1 para subir el auto a la plataforma, E para bajar",
+        ),
+        (
             "C sets it down, Space lifts it higher",
             "C lo baja, Espacio lo sube más",
         ),

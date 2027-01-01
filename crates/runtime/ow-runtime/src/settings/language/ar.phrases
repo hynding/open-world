@@ -6014,6 +6014,12 @@ Sharpness = الوضوح
 Battery = البطارية
 
 ## Working machines
+Press {} to winch the car onto the bed, {} to get out = اضغط {} لسحب السيارة إلى ظهر الشاحنة، و{} للخروج
+Press {} to let the car roll off the bed, {} to get out = اضغط {} لإنزال السيارة من ظهر الشاحنة، و{} للخروج
+Press {} to let the car roll off the bed = اضغط {} لإنزال السيارة من ظهر الشاحنة
+The car rolls off the bed = تنزل السيارة من ظهر الشاحنة
+The car goes up onto the bed = تصعد السيارة إلى ظهر الشاحنة
+Press {} to take this car carrier = اضغط {} لأخذ شاحنة نقل السيارات هذه
 Drive, or reach with a crane = القيادة، أو مد ذراع الرافعة
 Steer, or turn a crane = التوجيه، أو تدوير الرافعة
 Hook up or let go = التعليق أو الإفلات

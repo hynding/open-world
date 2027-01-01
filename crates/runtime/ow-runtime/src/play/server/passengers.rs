@@ -79,6 +79,7 @@ impl PlayServer {
                     | CarKind::Van
                     | CarKind::BoxTruck
                     | CarKind::TowTruck
+                    | CarKind::CarCarrier
                     | CarKind::GolfCart => 1,
                     CarKind::Trailer => 0,
                     CarKind::Saloon | CarKind::Hatchback | CarKind::Estate | CarKind::Electric => 3,

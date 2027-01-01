@@ -6014,6 +6014,12 @@ Sharpness = Nitidez
 Battery = Batería
 
 ## Working machines
+Press {} to winch the car onto the bed, {} to get out = Pulsa {} para subir el auto a la plataforma, {} para bajar
+Press {} to let the car roll off the bed, {} to get out = Pulsa {} para bajar el auto de la plataforma, {} para salir
+Press {} to let the car roll off the bed = Pulsa {} para bajar el auto de la plataforma
+The car rolls off the bed = El auto baja de la plataforma
+The car goes up onto the bed = El auto sube a la plataforma
+Press {} to take this car carrier = Pulsa {} para llevarte este camión portacoches
 Drive, or reach with a crane = Conducir, o alargar el brazo de la grúa
 Steer, or turn a crane = Girar, o mover la grúa
 Hook up or let go = Enganchar o soltar

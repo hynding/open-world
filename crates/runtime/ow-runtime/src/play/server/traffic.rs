@@ -78,8 +78,8 @@ use ow_traffic::{
     weather_speed_factor,
 };
 use ow_vehicles::{
-    BOX_TRUCK_PAINTS, Build, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS,
-    VAN_PAINTS,
+    BOX_TRUCK_PAINTS, Build, CAR_CARRIER_PAINTS, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS,
+    TOW_TRUCK_PAINTS, VAN_PAINTS,
 };
 use ow_weather::Weather;
 use parking::Parks;
@@ -419,12 +419,15 @@ const COLORS: [[f32; 4]; 8] = [
     [0.62, 0.55, 0.4, 1.0],
 ];
 
-/// Of so many cars, how many are sports cars, delivery vans and box trucks.
+/// Of so many cars, how many are sports cars, delivery vans, and
+/// trucks of each kind.
 const KIND_LOTS: u64 = 60;
 const SPORTS_LOTS: u64 = 4;
 const VAN_LOTS: u64 = 5;
 const BOX_TRUCK_LOTS: u64 = 2;
 const TOW_TRUCK_LOTS: u64 = 1;
+const CAR_CARRIER_LOTS: u64 = 1;
+const TRUCK_LOTS: u64 = BOX_TRUCK_LOTS + TOW_TRUCK_LOTS;
 
 /// How much more red and more blue there is in the paint of some cars.
 const TINTS: [[f32; 2]; 5] = [
@@ -920,8 +923,10 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
         &VAN_PAINTS
     } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS {
         &BOX_TRUCK_PAINTS
-    } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS + TOW_TRUCK_LOTS {
+    } else if lot < SPORTS_LOTS + VAN_LOTS + TRUCK_LOTS {
         &TOW_TRUCK_PAINTS
+    } else if lot < SPORTS_LOTS + VAN_LOTS + TRUCK_LOTS + CAR_CARRIER_LOTS {
+        &CAR_CARRIER_PAINTS
     } else {
         return plain_paint(id);
     };

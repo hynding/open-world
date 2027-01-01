@@ -952,6 +952,37 @@ fn car_solids(kind: CarKind, rules: &CarRules) -> Vec<CarSolid> {
             solids.extend([board(long_side, beside), board(short_side, across)]);
         }
     }
+    if kind == CarKind::CarCarrier {
+        // A cab in front, and a flat bed behind it.
+        let half_m = long * 0.5;
+        let bed_from_m = half_m * (ow_vehicles::CARRIER_BED_FROM * 2.0 - 1.0);
+        let bed_m = ow_vehicles::CARRIER_BED_UP_M - balance_m;
+        let bed_low_m = foot_m - balance_m;
+        let bed = Vec3::new(wide * 0.5, (bed_m - bed_low_m) * 0.5, half_m);
+        let cab_half_m = (bed_from_m + half_m) * 0.5 - BOARD_THICK_M;
+        let cab_up = ((top_m - bed_m) * 0.5).max(0.1);
+        let (bed_y, cab_y) = ((bed_m + bed_low_m) * 0.5, bed_m + cab_up);
+        let cab_z = cab_half_m - half_m;
+        // What the cab weighs is balanced by the bed below it, and by as much at the back.
+        let cab_share = (-bed_y / (cab_y - bed_y).max(1e-3)).clamp(0.0, 0.4);
+        let tail = Vec3::new(wide * 0.45, (bed_m - bed_low_m) * 0.4, cab_half_m);
+        return vec![
+            CarSolid {
+                mass_share: 1.0 - 2.0 * cab_share,
+                ..sized(bed, bed_y)
+            },
+            CarSolid {
+                half_m: Vec3::new(wide * 0.45, cab_up, cab_half_m),
+                middle_m: Vec3::new(0.0, cab_y, cab_z),
+                mass_share: cab_share,
+            },
+            CarSolid {
+                half_m: tail,
+                middle_m: Vec3::new(0.0, bed_y, -cab_z),
+                mass_share: cab_share,
+            },
+        ];
+    }
     // The floor times its drop equals what is over it times its lift, so that the body
     // balances at its origin.
     let over = solids.get(1).map_or(0.0, |solid| solid.middle_m.y);
@@ -975,6 +1006,9 @@ struct CarSolid {
     middle_m: Vec3,
     mass_share: f32,
 }
+
+/// How little of the pedals leaves a car carrier standing while its winch turns.
+const STANDS_BELOW: f32 = 0.05;
 
 /// How thick the bed of a trailer and the boards around it are, in metres.
 const BED_THICK_M: f32 = 0.2;
@@ -3531,6 +3565,7 @@ impl PlayServer {
     }
 
     fn drive(&mut self, inputs: &PlayerInputs, dt: f32, context: &mut ServerContext<'_>) {
+        let (aboard, winching) = (self.cars_aboard(), self.winching());
         let mut towed: Vec<(BodyId, CarControls)> = self.hitched_cars().collect();
         towed.extend(self.towed_cars(context.ports.physics.as_ref()));
         let gravity_m_s2 = self.nature().gravity_m_s2;
@@ -3586,7 +3621,12 @@ impl PlayServer {
                     } else {
                         0.0
                     };
-                    crate::play::lead::car_controls(&input, forward_speed, power)
+                    let mut controls =
+                        crate::play::lead::car_controls(&input, forward_speed, power);
+                    // A carrier stands still for its winch until it is driven on.
+                    let is_left_alone = input.forward.abs() < STANDS_BELOW;
+                    controls.handbrake |= is_left_alone && winching.contains(&unit.body);
+                    controls
                 }
             };
 
@@ -3617,6 +3657,11 @@ impl PlayServer {
                 linear_velocity: state.linear_velocity,
                 angular_velocity: state.angular_velocity,
                 gravity: (frame.up * -gravity_m_s2).as_vec3(),
+            };
+            let contacts = if aboard.contains(&unit.body) {
+                [None; WHEELS]
+            } else {
+                contacts
             };
             for force in unit.car.step(dt, &controls, &view, &contacts) {
                 let _ = physics.apply_force_at_point(

@@ -16,7 +16,7 @@ use ow_math::{DVec3, Vec3};
 use ow_port_physics::BodyId;
 use ow_props::Prop;
 use ow_session::{NetId, PrimitiveShape};
-use ow_vehicles::{Bike, GOLF_CART_PAINTS, MachineKind, Paddleboard};
+use ow_vehicles::{Bike, CAR_CARRIER_PAINTS, GOLF_CART_PAINTS, MachineKind, Paddleboard};
 
 /// How near a player comes before what waits in a yard is put out, in metres.
 const PUT_OUT_WITHIN_M: f64 = 250.0;
@@ -31,6 +31,8 @@ const LOOKED_AT_EVERY_TICKS: u64 = 30;
 const MOST: u32 = 8;
 /// How far golf carts stand from trees, walls and roads beside their row, in metres.
 const CART_CLEAR_M: f64 = 1.0;
+/// How much room there is around the middle of a row of car carriers at least, in metres.
+const CARRIER_CLEAR_M: f64 = 4.8;
 /// Nothing is put out this near to the middle of a car that stands there, in metres.
 const CAR_CLEAR_M: f64 = 3.8;
 /// The least water there is under a kayak that waits, in metres, and how far out from the
@@ -70,6 +72,8 @@ pub enum YardKind {
     HeavyHelicopters,
     /// A forklift, a pallet truck and a small digger, and before each something to lift.
     Machines,
+    /// Car carriers, beside one another.
+    CarCarriers,
 }
 
 /// How far everybody has gone from something that was left before it goes back, in metres.
@@ -92,6 +96,7 @@ impl YardKind {
             Self::Jets => 19.0,
             Self::HeavyHelicopters => 24.0,
             Self::Machines => 3.4,
+            Self::CarCarriers => 4.0,
         }
     }
 
@@ -232,6 +237,7 @@ impl PlayServer {
                 YardKind::Kayaks => self.gear.kayak.present >= 0.5,
                 YardKind::HeavyHelicopters => self.gear.helicopter.present >= 0.5,
                 YardKind::Machines => self.gear.machine.enabled >= 0.5,
+                YardKind::CarCarriers => self.hitches.rules.enabled >= 0.5,
                 YardKind::DirtBikes | YardKind::GolfCarts | YardKind::Jets => true,
             };
             if is_out
@@ -246,6 +252,7 @@ impl PlayServer {
             let half_row_m = f64::from(yard.count.min(MOST)) * 0.5 * yard.kind.apart_m();
             let room = match yard.kind {
                 YardKind::GolfCarts => self.room_near(at, half_row_m + CART_CLEAR_M),
+                YardKind::CarCarriers => self.room_near(at, half_row_m.max(CARRIER_CLEAR_M)),
                 YardKind::Machines => self.room_near(at, half_row_m.max(LOADS_AHEAD_M)),
                 _ => Room::At(at),
             };
@@ -365,8 +372,13 @@ impl PlayServer {
                 };
                 made(ground_m + on_wheels, yard.heading_rad)
             }
-            YardKind::GolfCarts => {
-                let [r, g, b] = *GOLF_CART_PAINTS.get(number % GOLF_CART_PAINTS.len())?;
+            YardKind::GolfCarts | YardKind::CarCarriers => {
+                let paints = if yard.kind == YardKind::GolfCarts {
+                    GOLF_CART_PAINTS
+                } else {
+                    CAR_CARRIER_PAINTS
+                };
+                let [r, g, b] = *paints.get(number % paints.len())?;
                 let heading_rad = yard.heading_rad;
                 let paint = [r, g, b, 1.0];
                 let index = self.put_car(spot, None, heading_rad, 1.0, paint, context)?;

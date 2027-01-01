@@ -920,7 +920,10 @@ fn engines_run(entity: &ReplicatedEntity) -> bool {
 
 /// Whether a kind of car has a diesel engine.
 pub(super) fn has_a_diesel(kind: CarKind) -> bool {
-    matches!(kind, CarKind::BoxTruck | CarKind::TowTruck)
+    matches!(
+        kind,
+        CarKind::BoxTruck | CarKind::TowTruck | CarKind::CarCarrier
+    )
 }
 
 /// Whether something beeps as it goes backwards.
@@ -928,7 +931,7 @@ pub(super) fn beeps(kind: StandIn, size: Vec3) -> bool {
     match kind {
         StandIn::Car => matches!(
             CarKind::of_size(size),
-            CarKind::BoxTruck | CarKind::TowTruck | CarKind::Van
+            CarKind::BoxTruck | CarKind::TowTruck | CarKind::CarCarrier | CarKind::Van
         ),
         StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching
