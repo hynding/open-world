@@ -154,6 +154,7 @@ impl HorseRules {
             rolling_drag: eases / nature.gravity_m_s2,
             max_lean_rad: self.max_lean_rad,
             sinks: 0.0,
+            ..BikeRules::default()
         }
     }
 

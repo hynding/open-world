@@ -12,6 +12,7 @@
 
 mod by_hand;
 mod by_shot;
+pub(super) mod windfall;
 pub(super) use by_shot::{Glass, PaneKey};
 
 use super::PlayServer;
@@ -371,6 +372,9 @@ fn fitting_post(thing: &Fitting) -> Post {
 /// whether one can run into it.
 pub(in crate::play) type Afloat = (Post, bool);
 
+/// What stands in a tile: its trees, what is on a post, and what is on its floating docks.
+type Stands<'a> = (TileId, &'a [Tree], &'a [Post], &'a [Afloat]);
+
 /// What stands on a tile's floating docks.
 pub(in crate::play) fn posts_afloat(tile: &BuiltTile) -> Vec<Afloat> {
     let things = dock_things(tile);
@@ -678,7 +682,7 @@ impl Damage {
     fn look(
         &mut self,
         places: &[Geodetic],
-        (tiles, sea_m): (&[(TileId, &[Tree], &[Post], &[Afloat])], f64),
+        (tiles, sea_m): (&[Stands<'_>], f64),
         cars: &[(DVec3, Quat, (f64, f64))],
         physics: &mut dyn PhysicsPort,
     ) {
@@ -1542,12 +1546,6 @@ impl PlayServer {
         &self.damage.book
     }
 
-    /// How many trees near the players have trunks to run into, and how
-    /// many loose pieces of broken things are in the world.
-    pub fn trunks_and_pieces(&self) -> (usize, usize) {
-        (self.damage.trunk_count(), self.damage.piece_count())
-    }
-
     /// Notes the speed a car was put down with, in metres per second,
     /// so that being put down moving is not taken for a crash.
     pub(super) fn car_put_down_going(&mut self, index: usize, velocity: Vec3) {
@@ -1572,7 +1570,7 @@ impl PlayServer {
                 .thicket
                 .standing()
                 .map(|(id, trees)| (id, [].as_slice(), trees, [].as_slice()));
-            let built: Vec<(TileId, &[Tree], &[Post], &[Afloat])> = self
+            let built: Vec<Stands<'_>> = self
                 .ground
                 .built_worked()
                 .map(|(tile, worked)| {

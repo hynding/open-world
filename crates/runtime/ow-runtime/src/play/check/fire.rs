@@ -41,12 +41,7 @@ pub struct FireReport {
 }
 
 fn watch(session: &Session) -> DamageWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<DamageWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn told(session: &Session) -> DamageBook {

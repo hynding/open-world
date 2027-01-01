@@ -13,7 +13,7 @@ use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, Dents, StandIn};
+use ow_session::{Appearance, StandIn};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How near a player they are put out, and beyond which they are taken in, in metres. They are
@@ -92,16 +92,6 @@ impl Platform {
         if let Some(body) = self.solid {
             let _ = physics.remove_body(body);
         }
-    }
-}
-
-fn figure(kind: StandIn, size: Vec3, color: [f32; 4]) -> Appearance {
-    Appearance::Figure {
-        kind,
-        size,
-        color,
-        ground_drop: 0.0,
-        dents: Dents::NONE,
     }
 }
 
@@ -240,13 +230,18 @@ impl PlayServer {
                 let platform = Platform {
                     wall: *wall,
                     seed,
-                    ropes: put(figure(StandIn::CleaningRopes, ropes_m, [1.0; 4])),
-                    platform: put(figure(
+                    ropes: put(Appearance::figure(
+                        StandIn::CleaningRopes,
+                        ropes_m,
+                        [1.0; 4],
+                    )),
+                    platform: put(Appearance::figure(
                         StandIn::CleaningPlatform,
                         PLATFORM_M,
                         PLATFORM_COLOR,
                     )),
-                    people: OVERALLS.map(|color| put(figure(StandIn::Person, person_m, color))),
+                    people: OVERALLS
+                        .map(|color| put(Appearance::figure(StandIn::Person, person_m, color))),
                     solid: solid(physics, hangs),
                 };
                 cleaners.out.insert(key, platform);

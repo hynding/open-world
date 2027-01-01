@@ -9,6 +9,7 @@ mod life;
 mod machines;
 mod moves;
 mod outdoors;
+mod places;
 mod playground;
 mod rails;
 mod roadside;
@@ -219,6 +220,25 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         BlossomTune => festival::blossom(),
         SeasideTune => festival::seaside(),
         HarvestTune => festival::harvest(),
+        ManholeLid => places::manhole_lid(),
+        Rung => places::rung(),
+        Grip => places::grip(),
+        TentUp => places::tent_up(),
+        Zip => places::zip(),
+        RainOnTent => places::rain_on_tent(),
+        Culvert => places::culvert(),
+        Mortar => places::mortar(),
+        Crackle => places::crackle(),
+        ShellWhistle => places::shell_whistle(),
+        Ooh => life::ooh(),
+        Sizzle => places::sizzle(),
+        Jets => places::jets(),
+        Halyards => places::halyards(),
+        Dock => places::dock(),
+        ShipBell => places::ship_bell(),
+        TearingDown => places::tearing_down(),
+        Framing => places::framing(),
+        CementMixer => places::cement_mixer(),
 
         Tick => fair::tick(),
         Open => fair::open(),

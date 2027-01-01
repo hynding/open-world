@@ -29,6 +29,8 @@ const OFF_TIP_M: f64 = 1.5;
 const OFF_EDGE_M: f64 = 0.1;
 /// How much room there is between a thing and another dock, or another thing, in metres.
 const CLEAR_M: f64 = 0.4;
+/// How far apart the places are that stand for a dock that floats, in metres.
+const FLOATS_APART_M: f64 = 12.0;
 /// The share of the narrow docks that have something on them.
 const ON_NARROW: f64 = 0.45;
 
@@ -134,6 +136,31 @@ fn pick(kinds: &[Kind], mut drawn: f64) -> Option<&Kind> {
         drawn -= share;
         drawn < 0.0
     })
+}
+
+/// Places along the docks that float in a tile, at height 0 and no farther than 12 m apart.
+pub fn floats(tile: &BuiltTile) -> Vec<Geodetic> {
+    let mut found = Vec::new();
+    if !has_docks(tile) {
+        return found;
+    }
+    each_area(tile, &mut |_, laid, frame| {
+        if laid.area.kind == PavedKind::Dock {
+            let afloat = spans(laid).into_iter().filter(|(_, floats)| *floats);
+            for (stretch, _) in afloat {
+                let many = (apart_m(stretch.from, stretch.to) / FLOATS_APART_M - 1e-3).ceil();
+                let many = many.max(1.0) as u32;
+                found.extend((0..many).map(|part| {
+                    let share = (f64::from(part) + 0.5) / f64::from(many);
+                    let on = |from: f64, to: f64| from + (to - from) * share;
+                    let (from, to) = (stretch.from, stretch.to);
+                    let at = point_at(frame, (on(from.0, to.0), on(from.1, to.1)));
+                    Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, 0.0)
+                }));
+            }
+        }
+    });
+    found
 }
 
 /// Everything that stands on the floating docks of a tile.
@@ -297,6 +324,18 @@ mod tests {
             dock(&[((0.0, north), 0.5), ((12.0, north), 0.5)], (0.0, -0.5));
         }
         (tile, frame)
+    }
+
+    #[test]
+    fn places_lie_along_the_docks_that_float_and_not_on_the_gangway() {
+        let (tile, frame) = harbour();
+        let places = floats(&tile);
+        // Seventeen along the long one and one on each of the thirteen narrow ones.
+        assert_eq!(places.len(), 17 + 13);
+        for place in places {
+            let at = frame.to_local(place.to_ecef());
+            assert!(at.z < 0.0 && at.x > -0.1, "{at:?} is on the gangway");
+        }
     }
 
     #[test]

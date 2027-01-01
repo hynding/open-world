@@ -4,16 +4,18 @@
 //! near shops has room beside it for enough stalls: a street without cars.
 //! A stall is a shop whose keeper stands in the open.
 
+use super::booths::Booths;
 use super::buskers::{Music, Stage, StageKind, is_in_one, is_looked_at, number_of};
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, POPULATE_EVERY_TICKS, Person,
     Premises, ShopUnit, Stretch, Town, VANISH_BEYOND_M, apart, offset,
 };
+use crate::garland_mesh::color_of;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::spawn_replicated;
 use crate::stall_mesh::{TABLE_AHEAD_M, TABLE_M, TABLE_UP_M, stall_solids};
-use ow_agents::identity;
+use ow_agents::{Festival, identity};
 use ow_built::{Building, Nearby, RoadKind};
 use ow_economy::{Shop, ShopKind};
 use ow_entity::World;
@@ -81,6 +83,12 @@ pub(super) struct Market {
     seen: Option<bool>,
     /// What makes the stalls that are out solid.
     solid: Vec<BodyId>,
+    /// The festival its stalls are out for, while they are.
+    pub(super) out_for: Option<Festival>,
+    /// The festival the stalls have their goods for.
+    stocked_for: Option<Festival>,
+    /// The booths with games that stand among them at a festival.
+    pub(super) booths: Booths,
 }
 
 /// How many places along a footpath are looked at in a tick. Each takes up to a tenth of a
@@ -102,6 +110,7 @@ pub(super) struct Search {
 impl Market {
     /// Lets whoever comes by walk where the stalls were.
     pub(super) fn clear(&mut self, physics: &mut dyn PhysicsPort) {
+        self.out_for = None;
         for body in self.solid.drain(..) {
             let _ = physics.remove_body(body);
         }
@@ -169,10 +178,11 @@ impl Town {
     /// Puts the stalls out in the markets near `players` that are to be held,
     /// and takes them in after it. Nobody sees either happen. Returns how
     /// many stalls were put out and where, if any were. None is put where one of `stages` or
-    /// its crowd is.
+    /// its crowd is. At a festival they sell its food, and some places are left to booths.
     pub(super) fn set_markets_out(
         &mut self,
         is_held: bool,
+        festival: Option<Festival>,
         stages: &[Stage],
         players: &[DVec3],
         physics: &mut dyn PhysicsPort,
@@ -200,22 +210,26 @@ impl Town {
                 .is_some_and(|units| units.iter().any(|unit| !unit.entities.is_empty()));
             let is_there = self.stretches.contains_key(&market.tile);
             let first_seen = market.seen.is_none();
+            // For a festival they are set out anew.
+            let stays = is_held && market.out_for == festival;
             let puts_out = is_held
                 && is_there
                 && !is_out
                 && near_m < APPEAR_WITHIN_M
                 && (first_seen || near_m > INDOORS_BEYOND_M);
             let takes_in =
-                is_out && (near_m > VANISH_BEYOND_M || (!is_held && near_m > INDOORS_BEYOND_M));
+                is_out && (near_m > VANISH_BEYOND_M || (!stays && near_m > INDOORS_BEYOND_M));
             if let Some(market) = self.markets.get_mut(index) {
                 market.seen = (near_m < APPEAR_WITHIN_M).then_some(is_held);
             }
             if puts_out {
                 let first = self.shops.get(stalls.start).map(|unit| unit.counter);
                 put_out = first.map(|at| (stalls.len(), at));
-                let solid = self.put_stalls_out(stalls, stages, physics, world);
+                self.stock_for(index, festival);
+                let solid = self.put_stalls_out(stalls, (stages, festival), physics, world);
                 if let Some(market) = self.markets.get_mut(index) {
                     market.solid = solid;
+                    market.out_for = festival;
                 }
             } else if takes_in {
                 if let Some(market) = self.markets.get_mut(index) {
@@ -229,6 +243,29 @@ impl Town {
             }
         }
         put_out
+    }
+
+    /// Has the stalls of a market sell the food of a festival, or what they usually do after it.
+    fn stock_for(&mut self, index: usize, festival: Option<Festival>) {
+        let Some(market) = self.markets.get_mut(index) else {
+            return;
+        };
+        if market.stocked_for == festival {
+            return;
+        }
+        market.stocked_for = festival;
+        let (catalogue, rules) = (&self.catalogue, &self.economy);
+        let stalls = market.stalls.clone();
+        for unit in self.shops.get_mut(stalls).unwrap_or_default() {
+            let (kind, seed) = (unit.shop.kind, u64::from(unit.seed));
+            unit.shop = match festival {
+                // Those that sell what was grown stay as they are.
+                Some(festival) if kind == ShopKind::Cafe => {
+                    Shop::stocked_with(kind, festival.word(), seed, catalogue, rules)
+                }
+                _ => Shop::stocked(kind, seed, catalogue, rules),
+            };
+        }
     }
 
     /// Begins to look for where a market can be held in the tiles near `players` that
@@ -367,6 +404,9 @@ impl Town {
                 stalls: begins..self.shops.len(),
                 seen: None,
                 solid: Vec::new(),
+                out_for: None,
+                stocked_for: None,
+                booths: Booths::default(),
             });
             // Whether it is held now is found out at once.
             self.since_populated = POPULATE_EVERY_TICKS;
@@ -490,7 +530,7 @@ impl Town {
     fn put_stalls_out(
         &mut self,
         stalls: std::ops::Range<usize>,
-        stages: &[Stage],
+        (stages, festival): (&[Stage], Option<Festival>),
         physics: &mut dyn PhysicsPort,
         world: &mut World,
     ) -> Vec<BodyId> {
@@ -502,7 +542,9 @@ impl Town {
                 continue;
             };
             let (at, front) = (unit.counter, unit.door);
-            if stages.iter().any(|stage| stage.needs(at)) {
+            let of = self.markets.iter().find(|it| it.stalls.contains(&index));
+            let has_booth = festival.is_some() && of.is_some_and(|it| it.booths.has(index));
+            if has_booth || stages.iter().any(|stage| stage.needs(at)) {
                 continue;
             }
             let frame = LocalFrame::at(at);
@@ -514,7 +556,11 @@ impl Town {
                 faces_rad.cos() * f64::from(TABLE_AHEAD_M),
                 at.height_m + f64::from(TABLE_UP_M) * 0.5,
             );
-            let cloth = CLOTHS[unit.seed as usize % CLOTHS.len()];
+            // Those that sell the food of a festival have its colour.
+            let cloth = match festival {
+                Some(festival) if unit.shop.kind == ShopKind::Cafe => color_of(festival),
+                _ => CLOTHS[unit.seed as usize % CLOTHS.len()],
+            };
             let put = [
                 (
                     at,

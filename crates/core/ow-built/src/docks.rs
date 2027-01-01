@@ -64,6 +64,8 @@ const SEAT_BACK_M: (f64, f64) = (0.1, 0.86);
 const BRIDGE_FROM_M: f64 = 11.0;
 /// How high a mast is for each metre of the boat.
 const MAST_SHARE: f64 = 1.25;
+/// How far before its middle the mast stands, as a share of its length.
+const MAST_AHEAD: f64 = 0.1;
 /// How far a hull goes under the water, in metres.
 const DRAUGHT_M: f64 = 0.45;
 
@@ -185,6 +187,33 @@ pub fn berthed_boats(tile: &BuiltTile) -> Vec<BerthedBoat> {
         });
     });
     boats
+}
+
+/// The sailing boats on the berths of a tile: where the foot of the mast of each is, at height 0,
+/// and how high its top is over the water, in metres.
+pub fn moored_masts(tile: &BuiltTile) -> Vec<(Geodetic, f64)> {
+    let mut masts = Vec::new();
+    if !has_docks(tile) {
+        return masts;
+    }
+    each_area(tile, &mut |_, laid, frame| {
+        if laid.area.kind != PavedKind::Berth {
+            return;
+        }
+        let Some(berth) = Berth::of(laid).filter(|berth| berth.is_sailing) else {
+            return;
+        };
+        let long_m = berth.boat.long_m;
+        let ahead_m = long_m * MAST_AHEAD;
+        let foot = (
+            berth.middle.0 + berth.along.0 * ahead_m,
+            berth.middle.1 + berth.along.1 * ahead_m,
+        );
+        let at = point_at(frame, foot);
+        let at = Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, 0.0);
+        masts.push((at, long_m * MAST_SHARE));
+    });
+    masts
 }
 
 /// An open motorboat about its middle at the level of the water: X to its right, Y up and its
@@ -791,7 +820,7 @@ impl Boat {
                 TEAK,
             );
         }
-        let (mast, top_m) = (0.1 * long, side + long * MAST_SHARE);
+        let (mast, top_m) = (MAST_AHEAD * long, side + long * MAST_SHARE);
         let thick_m = 0.05 + long * 0.008;
         kit.bar((mast, 0.0, side), (mast, 0.0, top_m), thick_m, SPAR);
         let spreader_m = side + long * MAST_SHARE * 0.6;
@@ -1030,8 +1059,8 @@ impl Berth {
 #[cfg(test)]
 mod tests {
     use super::{
-        BoatPiece, OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid, open_boat,
-        open_boat_in_pieces,
+        BoatPiece, OpenBoat, berthed_boats, boat_under_way, docks_mesh, docks_solid, moored_masts,
+        open_boat, open_boat_in_pieces,
     };
     use crate::mesh::BuiltMesh;
     use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadPoint};
@@ -1147,6 +1176,13 @@ mod tests {
             assert!(low.z > -11.3 && high.z < 0.3, "{low:?} {high:?}");
             assert!((-0.7..-0.2).contains(&low.y), "{low:?}");
             assert!((1.5..16.0).contains(&high.y), "{high:?}");
+            let found = moored_masts(&tile);
+            assert_eq!(found.len(), usize::from(high.y > 10.0), "{number}");
+            for (foot, top_m) in found {
+                let foot = frame.to_local(foot.to_ecef());
+                assert!((foot.x - (east - 1.75)).abs() < 0.2, "{foot:?}");
+                assert!((top_m..top_m + 2.0).contains(&high.y), "{top_m}");
+            }
             masts += u32::from(high.y > 10.0);
         }
         assert!((6..19).contains(&masts), "{masts}");

@@ -11,6 +11,9 @@ your task. Decisions are in `docs/adr/`.
 - **Dependencies point inward.** runtime → adapter-kit → ports → core, and core
   crates follow `ci/layers.txt`. A new core crate is added to that file with a
   decision record.
+- **No real place is named in shipped code.** What a world is like (climate,
+  coast, lore, places, phrases) is given by whoever makes it. `ow-ci deps` checks
+  the names in `ci/places.txt`.
 - **No unsafe, no panics.** `unsafe` is forbidden. `unwrap`, `expect`, `panic!`,
   `todo!` and `dbg!` are denied outside tests. Return typed errors.
 - **Everything public is documented**, with units for every number. SI units:
@@ -30,6 +33,8 @@ Steve's instruction. Do not skip or weaken a failing test.
 
 - Folders are domains. A domain crate grows `model/`, `rules/`, `ports.rs` and
   `tests/` as it needs them.
+- A file or function that holds several things is cut by what they are, into a
+  folder beside it: `craft.rs` with `craft/plane.rs`, `craft/afloat.rs`.
 - Local frames are right-handed with Y up; cameras and vehicles face -Z.
 - World positions are 64-bit (`DVec3`, `Transform::translation`). Narrow to 32
   bits only after subtracting a nearby origin.

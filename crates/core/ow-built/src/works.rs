@@ -31,9 +31,9 @@ const SLAB_M: f32 = 0.28;
 /// How far outside the walls the hoarding stands, in metres.
 const HOARDING_OUT_M: f64 = 1.4;
 /// How high the hoarding is, in metres.
-const HOARDING_HIGH_M: f32 = 2.2;
+pub(crate) const HOARDING_HIGH_M: f32 = 2.2;
 /// How wide the gate in it is, in metres.
-const GATE_M: f64 = 5.0;
+pub(crate) const GATE_M: f64 = 5.0;
 /// How far from the edge of a street the hoarding keeps, in metres: room for
 /// the pavement.
 const PAVEMENT_M: f64 = 4.0;
@@ -53,7 +53,7 @@ const CRANE_REACH_M: (f64, f64) = (30.0, 10.0);
 /// How deep the arm is, in metres.
 const CRANE_ARM_M: f32 = 1.3;
 /// Fresh concrete and a crane's paint, as sRGB red, green and blue.
-const CONCRETE: [u8; 3] = [168, 166, 160];
+pub(crate) const CONCRETE: [u8; 3] = [168, 166, 160];
 const CRANE: [u8; 3] = [222, 176, 40];
 
 /// What may lie on the lowest floor, and how many there are of it all, from and to.
@@ -96,27 +96,27 @@ const SCAFFOLD_OUT_M: f64 = HOARDING_OUT_M * 0.5;
 
 /// Metres east and north of a corner of the building, on ground taken as
 /// flat.
-struct Plan {
+pub(crate) struct Plan {
     origin: GeoPoint,
     metres_per_lon: f64,
 }
 
 impl Plan {
-    fn at(origin: GeoPoint) -> Self {
+    pub(crate) fn at(origin: GeoPoint) -> Self {
         Self {
             origin,
             metres_per_lon: METRES_PER_DEGREE * origin.latitude_deg.to_radians().cos().max(0.01),
         }
     }
 
-    fn metres(&self, point: GeoPoint) -> (f64, f64) {
+    pub(crate) fn metres(&self, point: GeoPoint) -> (f64, f64) {
         (
             (point.longitude_deg - self.origin.longitude_deg) * self.metres_per_lon,
             (point.latitude_deg - self.origin.latitude_deg) * METRES_PER_DEGREE,
         )
     }
 
-    fn point(&self, (east, north): (f64, f64)) -> GeoPoint {
+    pub(crate) fn point(&self, (east, north): (f64, f64)) -> GeoPoint {
         GeoPoint::new(
             self.origin.longitude_deg + east / self.metres_per_lon,
             self.origin.latitude_deg + north / METRES_PER_DEGREE,
@@ -137,7 +137,7 @@ fn drawn_from(point: GeoPoint) -> u64 {
     mixed ^ (mixed >> 32)
 }
 
-fn distance_to_line(at: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
+pub(crate) fn distance_to_line(at: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
     let (east, north) = (to.0 - from.0, to.1 - from.1);
     let long = east * east + north * north;
     let along = if long > 0.0 {
@@ -149,7 +149,7 @@ fn distance_to_line(at: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
 }
 
 /// An outline moved outwards. It must run counter-clockwise.
-fn widened(corners: &[(f64, f64)], out_m: f64) -> Vec<(f64, f64)> {
+pub(crate) fn widened(corners: &[(f64, f64)], out_m: f64) -> Vec<(f64, f64)> {
     let count = corners.len();
     let corner = |index: usize| corners.get(index % count).copied().unwrap_or((0.0, 0.0));
     let outward = |a: (f64, f64), b: (f64, f64)| {

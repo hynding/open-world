@@ -58,13 +58,13 @@ impl Decked {
 }
 
 /// The compass direction that a stall or a stage at a place faces whose front is at another.
-fn faces(at: Geodetic, front: Geodetic) -> f64 {
+pub(super) fn faces(at: Geodetic, front: Geodetic) -> f64 {
     let ahead = LocalFrame::at(at).to_local(front.to_ecef());
     ahead.x.atan2(-ahead.z)
 }
 
 /// The place so far along a compass direction from another, at its height, in metres.
-fn along(from: Geodetic, way_rad: f64, by_m: f64) -> Geodetic {
+pub(super) fn along(from: Geodetic, way_rad: f64, by_m: f64) -> Geodetic {
     let (east, north) = (way_rad.sin() * by_m, way_rad.cos() * by_m);
     offset(&LocalFrame::at(from), east, north, from.height_m)
 }

@@ -7,7 +7,7 @@
 //! everywhere they wait for a gap. Someone who has waited too long turns
 //! round where they stand.
 
-use super::super::traffic::Stop;
+use super::super::traffic::{Dark, Stop};
 use super::Person;
 use ow_agents::{Crossing, Oncoming};
 use ow_geo::Geodetic;
@@ -81,8 +81,8 @@ impl Default for CrossingWatch {
 pub(super) struct Streets<'a> {
     /// The rules the lights keep.
     pub(super) rules: TrafficRules,
-    /// Whether the lights are out.
-    pub(super) dark: bool,
+    /// Which lights are out.
+    pub(super) dark: Dark,
     /// The time, in seconds.
     pub(super) seconds: f64,
     /// Every car on the road: where it is, the compass direction it goes
@@ -94,7 +94,7 @@ impl Streets<'_> {
     /// How long the cars that come to `stop` still have red, in seconds,
     /// if there are lights that work.
     fn red_left_s(&self, stop: &Stop) -> Option<f64> {
-        if self.dark || self.rules.junctions <= 0.0 {
+        if self.dark.is_at(stop) || self.rules.junctions <= 0.0 {
             return None;
         }
         stop.red_left_s(&self.rules, self.seconds)
@@ -102,7 +102,7 @@ impl Streets<'_> {
 
     /// Whether the cars that come to `stop` have a green light.
     fn is_green(&self, stop: &Stop) -> bool {
-        !self.dark
+        !self.dark.is_at(stop)
             && self.rules.junctions > 0.0
             && stop.lamp(&self.rules, self.seconds) == Some(Lamp::Green)
     }

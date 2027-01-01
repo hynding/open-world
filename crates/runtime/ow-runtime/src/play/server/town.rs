@@ -12,6 +12,7 @@ mod asking;
 mod bay_doors;
 mod block;
 
+mod booths;
 mod brawl;
 mod buskers;
 mod camp;
@@ -35,7 +36,7 @@ mod homes;
 mod households;
 mod indoors;
 mod knock;
-mod law;
+pub(super) mod law;
 mod lookout;
 mod mail;
 mod mail_trucks;
@@ -52,6 +53,7 @@ mod residents;
 mod riders;
 mod rounds;
 mod shelves;
+mod sites;
 mod sitters;
 mod sleep;
 mod tables;
@@ -101,6 +103,7 @@ pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
+pub use sites::SiteWatch;
 pub use sleep::SleepWatch;
 pub(super) use sleep::{Asleep, Bed, Lived, sleep_prompt};
 pub use tenancy::TurnoverWatch;
@@ -135,8 +138,8 @@ use ow_built::{BuiltTile, Place, RoadKind, Stage, door_of};
 use ow_character::Mode;
 use ow_destruction::Material;
 use ow_economy::{
-    Customer, EconomyRules, FareRules, HallRules, HireRules, RoundRules, Shop, ShopKind,
-    SupplyRules, TenancyRules, TillRules, TradeError, TradeRules, WorkRules,
+    Customer, EconomyRules, FareRules, HallRules, HireRules, RebuildRules, RoundRules, Shop,
+    ShopKind, SupplyRules, TenancyRules, TillRules, TradeError, TradeRules, WorkRules,
 };
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -318,6 +321,9 @@ pub(super) enum Panel {
     /// The counter where tickets are changed for prizes, by its place among the stands, and
     /// what was last said there.
     Prizes { counter: usize, said: String },
+    /// A booth of a festival where something is guessed, by its place among the stands, and what
+    /// came of the last guess.
+    Guess { counter: usize, said: String },
     /// The desk of a building people walk into, the question they are asked there, if any, and
     /// what was last said.
     Hall {
@@ -722,6 +728,8 @@ pub(super) struct Town {
     shops: Vec<ShopUnit>,
     /// Who comes and goes in them, and what runs short.
     turnover: tenancy::Turnover,
+    /// Those at work where houses are taken down and built.
+    crews: sites::Crews,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
     riders: Vec<Rider>,
@@ -916,19 +924,20 @@ impl Town {
     /// Sets how shops come and go, what runs short in them, and how festivals are kept.
     pub(super) fn with_turnover(
         mut self,
-        (rules, supply): (TenancyRules, SupplyRules),
+        (rules, rebuild, supply): (TenancyRules, RebuildRules, SupplyRules),
         festival: FestivalRules,
     ) -> Self {
         self.festival = festival;
-        self.turnover = tenancy::Turnover::new(rules, supply);
+        self.turnover = tenancy::Turnover::new(rules, rebuild, supply);
         self
     }
 
     /// The rules of how shops come and go, and of what runs short in them.
-    pub(super) fn turnover_rules(&self) -> [ow_rules::RuleSet; 3] {
+    pub(super) fn turnover_rules(&self) -> [ow_rules::RuleSet; 4] {
         let turnover = &self.turnover;
         [
             turnover.rules.rule_set(),
+            turnover.rebuild.rule_set(),
             turnover.supply.rule_set(),
             self.festival.rule_set(),
         ]
@@ -1017,6 +1026,7 @@ impl Town {
             parked: Vec::new(),
             shops: Vec::new(),
             turnover: tenancy::Turnover::default(),
+            crews: sites::Crews::default(),
             people: Vec::new(),
             riders: Vec::new(),
             passengers: Vec::new(),
@@ -2259,8 +2269,12 @@ impl PlayServer {
                 Some(_) => self.town.stages(),
                 None => Vec::new(),
             };
+            if turn.festival.is_some() {
+                self.town.look_for_booths(&self.ground);
+            }
             let market = self.town.set_markets_out(
                 turn.has_market,
+                turn.festival.map(|held| held.festival),
                 &stages,
                 &players,
                 context.ports.physics.as_mut(),
@@ -2277,6 +2291,7 @@ impl PlayServer {
                     ),
                 );
             }
+            self.settle_booths(context);
             if turn.has_trucks {
                 self.town
                     .look_for_trucks(self.kerb.places(), &players, &self.ceded, &self.ground);
@@ -2507,7 +2522,9 @@ impl PlayServer {
             .collect();
         let at_prizes: Vec<(PeerId, usize)> = (self.players.iter())
             .filter_map(|(peer, player)| match player.panel {
-                Panel::Prizes { counter, .. } if self.is_at_prizes(player, counter) => {
+                Panel::Prizes { counter, .. } | Panel::Guess { counter, .. }
+                    if self.is_at_prizes(player, counter) =>
+                {
                     Some((*peer, counter))
                 }
                 _ => None,
@@ -2520,7 +2537,9 @@ impl PlayServer {
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
                 Panel::Friend { .. } => by_friend.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
-                Panel::Prizes { counter, .. } => at_prizes.contains(&(*peer, *counter)),
+                Panel::Prizes { counter, .. } | Panel::Guess { counter, .. } => {
+                    at_prizes.contains(&(*peer, *counter))
+                }
                 Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
                 Panel::Ask { whom, .. } => self.town.is_by_whom(player, *whom),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
@@ -2750,6 +2769,7 @@ impl PlayServer {
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
             Panel::Chess { picks, .. } => self.choose_at_chess(peer, picks, line, context),
             Panel::Prizes { counter, .. } => self.choose_prize(peer, counter, line, context),
+            Panel::Guess { counter, .. } => self.guess(peer, counter, line, context),
             Panel::Hall { hall, asks, .. } => {
                 self.choose_at_hall(peer, (hall, asks), line, context);
             }
@@ -3074,6 +3094,7 @@ impl PlayServer {
             Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Prizes { said, .. } => self.prize_lines(player, said),
+            Panel::Guess { counter, said } => self.guess_lines(*counter, said),
             Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::Pet { pet, said } => self.pet_lines(player, *pet, said),
@@ -3128,33 +3149,14 @@ impl PlayServer {
         self.town.shop_doors()
     }
 
-    /// Where each shopkeeper stands.
-    pub fn shop_counters(&self) -> Vec<Geodetic> {
-        self.town.counters()
-    }
-
     /// Where everyone on the streets is.
     pub fn people_places(&self) -> Vec<Geodetic> {
         self.town.people_places()
     }
 
-    /// The money a player has, in cents.
-    pub fn player_money_cents(&self, peer: PeerId) -> Option<i64> {
-        self.players
-            .get(&peer)
-            .map(|player| player.inventory.money_cents)
-    }
-
     /// The rules of thieves.
     pub(super) fn theft_rules(&self) -> ow_rules::RuleSet {
         self.town.thieves.rules.rule_set()
-    }
-
-    /// How many of an item a player carries.
-    pub fn player_carries(&self, peer: PeerId, item: &str) -> Option<u32> {
-        self.players
-            .get(&peer)
-            .map(|player| player.inventory.count(item))
     }
 }
 
