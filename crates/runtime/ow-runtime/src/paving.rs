@@ -90,9 +90,16 @@ pub(crate) fn laid_at_m<'a>(roads: impl IntoIterator<Item = &'a Road>, flat: &Fl
     let mut highest_m = 0.0_f64;
     for road in roads {
         let mut nearest = (f64::INFINITY, 0.0, 0);
+        // Nothing is laid farther from its line than this, and most of a road is farther.
+        let reach_m = road.reaches_m() + 0.01;
         for (stretch, pair) in road.points.windows(2).enumerate() {
             let [from, to] = pair else { continue };
-            let (away_m, share) = beside_line((0.0, 0.0), flat.of(from.point), flat.of(to.point));
+            let (from, to) = (flat.of(from.point), flat.of(to.point));
+            let is_aside = |a: f64, b: f64| a.min(b) > reach_m || a.max(b) < -reach_m;
+            if is_aside(from.0, to.0) || is_aside(from.1, to.1) {
+                continue;
+            }
+            let (away_m, share) = beside_line((0.0, 0.0), from, to);
             if away_m < nearest.0 {
                 nearest = (away_m, share, stretch);
             }
