@@ -75,6 +75,8 @@ const ASTRAY: (f64, f64) = (0.03, 0.12);
 /// Below which share of its leaf the dark ball in a clump is left out, so that the sky is seen
 /// through the crown, and below which a tree shows its limbs to their tips.
 const THIN: f64 = 0.6;
+/// The share of a crown's sprays that are in flower over which all of it looks to be.
+const MOSTLY: f64 = 0.65;
 /// How many sides a limb has, how thick it is at its foot, as a share of the trunk there, where
 /// on it its twigs grow, and how far they reach on, as shares of its length.
 const LIMB_SIDES: usize = 3;
@@ -382,10 +384,9 @@ impl Growing<'_> {
         if fullness < THIN && !self.burning {
             return;
         }
-        // What shows between the sprays is in leaf or in flower as they are, a whole ball of it at
-        // a time: red and green in one colour would be brown.
-        let mut own = self.rng.fork(CLUMP_SPRAYS as u64);
-        let color = if own.next_f64() * fullness < in_flower {
+        // What shows between the sprays is leaf, and flowers stand out before it, unless nearly all
+        // of the crown is in flower: a whole ball of red among green ones looks painted.
+        let color = if in_flower > fullness * MOSTLY {
             self.dress.blooming.1
         } else {
             color
