@@ -208,6 +208,10 @@ fn brings_goods(
     let front_m = SHOP_NORTH_M - HOUSE_HALF_DEPTH_M;
     let door = (SHOP_EAST_M, front_m - 1.0);
     walk_to(&mut session, "going to the door", door, 0.6, 30.0)?;
+    let told = session.status().prompt;
+    expect(told.contains("Take the box to the counter of"), || {
+        format!("nobody says where the box goes: {told:?}")
+    })?;
     walk_to(&mut session, "going in", counter, COUNTER_WITHIN_M, 20.0)?;
     session.run("standing at the counter", 0.3)?;
     let offered = session.status().prompt;

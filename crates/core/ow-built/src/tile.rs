@@ -563,6 +563,24 @@ impl PavedKind {
         matches!(self, Self::CarPark | Self::Garage)
     }
 
+    /// Whether grass grows on it.
+    pub fn is_grass(self) -> bool {
+        matches!(
+            self,
+            Self::Soccer
+                | Self::Football
+                | Self::Baseball
+                | Self::Field
+                | Self::Fairway
+                | Self::Green
+                | Self::Tee
+                | Self::Mown
+                | Self::Cemetery
+                | Self::SoldiersCemetery
+                | Self::Median
+        )
+    }
+
     /// Whether it is a runway or a taxiway, which coarser tiles have as well.
     pub fn is_of_an_airfield(self) -> bool {
         matches!(self, Self::Runway | Self::RunwayEnd | Self::Taxiway)

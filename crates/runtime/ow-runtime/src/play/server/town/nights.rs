@@ -89,6 +89,11 @@ pub(super) fn stands_at(place: usize) -> (f64, f64, f64) {
 pub(super) const PLACES: usize = GROUPS_M.len() * IN_GROUP;
 
 impl Town {
+    /// When people go out at night.
+    pub(in crate::play::server) fn nights_rules(&self) -> &NightRules {
+        &self.nights.rules
+    }
+
     /// Has people stand before the bars near `players` that are open on this night, and has the
     /// streets by them busier. Nobody is seen to appear. Returns how many have come where, if
     /// any have.

@@ -695,3 +695,6 @@ core crate, and any exception to the engineering standards.
 | [1690](1690-quarters-follow-from-the-tiles.md) | Quarters, their yards and their masts are worked out on both sides |
 | [1691](1691-a-quarter-loses-what-is-broken-in-it.md) | A quarter loses what is broken in it until somebody mends it |
 | [1692](1692-faults-are-kept-with-the-world.md) | Faults of a quarter are kept with the world |
+| [1760](1760-what-is-soon-over-comes-before-a-vehicle.md) | What is soon over comes before a vehicle that stands by |
+| [1761](1761-the-eye-opens-under-low-cloud.md) | The eye opens under low cloud, and only once for a shade |
+| [1762](1762-low-tops-under-a-roof-are-stood-on.md) | Low tops under a roof are stood on |

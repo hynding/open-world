@@ -41,6 +41,8 @@ const WEATHER_CEILING_M: f64 = 3_000.0;
 /// duller than a clear one, and a wet one duller than that.
 const EYE_ADAPTS: f64 = 0.7;
 const EYE_ADAPTS_TO_RAIN: f64 = 0.35;
+/// Between which heights of the sun it gets to be day for an eye under low cloud, in radians.
+const DAY_FROM_RAD: (f64, f64) = (0.0, 0.2);
 /// The share of what lights a sunny place that comes from the sky and not
 /// from the sun, which a cloud before the sun leaves.
 const SKY_IN_SHADE: f64 = 0.2;
@@ -101,6 +103,14 @@ pub(super) fn deck_stops(cover: f64) -> f64 {
 fn sun_through(cover: f64) -> f64 {
     let cover = cover.clamp(0.0, 1.0);
     1.0 - CLOUD_STOPS_SUN * cover - deck_stops(cover)
+}
+
+/// What a share of the sky under low cloud leaves of the sunlight, as the eye takes it, with
+/// the sun so far up in radians. By night there is none to lose, and the lamps of a town would
+/// dazzle an eye that opened.
+fn left_by_low_by_day(low: f64, sun_elevation_rad: f64) -> f64 {
+    let is_day = smoothstep(DAY_FROM_RAD.0, DAY_FROM_RAD.1, sun_elevation_rad);
+    1.0 - is_day * (1.0 - sun_through(low))
 }
 
 /// The light under a weather: cloud takes most of the direct sun and some
@@ -241,6 +251,8 @@ pub struct SkyLayer {
     shade: Option<CloudShade>,
     toward: Option<DVec3>,
     low_over: f64,
+    /// The share of the sunlight that the clouds leave where the eye is, as it was last drawn.
+    sun_at_eye: f32,
     flash: f32,
     shimmer: Option<Shimmer>,
     sun: Option<LightHandle>,
@@ -268,6 +280,7 @@ impl SkyLayer {
             shade: None,
             toward: None,
             low_over: 0.0,
+            sun_at_eye: 1.0,
             flash: 0.0,
             shimmer: None,
             sun: None,
@@ -331,6 +344,12 @@ impl SkyLayer {
     /// which the shade of the clouds above it leaves out.
     pub(super) fn set_low_cloud_over(&mut self, share: f64) {
         self.low_over = share.clamp(0.0, 1.0);
+    }
+
+    /// The share of the sunlight that the clouds leave where the eye is, 0 to 1. The eye has
+    /// opened for what they take already.
+    pub(super) fn sun_at_eye(&self) -> f32 {
+        self.sun_at_eye
     }
 
     /// Sets how much of the sky a flash of lightning lights up, from 0 for
@@ -434,6 +453,7 @@ impl SkyLayer {
             shadows_to_m: self.shadows_to_m(eye, &light),
             mask: None,
         };
+        let mut at_eye = 1.0;
         if let Some(shade) = self.shade
             && self.cloud_over(eye) > 0.0
             && let LightKind::Directional { illuminance_lux } = &mut desc.kind
@@ -449,10 +469,13 @@ impl SkyLayer {
                     bare as f32
                 }
             };
-            // The eye opens in the shade of a cloud.
-            let seen = SKY_IN_SHADE + (1.0 - SKY_IN_SHADE) * shade.at_eye;
-            light.exposure_ev100 += (EYE_ADAPTS * seen.max(0.01).log2()) as f32;
+            at_eye = shade.at_eye;
         }
+        // The eye opens in the shade of a cloud, and under a deck of low cloud as in any shade.
+        at_eye *= left_by_low_by_day(self.low_over, light.sun_elevation_rad);
+        self.sun_at_eye = at_eye as f32;
+        let seen = SKY_IN_SHADE + (1.0 - SKY_IN_SHADE) * at_eye;
+        light.exposure_ev100 += (EYE_ADAPTS * seen.max(0.01).log2()) as f32;
         light = lit_up(light, self.flash);
         if self.is_deep
             && let LightKind::Directional { illuminance_lux } = &mut desc.kind
@@ -617,6 +640,15 @@ mod tests {
             assert!(*lit >= was);
         }
         assert_eq!(lit_up(night, 0.0), night);
+    }
+
+    #[test]
+    fn the_eye_opens_under_low_cloud_by_day_and_not_by_night() {
+        assert!(left_by_low_by_day(1.0, 0.8) < 0.01);
+        assert!(left_by_low_by_day(0.5, 0.8) > 0.5);
+        for (low, sun_rad) in [(0.0, 0.8), (1.0, -0.3)] {
+            assert!((left_by_low_by_day(low, sun_rad) - 1.0).abs() < 1e-9);
+        }
     }
 
     #[test]

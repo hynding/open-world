@@ -902,6 +902,8 @@ struct Room {
     before: DVec3,
     /// Whether it only says where the door of a hall is, whose rooms are told of apart.
     is_a_door: bool,
+    /// Whether it is a bar, whose light is low.
+    is_a_bar: bool,
     /// The walls round it that are none of the building's outer walls.
     walls: Arc<[InnerWall]>,
 }
@@ -921,6 +923,7 @@ impl Room {
             ),
             before: from_door(door, -BEFORE_WINDOWS_M.0, BEFORE_WINDOWS_M.1),
             is_a_door: false,
+            is_a_bar: false,
             walls: Arc::new([]),
         }
     }
@@ -1099,6 +1102,7 @@ fn home_rooms(tile: &BuiltTile, breached: &Breached) -> Vec<Room> {
             lamp: *lamp,
             before: *lamp,
             is_a_door: false,
+            is_a_bar: false,
             walls: walls.clone(),
         }));
     }
@@ -2428,6 +2432,7 @@ const FINDING: [Act<Making>; 9] = [
             .filter_map(|place| {
                 Some(Room {
                     is_a_door: place.hall().is_some(),
+                    is_a_bar: ShopKind::from_index(place.kind) == Some(ShopKind::Bar),
                     ..Room::behind(&door_of(tile, place)?, place.building)
                 })
             })
@@ -3635,10 +3640,10 @@ impl BuiltLayer {
     /// The lamps, lit or not, of the rooms of shops and open houses nearest
     /// `eye`, at most `most` of them and none farther than `within_m`
     /// metres, nearest first, as places in Earth-centred metres. Those of other storeys than
-    /// the eye's count as further off.
-    pub fn rooms_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+    /// the eye's count as further off. Each comes with whether it is that of a bar.
+    pub fn rooms_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<(DVec3, bool)> {
         let height_m = Geodetic::from_ecef(eye).height_m;
-        let mut near: Vec<(f64, DVec3)> = self
+        let mut near: Vec<(f64, (DVec3, bool))> = self
             .tiles
             .held()
             .filter(|(_, _, shown)| *shown)
@@ -3650,7 +3655,10 @@ impl BuiltLayer {
             .map(|room| {
                 let is_level = (room.floor_m..room.ceiling_m).contains(&height_m);
                 let farther_m = if is_level { 0.0 } else { OTHER_STOREY_M };
-                (room.lamp.distance(eye) + farther_m, room.lamp)
+                (
+                    room.lamp.distance(eye) + farther_m,
+                    (room.lamp, room.is_a_bar),
+                )
             })
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));

@@ -152,6 +152,11 @@ impl PlayServer {
         if is(self.fixture_prompt(player, hour)) {
             return self.fixture_sight(player);
         }
+        if is(self.what_will_not_wait(player)) {
+            return self
+                .goods_sight(player)
+                .or_else(|| self.quarrel_sight(player));
+        }
         if is(self.craft_prompt(physics, player)) {
             return self.craft_sight(player);
         }

@@ -484,7 +484,7 @@ impl Blocks {
 }
 
 /// Whether a player walks about, so that they use lifts and are carried by them.
-fn is_on_foot(player: &Player) -> bool {
+pub(super) fn is_on_foot(player: &Player) -> bool {
     player.driving.is_none()
         && player.riding.is_none()
         && player.air.is_none()

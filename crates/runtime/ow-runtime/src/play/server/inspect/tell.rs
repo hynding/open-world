@@ -586,7 +586,7 @@ impl PlayServer {
             readout.fact("tide", format!("{sea_m:+.2} m"));
             readout
         } else {
-            let mut readout = Readout::of("the ground", "is where it was");
+            let mut readout = Readout::of("the ground", "firm");
             if let Some(ground_m) = ground_m {
                 readout.fact("height", format!("{ground_m:.1} m"));
             }

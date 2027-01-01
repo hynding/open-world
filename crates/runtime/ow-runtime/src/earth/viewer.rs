@@ -5428,7 +5428,9 @@ impl ClientModule for EarthViewer {
         } else {
             Overhead::Sky
         };
-        let opened = self.lamps.eye_opens(under, &light, elapsed);
+        // In the shadow of a cloud the shade of a house is hardly darker than the rest.
+        let sunny = self.sky.sun_at_eye();
+        let opened = self.lamps.eye_opens(under, (&light, sunny), elapsed);
         let stops = self
             .play
             .as_ref()

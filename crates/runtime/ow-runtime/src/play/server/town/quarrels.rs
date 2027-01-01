@@ -275,8 +275,29 @@ impl PlayServer {
         Some(PROMPT.to_owned())
     }
 
+    /// What a player on foot is told of what is over soon: two who quarrel, and boxes by a truck.
+    /// A vehicle beside them still stands there afterwards.
+    pub(in crate::play::server) fn what_will_not_wait(&self, player: &Player) -> Option<String> {
+        if !super::flats::is_on_foot(player) {
+            return None;
+        }
+        self.goods_prompt(player)
+            .or_else(|| self.quarrel_prompt(player))
+    }
+
+    /// Has a player do that. Returns whether there was any.
+    pub(in crate::play::server) fn use_what_will_not_wait(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let player = self.players.get(&peer);
+        player.is_some_and(|player| self.what_will_not_wait(player).is_some())
+            && (self.use_goods(peer, context) || self.steps_in(peer, context))
+    }
+
     /// Who those words are about.
-    pub(super) fn quarrel_sight(&self, player: &Player) -> Option<Sight> {
+    pub(in crate::play::server) fn quarrel_sight(&self, player: &Player) -> Option<Sight> {
         let row = self.town.quarrels.now.get(self.quarrel_by(player)?)?;
         let (wide_m, high_m, deep_m) = PERSON_M;
         Some(Sight::spot(

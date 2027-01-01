@@ -2320,7 +2320,8 @@ impl PlayServer {
             self.town.bus_stops = self.traffic.waiting_places();
             let players = self.watchers();
             self.town.sights = self.sights(&players);
-            self.town.parked = self.car_spots().collect();
+            let crafts = self.crafts.iter().map(|unit| unit.place);
+            self.town.parked = self.car_spots().chain(crafts).collect();
             self.town.set_race(turns.find(|turn| turn.race));
             self.town.set_tours(turns.any(|turn| turn.has_tours));
             let bars = self.town.set_bars_out(
@@ -3244,7 +3245,11 @@ impl PlayServer {
         if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
             let unit = &self.town.shops[index];
             return Some(if unit.shop.is_open(hour, &self.town.economy) {
-                format!("Press E to shop at {}", unit.shop.name)
+                let what = match unit.shop.kind {
+                    ShopKind::Bar => "order",
+                    _ => "shop",
+                };
+                format!("Press E to {what} at {}", unit.shop.name)
             } else {
                 unit.closed_words()
             });
