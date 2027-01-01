@@ -20,6 +20,7 @@ mod bridge;
 mod burials;
 mod car_park;
 mod car_park_gate;
+mod car_ramps;
 mod changes;
 mod cladding;
 mod collection;
@@ -112,6 +113,7 @@ pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
 pub use car_park_gate::{CarParkGate, car_park_gates};
+pub use car_ramps::lay_car_ramps;
 pub use changes::{
     Added, BadChanges, Changed, Changes, Inside, Listed, MOST_CORNERS, MOST_INSIDE, MapThing,
     OUTLINE_REACHES_M, Shell, Taken, TakenKind,

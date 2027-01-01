@@ -36,10 +36,10 @@ use ow_built::{
     barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
     dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
     hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
-    is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, parasols, paved_areas,
-    paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts, street_lights_in,
-    street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
-    trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    is_large, is_of_a_line, kerb_bins_in, lay_car_ramps, lit_billboards, lost_piles, parasols,
+    paved_areas, paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts,
+    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
+    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{InnerWall, Stage};
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
@@ -2529,6 +2529,7 @@ fn begin(
         return Err("the tile's own address does not match its file".to_owned());
     }
     begin_sites(&mut tile);
+    lay_car_ramps(&mut tile);
     make_room(&mut tile, cleared);
     tile.change(changes);
     let buildings = BuiltMesh::new(&tile);

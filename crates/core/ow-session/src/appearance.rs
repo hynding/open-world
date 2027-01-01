@@ -493,11 +493,16 @@ pub enum StandIn {
     HeavyHelicopterRunning,
     /// A part that has come off a heavy helicopter, given as one of a car is.
     HeavyHelicopterPart,
+    /// A car that burns, seen where its engine is: the height is that of the flames, and there
+    /// is only smoke while that is less than a metre. The origin is on the ground.
+    CarFire,
+    /// Fuel that has run out on the road, as wide as it is long.
+    FuelPool,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 167] = [
+    pub const ALL: [Self; 169] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -665,6 +670,8 @@ impl StandIn {
         Self::HeavyHelicopter,
         Self::HeavyHelicopterRunning,
         Self::HeavyHelicopterPart,
+        Self::CarFire,
+        Self::FuelPool,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

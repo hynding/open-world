@@ -110,6 +110,18 @@ fn seed_of(key: PlaceKey) -> u64 {
     tile_seed(key.0) ^ (u64::from(key.1) << 32)
 }
 
+/// How high a car at a place stands, in metres above the ellipsoid, once the ground there is
+/// known: on the road, or on the floor of a garage that the place is on.
+fn stands_at_m(place: &ParkingPlace, ground: &GroundTiles) -> Option<f64> {
+    let (latitude_rad, longitude_rad) = (
+        place.point.latitude_deg.to_radians(),
+        place.point.longitude_deg.to_radians(),
+    );
+    let base_m = f64::from(place.base_m);
+    let ground_m = ground.surface_m(latitude_rad, longitude_rad, base_m)?;
+    Some(if place.on_floor { base_m } else { ground_m })
+}
+
 /// What somebody is told when a car's alarm goes off, with a space before it, if it does.
 fn alarm_words(goes_off: bool) -> &'static str {
     if goes_off { " Its alarm goes off." } else { "" }
@@ -436,7 +448,7 @@ impl Kerb {
             point.longitude_deg.to_radians(),
         );
         let near_m = f64::from(car.place.base_m);
-        let height_m = ground.surface_m(latitude_rad, longitude_rad, near_m);
+        let height_m = stands_at_m(&car.place, ground);
         let (Some((_, kept)), Some(height_m)) = (self.kept.get_mut(&key.0), height_m) else {
             context.world.despawn(car.entity);
             if let Some(body) = car.body {
@@ -649,9 +661,7 @@ impl PlayServer {
                 kept.place.point.latitude_deg.to_radians(),
                 kept.place.point.longitude_deg.to_radians(),
             );
-            let near_m = f64::from(kept.place.base_m);
-            let height_m = self.ground.surface_m(latitude_rad, longitude_rad, near_m);
-            let Some(height_m) = height_m else {
+            let Some(height_m) = stands_at_m(&kept.place, &self.ground) else {
                 continue;
             };
             let shape = shape_of(kept.kind, &made);

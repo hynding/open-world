@@ -1,4 +1,4 @@
-//! Fire engines that come to burning trees, to gas that leaks and to trees over a road.
+//! Fire engines that come to burning trees and cars, to gas that leaks and to trees over a road.
 //!
 //! Somebody reports a fire near a player. A fire engine sets out from out of sight,
 //! hurries there with its siren on and stops on the road. Its crew of two take a hose
@@ -40,7 +40,7 @@ pub struct BrigadeWatch {
     pub sent: u32,
     /// How many have come to where they were wanted.
     pub arrived: u32,
-    /// How many trees the crews have put out.
+    /// How many trees and cars the crews have put out.
     pub put_out: u32,
     /// Where the engine is, while it is wanted.
     pub engine: Option<Geodetic>,
@@ -55,6 +55,8 @@ enum At {
     Tree(TileId, u32),
     /// Gas that leaks, by the number of the leak.
     Gas(u32),
+    /// A burning car, by the number of its fire.
+    Car(u32),
     /// A tree that lies over a road.
     Fallen,
 }
@@ -141,6 +143,10 @@ impl PlayServer {
                 at: At::Gas(number),
                 place,
             }))
+            .chain(self.cars_alight().into_iter().map(|(number, place)| Fire {
+                at: At::Car(number),
+                place,
+            }))
             .chain(self.tree_to_saw().map(|place| Fire {
                 at: At::Fallen,
                 place,
@@ -203,6 +209,7 @@ impl PlayServer {
                 match fire.at {
                     At::Tree(..) => "a burning tree",
                     At::Gas(_) => "a gas leak",
+                    At::Car(_) => "a burning car",
                     At::Fallen => "a tree over a road",
                 },
                 fire.place.latitude_rad.to_degrees(),
@@ -426,6 +433,19 @@ impl PlayServer {
                         Severity::Info,
                         "play",
                         "a fire crew shut the gas off",
+                    );
+                }
+                At::Car(number) => {
+                    if firefighter.hosed_s < self.car_fires.rules.douses_s {
+                        continue;
+                    }
+                    self.car_fires.put_out(number);
+                    self.brigade.watch.put_out += 1;
+                    self.tell_near(place, "The fire crew has put the car out.", context);
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        "a fire crew put out a car",
                     );
                 }
                 At::Fallen => {}

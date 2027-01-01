@@ -52,7 +52,7 @@ pub use server::{
     CarpentryWatch, ChargingWatch, ChessWatch, CollapseWatch, CompanyWatch, ConflictWatch,
     CraftWatch, CrossingWatch, DailyWatch, DamageWatch, DeliveryWatch, DetectorWatch, DigWatch,
     DrainWatch, EquipmentWatch, FarRescueWatch, FareWatch, FishingWatch, FixtureWatch, FlatsWatch,
-    Flood, FlowerWatch, GasWatch, GetIntoTrouble, GetStuck, GoOff, GolfWatch, GroupWatch,
+    BurnCar, CarFireWatch, Flood, FlowerWatch, GasWatch, GetIntoTrouble, GetStuck, GoOff, GolfWatch, GroupWatch,
     HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch, HauloutWatch, HitchWatch, HorseWatch,
     HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch, Lasting,
     LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, MendingWatch,
@@ -74,6 +74,7 @@ pub(crate) use server::{
     BUILDER_COLORS, CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, look_of, own_color,
 };
 pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
+pub(crate) use server::{lies_open, rider_on};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

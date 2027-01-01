@@ -495,6 +495,9 @@ pub enum PavedKind {
     Forecourt,
     /// The lowest floor of a garage for cars, under the floors over it.
     Garage,
+    /// A floor of a garage over the lowest. No tile is written with one: they are laid when a
+    /// tile is read.
+    CarDeck,
     /// Courts for tennis, or for games like it.
     Tennis,
     /// Courts for basketball, or halves of them.
@@ -554,7 +557,7 @@ pub enum PavedKind {
 impl PavedKind {
     /// Whether cars park on it.
     pub(crate) fn has_bays(self) -> bool {
-        matches!(self, Self::CarPark | Self::Garage)
+        matches!(self, Self::CarPark | Self::Garage | Self::CarDeck)
     }
 
     /// Whether it is a runway or a taxiway, which coarser tiles have as well.
@@ -743,6 +746,7 @@ coded!(PavedKind {
     Dock = 25,
     Berth = 26, Track = 27, Cemetery = 28, SoldiersCemetery = 29,
     Median = 30,
+    CarDeck = 31,
 });
 
 /// Gives the kinds of something a word each, for people to read and write.

@@ -40,6 +40,7 @@ mod breach;
 mod brigade;
 mod bucket;
 mod cabs;
+mod car_fires;
 mod car_park_arms;
 mod challenges;
 mod chess;
@@ -113,6 +114,8 @@ mod swell;
 mod takings;
 mod thicket;
 pub(crate) mod town;
+pub(crate) use surf::rider_on;
+pub(crate) use surge::lies_open;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 mod treetops;
@@ -189,6 +192,7 @@ pub use fire::Ignite;
 pub use fishing::FishingWatch;
 pub use fun_run::FunRunWatch;
 pub use gala::GalaWatch;
+pub use car_fires::{BurnCar, CarFireWatch};
 pub use gas::{GasWatch, LeakGas};
 pub use golf::GolfWatch;
 pub use haul::HaulWatch;
@@ -1476,6 +1480,7 @@ pub struct PlayServer {
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
+    car_fires: car_fires::CarFires,
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
     holes: dig::Holes,
@@ -1816,6 +1821,7 @@ impl PlayServer {
         let mut sling_rules = ow_flight::SlingRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
+        let mut car_fire_rules = ow_destruction::CarFireRules::default();
         let mut structure_rules = ow_destruction::StructureRules::default();
         let mut mending_rules = ow_destruction::MendingRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
@@ -1976,6 +1982,7 @@ impl PlayServer {
             .and_then(|()| sling_rules.apply(&rules))
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
+            .and_then(|()| car_fire_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| mending_rules.apply(&rules))
@@ -2134,6 +2141,7 @@ impl PlayServer {
             slings: sling::Slings::new(sling_rules),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
+            car_fires: car_fires::CarFires::new(car_fire_rules),
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
             mending: mending::Mending::new(mending_rules, &book, &kept_marks),
@@ -2323,6 +2331,7 @@ impl PlayServer {
             self.slings.rules.rule_set(),
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
+            self.car_fires.rules.rule_set(),
             self.collapses.rules().rule_set(),
             self.mending.rules().rule_set(),
             self.holes.rules.rule_set(),
@@ -5470,6 +5479,7 @@ impl ServerModule for PlayServer {
             self.step_brigade(dt, context);
             self.step_water_mains(context);
             self.step_gas(dt, context);
+            self.step_car_fires(dt, context);
             self.step_blasts(context);
             self.step_hydrants(dt, context);
             self.step_buckets(dt, context);

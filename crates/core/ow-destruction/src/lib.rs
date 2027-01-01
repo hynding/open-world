@@ -44,6 +44,7 @@ mod dig;
 mod felling;
 mod fire;
 mod fracture;
+mod car_fire;
 mod gas;
 mod hydrant;
 mod impact;
@@ -69,6 +70,7 @@ pub use dig::{DigRules, heap_size_m, hole_across_m};
 pub use felling::FellingRules;
 pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};
+pub use car_fire::{Blaze, CarFireRules};
 pub use gas::GasRules;
 pub use hydrant::{HydrantRules, MainRules, leaves_m_s};
 pub use impact::{

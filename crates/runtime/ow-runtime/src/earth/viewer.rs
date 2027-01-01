@@ -84,6 +84,7 @@ use crate::earth::studio::{Ask, Studio};
 use crate::earth::surprises::SurpriseLayer;
 use crate::earth::survey::{self, Survey, Surveyed};
 use crate::earth::swash::SwashLayer;
+use crate::earth::swimmers::{Swimmers, Water};
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::tide_pools::TidePoolLife;
@@ -152,6 +153,10 @@ const BESIDE_MAST_RAD: f64 = 1.9;
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
 const BONNET: (f32, f32) = (0.3, 0.33);
+/// How many times as high as its radius a burning car's flames stand, and how high over the
+/// road they begin, in metres.
+const CAR_FLAMES: f32 = 3.0;
+const ENGINE_UP_M: f64 = 0.8;
 /// How far off what somebody has put down hums, in metres.
 const MACHINES_HEARD_M: f64 = 20.0;
 /// How far off fountains are seen and heard, in metres.
@@ -502,6 +507,7 @@ pub struct EarthViewer {
     seabed: SeabedLife,
     bay: BayLife,
     bathers: Bathers,
+    swimmers: Swimmers,
     kites: KiteLayer,
     sparks: SparkLayer,
     rainbow: Rainbow,
@@ -1035,6 +1041,7 @@ impl EarthViewer {
             cross: (Cross::default(), None),
             eyes_shut: 0.0,
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
+            swimmers: Swimmers::default(),
             kites: KiteLayer::default(),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
@@ -4876,6 +4883,19 @@ impl ClientModule for EarthViewer {
                 };
                 self.bathers.make_room(context.snapshot);
                 self.bathers.update(context.ports, eye, day, built, &fine_m);
+                let water = Water {
+                    sea: &sea,
+                    level_m: self.sea_level_m,
+                    surf: &context.session.sea.surf,
+                };
+                self.swimmers.update(
+                    context.ports,
+                    context.snapshot,
+                    eye,
+                    (day, water),
+                    built,
+                    &fine_m,
+                );
                 self.kites.update(
                     context.ports,
                     eye,
@@ -4886,6 +4906,10 @@ impl ClientModule for EarthViewer {
             }
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("beach.groups", self.bathers.count() as f64);
+            let (swimmers, surfers) = self.swimmers.count();
+            telemetry.gauge("sea.swimmers", (swimmers - surfers) as f64);
+            telemetry.gauge("sea.surfers", surfers as f64);
+            telemetry.gauge("sea.surfers_riding", self.swimmers.riding() as f64);
             telemetry.gauge("beach.kites", self.kites.count() as f64);
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.wrack", self.wrack.count() as f64);
@@ -4947,6 +4971,18 @@ impl ClientModule for EarthViewer {
                 burns: match kind {
                     StandIn::GasLeak => Burns::Unlit,
                     StandIn::GasFlame => Burns::Gas,
+                    StandIn::CarFire => {
+                        // Over the engine, and out of the cabin behind it once it has grown.
+                        let radius_m = size.y / CAR_FLAMES;
+                        let back = Vec3::new(0.0, 0.0, radius_m * 0.8);
+                        let up = LocalFrame::at_ecef(crown).up * ENGINE_UP_M;
+                        crown += up + entity.transform.rotation.rotate(back).as_dvec3();
+                        return Some(Fire {
+                            burns: Burns::Car,
+                            crown,
+                            radius_m,
+                        });
+                    }
                     _ => return None,
                 },
                 crown,
@@ -5027,7 +5063,7 @@ impl ClientModule for EarthViewer {
             }
             let burning = fires.iter().filter_map(|fire| {
                 let reach_m = f64::from(fire.radius_m);
-                matches!(fire.burns, Burns::Tree | Burns::Gas).then_some((fire.crown, reach_m))
+                matches!(fire.burns, Burns::Tree | Burns::Gas | Burns::Car).then_some((fire.crown, reach_m))
             });
             self.marks.burn(burning, eye, &ground_m);
             let shore = self

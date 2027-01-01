@@ -183,7 +183,7 @@ pub fn permission_for(function: &str) -> Option<Permission> {
         "give_money" | "give" | "take" | "send_to" => Some(Permission::Players),
         "set_hour" | "set_weather" => Some(Permission::Weather),
         "light_fire" | "quake" | "landslide" | "surge" | "tsunami" | "cut_power" | "burst_main"
-        | "leak_gas" | "light_gas" => Some(Permission::Disasters),
+        | "leak_gas" | "light_gas" | "burn_car" => Some(Permission::Disasters),
         _ => None,
     }
 }

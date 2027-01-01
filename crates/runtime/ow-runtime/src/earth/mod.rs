@@ -108,6 +108,7 @@ mod studio;
 mod surprises;
 mod survey;
 mod swash;
+mod swimmers;
 mod terrain;
 mod tide_pools;
 mod tiles;

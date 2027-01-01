@@ -9,6 +9,7 @@
 //! vanish out of the players' way, so the same streets are busy wherever
 //! the players go without the whole city being driven.
 
+mod alight;
 mod astray;
 mod bays;
 mod block;
@@ -3695,6 +3696,8 @@ impl PlayServer {
                 let up = frame.up;
                 let towards = Vec3::new(-toward.dot(along.cross(up)) as f32, 0.0, ahead as f32);
                 super::damage::struck(&mut car.blows, towards, share);
+                let which = super::car_fires::Which::Traffic(car.id);
+                self.car_fires.struck(which, towards, share, car.health);
                 if car.fixings.is_none() {
                     car.fixings = fixings_of(context.world, car.entity, car.id);
                 }

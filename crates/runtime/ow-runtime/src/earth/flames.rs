@@ -59,6 +59,12 @@ const SMOKE_HIDES: f32 = 0.7;
 const NIGHT_SHARE: f32 = 0.12;
 const NIGHT_TO_DAY_RAD: (f64, f64) = (-0.12, 0.12);
 
+/// How light the smoke of a burning car is, as a share of that of a tree, and how large its
+/// fire is when there are flames, in metres.
+const CAR_SMOKE: f32 = 0.35;
+const SMOULDERS_BELOW_M: f32 = 0.32;
+const LEAST_SMOKE_M: f32 = 0.5;
+
 /// How wide a flame of gas is, as a share of the radius it is drawn with.
 const GAS_WIDE_SHARE: f32 = 0.34;
 /// How light the air over gas that leaks looks by day, how much of what is behind it that
@@ -79,6 +85,8 @@ const STEAM_HIDES: f32 = 2.8;
 pub(crate) enum Burns {
     /// A tree.
     Tree,
+    /// A car, with black smoke; only that while it is small.
+    Car,
     /// Gas, with a clear flame.
     Gas,
     /// Gas that does not burn: only the air trembles over it.
@@ -145,6 +153,7 @@ pub(crate) fn plumes_over(
                 radius_m * TREE_AIR_SHARE.1 + TREE_AIR_MORE_M,
             ),
             Burns::Gas => (fire.radius_m * GAS_AIR_SHARE.0, radius_m * GAS_AIR_SHARE.1),
+            Burns::Car => (fire.radius_m, radius_m * GAS_AIR_SHARE.1),
             Burns::Unlit | Burns::Engine => LEAK_AIR_M,
             Burns::Grill => (fire.radius_m, GRILL_AIR_M),
         };
@@ -211,6 +220,10 @@ fn flames(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64) -> Vec<Piece> {
         let foot = match fire.burns {
             Burns::Tree => {
                 Vec3::new(turn.cos() * out, up * 0.7 + age * 0.45, turn.sin() * out) * radius
+            }
+            // Out of the windows and the engine, and up.
+            Burns::Car => {
+                Vec3::new(turn.cos() * out, age * 0.9 + up * 0.25, turn.sin() * out) * radius
             }
             // Out of one hole, and up.
             Burns::Gas | Burns::Unlit | Burns::Engine | Burns::Grill => {
@@ -425,6 +438,22 @@ impl FlameLayer {
                 Burns::Tree => {
                     let mut pieces = smoke(&fire, from, wind, seconds, light);
                     pieces.extend(flames(&fire, from, wind, seconds));
+                    pieces
+                }
+                Burns::Car => {
+                    let mut pieces = smoke(
+                        &Fire {
+                            radius_m: fire.radius_m.max(LEAST_SMOKE_M),
+                            ..fire
+                        },
+                        from,
+                        wind,
+                        seconds,
+                        light * CAR_SMOKE,
+                    );
+                    if fire.radius_m > SMOULDERS_BELOW_M {
+                        pieces.extend(flames(&fire, from, wind, seconds));
+                    }
                     pieces
                 }
                 Burns::Gas => flames(&fire, from, wind, seconds),

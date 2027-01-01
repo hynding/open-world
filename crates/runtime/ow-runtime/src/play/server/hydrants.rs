@@ -178,6 +178,9 @@ impl PlayServer {
                 rules.lifts_n,
                 context.ports.physics.as_mut(),
             );
+            if looks {
+                self.car_fires.wet(jet.place, rules.douses_within_m);
+            }
             self.throw_off(jet.place, context);
             true
         });
