@@ -1473,14 +1473,17 @@ impl PlayServer {
             .filter(|(_, distance)| *distance <= CAR_REACH_M || !self.is_at_something(player))
     }
 
-    /// Whether a player holds on to something, or stands right at a tree to climb, a flower or something to play on. An
-    /// aircraft is got into from several metres away, and what is at hand comes before one that
-    /// is no nearer than a car would have to be.
+    /// Whether a player holds on to something, or stands right at a tree to climb, a flower,
+    /// something to play on, an iron cover or a tent. An aircraft is got into from several
+    /// metres away, and what is at hand comes before one that is no nearer than a car would
+    /// have to be.
     fn is_at_something(&self, player: &Player) -> bool {
         player.character.mode == Mode::Climbing
             || self.stands_at_a_tree(player)
             || self.stands_at_a_flower(player)
             || self.stands_at_a_plaything(player)
+            || self.stands_on_a_cover(player)
+            || self.stands_by_a_tent(player)
     }
 
     /// Puts out the aeroplane, the motorcycle, the bicycle, the boat and

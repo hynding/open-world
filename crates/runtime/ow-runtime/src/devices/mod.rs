@@ -1386,6 +1386,10 @@ mod tests {
         assert!(has(&helicopter, "F"), "{helicopter:?}");
         let playing = labels(PlayerActivity::AtGame, "Press Q to throw");
         assert!(has(&playing, "Play") && !has(&playing, "Q"), "{playing:?}");
+        // Two at once: a finger holds the one while another taps the other.
+        let in_car = "Press E to get out, or C with E to sleep in the car";
+        let car = labels(PlayerActivity::Driving, in_car);
+        assert!(has(&car, "Out") && has(&car, "C"), "{car:?}");
     }
 
     #[test]

@@ -524,7 +524,10 @@ impl PlayServer {
                     "Somebody has to sit at the other end. Press E to get off"
                 }
                 On::Seesaw(..) => "Hold forward to kick off the ground. Press E to get off",
-                On::Bars(..) => "Keep going forward to go on hand over hand. Press E to let go",
+                On::Bars(_, along) if along.can_go_on() => {
+                    "Keep going forward to go on hand over hand. Press E to let go"
+                }
+                On::Bars(..) => "Press E to let go",
                 On::Dome(_, over) if over.is_on_top() => "Press E to climb down",
                 On::Dome(..) => "Hold forward to climb up. Press E to jump down",
                 On::Branch(_) => "Press E to climb down, or Space to jump off",
