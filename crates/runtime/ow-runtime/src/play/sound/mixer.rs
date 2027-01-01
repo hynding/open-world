@@ -7,7 +7,7 @@
 //! also what keeps the number of voices down.
 
 use super::brought::{Brought, Heard};
-use super::radio::{Playing, Receivers};
+use super::radio::{Playing, Receivers, Set};
 use super::scene::{Around, Shut, SoundScene};
 use crate::earth::TileInbox;
 use crate::errands;
@@ -53,6 +53,16 @@ const MOST_CAPTIONS: usize = 4;
 const CAPTION_GAIN: f32 = 0.12;
 /// A sound this share of the way to one side is said to be on it.
 const ASIDE: f64 = 0.35;
+
+/// The sounds that are music, and how near they have to be for other music to give way, in metres.
+const TUNES: [Recipe; 5] = [
+    Recipe::Organ,
+    Recipe::LanternTune,
+    Recipe::BlossomTune,
+    Recipe::SeasideTune,
+    Recipe::HarvestTune,
+];
+const MUSIC_WITHIN_M: f64 = 80.0;
 
 /// What makes a sound that goes on: a word for the kind of thing, and which
 /// of them.
@@ -696,6 +706,22 @@ impl Mixer {
         for voice in ending.into_values() {
             let _ = audio.stop(voice, ENDS_S);
         }
+    }
+
+    /// A line for something that has no place.
+    pub(super) fn says(&mut self, words: &str) {
+        self.caption(words.to_owned(), None, &Transform::IDENTITY);
+    }
+
+    /// Whether anything that makes music is to be heard in this frame, other than the radio of a
+    /// car that goes by.
+    pub(super) fn has_other_music(&self, ear: DVec3) -> bool {
+        let played = &self.receivers.wanted;
+        let goes_on = self.wanted.iter().any(|((_, recipe), sounding)| {
+            let is_near = |(place, _): (DVec3, Vec3)| place.distance(ear) < MUSIC_WITHIN_M;
+            TUNES.contains(recipe) && sounding.from.is_none_or(is_near)
+        });
+        goes_on || played.iter().any(|it| !matches!(it.set, Set::Of(_)))
     }
 
     fn caption(&mut self, words: String, from: Option<DVec3>, ear: &Transform) {

@@ -6,12 +6,13 @@ use super::others::{
     beeps, begins, board, diesel, dips_every_m, engine, has_a_diesel, hoof_beat, hoof_beat_m,
     motor, motorcycle, slide, turbofan,
 };
-use super::scene::{SoundScene, Underfoot};
+use super::scene::SoundScene;
+use super::steps::{SPLASHES_FROM, step, worn_by};
 use super::worn::worn;
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
 use ow_math::{DVec3, Vec3};
 use ow_port_audio::AudioBus;
-use ow_session::{Appearance, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn};
+use ow_session::{Appearance, Footwear, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn};
 use ow_sound::Recipe;
 use ow_terrain::Ground;
 use ow_vehicles::{CarKind, has_flat_tyres};
@@ -42,8 +43,6 @@ const LOW_DB: f32 = -9.0;
 /// How often a diver breathes out, and for how long, in seconds.
 const BREATHES_EVERY_S: f64 = 4.6;
 const BREATHES_FOR_S: f64 = 1.3;
-/// Ground wetter than this splashes underfoot, 0 to 1.
-const SPLASHES_FROM: f64 = 0.55;
 /// A car that loses speed faster than this slides, in metres per second
 /// squared, if it goes at least so fast, in metres per second.
 const SLIDES_FROM_M_S2: f64 = 6.5;
@@ -107,20 +106,6 @@ pub(super) fn tyres(speed_m_s: f32, wetness: f64, ground: Ground) -> Option<Soun
     let louder_db = with_speed(recipe, speed_m_s, 30.0);
     let pitch = (speed_m_s / recipe.made_at()).powf(0.25).clamp(0.6, 1.5);
     Some(Sounding::here(recipe).louder(louder_db).pitched(pitch))
-}
-
-fn step_on(underfoot: Underfoot, wetness: f64, is_in_creek: bool) -> Recipe {
-    match underfoot {
-        Underfoot::Sand | Underfoot::Grass | Underfoot::Rock if is_in_creek => Recipe::StepWet,
-        Underfoot::Boards => Recipe::StepBoards,
-        Underfoot::Sand => Recipe::StepSand,
-        Underfoot::Paving | Underfoot::Grass if wetness > SPLASHES_FROM => Recipe::StepWet,
-        Underfoot::Paving => Recipe::StepPaving,
-        Underfoot::Grass => Recipe::StepGrass,
-        // The rain does not come in to a cave.
-        Underfoot::Rock => Recipe::StepStone,
-        Underfoot::Floor => Recipe::StepFloor,
-    }
 }
 
 pub(super) fn interface(recipe: Recipe) -> Sounding {
@@ -193,11 +178,6 @@ impl Own {
     fn what_changed(&self, before: &PlayerStatus, scene: &SoundScene<'_>, mixer: &mut Mixer) {
         let status = scene.status;
         if status.footsteps != before.footsteps {
-            let recipe = step_on(
-                scene.around.underfoot,
-                status.weather.wetness,
-                scene.around.creek.is_some_and(|creek| creek.is_in),
-            );
             let run_db = if status.speed_m_s > RUNS_FROM_M_S {
                 RUNNING_DB
             } else {
@@ -207,7 +187,12 @@ impl Own {
                 .was
                 .is_some_and(|was| matches!(was, StandIn::Crouching | StandIn::InCover));
             let low_db = if is_low { LOW_DB } else { 0.0 };
-            mixer.once(Sounding::here(recipe).louder(run_db + low_db));
+            let footwear = own_figure(scene).map_or(Footwear::Trainers, |own| worn_by(own.0));
+            let is_in_creek = scene.around.creek.is_some_and(|creek| creek.is_in);
+            let on = (scene.around.underfoot, status.weather.wetness, is_in_creek);
+            for part in step(footwear, on, status.footsteps) {
+                mixer.once(part.louder(run_db + low_db));
+            }
         }
         if status.landings != before.landings {
             mixer.once(Sounding::here(Recipe::Land));

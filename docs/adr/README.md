@@ -632,3 +632,6 @@ core crate, and any exception to the engineering standards.
 | [1481](1481-events-and-panels-of-mods.md) | Events and panels are lines of a mod, and what comes of them is its script's |
 | [1482](1482-a-bundle-is-a-zip-that-packs-nothing.md) | A bundle is a ZIP archive that packs nothing |
 | [1483](1483-tables-say-what-there-is.md) | Tables in the code say what there is, and pages are made from them |
+| [1490](1490-headphones-hear-through-a-computed-head.md) | Who wears headphones hears through a head that is worked out, not measured |
+| [1491](1491-a-step-is-of-the-ground-and-of-the-shoe.md) | A step is made of the ground and of the shoe |
+| [1492](1492-a-score-is-written-as-it-is-played.md) | The score is written as it is played, and follows what happens |

@@ -9,7 +9,7 @@ use std::sync::OnceLock;
 
 const RATE: f32 = RADIO_HZ as f32;
 /// The samples of one turn of a kept wave.
-const TURN: usize = 1_024;
+pub(crate) const TURN: usize = 1_024;
 
 /// What plays a note.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,7 +62,7 @@ pub(super) struct Note {
 }
 
 /// One turn of a wave, and its first sample again.
-type Wave = [f32; TURN + 1];
+pub(crate) type Wave = [f32; TURN + 1];
 
 /// Waves that are looked up, since a sine is slow to work out.
 pub(super) struct Waves {
@@ -77,7 +77,7 @@ pub(super) struct Waves {
 /// Above this pitch the waves with few overtones are used, in hertz.
 const FEW_FROM_HZ: f32 = 620.0;
 
-fn look_up(wave: &Wave, turns: f32) -> f32 {
+pub(crate) fn look_up(wave: &Wave, turns: f32) -> f32 {
     // What is over a whole turn, as `rem_euclid` has it, which is slow. No song lasts for more
     // turns than an `i32` counts.
     let part = turns - turns as i32 as f32;
@@ -91,6 +91,17 @@ fn look_up(wave: &Wave, turns: f32) -> f32 {
     a + (b - a) * along
 }
 
+/// One turn of a wave of so many overtones, each as loud as `loud` says of its number.
+pub(crate) fn summed(loud: &dyn Fn(u32) -> f32, many: u32) -> Wave {
+    let louds: Vec<(f32, f32)> = (1..=many).map(|over| (over as f32, loud(over))).collect();
+    std::array::from_fn(|at| {
+        let turn = TAU * (at % TURN) as f32 / TURN as f32;
+        (louds.iter())
+            .map(|(over, loud)| loud * (turn * over).sin())
+            .sum()
+    })
+}
+
 impl Waves {
     /// The waves, which every radio looks up. They are worked out for the
     /// first one that is tuned.
@@ -100,24 +111,15 @@ impl Waves {
     }
 
     fn new() -> Self {
-        let sum = |loud: &dyn Fn(u32) -> f32, many: u32| -> Wave {
-            let louds: Vec<(f32, f32)> = (1..=many).map(|over| (over as f32, loud(over))).collect();
-            std::array::from_fn(|at| {
-                let turn = TAU * (at % TURN) as f32 / TURN as f32;
-                (louds.iter())
-                    .map(|(over, loud)| loud * (turn * over).sin())
-                    .sum()
-            })
-        };
         let saw = |over: u32| 0.6 / over as f32;
         let reed = |over: u32| {
             let even = if over.is_multiple_of(2) { 0.45 } else { 1.0 };
             0.55 * even / (over as f32).powf(0.85)
         };
         Self {
-            sine: sum(&|_| 1.0, 1),
-            saw: [sum(&saw, 16), sum(&saw, 5)],
-            reed: [sum(&reed, 16), sum(&reed, 5)],
+            sine: summed(&|_| 1.0, 1),
+            saw: [summed(&saw, 16), summed(&saw, 5)],
+            reed: [summed(&reed, 16), summed(&reed, 5)],
         }
     }
 
@@ -132,7 +134,7 @@ impl Waves {
 }
 
 /// Noise that is the same each time: a number from -1 to 1 for each sample.
-fn hiss(at: u64) -> f32 {
+pub(crate) fn hiss(at: u64) -> f32 {
     let mut mixed = at
         .wrapping_add(0x9e37_79b9)
         .wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -143,7 +145,7 @@ fn hiss(at: u64) -> f32 {
 }
 
 /// Noise with little that is low in it.
-fn thin_hiss(at: u64) -> f32 {
+pub(crate) fn thin_hiss(at: u64) -> f32 {
     (hiss(at) - 1.4 * hiss(at + 1) + 0.6 * hiss(at + 2)) * 0.5
 }
 

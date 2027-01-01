@@ -2,8 +2,8 @@
 
 use ow_math::{Transform, Vec3};
 use ow_port_audio::{
-    AudioBus, AudioCapabilities, AudioError, AudioPort, AudioTape, PlayDesc, Played, SoundHandle,
-    Space, VoiceHandle,
+    AudioBus, AudioCapabilities, AudioError, AudioPort, AudioTape, Outlet, PlayDesc, Played,
+    SoundHandle, Space, VoiceHandle,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -89,6 +89,14 @@ impl AudioPort for NullAudio {
         Ok(voice)
     }
 
+    fn open_wide_stream(
+        &mut self,
+        sample_rate_hz: u32,
+        desc: PlayDesc,
+    ) -> Result<VoiceHandle, AudioError> {
+        self.open_stream(sample_rate_hz, desc)
+    }
+
     fn feed_stream(&mut self, stream: VoiceHandle, samples: &[f32]) -> Result<(), AudioError> {
         self.streams
             .get_mut(&stream)
@@ -127,6 +135,8 @@ impl AudioPort for NullAudio {
     }
 
     fn set_listener(&mut self, _transform: Transform, _velocity: Vec3) {}
+
+    fn set_outlet(&mut self, _outlet: Outlet) {}
 
     fn set_space(&mut self, _space: Space) {}
 

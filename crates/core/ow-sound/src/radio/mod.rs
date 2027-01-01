@@ -10,7 +10,7 @@
 mod lines;
 mod songs;
 mod speech;
-mod tones;
+pub(crate) mod tones;
 
 use songs::{SONG_S, Song};
 use speech::Speaker;
