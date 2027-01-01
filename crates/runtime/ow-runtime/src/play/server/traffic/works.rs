@@ -78,6 +78,11 @@ pub(super) struct Closure {
     past_m_s: f64,
 }
 
+/// The lane a stretch is of.
+pub(super) fn lane_of(closure: &Closure) -> (TileId, usize) {
+    closure.lane
+}
+
 /// Works that are set up.
 struct Site {
     closed: Closure,

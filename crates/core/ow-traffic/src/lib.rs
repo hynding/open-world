@@ -23,6 +23,7 @@ mod emergency;
 mod far_rescue;
 mod flow;
 mod ice_cream;
+mod journey;
 mod junction;
 mod line;
 mod rails;
@@ -42,7 +43,8 @@ pub use flow::{
     RailwayRules, RoadClass, TrafficRules, TramRules, share_on_road, weather_speed_factor,
 };
 pub use ice_cream::IceCreamRules;
-pub use junction::{Arm, Control, Lamp, controls};
+pub use journey::{Journeys as JourneyRules, NO_WAY, RoadNet, Step};
+pub use junction::{Arm, Control, Lamp, Movement, controls};
 pub use line::{height_on, length_of, place_on};
 pub use rails::{Consist, Leg, PieceId, PointsAhead, Rails, Route, TrackLine};
 pub use refuel::{RefuelRules, cruising_w};

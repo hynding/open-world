@@ -119,11 +119,16 @@ pub enum Tally {
     WindowsBroken,
     /// Buildings that have fallen, or a wing of one.
     BuildingsDown,
+    /// Vehicles that had stood before a traffic light and went on across its junction.
+    QueuedThrough,
+    /// For how long lights were green to lanes in which somebody had stood before them, in
+    /// seconds of one lane.
+    GreenToQueues,
 }
 
 impl Tally {
     /// Every kind.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::Junctions,
         Self::RoadsCrossed,
         Self::TreesDown,
@@ -132,6 +137,8 @@ impl Tally {
         Self::ThingsDown,
         Self::WindowsBroken,
         Self::BuildingsDown,
+        Self::QueuedThrough,
+        Self::GreenToQueues,
     ];
 
     /// The kind as an experiment's file and its tables write it.
@@ -145,6 +152,8 @@ impl Tally {
             Self::ThingsDown => "things_down",
             Self::WindowsBroken => "windows_broken",
             Self::BuildingsDown => "buildings_down",
+            Self::QueuedThrough => "queued_through",
+            Self::GreenToQueues => "green_to_queues_s",
         }
     }
 
@@ -158,6 +167,12 @@ impl Tally {
             Self::ThingsDown => "things along the streets that were knocked down",
             Self::WindowsBroken => "windows that broke",
             Self::BuildingsDown => "buildings, or wings of one, that fell",
+            Self::QueuedThrough => {
+                "vehicles that had stood before a traffic light and went on across its junction"
+            }
+            Self::GreenToQueues => {
+                "seconds of green to lanes in which somebody had stood, all lanes added up"
+            }
         }
     }
 }

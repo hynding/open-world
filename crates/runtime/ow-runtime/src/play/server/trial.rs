@@ -130,6 +130,11 @@ impl PlayServer {
         let traffic = context.world.resource::<TrafficWatch>();
         let counts = Tally::ALL.map(|tally| {
             let count = match tally {
+                Tally::QueuedThrough => traffic.map_or(0, |watch| watch.queued_through),
+                Tally::GreenToQueues => {
+                    let green_s = traffic.map_or(0.0, |watch| watch.green_to_queues_s);
+                    return (tally, green_s);
+                }
                 Tally::Junctions => traffic.map_or(0, |watch| watch.crossed),
                 Tally::RoadsCrossed => crossed.map_or(0, |watch| watch.crossed),
                 Tally::TreesDown => self.damage.felled,

@@ -101,6 +101,7 @@ impl PlayServer {
             missions.rules,
             time_rules,
             traffic.rules,
+            traffic.journeys.rules,
             traffic.refuel,
             trams.rules,
             railway.rules,
