@@ -1994,6 +1994,7 @@ fn wares_of(kind: u8) -> Wares {
         Some(ShopKind::Clothing) => Wares::Clothes,
         Some(ShopKind::Sport) => Wares::Sport,
         Some(ShopKind::Hardware) => Wares::Tools,
+        Some(ShopKind::Bar) => Wares::Drinks,
         Some(ShopKind::General | ShopKind::YardSale) | None => Wares::General,
     }
 }

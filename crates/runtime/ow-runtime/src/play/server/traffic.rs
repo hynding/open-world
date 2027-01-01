@@ -3402,6 +3402,17 @@ impl PlayServer {
             speed_m_s: 0.0,
             heading_rad: Some(astray.heading_rad),
         }));
+        let trucks = self.town.goods_trucks();
+        in_the_way.extend(trucks.map(|(place, heading_rad, half_m)| InTheWay {
+            half_m: Some(half_m),
+            place,
+            track: Track::None,
+            parked: true,
+            driven: false,
+            moving: false,
+            speed_m_s: 0.0,
+            heading_rad: Some(heading_rad),
+        }));
         in_the_way.extend(self.traffic.riders_in_the_way());
         in_the_way.extend(self.works.in_the_way());
         // Earth and stones that have come down in the road, and water and gas that come up.

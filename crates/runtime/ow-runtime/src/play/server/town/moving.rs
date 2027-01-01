@@ -11,13 +11,13 @@ use super::market::solid_of;
 use super::treats::{BOX_COLOR, BOX_M};
 use super::trucks::CLEAR_OF_CARS_M;
 use super::yard_sales::beside_path;
-use super::{APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, VANISH_BEYOND_M, offset};
+use super::{APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, VANISH_BEYOND_M, apart, offset};
 use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::traffic::{CarShape, car_transform, shape_of};
 use crate::spawn_replicated;
-use ow_built::{GeoPoint, ParkingPlace, parking_places_near};
+use ow_built::{GeoPoint, ParkingPlace, loading_places_near, parking_places_near};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Vec3, hypot};
@@ -66,9 +66,14 @@ const BOXES: [(f64, f64, f64, u8); 5] = [
 /// What they say.
 const MOVES_IN: &str = "We're moving in today. Hello, neighbor!";
 const MOVES_OUT: &str = "We're moving out today. I'll miss this street.";
+/// What whoever brings goods to a shop says.
+const BRINGS: &str =
+    "Goods for the shop. Take a box in if you have a hand free, and they'll pay you.";
+/// How far before the place where they put a box down the floor of a shop begins, in metres.
+const STEP_BEFORE_M: f64 = 1.6;
 /// All of it, for the check of the phrase books.
 #[cfg(test)]
-pub(super) const SAID: [&str; 2] = [MOVES_IN, MOVES_OUT];
+pub(super) const SAID: [&str; 3] = [MOVES_IN, MOVES_OUT, BRINGS];
 
 /// A house somebody moves into or out of today.
 pub(super) struct MovingDay {
@@ -88,12 +93,64 @@ pub(super) struct MovingDay {
 
 /// Where the truck stands: on the ground, which way as a compass direction in radians, and how
 /// steeply the road climbs that way.
-struct Truck {
-    place: Geodetic,
-    heading_rad: f64,
+pub(super) struct Truck {
+    pub(super) place: Geodetic,
+    pub(super) heading_rad: f64,
     climb: f64,
     shape: CarShape,
-    out: Option<(Entity, Option<BodyId>)>,
+    pub(super) out: Option<(Entity, Option<BodyId>)>,
+}
+
+impl Truck {
+    pub(super) fn at(
+        (place, heading_rad, climb): (Geodetic, f64, f64),
+        cars: &ow_vehicles::CarRules,
+    ) -> Self {
+        Self {
+            place,
+            heading_rad,
+            climb,
+            shape: shape_of(CarKind::BoxTruck, cars),
+            out: None,
+        }
+    }
+
+    /// Has it stand there, painted so.
+    pub(super) fn stand(&mut self, [r, g, b]: [f32; 3], context: &mut ServerContext<'_>) {
+        let (size, ground_drop) = (self.shape.size, self.shape.ground_drop);
+        let look = Appearance::Figure {
+            kind: StandIn::Car,
+            size,
+            color: [r, g, b, 1.0],
+            ground_drop,
+            dents: Dents::NONE,
+        };
+        let place = Geodetic {
+            height_m: self.place.height_m + f64::from(ground_drop),
+            ..self.place
+        };
+        let stands = car_transform(place, self.heading_rad, self.climb.atan());
+        let solid = [(Vec3::new(0.0, size.y * 0.5, 0.0), size)];
+        let physics = &mut *context.ports.physics;
+        let solid = solid_of(physics, self.place, self.heading_rad, &solid);
+        self.out = Some((spawn_replicated(context.world, stands, look).0, solid));
+    }
+
+    /// Half its width and half its length, in metres.
+    pub(super) fn half_m(&self) -> (f64, f64) {
+        let size = self.shape.size;
+        (f64::from(size.x) * 0.5, f64::from(size.z) * 0.5)
+    }
+
+    /// Takes it away.
+    pub(super) fn clear(&mut self, physics: &mut dyn PhysicsPort, world: &mut World) {
+        if let Some((entity, body)) = self.out.take() {
+            world.despawn(entity);
+            if let Some(body) = body {
+                let _ = physics.remove_body(body);
+            }
+        }
+    }
 }
 
 /// Somebody's way to and fro with boxes.
@@ -108,6 +165,25 @@ pub(super) struct Moves {
     waits_s: f64,
     /// How many boxes they have carried.
     boxes: u32,
+    /// The number of the shop the boxes are for and how high its floor is, in metres, if it is
+    /// not a house they go to.
+    shop: Option<(u64, f64)>,
+}
+
+impl Moves {
+    /// Somebody brings boxes from the street into the shop of a number, to a place on its floor.
+    /// They begin in the street.
+    pub(super) fn into_shop(shop: u64, inside: Geodetic, gate: Geodetic) -> Self {
+        Self {
+            door: inside,
+            gate,
+            is_in: true,
+            to_door: true,
+            waits_s: TAKES_S,
+            boxes: 0,
+            shop: Some((shop, inside.height_m)),
+        }
+    }
 }
 
 impl MovingDay {
@@ -118,11 +194,8 @@ impl MovingDay {
         if let Some(body) = self.solid.take() {
             let _ = physics.remove_body(body);
         }
-        if let Some((entity, body)) = self.truck.as_mut().and_then(|truck| truck.out.take()) {
-            world.despawn(entity);
-            if let Some(body) = body {
-                let _ = physics.remove_body(body);
-            }
+        if let Some(truck) = &mut self.truck {
+            truck.clear(physics, world);
         }
     }
 }
@@ -136,10 +209,33 @@ impl Person {
     /// What they say of it.
     pub(super) fn speaks_of_moving(&self) -> Option<&'static str> {
         match &self.music {
+            Some(Music::Moves(moves)) if moves.shop.is_some() => Some(BRINGS),
             Some(Music::Moves(moves)) if moves.is_in => Some(MOVES_IN),
             Some(Music::Moves(_)) => Some(MOVES_OUT),
             _ => None,
         }
+    }
+
+    /// The number of the shop they bring goods to, if they do.
+    pub(super) fn brings_to(&self) -> Option<u64> {
+        match &self.music {
+            Some(Music::Moves(moves)) => moves.shop.map(|(shop, _)| shop),
+            _ => None,
+        }
+    }
+
+    /// Has them stand in the street and wait for as long as it takes, when all is brought in.
+    pub(super) fn is_done_bringing(&mut self, world: &mut World) {
+        if let Some(Music::Moves(moves)) = &mut self.music
+            && !moves.to_door
+        {
+            // They are on their way back to the truck.
+            return;
+        }
+        if let Some(Music::Moves(moves)) = &mut self.music {
+            moves.waits_s = f64::INFINITY;
+        }
+        self.puts_down(world);
     }
 
     /// Goes to and fro with boxes for `dt` seconds. Returns whether they put one down.
@@ -164,7 +260,15 @@ impl Person {
             } else {
                 moves.gate
             };
-            if self.go_toward(to, dt, ground, world) {
+            let is_there = self.go_toward(to, dt, ground, world);
+            if let Some((_, floor_m)) = moves.shop {
+                // The floor of a shop is not that of the street.
+                let off_m = apart(self.place, moves.door).0;
+                let share = 1.0 - (off_m / STEP_BEFORE_M).clamp(0.0, 1.0);
+                self.place.height_m += (floor_m - self.place.height_m) * share;
+                self.show(world);
+            }
+            if is_there {
                 is_down = moves.to_door == moves.is_in;
                 moves.boxes += u32::from(is_down);
                 self.puts_down(world);
@@ -186,14 +290,20 @@ fn ends_of(place: Geodetic, heading_rad: f64) -> [DVec3; 2] {
 }
 
 impl Town {
-    /// Where the trucks of those who move stand, in Earth-centred metres.
+    /// Where the trucks of those who move and of those who bring goods stand, in Earth-centred metres.
     pub(super) fn moving_truck_places(&self) -> impl Iterator<Item = DVec3> + '_ {
         let trucks = self.moves.iter().filter_map(|moves| moves.truck.as_ref());
-        trucks.flat_map(|truck| ends_of(truck.place, truck.heading_rad))
+        let moving = trucks.map(|truck| (truck.place, truck.heading_rad));
+        let goods = self
+            .goods_trucks()
+            .map(|(at, heading_rad, _)| (at, heading_rad));
+        moving
+            .chain(goods)
+            .flat_map(|(at, heading_rad)| ends_of(at, heading_rad))
     }
 
     /// Whether no car stands where a truck is to stand, facing a compass direction in radians.
-    fn is_clear_of_cars(&self, place: Geodetic, heading_rad: f64) -> bool {
+    pub(super) fn is_clear_of_cars(&self, place: Geodetic, heading_rad: f64) -> bool {
         let ends = ends_of(place, heading_rad);
         let mut cars = self.parked.iter().map(|car| car.to_ecef());
         cars.all(|car| ends.iter().all(|at| car.distance(*at) >= CLEAR_OF_CARS_M))
@@ -202,7 +312,7 @@ impl Town {
     /// Counts who moves house now, for checks and tools.
     pub(super) fn count_moves(&mut self) {
         let busy = self.people.iter().filter_map(|person| match &person.music {
-            Some(Music::Moves(moves)) => Some(moves.boxes),
+            Some(Music::Moves(moves)) if moves.shop.is_none() => Some(moves.boxes),
             _ => None,
         });
         let (movers, boxes) = busy.fold((0, 0), |sum, boxes| (sum.0 + 1, sum.1 + boxes));
@@ -339,6 +449,7 @@ impl Town {
                 to_door: number != 0,
                 waits_s: TAKES_S * 0.5,
                 boxes: 0,
+                shop: None,
             }));
             self.people.push(person);
         }
@@ -425,13 +536,33 @@ impl PlayServer {
     /// The place at the kerb of a tile nearest to a place, if one is near, and rather one where
     /// nobody is parked: where it is, the
     /// compass direction a car stands in there, in radians, and how the road climbs.
-    fn kerb_near(&self, tile: TileId, at: DVec3) -> Option<(Geodetic, f64, f64)> {
-        let room = self.kerb.room_of(tile)?;
-        let built = self.ground.built_tile(tile)?;
+    /// `for_goods` is whether it may stand on a busier road too while it is unloaded.
+    pub(super) fn kerb_near(
+        &self,
+        tile: TileId,
+        at: DVec3,
+        for_goods: bool,
+    ) -> Option<(Geodetic, f64, f64)> {
         let near = Geodetic::from_ecef(at);
         let (latitude_deg, longitude_deg) = (near.latitude_deg(), near.longitude_deg());
         let near = GeoPoint::new(longitude_deg, latitude_deg);
-        parking_places_near(built, room, near, TRUCK_WITHIN_M)
+        // The street before a house may belong to the tile beside its own.
+        let rooms = self.kerb.rooms().filter(|(other, _)| {
+            other.level == tile.level
+                && other.x.abs_diff(tile.x) <= 1
+                && other.y.abs_diff(tile.y) <= 1
+        });
+        let mut places = Vec::new();
+        for (id, room) in rooms {
+            if let Some(built) = self.ground.built_tile(id) {
+                places.extend(if for_goods {
+                    loading_places_near(built, room, near, TRUCK_WITHIN_M)
+                } else {
+                    parking_places_near(built, room, near, TRUCK_WITHIN_M)
+                });
+            }
+        }
+        places
             .into_iter()
             .filter(|place| place.climb.abs() < LEVEL_CLIMB)
             .map(|place| {
@@ -466,8 +597,9 @@ impl PlayServer {
             if !has_looked && self.kerb.room_of(tile).is_none() {
                 continue;
             }
-            let found = (!has_looked).then(|| self.kerb_near(tile, gate)).flatten();
-            let shape = shape_of(CarKind::BoxTruck, &self.car_rules);
+            let found = (!has_looked)
+                .then(|| self.kerb_near(tile, gate, false))
+                .flatten();
             let at = |place: &Geodetic| place.to_ecef();
             let Some(moves) = self.town.moves.get(number) else {
                 continue;
@@ -485,14 +617,8 @@ impl PlayServer {
                 continue;
             };
             moves.has_looked = true;
-            if let Some((place, heading_rad, climb)) = found {
-                moves.truck = Some(Truck {
-                    place,
-                    heading_rad,
-                    climb,
-                    shape,
-                    out: None,
-                });
+            if let Some(found) = found {
+                moves.truck = Some(Truck::at(found, &self.car_rules));
             }
             let Some(truck) = moves.truck.as_mut().filter(|truck| truck.out.is_none()) else {
                 continue;
@@ -500,24 +626,7 @@ impl PlayServer {
             if !is_clear || (has_looked && !is_unseen) {
                 continue;
             }
-            let (size, ground_drop) = (truck.shape.size, truck.shape.ground_drop);
-            let [r, g, b] = BOX_TRUCK_PAINTS[0];
-            let look = Appearance::Figure {
-                kind: StandIn::Car,
-                size,
-                color: [r, g, b, 1.0],
-                ground_drop,
-                dents: Dents::NONE,
-            };
-            let place = Geodetic {
-                height_m: truck.place.height_m + f64::from(ground_drop),
-                ..truck.place
-            };
-            let stands = car_transform(place, truck.heading_rad, truck.climb.atan());
-            let solid = [(Vec3::new(0.0, size.y * 0.5, 0.0), size)];
-            let physics = &mut *context.ports.physics;
-            let solid = solid_of(physics, truck.place, truck.heading_rad, &solid);
-            truck.out = Some((spawn_replicated(context.world, stands, look).0, solid));
+            truck.stand(BOX_TRUCK_PAINTS[0], context);
         }
     }
 }

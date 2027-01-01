@@ -695,6 +695,59 @@ fn the_first_hour_is_in_every_book() {
 }
 
 #[test]
+fn whoever_stands_by_a_quarrel_reads_what_to_press_after_what_is_said() {
+    for line in ow_agents::Quarrel::all_lines() {
+        let told = format!("Ana: {line} Press E to step in between them");
+        let said = spanish(&told);
+        assert!(
+            said.ends_with("Pulsa E para ponerte entre los dos"),
+            "{said}"
+        );
+        let line = line.trim_end_matches('.');
+        assert!(!said.contains(line), "{told} is {said}");
+    }
+}
+
+#[test]
+fn what_was_done_is_in_every_book() {
+    use crate::settings::{Menu, Settings};
+    use ow_port_platform::Key;
+    let mut settings = Settings::default();
+    settings.deeds.on_foot_m = 300_000;
+    let mut menu = Menu::new().at_game(crate::settings::Whereabouts {
+        plays: true,
+        ..Default::default()
+    });
+    menu.press(Key::Digit6, &mut settings);
+    menu.press(Key::Digit3, &mut settings);
+    let mut lines = menu.lines(&settings);
+    menu.press(Key::Digit1, &mut settings);
+    lines.extend(menu.lines(&settings));
+    let goals = settings.deeds.goals().into_iter();
+    lines.extend(goals.map(|goal| {
+        let words = goal.split(": ").next().unwrap_or_default().to_owned();
+        format!("Milestone: {words}")
+    }));
+    settings.deeds.challenges = 2;
+    lines.extend(settings.deeds.goals());
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in &lines {
+            let said = language.line(line);
+            for part in line.split(": ") {
+                let words = part
+                    .trim_start_matches(|it: char| it.is_ascii_digit() || it == ' ' || it == '.');
+                let is_word = words.len() > 5
+                    && !words.contains('$')
+                    && !words.starts_with("h ")
+                    && words.contains(' ');
+                assert!(!is_word || !said.contains(words), "{line} is {said}");
+            }
+            assert!(said != *line, "{language:?}: {line}");
+        }
+    }
+}
+
+#[test]
 fn lines_axes_and_the_dogs_ball_are_told() {
     for (text, said) in [
         (

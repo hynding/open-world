@@ -19,12 +19,13 @@ use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Premises, REACH_HEIGHT_M, ShopUnit, Town, apart,
     apart_within, inside, is_by_a_car, offset,
 };
-use super::{mail, onlook};
+use super::{mail, nights, onlook};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::{Composure, Deed, Seen};
 use ow_built::{Building, GeoPoint};
+use ow_economy::ShopKind;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
@@ -154,6 +155,8 @@ pub(super) enum StageKind {
     IceCream,
     /// The gate of a school, where grown-ups wait.
     Gate,
+    /// A bar that is open late, where people stand and talk.
+    Bar,
     /// Something that has happened, and how far off people stay, in metres.
     Sight(u8),
 }
@@ -177,6 +180,7 @@ impl Stage {
             StageKind::Concert | StageKind::Film => CROWD_ROWS * CROWD_ACROSS,
             StageKind::IceCream => IN_LINE_M.len(),
             StageKind::Gate => WAITS_AT.len(),
+            StageKind::Bar => nights::PLACES,
             StageKind::Sight(_) => onlook::ROUND * onlook::ROWS,
         }
     }
@@ -192,6 +196,10 @@ impl Stage {
             StageKind::IceCream => {
                 let at = IN_LINE_M.get(place).copied().unwrap_or(IN_LINE_M[0]);
                 return (at.0.atan2(at.1), hypot(at.0, at.1));
+            }
+            StageKind::Bar => {
+                let (aside_rad, away_m, _) = nights::stands_at(place);
+                return (aside_rad, away_m);
             }
             StageKind::Sight(off_m) => return onlook::round_it(place, off_m),
         };
@@ -222,6 +230,9 @@ impl Stage {
         let at = offset(&frame, east, north, self.at.height_m);
         if self.kind == StageKind::Gate {
             return (at, self.faces_rad + looks_to(place));
+        }
+        if self.kind == StageKind::Bar {
+            return (at, self.faces_rad + nights::stands_at(place).2);
         }
         (at, way + std::f64::consts::PI)
     }
@@ -474,7 +485,9 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(door))
                 .fold(f64::MAX, f64::min);
-            if !unit.is_indoors() || !unit.is_set_up() || near_m > APPEAR_WITHIN_M {
+            // People stand and talk where somebody would play outside a bar.
+            let has_none = !unit.is_indoors() || unit.shop.kind == ShopKind::Bar;
+            if has_none || !unit.is_set_up() || near_m > APPEAR_WITHIN_M {
                 // Whoever comes here later finds them playing.
                 unit.busked = None;
                 continue;
@@ -506,7 +519,11 @@ impl Town {
 
     /// Where someone can play outside a shop, and which way they face: by its
     /// wall, off the road, and clear of every door.
-    fn pitch_by(&self, unit: &ShopUnit, ground: &GroundTiles) -> Option<(Geodetic, f64)> {
+    pub(super) fn pitch_by(
+        &self,
+        unit: &ShopUnit,
+        ground: &GroundTiles,
+    ) -> Option<(Geodetic, f64)> {
         let frame = LocalFrame::at(unit.door);
         let inside_it = frame.to_local(unit.counter.to_ecef());
         let deep_m = hypot(inside_it.x, inside_it.z);
@@ -574,6 +591,7 @@ impl Town {
     ) -> Vec<(u64, u64)> {
         let rules = self.street;
         let daily = self.daily;
+        let nights = self.nights.rules;
         let mut talks = Vec::new();
         for person in &mut self.people {
             let calm = person.composure == Composure::Calm && person.hired.is_none();
@@ -602,6 +620,7 @@ impl Town {
         self.street_watch.yard_sales = out(Premises::Lawn);
         stages.extend(self.concerts_on());
         stages.extend(self.sights.iter().copied());
+        stages.extend(self.nights.on.iter().copied());
         let playing = self.people.iter().filter(|person| person.plays());
         stages.extend(playing.map(|person| Stage {
             id: person.id,
@@ -713,6 +732,7 @@ impl Town {
                 Some(Music::Moves(_)) => {
                     if person.moves_things(dt, ground, world) {
                         self.boxes_down.push(person.place.to_ecef());
+                        self.deliveries.brought.extend(person.brings_to());
                     }
                 }
                 Some(Music::SetsOut) if talking.contains(&person.id) => {}
@@ -797,6 +817,7 @@ impl Town {
                             StageKind::Concert | StageKind::Film => HEARS_WITHIN_M,
                             StageKind::IceCream => rules.ice_cream_within_m,
                             StageKind::Sight(_) => rules.onlooks_within_m,
+                            StageKind::Bar => nights::SEES_WITHIN_M,
                             // Those who wait come for it.
                             StageKind::Gate => 0.0,
                         };
@@ -827,6 +848,7 @@ impl Town {
                             rules.browses(person.id, stage.id).map(|for_s| (for_s, 0))
                         }
                         StageKind::Gate => None,
+                        StageKind::Bar => nights.joins(person.id, stage.id).map(|for_s| (for_s, 0)),
                         StageKind::Concert | StageKind::Film => {
                             rules.stays(person.id, stage.id).map(|for_s| (for_s, 0))
                         }
@@ -869,13 +891,17 @@ impl Town {
                         taken.push((stage.id, place));
                         self.street_watch.browsed += u32::from(stage.kind == StageKind::Stall);
                         self.street_watch.joined += u32::from(stage.kind == StageKind::Concert);
+                        self.nights.watch.joined += u32::from(stage.kind == StageKind::Bar);
                         self.street_watch.looked_on +=
                             u32::from(matches!(stage.kind, StageKind::Sight(_)));
                         let news = match stage.kind {
                             StageKind::Guitar | StageKind::Concert => Some(Seen::Music),
                             StageKind::Film => Some(Seen::Film),
                             StageKind::Sight(off_m) => Some(onlook::seen_from(off_m)),
-                            StageKind::Stall | StageKind::IceCream | StageKind::Gate => None,
+                            StageKind::Stall
+                            | StageKind::IceCream
+                            | StageKind::Gate
+                            | StageKind::Bar => None,
                         };
                         if let Some(news) = news {
                             person.hears_of(news, false, daily.speaks_of_it_s);

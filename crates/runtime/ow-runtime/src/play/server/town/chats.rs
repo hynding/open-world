@@ -182,31 +182,41 @@ impl Town {
             if a.met == Some(b.id) || b.met == Some(a.id) {
                 continue;
             }
-            let (a_id, b_id) = (a.id, b.id);
-            let Some((a_at, b_at)) = self.stand_at(a, b, ground) else {
+            let Some(at) = self.meet((one, other), for_s, ground) else {
                 continue;
             };
-            let toward = |from: Geodetic, to: Geodetic| {
-                let local = LocalFrame::at(from).to_local(to.to_ecef());
-                local.x.atan2(-local.z)
-            };
-            let chat = |with: u64, at: Geodetic, other: Geodetic| {
-                Music::Chats(Chat {
+            self.daily_watch.chats += 1;
+            self.begun.push((TALK, at));
+        }
+    }
+
+    /// Has the two people of these places in the list stand before each other and talk for
+    /// `for_s` seconds. Returns where the first of them stands, if there is room.
+    pub(super) fn meet(
+        &mut self,
+        (one, other): (usize, usize),
+        for_s: f64,
+        ground: &GroundTiles,
+    ) -> Option<Geodetic> {
+        let (a, b) = (self.people.get(one)?, self.people.get(other)?);
+        let (a_id, b_id) = (a.id, b.id);
+        let (a_at, b_at) = self.stand_at(a, b, ground)?;
+        let toward = |from: Geodetic, to: Geodetic| {
+            let local = LocalFrame::at(from).to_local(to.to_ecef());
+            local.x.atan2(-local.z)
+        };
+        for (index, with, at, there) in [(one, b_id, a_at, b_at), (other, a_id, b_at, a_at)] {
+            if let Some(person) = self.people.get_mut(index) {
+                person.met = Some(with);
+                person.music = Some(Music::Chats(Chat {
                     with,
                     at,
-                    faces_rad: toward(at, other),
+                    faces_rad: toward(at, there),
                     left_s: for_s + MEETS_S,
-                })
-            };
-            for (index, with, at, there) in [(one, b_id, a_at, b_at), (other, a_id, b_at, a_at)] {
-                if let Some(person) = self.people.get_mut(index) {
-                    person.met = Some(with);
-                    person.music = Some(chat(with, at, there));
-                }
+                }));
             }
-            self.daily_watch.chats += 1;
-            self.begun.push((TALK, a_at));
         }
+        Some(a_at)
     }
 
     /// Where two who have met stand to talk: beside their way if there is room.
