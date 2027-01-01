@@ -498,11 +498,15 @@ pub enum StandIn {
     CarFire,
     /// Fuel that has run out on the road, as wide as it is long.
     FuelPool,
+    /// Tape with stripes between two posts, along X, that closes a place off. The size is its
+    /// length, the height of the posts and how wide their feet are; the origin is on the
+    /// ground under its middle.
+    Tape,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 169] = [
+    pub const ALL: [Self; 170] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -672,6 +676,7 @@ impl StandIn {
         Self::HeavyHelicopterPart,
         Self::CarFire,
         Self::FuelPool,
+        Self::Tape,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

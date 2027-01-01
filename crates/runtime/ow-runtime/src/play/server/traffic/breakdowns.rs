@@ -266,7 +266,11 @@ impl Traffic {
 
     /// The car that breaks down next, if there is one that can near the players: one that
     /// has run out if it is to be that, and else any that has an engine.
-    pub(in crate::play::server) fn to_break_down(&self, players: &[DVec3], is_dry: bool) -> Option<u64> {
+    pub(in crate::play::server) fn to_break_down(
+        &self,
+        players: &[DVec3],
+        is_dry: bool,
+    ) -> Option<u64> {
         let mut best: Option<(f64, u64)> = None;
         for car in &self.cars {
             // An electric one has no engine to steam, and that of a van is not looked into.

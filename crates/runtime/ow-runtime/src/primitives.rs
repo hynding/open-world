@@ -42,7 +42,7 @@ use crate::surprise_mesh::{push_banner, push_bees, push_sagging, push_sinkhole};
 use crate::telescope_mesh::push_telescope;
 use crate::truck_mesh::push_food_truck;
 use crate::wind_board_mesh::push_wind_board;
-use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
+use crate::works_mesh::{push_barrier, push_cone, push_tape, push_works_sign};
 use crate::yard_sale_mesh::push_yard_sale;
 use ow_built::{BoatPiece, OpenBoat, open_boat, open_boat_in_pieces};
 use ow_math::{Quat, Vec3};
@@ -1387,6 +1387,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Stone => push_stone(&mut mesh, size, floor, color),
         StandIn::Cone => push_cone(&mut mesh, size, floor, color),
         StandIn::Barrier => push_barrier(&mut mesh, size, floor, color),
+        StandIn::Tape => push_tape(&mut mesh, size, floor, color),
         StandIn::WorksSign => push_works_sign(&mut mesh, size, floor, color),
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Hole => push_hole(&mut mesh, size, floor, color),
@@ -1728,6 +1729,7 @@ mod figure_tests {
             (StandIn::GasLeak, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
             (StandIn::GasFlame, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
             (StandIn::CarFire, Vec3::new(1.3, 3.0, 1.3), 0.0, 0.01),
+            (StandIn::Tape, Vec3::new(4.1, 1.05, 0.3), 0.0, 1.0),
             (StandIn::FuelPool, Vec3::new(2.0, 0.02, 2.0), 0.0, 1.0),
             (StandIn::Snake, Vec3::new(0.3, 0.05, 1.1), 0.0, 1.0),
             (StandIn::SnakeRattling, Vec3::new(0.42, 0.3, 0.42), 0.0, 1.0),

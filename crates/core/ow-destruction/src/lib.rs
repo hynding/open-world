@@ -38,13 +38,14 @@
 mod blast;
 mod brigade;
 mod buried;
+mod car_fire;
 mod condition;
+mod cordon;
 mod debris;
 mod dig;
 mod felling;
 mod fire;
 mod fracture;
-mod car_fire;
 mod gas;
 mod hydrant;
 mod impact;
@@ -60,17 +61,18 @@ mod windfall;
 pub use blast::{BlastRules, blast_kpa};
 pub use brigade::BrigadeRules;
 pub use buried::{Buried, BuriedRules, buried_near};
+pub use car_fire::{Blaze, CarFireRules};
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FALLEN, FRONT_DOOR,
     LAMP_GLASS, MOST_DOOR_STEPS, MOST_FLAT, MOST_GARAGE_UP, MOST_LESS_DEEP, MOST_OPEN_FLATS,
     ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
 };
+pub use cordon::{CordonRules, comes_to_circle_m, tape_round};
 pub use debris::{Debris, DebrisStage};
 pub use dig::{DigRules, heap_size_m, hole_across_m};
 pub use felling::FellingRules;
 pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};
-pub use car_fire::{Blaze, CarFireRules};
 pub use gas::GasRules;
 pub use hydrant::{HydrantRules, MainRules, leaves_m_s};
 pub use impact::{

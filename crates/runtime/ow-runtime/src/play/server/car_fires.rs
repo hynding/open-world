@@ -122,7 +122,7 @@ pub(super) struct Hull {
 
 impl Hull {
     /// How far from its side a place is, in metres: 0 inside it.
-    fn off_m(&self, place: Geodetic) -> f64 {
+    pub(super) fn off_m(&self, place: Geodetic) -> f64 {
         let (right, ahead) = self.seen_from_it(place);
         let wide = (right.abs() - self.half_m.0).max(0.0);
         let long = (ahead.abs() - self.half_m.1).max(0.0);
@@ -299,7 +299,9 @@ impl PlayServer {
         match which {
             Which::Traffic(id) => {
                 let mut hulls = self.traffic.hulls();
-                hulls.find(|(number, _)| *number == id).map(|(_, hull)| hull)
+                hulls
+                    .find(|(number, _)| *number == id)
+                    .map(|(_, hull)| hull)
             }
             Which::Ours(index, net_id) => {
                 let unit = self.cars.get(index)?;
@@ -322,7 +324,7 @@ impl PlayServer {
     }
 
     /// Every car a fire could reach.
-    fn all_hulls(&self) -> Vec<(Which, Hull)> {
+    pub(super) fn all_hulls(&self) -> Vec<(Which, Hull)> {
         let ours = self.cars.iter().enumerate().filter_map(|(index, unit)| {
             let which = Which::Ours(index, unit.net_id);
             self.hull_of(which).map(|hull| (which, hull))
@@ -581,7 +583,9 @@ impl PlayServer {
             }
             let pool = case.pool.as_ref().map(|pool| pool.at);
             let by_fire = pool.is_some_and(|pool| {
-                let burning = flames.iter().any(|(_, hull)| hull.off_m(pool) < LIGHTS_FUEL_M);
+                let burning = flames
+                    .iter()
+                    .any(|(_, hull)| hull.off_m(pool) < LIGHTS_FUEL_M);
                 burning || gas.iter().any(|at| apart(*at, pool).0 < LIGHTS_FUEL_M)
             });
             if by_fire || rng.chance(may) {
@@ -691,8 +695,7 @@ impl PlayServer {
         }
         if !case.has_burst && since_s - rules.smokes_s >= rules.tank_goes_after_s && case.had_fuel {
             case.has_burst = true;
-            self.noise
-                .make(NoiseKind::Burst, hull.place.to_ecef(), 0.0);
+            self.noise.make(NoiseKind::Burst, hull.place.to_ecef(), 0.0);
             let _ = self.town.frighten(hull.place, rules.frightens_m.max(0.0));
         }
         // What feeds the fire is gone when it is over.
@@ -849,7 +852,12 @@ impl PlayServer {
         litres: f64,
         context: &mut ServerContext<'_>,
     ) {
-        let under = moved(hull.place, hull.heading_rad, -hull.half_m.1 * ENGINE_AT, 0.0);
+        let under = moved(
+            hull.place,
+            hull.heading_rad,
+            -hull.half_m.1 * ENGINE_AT,
+            0.0,
+        );
         if let Some(pool) = case
             .pool
             .take_if(|pool| apart(pool.at, under).0 > POOL_LEFT_M)
@@ -896,11 +904,7 @@ fn lies_at(place: Geodetic, heading_rad: f64) -> Transform {
 /// A pool of fuel so far across, in metres.
 fn pool_of(across_m: f64) -> Appearance {
     let across_m = across_m as f32;
-    plain(
-        StandIn::FuelPool,
-        Vec3::new(across_m, 0.02, across_m),
-        FUEL,
-    )
+    plain(StandIn::FuelPool, Vec3::new(across_m, 0.02, across_m), FUEL)
 }
 
 fn plain(kind: StandIn, size: Vec3, color: [f32; 4]) -> Appearance {

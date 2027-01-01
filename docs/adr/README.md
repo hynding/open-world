@@ -685,3 +685,7 @@ core crate, and any exception to the engineering standards.
 | [1631](1631-a-step-of-a-job-takes-a-page-a-few-milliseconds.md) | A step of a job takes a page a few milliseconds |
 | [1720](1720-experiments-are-described-in-a-text-file.md) | An experiment on the town is a text file, and its results are tables |
 | [1721](1721-what-an-experiment-changes-in-the-town.md) | What an experiment changes in the town is a rule or a happening |
+| [1820](1820-ramps-join-the-floors-of-a-garage.md) | Ramps join the floors of a garage |
+| [1821](1821-swimmers-are-drawn-and-not-sent.md) | Swimmers and surfers are worked out by each viewer |
+| [1822](1822-cars-burn-by-a-case-each.md) | Cars that lose fuel and burn |
+| [1823](1823-crews-close-a-place-off.md) | Crews close a place off with tape |

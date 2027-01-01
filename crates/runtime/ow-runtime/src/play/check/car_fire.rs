@@ -2,17 +2,22 @@
 //!
 //! The tank of the player's car opens and a pool spreads under it. The car catches fire,
 //! smokes, burns until it is black and hurts the player who sits in it, and leaves them
-//! alive. A car of the traffic burns on the road, its driver gets out, and a fire crew puts
-//! it out. With the rule off none burns.
+//! alive. A car of the traffic burns on the road, its driver gets out, and a fire crew
+//! closes the street off with tape and puts it out. With the rule off none burns.
 
 use super::medics::count;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
-use crate::play::{BrigadeWatch, BurnCar, CarFireWatch};
+use crate::play::{BrigadeWatch, BurnCar, CarFireWatch, CordonWatch};
+use ow_destruction::CordonRules;
+use ow_entity::Entity;
+use ow_geo::LocalFrame;
+use ow_math::Transform;
 use ow_port_physics::PhysicsPort;
-use ow_session::{PlayerActivity, StandIn};
+use ow_session::{Appearance, PlayerActivity, StandIn};
 use ow_weather::WeatherKind;
+use std::collections::BTreeSet;
 
 /// The longest it may take from the first smoke until a crew has put a car out and its
 /// engine has gone, in seconds.
@@ -29,6 +34,8 @@ pub struct CarFireReport {
     /// How long it was from the first smoke until a crew had put the other car out, in
     /// seconds.
     pub put_out_after_s: f64,
+    /// How many lengths of tape its crew put up round it.
+    pub lengths: usize,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -41,7 +48,7 @@ fn start(physics: Box<dyn PhysicsPort>, rules: &[(&str, f64)]) -> Result<Session
             ("car_fire.smokes_s", 4.0),
             ("car_fire.grows_s", 10.0),
             ("gas.enabled", 0.0),
-            ("breakdowns.enabled", 0.0),
+            ("breakdown.enabled", 0.0),
             ("emergency.calls_an_hour", 0.0),
             // The made-up roads are short.
             ("emergency.comes_from_m", 100.0),
@@ -63,6 +70,44 @@ fn start(physics: Box<dyn PhysicsPort>, rules: &[(&str, f64)]) -> Result<Session
     Ok(session)
 }
 
+/// What was seen of the tape round a crew at work.
+#[derive(Default)]
+struct Taped {
+    lengths_most: usize,
+    /// The cars that were within it when it was put up.
+    inside: Option<BTreeSet<Entity>>,
+}
+
+impl Taped {
+    /// Looks at the tape, and that no car drives in through it.
+    fn look(&mut self, session: &Session) -> Result<(), String> {
+        let watch: CordonWatch = resource(session);
+        let Some(middle) = watch.place.filter(|_| watch.closed == 1) else {
+            return Ok(());
+        };
+        self.lengths_most = self.lengths_most.max(watch.lengths);
+        let server = session.simulation.server().ok_or("no server half")?;
+        let frame = LocalFrame::at(middle);
+        let world = server.world();
+        let now: BTreeSet<Entity> = world
+            .iter::<Appearance>()
+            .filter(|(_, look)| {
+                matches!(look, Appearance::Figure { kind, .. } if *kind == StandIn::Car)
+            })
+            .filter_map(|(entity, _)| Some((entity, world.get::<Transform>(entity)?)))
+            .filter(|(_, at)| {
+                let at = frame.to_local(at.translation);
+                at.x.hypot(at.z) < CordonRules::default().radius_m - 1.0
+            })
+            .map(|(entity, _)| entity)
+            .collect();
+        let inside = self.inside.get_or_insert_with(|| now.clone());
+        expect(now.is_subset(inside), || {
+            "a car drove in through the tape".to_owned()
+        })
+    }
+}
+
 fn ask(session: &mut Session, what: BurnCar) -> Result<(), String> {
     let server = session.simulation.server_mut().ok_or("no server half")?;
     server.world_mut().insert_resource(what);
@@ -70,9 +115,7 @@ fn ask(session: &mut Session, what: BurnCar) -> Result<(), String> {
 }
 
 /// Has cars burn on `physics` and reports what came of it, or says what went wrong.
-pub fn check_car_fire(
-    physics: impl Fn() -> Box<dyn PhysicsPort>,
-) -> Result<CarFireReport, String> {
+pub fn check_car_fire(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CarFireReport, String> {
     let mut session = start(physics(), &[("car_fire.enabled", 0.0)])?;
     ask(&mut session, BurnCar::Own)?;
     session.run("nothing burning", 1.0)?;
@@ -125,6 +168,7 @@ pub fn check_car_fire(
     let mut session = start(physics(), &[])?;
     ask(&mut session, BurnCar::InTraffic)?;
     let (mut waited_s, mut put_out_after_s, mut had_driver) = (0.0, 0.0, false);
+    let mut tape = Taped::default();
     loop {
         session.run("a car of the traffic burning", 0.5)?;
         waited_s += 0.5;
@@ -134,6 +178,7 @@ pub fn check_car_fire(
             format!("another car burns, or none: {watch:?}")
         })?;
         had_driver |= watch.burning == 1 && count(&session, StandIn::Person) > 0;
+        tape.look(&session)?;
         if watch.put_out == 1 && put_out_after_s <= 0.0 {
             put_out_after_s = waited_s;
         }
@@ -147,10 +192,19 @@ pub fn check_car_fire(
     expect(had_driver, || {
         "nobody got out of the burning car".to_owned()
     })?;
+    session.run("the street opening again", 0.5)?;
+    expect(tape.lengths_most >= 8, || {
+        format!("only {} lengths of tape went up", tape.lengths_most)
+    })?;
+    expect(
+        resource::<CordonWatch>(&session).closed == 0 && count(&session, StandIn::Tape) == 0,
+        || "the tape still hangs after the crew has left".to_owned(),
+    )?;
     frames += session.frames;
     Ok(CarFireReport {
         health_left,
         put_out_after_s,
+        lengths: tape.lengths_most,
         frames,
     })
 }

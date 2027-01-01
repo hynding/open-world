@@ -260,6 +260,7 @@ impl PlayServer {
                             at: None,
                             hosed_s: 0.0,
                         });
+                        self.close_off(engine, call.place, context);
                         call.stage = Stage::Out {
                             engine,
                             crew: crew.into(),
@@ -283,6 +284,7 @@ impl PlayServer {
                     for firefighter in crew {
                         context.world.despawn(firefighter.person.entity);
                     }
+                    self.open_up(engine, context);
                     self.traffic.dismiss_responder(engine);
                     return None;
                 }

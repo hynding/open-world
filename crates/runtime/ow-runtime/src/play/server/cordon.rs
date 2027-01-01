@@ -181,8 +181,7 @@ impl PlayServer {
             let turned = here.orientation()
                 * DQuat::from_rotation_y(std::f64::consts::FRAC_PI_2 - heading_rad)
                 * DQuat::from_rotation_z(rises_rad);
-            let stands =
-                Transform::from_translation(here.origin).with_rotation(turned.as_quat());
+            let stands = Transform::from_translation(here.origin).with_rotation(turned.as_quat());
             lengths.push((middle, stands, long_m));
         }
         lengths

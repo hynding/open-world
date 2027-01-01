@@ -5063,7 +5063,8 @@ impl ClientModule for EarthViewer {
             }
             let burning = fires.iter().filter_map(|fire| {
                 let reach_m = f64::from(fire.radius_m);
-                matches!(fire.burns, Burns::Tree | Burns::Gas | Burns::Car).then_some((fire.crown, reach_m))
+                matches!(fire.burns, Burns::Tree | Burns::Gas | Burns::Car)
+                    .then_some((fire.crown, reach_m))
             });
             self.marks.burn(burning, eye, &ground_m);
             let shore = self
