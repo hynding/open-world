@@ -1407,9 +1407,11 @@ impl EarthViewer {
             let guidance = match (play.controls.saying(), play.controls.naming()) {
                 (Some(_), _) => String::new(),
                 (None, Some(name)) => format!("Name: {name}_"),
-                (None, None) => {
-                    (play.controls.telling()).map_or(guidance, |line| format!("They say: {line}_"))
-                }
+                (None, None) => match (play.controls.telling(), play.controls.seeking()) {
+                    (Some(line), _) => format!("They say: {line}_"),
+                    (None, Some(thing)) => format!("Look for: {thing}_"),
+                    (None, None) => guidance,
+                },
             };
             let guidance = guidance.as_str();
             widgets.extend(play.hud.widgets(status, play.controls.typing(), guidance));

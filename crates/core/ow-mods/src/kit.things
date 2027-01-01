@@ -4030,3 +4030,1619 @@ model trophy
 made-of steel
 prop trophy 0 0 0 0.62 0.42 0.12
 end model
+
+# === Beach, sea and harbor
+
+# == On the beach
+
+# A lifeguard's high chair
+model lifeguard-chair
+made-of wood
+prop lifeguard-chair 0 0 0 0.8 0.8 0.78
+end model
+
+# A lifeguard's float
+model rescue-can
+made-of plastic
+prop rescue-can 0 0 0 0.75 0.06 0.03
+end model
+
+# A life ring on its post
+model life-ring
+made-of plastic
+prop life-ring 0 0 0 0.8 0.12 0.03
+end model
+
+# A striped beach hut
+model beach-hut
+made-of wood
+prop beach-hut 0 0 0 0.15 0.45 0.6
+end model
+
+# A shower for sandy feet
+model beach-shower
+made-of steel
+prop beach-shower 0 0 0 0.1 0.4 0.55
+end model
+
+# A small tent against the sun
+model beach-tent
+made-of cloth
+prop beach-tent 0 0 0 0.1 0.45 0.5
+end model
+
+# A cloth against the wind
+model windbreak
+made-of cloth
+prop windbreak 0 0 0 0.7 0.1 0.06
+end model
+
+# A spade, a rake and molds
+model sand-toys
+made-of plastic
+prop sand-toys 0 0 0 0.7 0.1 0.05
+end model
+
+# A paddleboard and its paddle
+model paddleboard
+made-of plastic
+prop paddleboard 0 0 0 0.1 0.5 0.6
+end model
+
+# == Washed up by the sea
+
+# Driftwood
+model driftwood
+made-of wood
+prop driftwood 0 0 0 0.45 0.38 0.3
+end model
+
+# A heap of kelp
+model kelp-heap
+made-of cloth
+prop kelp-heap 0 0 0 0.16 0.13 0.03
+end model
+
+# Three shells
+model sea-shells
+made-of stone
+prop sea-shells 0 0 0 0.75 0.55 0.42
+end model
+
+# A large twisted shell
+model conch
+made-of stone
+prop conch 0 0 0 0.8 0.5 0.38
+end model
+
+# A starfish
+model sea-star
+made-of stone
+prop sea-star 0 0 0 0.75 0.25 0.06
+end model
+
+# A message in a bottle
+model bottle-message
+made-of glass
+prop bottle-message 0 0 0 0.1 0.3 0.16
+end model
+
+# Ribs of a whale
+model whale-bones
+made-of stone
+prop whale-bones 0 0 0 0.72 0.68 0.56
+end model
+
+# Glass floats in a net
+model glass-floats
+made-of glass
+prop glass-floats 0 0 0 0.05 0.4 0.32
+end model
+
+# A turtle made of sand
+model sand-turtle
+made-of stone
+prop sand-turtle 0 0 0 0.62 0.5 0.33
+end model
+
+# == Boats and paddles
+
+# A rowing boat
+model rowing-boat
+made-of wood
+prop rowing-boat 0 0 0 0.08 0.25 0.4
+end model
+
+# A rubber dinghy
+model inflatable-dinghy
+made-of plastic
+prop inflatable-dinghy 0 0 0 0.3 0.32 0.34
+end model
+
+# A canoe with its paddles
+model canoe
+made-of wood
+prop canoe 0 0 0 0.5 0.1 0.05
+end model
+
+# A small boat with two hulls
+model small-catamaran
+made-of plastic
+prop small-catamaran 0 0 0 0.75 0.2 0.04
+end model
+
+# A pair of oars
+model boat-oars
+made-of wood
+prop boat-oars 0 0 0 0.6 0.4 0.2
+end model
+
+# An outboard motor on its stand
+model outboard-motor
+made-of aluminium
+prop outboard-motor 0 0 0 0.05 0.1 0.2
+end model
+
+# A water scooter
+model water-scooter
+made-of plastic
+prop water-scooter 0 0 0 0.75 0.45 0.03
+end model
+
+# A ship's wheel on its stand
+model ship-wheel
+made-of wood
+prop ship-wheel 0 0 0 0.35 0.17 0.06
+end model
+
+# An old diving helmet
+model diving-helmet
+made-of steel
+prop diving-helmet 0 0 0 0.5 0.25 0.07
+end model
+
+# == In a harbor
+
+# A bollard with a rope
+model ship-bollard
+made-of steel
+prop ship-bollard 0 0 0 0.05 0.06 0.07
+end model
+
+# A cleat with a line
+model dock-cleat
+made-of steel
+prop dock-cleat 0 0 0 0.4 0.42 0.45
+end model
+
+# A buoy with a light
+model harbor-buoy
+made-of steel
+prop harbor-buoy 0 0 0 0.65 0.05 0.03 lit
+end model
+
+# A pot for crabs
+model crab-pot
+made-of steel
+prop crab-pot 0 0 0 0.5 0.2 0.04
+end model
+
+# An anchor
+model ship-anchor
+made-of steel
+prop ship-anchor 0 0 0 0.06 0.07 0.08
+end model
+
+# A locker for a boat's things
+model dock-box
+made-of plastic
+prop dock-box 0 0 0 0.78 0.78 0.75
+end model
+
+# A post with power for boats
+model shore-power-post
+made-of plastic
+prop shore-power-post 0 0 0 0.75 0.75 0.72 lit
+end model
+
+# Crates of fish on ice
+model fish-crates
+made-of plastic
+prop fish-crates 0 0 0 0.1 0.35 0.55
+end model
+
+# A heap of fishing net
+model net-heap
+made-of cloth
+prop net-heap 0 0 0 0.04 0.3 0.28
+end model
+
+# === Rocks, plants and animals' homes
+
+# == Rocks and logs
+
+# A large rock
+model field-stone
+made-of stone
+prop field-stone 0 0 0 0.36 0.34 0.31
+end model
+
+# A group of rocks
+model rock-group
+made-of stone
+prop rock-group 0 0 0 0.42 0.36 0.28
+end model
+
+# A mossy rock
+model mossy-rock
+made-of stone
+prop mossy-rock 0 0 0 0.3 0.31 0.29
+end model
+
+# A pile of flat stones
+model cairn
+made-of stone
+prop cairn 0 0 0 0.4 0.38 0.36
+end model
+
+# A fallen log
+model fallen-log
+made-of wood
+prop fallen-log 0 0 0 0.2 0.13 0.08
+end model
+
+# A tree stump with an axe cut
+model tree-stump
+made-of wood
+prop tree-stump 0 0 0 0.2 0.13 0.08
+end model
+
+# A heap of branches
+model branch-heap
+made-of wood
+prop branch-heap 0 0 0 0.25 0.17 0.1
+end model
+
+# Firewood in a neat stack
+model firewood
+made-of wood
+prop firewood 0 0 0 0.24 0.15 0.09
+end model
+
+# A round bale of hay
+model hay-bale
+made-of cloth
+prop hay-bale 0 0 0 0.62 0.44 0.14
+end model
+
+# == Wild plants
+
+# An agave
+model agave
+made-of cloth
+prop agave 0 0 0 0.2 0.32 0.24
+end model
+
+# A prickly pear
+model prickly-pear
+made-of cloth
+prop prickly-pear 0 0 0 0.16 0.3 0.1
+end model
+
+# Two round cacti
+model barrel-cactus
+made-of cloth
+prop barrel-cactus 0 0 0 0.14 0.26 0.09
+end model
+
+# A tall cactus with arms
+model tall-cactus
+made-of cloth
+prop tall-cactus 0 0 0 0.13 0.27 0.1
+end model
+
+# Pampas grass
+model pampas-grass
+made-of cloth
+prop pampas-grass 0 0 0 0.75 0.66 0.5
+end model
+
+# Reeds with brown heads
+model reeds
+made-of cloth
+prop reeds 0 0 0 0.22 0.32 0.1
+end model
+
+# Water lilies
+model water-lilies
+made-of cloth
+prop water-lilies 0 0 0 0.8 0.4 0.5
+end model
+
+# Red toadstools
+model toadstools
+made-of cloth
+prop toadstools 0 0 0 0.65 0.05 0.03
+end model
+
+# A tumbleweed
+model tumbleweed
+made-of cloth
+prop tumbleweed 0 0 0 0.5 0.37 0.18
+end model
+
+# == Flowers in a bed
+
+# Sunflowers
+model sunflowers
+made-of cloth
+prop sunflowers 0 0 0 0.85 0.5 0.02
+end model
+
+# Tulips
+model tulips
+made-of cloth
+prop tulips 0 0 0 0.7 0.04 0.08
+end model
+
+# Lavender
+model lavender
+made-of cloth
+prop lavender 0 0 0 0.28 0.14 0.5
+end model
+
+# A hydrangea
+model hydrangea
+made-of cloth
+prop hydrangea 0 0 0 0.25 0.3 0.75
+end model
+
+# A rose bush
+model rose-bush
+made-of cloth
+prop rose-bush 0 0 0 0.6 0.02 0.05
+end model
+
+# Golden poppies
+model poppies
+made-of cloth
+prop poppies 0 0 0 0.85 0.25 0.01
+end model
+
+# Daisies
+model daisies
+made-of cloth
+prop daisies 0 0 0 0.85 0.85 0.8
+end model
+
+# Calla lilies
+model calla-lilies
+made-of cloth
+prop calla-lilies 0 0 0 0.85 0.84 0.78
+end model
+
+# Cabbages in a row
+model cabbages
+made-of cloth
+prop cabbages 0 0 0 0.25 0.4 0.16
+end model
+
+# == Homes of animals
+
+# Two bee hives
+model bee-hives
+made-of wood
+prop bee-hives 0 0 0 0.8 0.76 0.62
+end model
+
+# A nest with blue eggs
+model bird-nest
+made-of cloth
+prop bird-nest 0 0 0 0.3 0.2 0.1
+end model
+
+# A house for doves on a post
+model dove-house
+made-of wood
+prop dove-house 0 0 0 0.82 0.82 0.8
+end model
+
+# A table to feed birds
+model bird-feeder
+made-of wood
+prop bird-feeder 0 0 0 0.3 0.16 0.07
+end model
+
+# A dog's house
+model dog-house
+made-of wood
+prop dog-house 0 0 0 0.55 0.08 0.05
+end model
+
+# A house for hens with a run
+model hen-house
+made-of wood
+prop hen-house 0 0 0 0.5 0.12 0.06
+end model
+
+# A rabbit hutch
+model rabbit-hutch
+made-of wood
+prop rabbit-hutch 0 0 0 0.48 0.3 0.15
+end model
+
+# A house for ducks on a float
+model duck-house
+made-of wood
+prop duck-house 0 0 0 0.3 0.42 0.3
+end model
+
+# An ant hill
+model ant-hill
+made-of stone
+prop ant-hill 0 0 0 0.3 0.18 0.1
+end model
+
+# === Gardens and yards
+
+# == To sit outside
+
+# A wide wooden garden chair
+model lawn-chair
+made-of wood
+prop lawn-chair 0 0 0 0.7 0.12 0.06
+end model
+
+# A garden table with four chairs
+model patio-set
+made-of aluminium
+prop patio-set 0 0 0 0.1 0.3 0.32
+end model
+
+# A hammock on its frame
+model hammock
+made-of cloth
+prop hammock 0 0 0 0.7 0.25 0.08
+end model
+
+# A heater for a terrace
+model patio-heater
+made-of steel
+prop patio-heater 0 0 0 0.35 0.36 0.38 lit
+end model
+
+# A large parasol on an arm
+model tilted-parasol
+made-of cloth
+prop tilted-parasol 0 0 0 0.1 0.32 0.3
+end model
+
+# A hanging chair like an egg
+model rattan-egg-chair
+made-of wood
+prop rattan-egg-chair 0 0 0 0.4 0.25 0.12
+end model
+
+# A woven garden sofa and table
+model garden-sofa
+made-of wood
+prop garden-sofa 0 0 0 0.3 0.2 0.13
+end model
+
+# A bench made of half a log
+model log-bench
+made-of wood
+prop log-bench 0 0 0 0.4 0.25 0.12
+end model
+
+# A curved seat of stone
+model stone-seat
+made-of stone
+prop stone-seat 0 0 0 0.5 0.48 0.44
+end model
+
+# == Built in a garden
+
+# A garden shed
+model garden-shed
+made-of wood
+prop garden-shed 0 0 0 0.3 0.36 0.3
+end model
+
+# A small greenhouse
+model greenhouse
+made-of glass
+prop greenhouse 0 0 0 0.75 0.76 0.74
+end model
+
+# An arch with roses
+model garden-arch
+made-of wood
+prop garden-arch 0 0 0 0.75 0.76 0.72
+end model
+
+# A pergola with a vine
+model garden-pergola
+made-of wood
+prop garden-pergola 0 0 0 0.5 0.32 0.17
+end model
+
+# A fountain with three bowls
+model stone-fountain
+made-of stone
+prop stone-fountain 0 0 0 0.55 0.52 0.46
+end model
+
+# A wishing well
+model wishing-well
+made-of stone
+prop wishing-well 0 0 0 0.42 0.4 0.37
+end model
+
+# A sundial
+model sundial
+made-of stone
+prop sundial 0 0 0 0.5 0.48 0.43
+end model
+
+# A trellis with a climbing plant
+model trellis
+made-of wood
+prop trellis 0 0 0 0.78 0.78 0.74
+end model
+
+# A store for firewood
+model log-store
+made-of wood
+prop log-store 0 0 0 0.45 0.28 0.14
+end model
+
+# == Before a house
+
+# Three bins on wheels
+model wheeled-bins
+made-of plastic
+prop wheeled-bins 0 0 0 0.05 0.14 0.3
+end model
+
+# Three plastic flamingos
+model flamingos
+made-of plastic
+prop flamingos 0 0 0 0.8 0.2 0.25
+end model
+
+# A swing seat on a frame
+model porch-swing
+made-of wood
+prop porch-swing 0 0 0 0.78 0.78 0.75
+end model
+
+# A sign that a house is for sale
+model house-for-sale-sign
+made-of wood
+prop house-for-sale-sign 0 0 0 0.6 0.05 0.05
+end model
+
+# A stone urn with flowers
+model garden-urn
+made-of stone
+prop garden-urn 0 0 0 0.55 0.52 0.46
+end model
+
+# A lion of stone
+model stone-lion
+made-of stone
+prop stone-lion 0 0 0 0.56 0.53 0.47
+end model
+
+# A bush cut in three balls
+model topiary
+made-of cloth
+prop topiary 0 0 0 0.07 0.2 0.05
+end model
+
+# A scarecrow
+model scarecrow
+made-of cloth
+prop scarecrow 0 0 0 0.5 0.12 0.06
+end model
+
+# A door mat
+model door-mat
+made-of cloth
+prop door-mat 0 0 0 0.45 0.28 0.12
+end model
+
+# == For children outside
+
+# A basketball hoop on wheels
+model basketball-hoop
+made-of steel
+prop basketball-hoop 0 0 0 0.75 0.2 0.03
+end model
+
+# A trampoline with a net
+model trampoline
+made-of steel
+prop trampoline 0 0 0 0.05 0.25 0.55
+end model
+
+# A play tower with a slide
+model play-tower
+made-of wood
+prop play-tower 0 0 0 0.5 0.3 0.14
+end model
+
+# A paddling pool
+model paddling-pool
+made-of plastic
+prop paddling-pool 0 0 0 0.1 0.45 0.7
+end model
+
+# A sandpit
+model sandpit
+made-of wood
+prop sandpit 0 0 0 0.5 0.32 0.16
+end model
+
+# A child's tricycle
+model tricycle
+made-of steel
+prop tricycle 0 0 0 0.65 0.04 0.04
+end model
+
+# A child's bicycle on its stand
+model child-bike
+made-of steel
+prop child-bike 0 0 0 0.1 0.5 0.3
+end model
+
+# A small wagon to pull
+model pull-wagon
+made-of steel
+prop pull-wagon 0 0 0 0.65 0.04 0.04
+end model
+
+# A small ramp to jump from
+model skate-ramp
+made-of wood
+prop skate-ramp 0 0 0 0.5 0.33 0.18
+end model
+
+# == Water, washing and fire
+
+# A hot tub
+model hot-tub
+made-of wood
+prop hot-tub 0 0 0 0.3 0.17 0.08
+end model
+
+# A clothes line with washing
+model clothes-line
+made-of steel
+prop clothes-line 0 0 0 0.4 0.42 0.44
+end model
+
+# A barrel for rain water
+model rain-barrel
+made-of wood
+prop rain-barrel 0 0 0 0.3 0.18 0.09
+end model
+
+# A round grill on legs
+model kettle-grill
+made-of steel
+prop kettle-grill 0 0 0 0.4 0.03 0.03
+end model
+
+# An oven of brick for a garden
+model brick-oven
+made-of stone
+prop brick-oven 0 0 0 0.45 0.17 0.09 lit
+end model
+
+# A raised bed with vegetables
+model raised-bed
+made-of wood
+prop raised-bed 0 0 0 0.48 0.3 0.15
+end model
+
+# A lawn sprinkler
+model lawn-sprinkler
+made-of plastic
+prop lawn-sprinkler 0 0 0 0.1 0.45 0.15
+end model
+
+# A basket of washing with pegs
+model peg-basket
+made-of wood
+prop peg-basket 0 0 0 0.6 0.5 0.35
+end model
+
+# A tent to sleep in
+model sleeping-tent
+made-of cloth
+prop sleeping-tent 0 0 0 0.75 0.32 0.04
+end model
+
+# === Building sites and workshops
+
+# == Stacked on a building site
+
+# Long pipes, stacked
+model pipe-stack
+made-of plastic
+prop pipe-stack 0 0 0 0.45 0.2 0.1
+end model
+
+# A stack of timber
+model timber-stack
+made-of wood
+prop timber-stack 0 0 0 0.55 0.36 0.18
+end model
+
+# Steel beams on blocks
+model steel-beams
+made-of steel
+prop steel-beams 0 0 0 0.5 0.1 0.04
+end model
+
+# A bundle of steel rods
+model rebar-bundle
+made-of steel
+prop rebar-bundle 0 0 0 0.3 0.12 0.06
+end model
+
+# Rings of concrete for a drain
+model concrete-rings
+made-of concrete
+prop concrete-rings 0 0 0 0.5 0.49 0.46
+end model
+
+# Bags of cement on a pallet
+model cement-bags
+made-of cloth
+prop cement-bags 0 0 0 0.42 0.42 0.4
+end model
+
+# Boards for walls, stacked
+model plaster-boards
+made-of stone
+prop plaster-boards 0 0 0 0.7 0.69 0.66
+end model
+
+# A pallet of roof tiles
+model roof-tiles
+made-of stone
+prop roof-tiles 0 0 0 0.5 0.17 0.08
+end model
+
+# A heap of sand with a shovel
+model sand-heap
+made-of stone
+prop sand-heap 0 0 0 0.62 0.48 0.3
+end model
+
+# == Standing on a building site
+
+# A scaffold tower
+model scaffold
+made-of steel
+prop scaffold 0 0 0 0.45 0.46 0.48
+end model
+
+# A shipping container
+model shipping-container
+made-of steel
+prop shipping-container 0 0 0 0.1 0.25 0.45
+end model
+
+# A cabin for the builders
+model site-cabin
+made-of steel
+prop site-cabin 0 0 0 0.1 0.28 0.5
+end model
+
+# An open container for rubble
+model waste-skip
+made-of steel
+prop waste-skip 0 0 0 0.7 0.42 0.03
+end model
+
+# A board with an arrow of lights
+model arrow-board
+made-of steel
+prop arrow-board 0 0 0 0.05 0.05 0.06 lit
+end model
+
+# Three orange posts for a road
+model delineators
+made-of plastic
+prop delineators 0 0 0 0.8 0.2 0.02
+end model
+
+# A sign with the rules of a site
+model site-sign
+made-of steel
+prop site-sign 0 0 0 0.65 0.42 0.03
+end model
+
+# A panel of site fence
+model site-fence
+made-of steel
+prop site-fence 0 0 0 0.55 0.56 0.58
+end model
+
+# == Machines for building
+
+# A small digger
+model mini-digger
+made-of steel
+prop mini-digger 0 0 0 0.8 0.45 0.03
+end model
+
+# A small dumper
+model site-dumper
+made-of steel
+prop site-dumper 0 0 0 0.75 0.3 0.03
+end model
+
+# A forklift
+model forklift
+made-of steel
+prop forklift 0 0 0 0.8 0.42 0.02
+end model
+
+# A lift on crossed arms
+model scissor-lift
+made-of steel
+prop scissor-lift 0 0 0 0.05 0.25 0.55
+end model
+
+# A road roller
+model road-roller
+made-of steel
+prop road-roller 0 0 0 0.78 0.45 0.03
+end model
+
+# A plate that beats the ground
+model plate-compactor
+made-of steel
+prop plate-compactor 0 0 0 0.8 0.45 0.03
+end model
+
+# A jackhammer
+model jackhammer
+made-of steel
+prop jackhammer 0 0 0 0.75 0.4 0.03
+end model
+
+# An air compressor
+model air-compressor
+made-of steel
+prop air-compressor 0 0 0 0.55 0.08 0.03
+end model
+
+# A drill on a stand
+model column-drill
+made-of steel
+prop column-drill 0 0 0 0.05 0.25 0.4
+end model
+
+# == In a workshop
+
+# A stack of tyres
+model tyre-stack
+made-of plastic
+prop tyre-stack 0 0 0 0.02 0.02 0.024
+end model
+
+# A hoist for engines
+model engine-hoist
+made-of steel
+prop engine-hoist 0 0 0 0.55 0.05 0.03
+end model
+
+# A jack on wheels
+model trolley-jack
+made-of steel
+prop trolley-jack 0 0 0 0.6 0.05 0.03
+end model
+
+# A pressure washer
+model pressure-washer
+made-of plastic
+prop pressure-washer 0 0 0 0.75 0.5 0.02
+end model
+
+# A leaf blower
+model leaf-blower
+made-of plastic
+prop leaf-blower 0 0 0 0.7 0.25 0.02
+end model
+
+# A chainsaw
+model chainsaw
+made-of plastic
+prop chainsaw 0 0 0 0.8 0.2 0.02
+end model
+
+# A vise
+model bench-vise
+made-of steel
+prop bench-vise 0 0 0 0.05 0.2 0.45
+end model
+
+# A table saw
+model table-saw
+made-of steel
+prop table-saw 0 0 0 0.35 0.36 0.38
+end model
+
+# A water heater
+model water-heater
+made-of steel
+prop water-heater 0 0 0 0.6 0.6 0.57
+end model
+
+# === Rooms, music and museums
+
+# == For a bath and a kitchen
+
+# A bath tub on feet
+model clawfoot-tub
+made-of steel
+prop clawfoot-tub 0 0 0 0.05 0.25 0.3
+end model
+
+# A toilet
+model toilet
+made-of stone
+prop toilet 0 0 0 0.8 0.8 0.78
+end model
+
+# A shower cabin
+model shower-cabin
+made-of glass
+prop shower-cabin 0 0 0 0.75 0.76 0.74
+end model
+
+# A wash basin with a cupboard and a mirror
+model vanity-unit
+made-of wood
+prop vanity-unit 0 0 0 0.35 0.22 0.12
+end model
+
+# A kitchen island with stools
+model kitchen-island
+made-of wood
+prop kitchen-island 0 0 0 0.08 0.2 0.28
+end model
+
+# A hood over a cooker
+model range-hood
+made-of steel
+prop range-hood 0 0 0 0.5 0.51 0.53
+end model
+
+# A fridge for wine
+model wine-fridge
+made-of steel
+prop wine-fridge 0 0 0 0.03 0.03 0.035
+end model
+
+# A chest freezer for a garage
+model chest-freezer
+made-of plastic
+prop chest-freezer 0 0 0 0.75 0.76 0.74
+end model
+
+# == For a child's room
+
+# A table to change a baby on
+model changing-table
+made-of wood
+prop changing-table 0 0 0 0.75 0.74 0.7
+end model
+
+# A playpen with toys
+model playpen
+made-of wood
+prop playpen 0 0 0 0.5 0.32 0.16
+end model
+
+# A toy kitchen
+model toy-kitchen
+made-of wood
+prop toy-kitchen 0 0 0 0.6 0.22 0.28
+end model
+
+# A tipi to play in
+model play-tipi
+made-of cloth
+prop play-tipi 0 0 0 0.78 0.74 0.66
+end model
+
+# A bed up a ladder with a desk below
+model loft-bed
+made-of wood
+prop loft-bed 0 0 0 0.5 0.33 0.17
+end model
+
+# A mobile over a cradle
+model baby-mobile
+made-of wood
+prop baby-mobile 0 0 0 0.5 0.6 0.62
+end model
+
+# A heap of cushions with books
+model reading-nook
+made-of cloth
+prop reading-nook 0 0 0 0.3 0.2 0.4
+end model
+
+# == To rest and to work
+
+# A chair for a player
+model gaming-chair
+made-of cloth
+prop gaming-chair 0 0 0 0.55 0.03 0.03
+end model
+
+# A corner sofa
+model corner-sofa
+made-of cloth
+prop corner-sofa 0 0 0 0.3 0.33 0.36
+end model
+
+# Three tables that fit together
+model nested-tables
+made-of wood
+prop nested-tables 0 0 0 0.45 0.27 0.12
+end model
+
+# A folding screen
+model room-divider
+made-of wood
+prop room-divider 0 0 0 0.7 0.6 0.42
+end model
+
+# A desk to stand at
+model standing-desk
+made-of wood
+prop standing-desk 0 0 0 0.5 0.33 0.17
+end model
+
+# A desk between screens
+model office-cubicle
+made-of cloth
+prop office-cubicle 0 0 0 0.25 0.32 0.42
+end model
+
+# A flip chart
+model flip-chart
+made-of wood
+prop flip-chart 0 0 0 0.75 0.75 0.72
+end model
+
+# A small room to telephone in
+model phone-pod
+made-of wood
+prop phone-pod 0 0 0 0.1 0.22 0.26
+end model
+
+# == Instruments and sound
+
+# A grand piano
+model grand-piano
+made-of wood
+prop grand-piano 0 0 0 0.015 0.015 0.018
+end model
+
+# A cello on its stand
+model cello
+made-of wood
+prop cello 0 0 0 0.42 0.15 0.04
+end model
+
+# A harp
+model harp
+made-of wood
+prop harp 0 0 0 0.55 0.36 0.08
+end model
+
+# An accordion
+model accordion
+made-of plastic
+prop accordion 0 0 0 0.55 0.03 0.03
+end model
+
+# A banjo
+model banjo
+made-of wood
+prop banjo 0 0 0 0.5 0.3 0.12
+end model
+
+# Two record decks and a mixer
+model dj-decks
+made-of plastic
+prop dj-decks 0 0 0 0.02 0.02 0.025
+end model
+
+# Loudspeakers for a stage
+model loudspeaker-tower
+made-of wood
+prop loudspeaker-tower 0 0 0 0.025 0.025 0.03
+end model
+
+# A music stand
+model music-stand
+made-of steel
+prop music-stand 0 0 0 0.05 0.05 0.06
+end model
+
+# A gong
+model gong
+made-of steel
+prop gong 0 0 0 0.55 0.36 0.1
+end model
+
+# == In a museum
+
+# The skull of a dinosaur
+model dinosaur-skull
+made-of stone
+prop dinosaur-skull 0 0 0 0.5 0.38 0.22
+end model
+
+# A suit of armor
+model suit-of-armor
+made-of steel
+prop suit-of-armor 0 0 0 0.42 0.43 0.45
+end model
+
+# The coffin of a pharaoh
+model sarcophagus
+made-of wood
+prop sarcophagus 0 0 0 0.62 0.42 0.08
+end model
+
+# A tall model of a rocket
+model model-rocket
+made-of plastic
+prop model-rocket 0 0 0 0.78 0.78 0.76
+end model
+
+# The suit of an astronaut
+model space-suit
+made-of cloth
+prop space-suit 0 0 0 0.8 0.8 0.78
+end model
+
+# A meteorite on a stand
+model meteorite
+made-of stone
+prop meteorite 0 0 0 0.1 0.085 0.08
+end model
+
+# Butterflies behind glass
+model butterfly-case
+made-of wood
+prop butterfly-case 0 0 0 0.35 0.2 0.09
+end model
+
+# == At the dentist and in a gym
+
+# The chair of a dentist
+model dentist-chair
+made-of cloth
+prop dentist-chair 0 0 0 0.1 0.35 0.42 lit
+end model
+
+# A wall to climb
+model climbing-wall
+made-of wood
+prop climbing-wall 0 0 0 0.5 0.5 0.48
+end model
+
+# A spinning bike
+model spin-bike
+made-of steel
+prop spin-bike 0 0 0 0.05 0.05 0.06
+end model
+
+# A machine to climb stairs on
+model stair-climber
+made-of steel
+prop stair-climber 0 0 0 0.07 0.07 0.08
+end model
+
+# === More to eat and drink
+
+# == Feasts from the sea and the oven
+
+# A lobster on a dish
+model lobster
+made-of cloth
+prop lobster 0 0 0 0.6 0.05 0.02
+end model
+
+# Oysters on ice
+model oysters
+made-of stone
+prop oysters 0 0 0 0.4 0.38 0.34
+end model
+
+# Paella in its pan
+model paella
+made-of cloth
+prop paella 0 0 0 0.75 0.42 0.05
+end model
+
+# Shrimps in a glass
+model shrimp-cocktail
+made-of cloth
+prop shrimp-cocktail 0 0 0 0.78 0.3 0.16
+end model
+
+# A roast turkey
+model turkey
+made-of cloth
+prop turkey 0 0 0 0.5 0.22 0.06
+end model
+
+# A ham with cloves
+model glazed-ham
+made-of cloth
+prop glazed-ham 0 0 0 0.6 0.2 0.12
+end model
+
+# Ribs on a board
+model ribs
+made-of cloth
+prop ribs 0 0 0 0.4 0.1 0.03
+end model
+
+# Cheese and grapes on a board
+model cheese-board
+made-of cloth
+prop cheese-board 0 0 0 0.8 0.55 0.12
+end model
+
+# Lasagna in its dish
+model lasagna
+made-of cloth
+prop lasagna 0 0 0 0.6 0.14 0.04
+end model
+
+# == From kitchens of the world
+
+# A burrito in foil
+model burrito
+made-of cloth
+prop burrito 0 0 0 0.72 0.55 0.33
+end model
+
+# A kebab in bread
+model kebab
+made-of cloth
+prop kebab 0 0 0 0.72 0.5 0.28
+end model
+
+# Dumplings in a steamer
+model dim-sum
+made-of wood
+prop dim-sum 0 0 0 0.6 0.42 0.22
+end model
+
+# A bowl of rice and fish
+model poke-bowl
+made-of cloth
+prop poke-bowl 0 0 0 0.08 0.1 0.14
+end model
+
+# Falafel with a dip
+model falafel
+made-of cloth
+prop falafel 0 0 0 0.35 0.17 0.05
+end model
+
+# Curry with rice
+model curry
+made-of cloth
+prop curry 0 0 0 0.65 0.28 0.04
+end model
+
+# Spring rolls
+model spring-rolls
+made-of cloth
+prop spring-rolls 0 0 0 0.55 0.3 0.09
+end model
+
+# A bowl of ramen
+model ramen
+made-of cloth
+prop ramen 0 0 0 0.55 0.06 0.04
+end model
+
+# Filled pasties on a board
+model empanadas
+made-of cloth
+prop empanadas 0 0 0 0.62 0.34 0.1
+end model
+
+# == Breakfast, sweets and drinks
+
+# Waffles with fruit
+model waffles
+made-of cloth
+prop waffles 0 0 0 0.65 0.36 0.1
+end model
+
+# A bagel with cream cheese
+model bagel
+made-of cloth
+prop bagel 0 0 0 0.58 0.3 0.08
+end model
+
+# A birthday cake with candles
+model birthday-cake
+made-of cloth
+prop birthday-cake 0 0 0 0.75 0.4 0.45 lit
+end model
+
+# A gingerbread house
+model gingerbread-house
+made-of cloth
+prop gingerbread-house 0 0 0 0.42 0.19 0.06
+end model
+
+# An ice-cream sundae
+model sundae
+made-of glass
+prop sundae 0 0 0 0.55 0.25 0.28
+end model
+
+# A smoothie with a straw
+model smoothie
+made-of glass
+prop smoothie 0 0 0 0.45 0.05 0.2
+end model
+
+# A bubble tea
+model bubble-tea
+made-of plastic
+prop bubble-tea 0 0 0 0.6 0.4 0.24
+end model
+
+# A drink in a coconut
+model coconut-drink
+made-of cloth
+prop coconut-drink 0 0 0 0.32 0.18 0.08
+end model
+
+# A basket of pastries
+model pastry-basket
+made-of wood
+prop pastry-basket 0 0 0 0.55 0.36 0.16
+end model
+
+# === Parks, squares and street life
+
+# == In a park
+
+# A seahorse on a spring to rock on
+model spring-rider
+made-of plastic
+prop spring-rider 0 0 0 0.1 0.3 0.6
+end model
+
+# A chess table with seats
+model stone-chess-table
+made-of concrete
+prop stone-chess-table 0 0 0 0.55 0.53 0.5
+end model
+
+# A round bed of flowers
+model flower-bed
+made-of cloth
+prop flower-bed 0 0 0 0.75 0.15 0.3
+end model
+
+# An arched bridge over a pond
+model arched-bridge
+made-of wood
+prop arched-bridge 0 0 0 0.5 0.3 0.14
+end model
+
+# A signpost for walkers
+model trail-signs
+made-of wood
+prop trail-signs 0 0 0 0.5 0.33 0.17
+end model
+
+# A campfire in a ring of stones
+model campfire-ring
+made-of stone
+prop campfire-ring 0 0 0 0.42 0.4 0.37 lit
+end model
+
+# A bandstand
+model bandstand
+made-of wood
+prop bandstand 0 0 0 0.75 0.76 0.74
+end model
+
+# A round seat under a small roof
+model shelter-seat
+made-of wood
+prop shelter-seat 0 0 0 0.55 0.36 0.18
+end model
+
+# A stone with a map of a park
+model park-map-stone
+made-of stone
+prop park-map-stone 0 0 0 0.5 0.48 0.45
+end model
+
+# == Carts and stalls
+
+# A hot dog cart
+model hot-dog-cart
+made-of steel
+prop hot-dog-cart 0 0 0 0.75 0.1 0.05
+end model
+
+# A cart of flowers
+model flower-cart
+made-of wood
+prop flower-cart 0 0 0 0.1 0.32 0.24
+end model
+
+# A kiosk for newspapers
+model newspaper-kiosk
+made-of wood
+prop newspaper-kiosk 0 0 0 0.05 0.2 0.14
+end model
+
+# A stand to have shoes shined
+model shoeshine-stand
+made-of wood
+prop shoeshine-stand 0 0 0 0.4 0.1 0.05
+end model
+
+# A bunch of balloons on a stand
+model balloon-stand
+made-of plastic
+prop balloon-stand 0 0 0 0.75 0.1 0.1
+end model
+
+# A popcorn cart on tall wheels
+model popcorn-cart
+made-of steel
+prop popcorn-cart 0 0 0 0.7 0.06 0.04
+end model
+
+# Two bicycles in a dock to borrow
+model bike-share
+made-of steel
+prop bike-share 0 0 0 0.05 0.3 0.55
+end model
+
+# A charging post for two cars
+model car-charger
+made-of plastic
+prop car-charger 0 0 0 0.8 0.8 0.78 lit
+end model
+
+# == Signs, gates and towers
+
+# A tall advertising screen
+model advert-totem
+made-of steel
+prop advert-totem 0 0 0 0.03 0.035 0.04 lit
+end model
+
+# An old gas lamp
+model gas-lamp
+made-of steel
+prop gas-lamp 0 0 0 0.03 0.07 0.05 lit
+end model
+
+# A barrier for a car park
+model barrier-arm
+made-of steel
+prop barrier-arm 0 0 0 0.75 0.5 0.03
+end model
+
+# A booth for a guard
+model guard-booth
+made-of wood
+prop guard-booth 0 0 0 0.78 0.78 0.75
+end model
+
+# A mast with cameras
+model camera-mast
+made-of steel
+prop camera-mast 0 0 0 0.5 0.52 0.54
+end model
+
+# A sign that forbids parking
+model no-parking-sign
+made-of steel
+prop no-parking-sign 0 0 0 0.6 0.03 0.03
+end model
+
+# A post that points to sights
+model finger-post
+made-of steel
+prop finger-post 0 0 0 0.02 0.05 0.035
+end model
+
+# Lockers for bicycles
+model bike-locker
+made-of steel
+prop bike-locker 0 0 0 0.3 0.36 0.38
+end model
+
+# A hut for lifeguards with a ramp
+model lifeguard-hut
+made-of wood
+prop lifeguard-hut 0 0 0 0.25 0.55 0.65
+end model
+
+# == On a square
+
+# An obelisk
+model obelisk
+made-of stone
+prop obelisk 0 0 0 0.62 0.58 0.5
+end model
+
+# A statue of a horse
+model horse-statue
+made-of steel
+prop horse-statue 0 0 0 0.13 0.24 0.18
+end model
+
+# A statue on a column
+model hero-statue
+made-of steel
+prop hero-statue 0 0 0 0.3 0.2 0.1
+end model
+
+# A wide fountain for a square
+model plaza-fountain
+made-of stone
+prop plaza-fountain 0 0 0 0.58 0.55 0.49
+end model
+
+# An old cannon
+model old-cannon
+made-of steel
+prop old-cannon 0 0 0 0.05 0.055 0.06
+end model
+
+# A small clock tower
+model clock-tower
+made-of stone
+prop clock-tower 0 0 0 0.45 0.2 0.12 lit
+end model
+
+# A sculpture of a whale's tail
+model whale-sculpture
+made-of steel
+prop whale-sculpture 0 0 0 0.3 0.36 0.4
+end model
+
+# A sculpture of a ball cut open
+model sphere-sculpture
+made-of steel
+prop sphere-sculpture 0 0 0 0.6 0.05 0.03
+end model
+
+# Tall chess pieces on a board
+model giant-chess
+made-of plastic
+prop giant-chess 0 0 0 0.75 0.74 0.7
+end model
