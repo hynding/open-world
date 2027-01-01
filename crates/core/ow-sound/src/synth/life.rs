@@ -475,6 +475,26 @@ pub(super) fn cheer() -> Tape {
     out
 }
 
+pub(super) fn ooh() -> Tape {
+    // A crowd that looks up, each a little after the other: the breath goes up and sinks away.
+    const LASTS_S: f32 = 1.5;
+    let mut out = Tape::blank(2.1);
+    let mut rng = SeededRng::new(5_421);
+    for one in 0..9 {
+        let hz = rng.range(135.0, 330.0) as f32;
+        let sigh = Tape::voice(
+            LASTS_S,
+            move |t| hz * (1.0 + 0.22 * hump(t, 0.9) - 0.12 * t / LASTS_S),
+            if one % 3 == 0 { (AH, AH) } else { (OO, OO) },
+            0.35,
+            5_422 + one,
+        )
+        .shaped(|t| (t / 0.16).min(1.0) * ((LASTS_S - t) / 1.1).clamp(0.0, 1.0));
+        out = out.with_at(&sigh, rng.range(0.0, 0.45) as f32, 0.7);
+    }
+    out
+}
+
 /// How the pitch goes over a few words: to where, as a share of where it began, over how much
 /// of their end.
 type Lilt = (f32, f32);

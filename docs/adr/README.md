@@ -612,3 +612,4 @@ core crate, and any exception to the engineering standards.
 | [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |
 | [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
 | [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
+| [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |

@@ -220,6 +220,17 @@ impl Display {
             .collect()
     }
 
+    /// Those that are let off after `before_s` and until `now_s`.
+    pub(crate) fn launches(&self, before_s: f64, now_s: f64) -> Vec<Shell> {
+        self.between(before_s, now_s)
+            .into_iter()
+            .filter(|shell| {
+                let let_off_s = shell.bursts_s - shell.rises_for_s;
+                let_off_s > before_s && let_off_s <= now_s
+            })
+            .collect()
+    }
+
     /// All that were let off in the display and might be seen between two times.
     fn between(&self, before_s: f64, now_s: f64) -> Vec<Shell> {
         let Some(from_s) = self.from_s else {
