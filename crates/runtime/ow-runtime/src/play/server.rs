@@ -120,6 +120,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 mod treetops;
+mod trial;
 pub(in crate::play) use damage::{Afloat, Post, posts_afloat, posts_beside, posts_of};
 pub(in crate::play) use town::mail_on_foot;
 mod atop;
@@ -284,6 +285,7 @@ pub use traffic::{BreakdownWatch, RefuelWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
 pub use trams::TramWatch;
 pub use treetops::TreetopWatch;
+pub(in crate::play) use trial::TrialRows;
 pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
 pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
@@ -1662,6 +1664,8 @@ pub struct PlayServer {
     across_told: (usize, usize),
     /// Where the neighbours' players who can see over the edge are.
     viewers: Vec<Geodetic>,
+    /// What an experiment does to the town, and what it looks at.
+    trial: Option<Box<trial::Underway>>,
     /// The areas of the neighbours heard from of late: they put out the
     /// townspeople and the traffic there, and this server does not.
     ceded: Vec<ow_session::ServerArea>,
@@ -1854,6 +1858,7 @@ impl PlayServer {
         let mut meters = meters::Meters::default();
         let mut regard_rules = ow_agents::RegardRules::default();
         let mut street_rules = ow_agents::StreetRules::default();
+        let mut chance = ow_rules::ChanceRules::default();
         let mut run_rules = ow_agents::RunRules::default();
         let mut daily_rules = ow_agents::DailyRules::default();
         let mut group_rules = ow_agents::GroupRules::default();
@@ -1998,6 +2003,7 @@ impl PlayServer {
             .and_then(|()| meters.rules.apply(&rules))
             .and_then(|()| regard_rules.apply(&rules))
             .and_then(|()| street_rules.apply(&rules))
+            .and_then(|()| chance.apply(&rules))
             .and_then(|()| run_rules.apply(&rules))
             .and_then(|()| daily_rules.apply(&rules))
             .and_then(|()| group_rules.apply(&rules))
@@ -2191,6 +2197,7 @@ impl PlayServer {
                     },
                 ),
             )
+            .with_chance(chance)
             .with_halls(hall_rules)
             .with_street_life(night_rules, delivery_rules, quarrel_rules)
             .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
@@ -2204,6 +2211,7 @@ impl PlayServer {
                     refuel_rules,
                     bus_lines,
                 );
+                traffic.draw_of(chance);
                 traffic.know_halls(config_at_start.halls.clone(), gala_rules);
                 let stations = config_at_start.stations.fire.iter();
                 traffic.set_stations(stations.map(|it| (it.name.clone(), it.place)));
@@ -2339,6 +2347,7 @@ impl PlayServer {
             across: BTreeMap::new(),
             across_told: (0, 0),
             viewers: Vec::new(),
+            trial: None,
             ceded: Vec::new(),
             waiting: BTreeMap::new(),
             script: script::ScenarioScript::default(),
@@ -2368,6 +2377,12 @@ impl PlayServer {
         }
     }
 
+    /// What is wrong with the rules the session was given, if anything: then it goes by the
+    /// presets.
+    pub(in crate::play) fn rule_problem(&self) -> Option<&str> {
+        self.rule_problem.as_deref()
+    }
+
     /// Every rule this session reads, with the value in force: the
     /// presets with the scenario's and the session's rules laid over
     /// them. Written out with `RuleSet::to_text`, it is a rule file that
@@ -2377,6 +2392,16 @@ impl PlayServer {
         for part in [
             self.afloat.rule_set(),
             self.town.economy.rule_set(),
+            self.town.chance.rule_set(),
+            self.town.street.rule_set(),
+            self.town.running.rule_set(),
+            self.town.daily.rule_set(),
+            self.town.groups.rule_set(),
+            self.town.life.rule_set(),
+            self.town.regard.rule_set(),
+            self.town.rounds.rule_set(),
+            self.town.till.rule_set(),
+            self.town.trade.rule_set(),
             self.town.work.rule_set(),
             self.town.hire.rule_set(),
             self.town.fares.rule_set(),
@@ -5297,6 +5322,7 @@ impl ServerModule for PlayServer {
         self.take_handovers(context);
         self.keep_time(context);
         self.take_across(context);
+        self.step_trial(context);
         self.seat_arrivals(context);
         self.mount_arrivals(context);
         for peer in &peers {
@@ -5685,6 +5711,7 @@ impl ServerModule for PlayServer {
         self.show_across(context.clock.tick().0, context);
         self.tell(context.clock.tick().0, context);
         self.after_tick(&inputs, &peers, context);
+        self.take_census(context);
     }
 }
 

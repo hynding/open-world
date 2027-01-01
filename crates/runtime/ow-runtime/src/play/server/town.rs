@@ -20,6 +20,7 @@ mod chats;
 mod company;
 mod concert;
 mod crossing;
+mod crowd;
 mod deliveries;
 mod doings;
 mod drivers;
@@ -144,6 +145,7 @@ pub(super) use company::on_foot;
 use company::{Hired, Passenger};
 use concert::Concert;
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
+use crowd::Crowd;
 pub(super) use inspected::Around;
 use market::Market;
 use onward::Onward;
@@ -652,6 +654,8 @@ struct Person {
     races: bool,
     /// Whether what they walk along is a wide path without cars.
     on_wide_path: bool,
+    /// Whether they are on a path and not beside a street.
+    on_path: bool,
     /// Whoever they last heard play, or the stall they last looked at.
     heard: Option<u64>,
     /// Whether they came for a market.
@@ -721,9 +725,10 @@ pub(super) struct Town {
     /// that a mission has players keep whole.
     fair_game: std::collections::BTreeSet<u64>,
     /// How people remember what was done to them.
-    regard: RegardRules,
+    pub(super) regard: RegardRules,
     /// How music is played on the streets.
     pub(super) street: StreetRules,
+    pub(super) chance: ow_rules::ChanceRules,
     /// What there has been of it in this session.
     street_watch: StreetWatch,
     /// What people do on the street besides walking along it.
@@ -766,7 +771,7 @@ pub(super) struct Town {
     /// The trucks there are that people have come out of their houses for, by number.
     called_out: Vec<u64>,
     /// How people run.
-    running: RunRules,
+    pub(super) running: RunRules,
     run_watch: RunWatch,
     /// How far the morning of a race has come, whether there is a race now, and whether that
     /// has been asked before.
@@ -1031,6 +1036,12 @@ impl Town {
             .map(|person| (person.id, person.place))
     }
 
+    /// Sets which draw of chance puts people on the streets.
+    pub(super) fn with_chance(mut self, chance: ow_rules::ChanceRules) -> Self {
+        self.chance = chance;
+        self
+    }
+
     /// Sets what is done in the buildings people walk into.
     pub(super) fn with_halls(mut self, rules: HallRules) -> Self {
         self.halls = halls::Halls::new(rules);
@@ -1121,6 +1132,7 @@ impl Town {
             regard,
             street,
             street_watch: StreetWatch::default(),
+            chance: ow_rules::ChanceRules::default(),
             daily,
             daily_watch: DailyWatch::default(),
             groups,
@@ -1289,6 +1301,7 @@ impl Town {
     fn roads_arrive(&mut self, tile: &BuiltTile) {
         let tile_seed =
             (u64::from(tile.id.level) << 56) ^ (u64::from(tile.id.x) << 28) ^ u64::from(tile.id.y);
+        let tile_seed = tile_seed ^ self.chance.salt();
         let mut stretches = Vec::new();
         let stops = stops_of(tile);
         for (number, road) in tile.roads.iter().enumerate() {
@@ -1346,6 +1359,8 @@ impl Town {
             } else {
                 (WALKER_EVERY_M, 1.0)
             };
+            // With nobody about at all there is a place every so many thousand kilometres.
+            let walker_every_m = walker_every_m / self.street.people.max(1e-6);
             let places = (length / walker_every_m).floor() as usize;
             let is_wide_path = road.kind == RoadKind::Path && side_m >= race::WIDE_SIDE_M;
             let race_every_m = self.running.race_every_m.max(LEAST_BETWEEN_RUNNERS_M);
@@ -1611,6 +1626,7 @@ impl Town {
                         runs: runs.is_some(),
                         races: slot.races,
                         on_wide_path,
+                        on_path: stretch.kind == RoadKind::Path,
                         heard: None,
                         at_market: false,
                         home: None,
@@ -1926,6 +1942,7 @@ impl Town {
             .map(|person| person.place)
             .chain(in_groups)
             .collect();
+        let crowd = Crowd::among(&self.people, self.street.crowding);
         for person in &mut self.people {
             if person.composure.is_down()
                 || person.composure.is_fighting()
@@ -1968,6 +1985,9 @@ impl Town {
             };
             // Whoever has sore legs limps.
             let pace = pace * person.fighter.pace(&self.strike);
+            let (pace, keeps_in_m) = crowd.as_ref().map_or((pace, 0.0), |crowd| {
+                (pace * crowd.pace(person), crowd::keeps_in_m(person))
+            });
             let before = person.place;
             let (position, heading_rad) = if person.crossing.is_some() {
                 let speed_m_s = person.walker.speed_m_s * pace;
@@ -2062,6 +2082,9 @@ impl Town {
             if round_m.abs() > wanted_m.abs() {
                 wanted_m = round_m;
             }
+            if wanted_m == 0.0 {
+                wanted_m = keeps_in_m;
+            }
             person.aside_m += (wanted_m - person.aside_m).clamp(-most_m, most_m);
             watch.most_aside_m = watch.most_aside_m.max(person.aside_m.abs());
             let position = (
@@ -2070,7 +2093,7 @@ impl Town {
             );
             let mut place = offset(&person.frame, position.0, position.1, person.place.height_m);
             if let Some(height) =
-                ground.surface_m(place.latitude_rad, place.longitude_rad, before.height_m)
+                ground.walked_on_m(place.latitude_rad, place.longitude_rad, before.height_m)
             {
                 place.height_m = height;
             }
@@ -2191,6 +2214,11 @@ impl Town {
             .iter()
             .filter(|unit| unit.is_set_up() && unit.shop.is_open(hour, &self.economy))
             .count()
+    }
+
+    /// The number of everyone on the streets who is on their own feet, and where they are.
+    pub(super) fn people_by_number(&self) -> impl Iterator<Item = (u64, Geodetic)> + '_ {
+        self.people.iter().map(|person| (person.id, person.place))
     }
 
     /// Where everyone on the streets is.
