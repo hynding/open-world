@@ -1,0 +1,19 @@
+[package]
+name = "ow-mod-maker"
+description = "Makes a mod the game can read out of a model or a map made for another program."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-geo.workspace = true
+ow-math.workspace = true
+ow-mods.workspace = true
+ow-port-import.workspace = true
+ow-port-models.workspace = true
+ow-port-render.workspace = true
+
+[lints]
+workspace = true

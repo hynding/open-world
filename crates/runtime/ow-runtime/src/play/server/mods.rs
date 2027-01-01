@@ -259,11 +259,12 @@ fn held_by(it: &Mod) -> String {
         .map(|permission| permission.allows())
         .collect();
     format!(
-        "{} rules, {} items, {} models, {} places, {} files, {}",
+        "{} rules, {} items, {} models, {} places, {} characters, {} files, {}",
         it.rules.len(),
         it.items.len(),
         it.things.models.len(),
         it.things.places.len(),
+        it.things.characters.len(),
         it.things.files.len(),
         match (it.script.is_empty(), may.is_empty()) {
             (true, _) => "no script".to_owned(),
@@ -309,6 +310,12 @@ pub fn look_over(it: &Mod, script: &mut dyn ScriptPort) -> ModLookedOver {
 }
 
 impl Mods {
+    /// How many characters there are for players to be.
+    pub(super) fn characters(&self) -> usize {
+        let all = self.loaded.iter();
+        all.map(|loaded| loaded.it.things.characters.len()).sum()
+    }
+
     pub(super) fn new(mods: &[Mod], problems: Vec<String>, seed: u64) -> Self {
         let (mut first_place, mut first_file) = (0, 0);
         let contents = |it: &Mod| -> Vec<Arc<[u8]>> {

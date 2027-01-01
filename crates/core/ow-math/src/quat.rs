@@ -59,6 +59,21 @@ macro_rules! quat_type {
                 Self::from_axis_angle(axis.normalize_or($vec3::X), sin.min(1.0).asin())
             }
 
+            /// The shortest turn that takes the direction `from` to the direction `to`. None at
+            /// all where either is no direction.
+            pub fn between(from: $vec3, to: $vec3) -> Self {
+                let (Some(from), Some(to)) = (from.try_normalize(), to.try_normalize()) else {
+                    return Self::default();
+                };
+                let cos = from.dot(to);
+                if cos < -0.999_999 {
+                    // Half a turn, about anything across it.
+                    return Self::from_axis_angle(from.any_orthonormal(), (-1.0 as $scalar).acos());
+                }
+                let across = from.cross(to);
+                Self::from_xyzw(across.x, across.y, across.z, 1.0 + cos).normalize()
+            }
+
             /// Yaw about Y, then pitch about X, then roll about Z, in radians.
             /// This is the order a camera or vehicle uses in a Y-up frame.
             pub fn from_yaw_pitch_roll(yaw: $scalar, pitch: $scalar, roll: $scalar) -> Self {
@@ -250,6 +265,19 @@ mod tests {
             let up = DQuat::leaning_to(normal).rotate(DVec3::Y);
             assert!(up.approx_eq(normal, 1e-12), "{up:?} for {normal:?}");
         }
+    }
+
+    #[test]
+    fn the_shortest_turn_goes_from_one_direction_to_the_other() {
+        let mut rng = SeededRng::new(5);
+        for _ in 0..200 {
+            let [from, to] = [0, 1].map(|_| random_quat(&mut rng).rotate(DVec3::X));
+            let turn = DQuat::between(from * 3.0, to);
+            assert!(turn.rotate(from).approx_eq(to, 1e-9), "{from:?} {to:?}");
+            let about = DQuat::between(from, -from);
+            assert!(about.rotate(from).approx_eq(-from, 1e-9));
+        }
+        assert_eq!(DQuat::between(DVec3::ZERO, DVec3::X), DQuat::IDENTITY);
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::SeededRng;
-use ow_port_models::{ModelData, ModelLimits, ModelPort};
+use ow_port_models::{HumanBone, ModelData, ModelLimits, ModelPort, VertexBones};
 
 /// How many spoiled copies of a good file an adapter is given.
 const SPOILED: u32 = 3_000;
@@ -54,8 +54,27 @@ fn two_triangles(put: &[(&str, &str)]) -> Vec<u8> {
     glb(&json, &triangle())
 }
 
+/// Says what is wrong with how the vertices of a mesh are tied to so many bones.
+fn fits(tied: &VertexBones, vertices: usize, bones: usize) -> Result<(), String> {
+    ensure(
+        tied.bones.len() == vertices && tied.shares.len() == vertices,
+        || "vertices that are tied to nothing".to_owned(),
+    )?;
+    ensure(
+        (tied.bones.iter().flatten()).all(|bone| usize::from(*bone) < bones),
+        || "a vertex tied to a bone that is not there".to_owned(),
+    )?;
+    let adds_up = |shares: &[f32; 4]| {
+        shares.iter().all(|share| (0.0..=1.0).contains(share))
+            && (shares.iter().sum::<f32>() - 1.0).abs() < 0.01
+    };
+    ensure(tied.shares.iter().all(adds_up), || {
+        "shares that do not add up to 1".to_owned()
+    })
+}
+
 /// Says what is wrong with a decoded model that the port does not allow.
-fn sound(model: &ModelData, limits: ModelLimits) -> Result<(), String> {
+pub(crate) fn sound(model: &ModelData, limits: ModelLimits) -> Result<(), String> {
     let (mut vertices, mut indices) = (0, 0);
     for (at, node) in model.nodes.iter().enumerate() {
         ensure(node.parent.is_none_or(|parent| parent < at), || {
@@ -64,12 +83,41 @@ fn sound(model: &ModelData, limits: ModelLimits) -> Result<(), String> {
         for primitive in &node.primitives {
             must(primitive.mesh.validate(), "a mesh of the model")?;
             vertices += primitive.mesh.positions.len();
+            if let Some(tied) = &primitive.bones {
+                let skin = node.skin.and_then(|skin| model.skins.get(skin));
+                let skin = skin.ok_or("bones of a skin that is not there")?;
+                fits(tied, primitive.mesh.positions.len(), skin.bones.len())?;
+            }
             indices += primitive.mesh.indices.len();
             ensure(
                 (primitive.material).is_none_or(|it| it < model.materials.len()),
                 || "a material that is not there".to_owned(),
             )?;
         }
+    }
+    for bone in model.skins.iter().flat_map(|skin| &skin.bones) {
+        ensure(bone.node < model.nodes.len(), || {
+            "a bone that is no node".to_owned()
+        })?;
+        ensure(
+            bone.from_mesh.iter().flatten().all(|it| it.is_finite()),
+            || "a bone that is at no place".to_owned(),
+        )?;
+    }
+    if let Some(character) = &model.character {
+        for bone in HumanBone::ALL.iter().filter(|bone| bone.is_needed()) {
+            ensure(character.node(*bone).is_some(), || {
+                format!("somebody without a {}", bone.word())
+            })?;
+        }
+        let mut bones: Vec<_> = character.bones.iter().map(|(bone, _)| *bone).collect();
+        bones.sort();
+        bones.dedup();
+        ensure(
+            bones.len() == character.bones.len()
+                && (character.bones.iter()).all(|(_, node)| *node < model.nodes.len()),
+            || "a bone that is there twice or is no node".to_owned(),
+        )?;
     }
     for texture in &model.textures {
         must(texture.validate(), "a texture of the model")?;

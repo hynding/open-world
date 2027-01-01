@@ -34,6 +34,8 @@ pub const MOST_PEOPLE: usize = 24;
 pub const MOST_LINES: usize = 4;
 /// The longest line one of them says, in characters.
 pub const LONGEST_LINE: usize = 100;
+/// The most characters that one mod has for players to be.
+pub const MOST_CHARACTERS: usize = 8;
 /// The most sounds that the places of one mod make by themselves.
 pub const MOST_PLACE_SOUNDS: usize = 16;
 
@@ -203,14 +205,36 @@ pub struct Person {
 impl Person {
     /// Their name as players read it.
     pub fn shown_name(&self) -> String {
-        let mut letters = self.name.chars();
-        let first = letters.next().map(|letter| letter.to_ascii_uppercase());
-        first
-            .into_iter()
-            .chain(letters)
-            .map(|letter| if letter == '-' { ' ' } else { letter })
-            .collect()
+        read_as(&self.name)
     }
+}
+
+/// A character that a player can choose to be. They look like it and are in all else like
+/// anybody: as tall, as fast and as easily hurt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Character {
+    /// What it is called.
+    pub name: String,
+    /// The name of the file it is in.
+    pub file: String,
+}
+
+impl Character {
+    /// Its name as players read it.
+    pub fn shown_name(&self) -> String {
+        read_as(&self.name)
+    }
+}
+
+/// A name as players read it: with a capital, and spaces for hyphens.
+fn read_as(name: &str) -> String {
+    let mut letters = name.chars();
+    let first = letters.next().map(|letter| letter.to_ascii_uppercase());
+    first
+        .into_iter()
+        .chain(letters)
+        .map(|letter| if letter == '-' { ' ' } else { letter })
+        .collect()
 }
 
 /// A sound that a place makes by itself.
@@ -237,6 +261,8 @@ pub struct Things {
     pub places: Vec<Place>,
     /// The people it puts in the world.
     pub people: Vec<Person>,
+    /// The characters it has for players to be.
+    pub characters: Vec<Character>,
     /// The files it brings, in the order they were written.
     pub files: Vec<FileNote>,
     /// What is heard at its places.
@@ -257,7 +283,7 @@ impl Things {
     }
 
     /// Reads models and places from text: the `file`, `model`, `place`, `use`, `sound`,
-    /// `person` and `says` lines of a mod, and those that change the map.
+    /// `person`, `says` and `character` lines of a mod, and those that change the map.
     pub fn parse(text: &str) -> Result<Self, ModError> {
         if text.len() > MOST_THINGS_BYTES {
             return Err(ModError::whole(format!(
@@ -460,6 +486,25 @@ impl ThingsReader {
                 }
                 person.says.push(words);
             }
+            "character" => {
+                let (name, file) = rest
+                    .split_once(char::is_whitespace)
+                    .ok_or("a character line is: character NAME FILE")?;
+                let name = id(Some(name), "a character's name")?;
+                let file = file.trim();
+                self.named(file, FileKind::Character)?;
+                let characters = &mut self.things.characters;
+                if characters.iter().any(|it| it.name == name) {
+                    return Err(format!("there are two characters called {name:?}"));
+                }
+                if characters.len() >= MOST_CHARACTERS {
+                    return Err(format!("a mod has at most {MOST_CHARACTERS} characters"));
+                }
+                characters.push(Character {
+                    name,
+                    file: file.to_owned(),
+                });
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -478,6 +523,7 @@ impl ThingsReader {
                 match kind {
                     FileKind::Model => "a model",
                     FileKind::Picture => "a picture",
+                    FileKind::Character => "a character",
                     FileKind::Sound => "a sound",
                 }
             )),
@@ -1035,6 +1081,28 @@ sound one tune.ogg 12 every 30
             assert_eq!(error.line, line, "{text:?}: {error}");
             assert!(error.reason.contains(word), "{text:?}: {error}");
         }
+    }
+
+    #[test]
+    fn characters_are_named_and_come_from_their_files() {
+        let text = "file cat.vrm\nfile sign.ktx2\ncharacter sea-cat cat.vrm\n";
+        let things = Things::parse(text).unwrap();
+        assert_eq!(things.characters[0].shown_name(), "Sea cat");
+        assert_eq!(things.characters[0].file, "cat.vrm");
+        for (more, why) in [
+            ("character other sign.ktx2", "not a character"),
+            ("character other dog.vrm", "no line before"),
+            ("character sea-cat cat.vrm", "two characters"),
+            ("character other", "NAME FILE"),
+            ("model a\nmesh cat.vrm 0 0 0 1\nend model", "not a model"),
+        ] {
+            let error = Things::parse(&format!("{text}{more}\n")).unwrap_err();
+            assert!(error.reason.contains(why), "{more:?}: {error}");
+        }
+        let many: String = (1..=MOST_CHARACTERS)
+            .map(|number| format!("character c{number} cat.vrm\n"))
+            .collect();
+        assert!(Things::parse(&format!("{text}{many}")).is_err());
     }
 
     #[test]

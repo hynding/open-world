@@ -74,7 +74,10 @@ pub fn triangulate(corners: &[(f64, f64)]) -> Vec<[usize; 3]> {
             }
             let blocked = turn > 0.0
                 && remaining.iter().any(|other| {
-                    ![before, here, after].contains(other) && inside(at(*other), a, b, c)
+                    let other = at(*other);
+                    // Where a cut runs to a hole, two corners are in one place. Neither is in
+                    // the way of the other.
+                    ![a, b, c].contains(&other) && inside(other, a, b, c)
                 });
             if blocked {
                 continue;
@@ -99,6 +102,99 @@ pub fn triangulate(corners: &[(f64, f64)]) -> Vec<[usize; 3]> {
         }
     }
     triangles
+}
+
+/// The most corners [`triangulate_around`] takes: the work grows with the square of how many
+/// there are, and faster where a polygon is crooked.
+pub const MOST_RING_CORNERS: usize = 1_000;
+
+/// Cuts a polygon with holes into triangles.
+///
+/// The first ring is its edge and the others are holes in it, each in metres east and north and
+/// running either way. Each triangle is three numbers of corners, counted on from ring to ring,
+/// counter-clockwise. Nothing comes of fewer than three corners or more than
+/// [`MOST_RING_CORNERS`].
+pub fn triangulate_around(rings: &[&[(f64, f64)]]) -> Vec<[usize; 3]> {
+    let all: Vec<(f64, f64)> = rings.iter().flat_map(|ring| ring.iter().copied()).collect();
+    let is_number = |corner: &(f64, f64)| corner.0.is_finite() && corner.1.is_finite();
+    if all.len() > MOST_RING_CORNERS || !all.iter().all(is_number) {
+        return Vec::new();
+    }
+    let mut first = 0;
+    let mut numbered: Vec<Vec<usize>> = Vec::new();
+    for (number, ring) in rings.iter().enumerate() {
+        let mut own: Vec<usize> = (first..first + ring.len()).collect();
+        first += ring.len();
+        // The edge runs counter-clockwise and the holes the other way.
+        if (signed_area_m2(ring) > 0.0) != (number == 0) {
+            own.reverse();
+        }
+        if own.len() >= 3 {
+            numbered.push(own);
+        } else if number == 0 {
+            return Vec::new();
+        }
+    }
+    let at = |index: usize| all.get(index).copied().unwrap_or((0.0, 0.0));
+    let mut numbered = numbered.into_iter();
+    let Some(mut edge) = numbered.next() else {
+        return Vec::new();
+    };
+    // The hole that reaches farthest east is joined to the edge first, or a cut to one could go
+    // through another.
+    let farthest = |hole: &[usize]| {
+        let corners = hole.iter().enumerate();
+        corners
+            .max_by(|(_, a), (_, b)| at(**a).0.total_cmp(&at(**b).0))
+            .map_or(0, |(place, _)| place)
+    };
+    let mut holes: Vec<(f64, Vec<usize>)> = numbered
+        .map(|mut hole| {
+            let begins = farthest(&hole);
+            hole.rotate_left(begins);
+            (hole.first().map_or(0.0, |first| at(*first).0), hole)
+        })
+        .collect();
+    holes.sort_by(|(a, _), (b, _)| b.total_cmp(a));
+    for (_, hole) in holes {
+        let Some(from) = hole.first().copied() else {
+            continue;
+        };
+        let to = sees(&edge, from, &at);
+        // Along the cut, round the hole, and back along the cut.
+        let there = edge.get(to).copied().unwrap_or(0);
+        let round = hole.iter().copied().chain([from, there]);
+        let after = (to + 1).min(edge.len());
+        edge.splice(after..after, round.collect::<Vec<_>>());
+    }
+    let corners: Vec<(f64, f64)> = edge.iter().map(|index| at(*index)).collect();
+    let back = |index: usize| edge.get(index).copied().unwrap_or(0);
+    let triangles = triangulate(&corners).into_iter();
+    triangles.map(|triangle| triangle.map(back)).collect()
+}
+
+/// The place in `edge` of the nearest corner that a straight line from the corner `from` reaches
+/// without crossing the edge.
+fn sees(edge: &[usize], from: usize, at: &impl Fn(usize) -> (f64, f64)) -> usize {
+    let eye = at(from);
+    let far = |corner: (f64, f64)| (corner.0 - eye.0).hypot(corner.1 - eye.1);
+    let mut nearest: Vec<(f64, usize)> = (edge.iter().enumerate())
+        .map(|(place, index)| (far(at(*index)), place))
+        .collect();
+    nearest.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let crosses = |to: (f64, f64)| {
+        (0..edge.len()).any(|place| {
+            let end = |place: usize| at(edge.get(place % edge.len()).copied().unwrap_or(0));
+            let (a, b) = (end(place), end(place + 1));
+            let apart = |p: f64, q: f64| (p > 0.0 && q < 0.0) || (p < 0.0 && q > 0.0);
+            apart(cross(eye, to, a), cross(eye, to, b)) && apart(cross(a, b, eye), cross(a, b, to))
+        })
+    };
+    let seen = nearest.iter().find(|(_, place)| {
+        let to = at(edge.get(*place).copied().unwrap_or(0));
+        !crosses(to)
+    });
+    seen.or(nearest.first()).map_or(0, |(_, place)| *place)
 }
 
 #[cfg(test)]
@@ -155,5 +251,45 @@ mod tests {
         // A bow-tie crosses itself; it must still return without hanging.
         let bow_tie = [(0.0, 0.0), (4.0, 4.0), (4.0, 0.0), (0.0, 4.0)];
         assert!(triangulate(&bow_tie).len() <= 2);
+    }
+
+    #[test]
+    fn holes_stay_open() {
+        let square = |x: f64, y: f64, side: f64| {
+            vec![(x, y), (x + side, y), (x + side, y + side), (x, y + side)]
+        };
+        let edge = square(0.0, 0.0, 10.0);
+        // Two of them, one running each way.
+        let mut second = square(5.0, 6.0, 3.0);
+        second.reverse();
+        let holes = [square(1.0, 1.0, 2.0), second];
+        let rings = [edge.as_slice(), &holes[0], &holes[1]];
+        let all: Vec<(f64, f64)> = rings.concat();
+        let triangles = triangulate_around(&rings);
+        let area: f64 = (triangles.iter())
+            .map(|triangle| {
+                let corners = triangle.map(|index| all[index]);
+                let area = signed_area_m2(&corners);
+                assert!(area >= -1e-9, "{corners:?}");
+                let middle = corners.iter().fold((0.0, 0.0), |sum, corner| {
+                    (sum.0 + corner.0 / 3.0, sum.1 + corner.1 / 3.0)
+                });
+                assert!(area < 1e-9 || !holes.iter().any(|hole| holds_point(hole, middle)));
+                area
+            })
+            .sum();
+        assert!((area - (100.0 - 4.0 - 9.0)).abs() < 1e-9, "{area}");
+    }
+
+    #[test]
+    fn rings_that_are_none_give_nothing() {
+        let line = [(0.0, 0.0), (1.0, 0.0)];
+        assert!(triangulate_around(&[]).is_empty());
+        assert!(triangulate_around(&[&line]).is_empty());
+        assert!(triangulate_around(&[&[(0.0, 0.0), (1.0, 0.0), (f64::NAN, 1.0)]]).is_empty());
+        let long = vec![(0.0, 0.0); MOST_RING_CORNERS + 1];
+        assert!(triangulate_around(&[&long]).is_empty());
+        // All in one place, or back and forth: whatever it gives, it ends.
+        let _ = triangulate_around(&[&[(0.0, 0.0); 40], &[(0.0, 0.0); 40]]);
     }
 }

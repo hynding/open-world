@@ -9,6 +9,7 @@
 //! - models made of simple solids, read from files or taken from the [`kit`], the places
 //!   they stand at, and what is heard there;
 //! - people who stand about, and what they say;
+//! - characters that players can choose to look like;
 //! - a script, which is called as things happen and may do no more than the
 //!   file says it does.
 //!
@@ -72,7 +73,7 @@ pub use permission::Permission;
 pub use rules::{MOST_TIMES, allowed_rules};
 pub use set::{MOST_MODS, arrange, conflicts};
 pub use things::{
-    Does, HEARD_M, LONGEST_LINE, MOST_LINES, MOST_MODELS, MOST_PEOPLE, MOST_PIECES,
-    MOST_PLACE_SOUNDS, MOST_PLACES, MOST_SKINS, MOST_STANDING, MOST_THINGS_BYTES, Model, Offer,
-    Person, Place, PlaceSound, RAISED_M, SIZED, Shows, Skin, Things,
+    Character, Does, HEARD_M, LONGEST_LINE, MOST_CHARACTERS, MOST_LINES, MOST_MODELS, MOST_PEOPLE,
+    MOST_PIECES, MOST_PLACE_SOUNDS, MOST_PLACES, MOST_SKINS, MOST_STANDING, MOST_THINGS_BYTES,
+    Model, Offer, Person, Place, PlaceSound, RAISED_M, SIZED, Shows, Skin, Things,
 };

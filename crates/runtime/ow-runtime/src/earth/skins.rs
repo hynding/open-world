@@ -269,15 +269,17 @@ impl SkinLayer {
             return;
         }
         let next = self.files.iter_mut().enumerate().find_map(|(at, file)| {
-            let is_next = matches!(file.state, State::Awaited) && file.kind != FileKind::Sound;
+            let is_drawn = matches!(file.kind, FileKind::Model | FileKind::Picture);
+            let is_next = matches!(file.state, State::Awaited) && is_drawn;
             let bytes = is_next.then(|| here.files.get(at as u32)).flatten();
             bytes.map(|bytes| (file, Arc::clone(bytes)))
         });
         if let Some((file, bytes)) = next {
             let (models, codec) = (Arc::clone(&ports.models), Arc::clone(&ports.codec));
             let kind = file.kind;
+            let blocks = ports.render.capabilities().block_pictures;
             let make = move || {
-                let made = make_ready(models.as_ref(), codec.as_ref(), kind, &bytes);
+                let made = make_ready(models.as_ref(), codec.as_ref(), kind, &bytes, blocks);
                 Step::Done(made)
             };
             let task = steps::spawn(ports.task.as_mut(), PRIORITY, Box::new(make));
@@ -600,13 +602,12 @@ mod tests {
                     ..MeshData::default()
                 },
                 material: (up > 2.0).then_some(0),
+                bones: None,
             };
             Ok(ModelData {
                 nodes: vec![ModelNode {
-                    name: String::new(),
-                    parent: None,
-                    local_transform: Transform::default(),
                     primitives: vec![triangle(1.0), triangle(3.0)],
+                    ..ModelNode::default()
                 }],
                 materials: vec![ModelMaterial {
                     desc: MaterialDesc {
@@ -615,7 +616,7 @@ mod tests {
                     },
                     ..ModelMaterial::default()
                 }],
-                textures: Vec::new(),
+                ..ModelData::default()
             })
         }
     }

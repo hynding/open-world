@@ -22,6 +22,7 @@ pub(crate) use builder_layer::builder_words;
 mod built;
 mod burials;
 mod camera;
+mod characters;
 mod city_lights;
 mod clear_view;
 mod climb_help;

@@ -5,12 +5,14 @@
 //! is made into one mesh for each material, so that no file can ask for more
 //! drawing than the numbers here say.
 
+use crate::body::Figure;
+use crate::stands::Stands;
 use ow_assembly::{Piece, Solid};
-use ow_math::{Quat, Transform, Vec3};
+use ow_math::{Quat, Vec3};
 use ow_mods::FileKind;
-use ow_port_codec::CodecPort;
-use ow_port_models::{ModelData, ModelLimits, ModelMaterial, ModelPort};
-use ow_port_render::{MaterialDesc, MeshData, TextureData};
+use ow_port_codec::{CodecPort, PictureAsk};
+use ow_port_models::{CharacterNotes, ModelData, ModelLimits, ModelMaterial, ModelPort};
+use ow_port_render::{BlockFormat, MaterialDesc, MeshData, TextureData, TextureFormat};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// What one file of a mod may hold.
@@ -20,7 +22,17 @@ pub(crate) const FILE_LIMITS: ModelLimits = ModelLimits {
     max_textures: 8,
     max_materials: 32,
     max_nodes: 1_024,
+    blocks: None,
 };
+/// What one character of a mod may hold: fewer corners, for several may stand about, and more
+/// pictures, for a face has some of its own.
+const CHARACTER_LIMITS: ModelLimits = ModelLimits {
+    max_vertices: 80_000,
+    max_textures: 16,
+    ..FILE_LIMITS
+};
+/// The most that the pictures of a character may take where they are drawn, in bytes.
+const MOST_CHARACTER_TEXTURE_BYTES: usize = 24 * 1024 * 1024;
 /// How far from its origin a file's model may reach, in metres, before it is
 /// made larger or smaller.
 const REACH_M: f32 = 100_000.0;
@@ -84,30 +96,67 @@ impl Ready {
 }
 
 /// Makes a file ready, or says what is wrong with it. A sound is nothing to
-/// be drawn.
+/// be drawn, and of a character see [`make_character`]. `blocks` are those the renderer takes.
 pub(crate) fn make_ready(
     models: &dyn ModelPort,
     codec: &dyn CodecPort,
     kind: FileKind,
     bytes: &[u8],
+    blocks: Option<BlockFormat>,
 ) -> Result<Ready, String> {
     match kind {
         FileKind::Model => {
-            let model = models.decode(bytes, FILE_LIMITS);
+            let limits = ModelLimits {
+                blocks,
+                ..FILE_LIMITS
+            };
+            let model = models.decode(bytes, limits);
             flattened(model.map_err(|error| error.to_string())?)
         }
         FileKind::Picture => {
-            let picture = codec.decode_image(bytes, FILE_LIMITS.max_texture_size);
+            let ask = PictureAsk {
+                max_size: FILE_LIMITS.max_texture_size,
+                blocks,
+            };
+            let picture = codec.decode_picture(bytes, ask);
             Ok(framed(picture.map_err(|error| error.to_string())?))
         }
+        FileKind::Character => Err("a character is not to be seen by itself".to_owned()),
         FileKind::Sound => Err("a sound is not to be seen".to_owned()),
     }
+}
+
+/// Makes the character in a file ready, with what its maker says of it, or says what is wrong.
+pub(crate) fn make_character(
+    models: &dyn ModelPort,
+    bytes: &[u8],
+    blocks: Option<BlockFormat>,
+) -> Result<(Figure, CharacterNotes), String> {
+    let limits = ModelLimits {
+        blocks,
+        ..CHARACTER_LIMITS
+    };
+    let model = models.decode(bytes, limits);
+    let model = model.map_err(|error| error.to_string())?;
+    let notes = model.character.as_ref().map(|it| it.notes.clone());
+    let figure = Figure::of(model)?;
+    if figure.texture_bytes() > MOST_CHARACTER_TEXTURE_BYTES {
+        return Err(format!(
+            "its pictures take {} MB where they are drawn, and those of a character at most {}: \
+             smaller ones will do",
+            figure.texture_bytes() >> 20,
+            MOST_CHARACTER_TEXTURE_BYTES >> 20
+        ));
+    }
+    Ok((figure, notes.unwrap_or_default()))
 }
 
 /// A picture a metre wide and high round its middle, seen from the front,
 /// which looks along -Z.
 fn framed(picture: TextureData) -> Ready {
-    let has_holes = picture.pixels.chunks(4).any(|dot| dot.get(3) != Some(&255));
+    // Pictures with holes do not come in blocks.
+    let is_dots = !matches!(picture.format, TextureFormat::Blocks(_));
+    let has_holes = is_dots && picture.pixels.chunks(4).any(|dot| dot.get(3) != Some(&255));
     let corners = [(0.5, 0.5), (-0.5, 0.5), (-0.5, -0.5), (0.5, -0.5)];
     let mesh = MeshData {
         positions: corners.map(|(x, y)| [x, y, 0.0]).to_vec(),
@@ -133,56 +182,6 @@ fn framed(picture: TextureData) -> Ready {
         lowest: Vec3::new(-0.5, -0.5, 0.0),
         highest: Vec3::new(0.5, 0.5, 0.0),
         is_picture: true,
-    }
-}
-
-/// Where a node of a file is: what its axes and its origin are in the file.
-#[derive(Clone, Copy)]
-struct Stands {
-    axes: [Vec3; 3],
-    at: Vec3,
-}
-
-impl Stands {
-    const HERE: Self = Self {
-        axes: [Vec3::X, Vec3::Y, Vec3::Z],
-        at: Vec3::ZERO,
-    };
-
-    fn direction(&self, along: Vec3) -> Vec3 {
-        let [x, y, z] = self.axes;
-        x * along.x + y * along.y + z * along.z
-    }
-
-    fn point(&self, at: Vec3) -> Vec3 {
-        self.at + self.direction(at)
-    }
-
-    /// Where something on this one is.
-    fn carried(&self, on: &Transform) -> Self {
-        let axis = |axis: Vec3, long: f32| self.direction(on.rotation.rotate(axis) * long);
-        Self {
-            axes: [
-                axis(Vec3::X, on.scale.x),
-                axis(Vec3::Y, on.scale.y),
-                axis(Vec3::Z, on.scale.z),
-            ],
-            at: self.point(on.translation.as_vec3()),
-        }
-    }
-
-    /// Whether right and left have changed places in it.
-    fn is_mirrored(&self) -> bool {
-        let [x, y, z] = self.axes;
-        x.cross(y).dot(z) < 0.0
-    }
-
-    /// Which way a surface looks here that looks along `normal` on the node.
-    fn normal(&self, normal: Vec3) -> Vec3 {
-        let [x, y, z] = self.axes;
-        let turned = y.cross(z) * normal.x + z.cross(x) * normal.y + x.cross(y) * normal.z;
-        let turned = if self.is_mirrored() { -turned } else { turned };
-        turned.normalize_or(Vec3::Y)
     }
 }
 
@@ -351,7 +350,7 @@ pub(crate) fn left_of(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_math::DVec3;
+    use ow_math::{DVec3, Transform};
     use ow_port_models::{ModelNode, ModelPrimitive};
     use ow_port_render::TextureFormat;
 
@@ -366,7 +365,6 @@ mod tests {
 
     fn node(parent: Option<usize>, scale: Vec3, normals: Vec<[f32; 3]>) -> ModelNode {
         ModelNode {
-            name: String::new(),
             parent,
             local_transform: Transform {
                 translation: DVec3::new(0.0, 2.0, 0.0),
@@ -375,8 +373,9 @@ mod tests {
             },
             primitives: vec![ModelPrimitive {
                 mesh: triangle(normals),
-                material: None,
+                ..ModelPrimitive::default()
             }],
+            ..ModelNode::default()
         }
     }
 

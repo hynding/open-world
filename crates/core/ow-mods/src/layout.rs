@@ -573,6 +573,7 @@ impl Mod {
             && self.needs.is_empty()
             && self.may.is_empty()
             && self.things.files.is_empty()
+            && self.things.characters.is_empty()
             && self.things.sounds.is_empty()
             && self.things.places.iter().all(|it| it.offer.is_none())
     }

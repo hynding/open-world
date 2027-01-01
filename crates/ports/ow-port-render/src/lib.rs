@@ -6,12 +6,14 @@
 //! origin set with [`RenderPort::set_origin`] before narrowing to 32 bits, which
 //! is what keeps distant places free of jitter.
 
+mod bones;
 mod capabilities;
 mod packing;
 mod ready;
 mod scene;
 mod surface;
 
+pub use bones::{MOST_BONES, MeshBones, check_bones};
 pub use capabilities::{RenderCapabilities, RenderStats};
 pub use packing::{ColorPacking, MeshPacking, ten_bits};
 pub use ready::{MeshPacker, MeshSender, ReadyMesh};
@@ -140,6 +142,17 @@ pub trait RenderPort: Send {
             )),
         }
     }
+    /// Uploads a mesh that bends with bones. Its instances stand as it was made until
+    /// [`RenderPort::set_instance_bones`] says otherwise. A renderer whose
+    /// [`RenderCapabilities::bones`] is false cannot do this.
+    fn create_boned_mesh(
+        &mut self,
+        mesh: MeshData,
+        bones: MeshBones,
+    ) -> Result<MeshHandle, RenderError> {
+        let _ = (mesh, bones);
+        Err(RenderError::Unsupported("meshes with bones".to_owned()))
+    }
     /// Releases a mesh. Instances still using it stop being drawn.
     fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), RenderError>;
 
@@ -169,6 +182,17 @@ pub trait RenderPort: Send {
         instance: InstanceHandle,
         transform: Transform,
     ) -> Result<(), RenderError>;
+    /// Bends an instance of a mesh that [`RenderPort::create_boned_mesh`] gave. There is one
+    /// transform for each bone: from where what goes with it is at rest to where it is now,
+    /// both by the axes of the instance, in metres.
+    fn set_instance_bones(
+        &mut self,
+        instance: InstanceHandle,
+        bones: &[Transform],
+    ) -> Result<(), RenderError> {
+        let _ = (instance, bones);
+        Err(RenderError::Unsupported("meshes with bones".to_owned()))
+    }
     /// Shows or hides an instance without removing it.
     fn set_instance_visible(
         &mut self,

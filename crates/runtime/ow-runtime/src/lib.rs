@@ -86,6 +86,7 @@ mod slide_mesh;
 mod snake_mesh;
 mod stage_mesh;
 mod stall_mesh;
+mod stands;
 mod steps;
 mod surfboard_mesh;
 mod surprise_mesh;

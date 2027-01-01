@@ -70,6 +70,7 @@ dependencies = [
  "ow-port-codec",
  "ow-port-dialogue",
  "ow-port-geodata",
+ "ow-port-import",
  "ow-port-models",
  "ow-port-nav",
  "ow-port-net",
@@ -154,6 +155,18 @@ name = "ow-math"
 version = "0.1.0"
 
 [[package]]
+name = "ow-mod-maker"
+version = "0.1.0"
+dependencies = [
+ "ow-geo",
+ "ow-math",
+ "ow-mods",
+ "ow-port-import",
+ "ow-port-models",
+ "ow-port-render",
+]
+
+[[package]]
 name = "ow-mods"
 version = "0.1.0"
 dependencies = [
@@ -184,6 +197,7 @@ dependencies = [
  "ow-port-codec",
  "ow-port-dialogue",
  "ow-port-geodata",
+ "ow-port-import",
  "ow-port-models",
  "ow-port-nav",
  "ow-port-net",
@@ -234,6 +248,14 @@ version = "0.1.0"
 [[package]]
 name = "ow-port-geodata"
 version = "0.1.0"
+
+[[package]]
+name = "ow-port-import"
+version = "0.1.0"
+dependencies = [
+ "ow-port-models",
+ "ow-port-render",
+]
 
 [[package]]
 name = "ow-port-models"

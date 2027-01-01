@@ -29,7 +29,7 @@ use rig::Levers;
 pub(crate) use rig::{Learner, Learns};
 pub use rig::{Lever, Part, Rig, Rigs};
 pub(crate) use rumble::Rumbler;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use tilt::Tilt;
 use touch::Touches;
 
@@ -178,6 +178,10 @@ pub(crate) struct Aside {
     pub(crate) task: Option<(String, String)>,
     /// The figures of the client's own that are drawn beside the server's.
     pub(crate) figures: Vec<ReplicatedEntity>,
+    /// The characters of mods that somebody near looks like and that are not ready, by number,
+    /// and those that are, to be drawn from the next frame on.
+    pub(crate) characters_wanted: BTreeSet<u8>,
+    pub(crate) characters_made: Vec<(u8, Option<crate::body::Figure>)>,
     /// How far up the screen words reach that no button may lie over, in logical pixels.
     pub(crate) below_px: f32,
 }

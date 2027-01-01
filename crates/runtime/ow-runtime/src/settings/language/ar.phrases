@@ -1720,6 +1720,7 @@ That is enough strokes for one hole = هذا يكفي من الضربات لحف
 
 ## Mods, whose own words stay as whoever wrote them
 Mods in this world: {} = التعديلات في هذا العالم: {}
+You can look like: {} = يمكنك أن تبدو مثل: {}
 Press {} to {} = اضغط {} من أجل {}
 
 ## What townspeople say of their day and of what happens
@@ -2282,6 +2283,7 @@ Clothes = الملابس
 Body = الجسم
 Face and hair = الوجه والشعر
 Look like somebody else = مظهر شخص آخر
+Character: {} = الشخصية: {}
 Skin: {} = البشرة: {}
 Face: {} = الوجه: {}
 Eyes: {} = العينان: {}

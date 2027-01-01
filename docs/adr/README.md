@@ -599,3 +599,8 @@ core crate, and any exception to the engineering standards.
 | [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
 | [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |
 | [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |
+| [1350](1350-a-mesh-can-hang-on-bones.md) | A mesh can hang on bones, and the runtime says where they are |
+| [1351](1351-players-look-like-characters-of-mods.md) | Players can look like characters that mods bring |
+| [1352](1352-pictures-may-stay-in-blocks.md) | Pictures in KTX2 files may stay in the blocks a graphics card reads |
+| [1353](1353-files-of-other-programs-come-through-the-import-port.md) | Files of other programs come in through the import port, and only into the tools |
+| [1354](1354-the-mod-maker-works-out-what-is-solid.md) | What is brought in becomes a mod, and its solids are worked out |

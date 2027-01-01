@@ -1,6 +1,6 @@
 //! The settings as lists to choose from, like every other list in the game.
 
-use super::look::{self, Chosen};
+use super::look::{self, Characters, Chosen};
 use super::pads::PadProfile;
 use super::{
     ACTIONS, BUTTONS, Hands, LOOK_PERCENT, NARRATOR_PERCENT, PACE_PERCENT, STICK_FULL_PERCENT,
@@ -153,6 +153,9 @@ pub(crate) struct Whereabouts {
     pub(crate) doable: (&'static str, Vec<Doable>),
     /// How the player looks who has not chosen it.
     pub(crate) look: Option<Guise>,
+    /// The characters of mods that there are to look like: what each is known by, and what is
+    /// read.
+    pub(crate) characters: Vec<(String, String)>,
     /// The keys that open things without this list, with what the player calls them.
     pub(crate) names: Vec<(Key, String)>,
     /// The saved games to go back to, with the words for each.
@@ -438,6 +441,14 @@ impl Menu {
         look.unwrap_or_else(|| Guise::invented(0).of_usual_height())
     }
 
+    /// The characters there are to look like.
+    fn characters<'a>(&'a self, settings: &'a Settings) -> Characters<'a> {
+        Characters {
+            here: &self.whereabouts.characters,
+            chosen: settings.character.as_ref(),
+        }
+    }
+
     /// Whether the next key is one the player is choosing, whatever it does.
     pub fn takes_any_key(&self) -> bool {
         matches!(self.page, Page::Key(_))
@@ -521,7 +532,7 @@ impl Menu {
             Page::Look(page) => (
                 "Your look",
                 "Others see you like this",
-                look::lines(page, &self.look(settings)),
+                look::lines(page, &self.look(settings), self.characters(settings)),
             ),
             Page::Main => (
                 "Settings",
@@ -1048,6 +1059,7 @@ impl Menu {
                 // to be put right.
                 *settings = Settings {
                     look: settings.look,
+                    character: settings.character.take(),
                     first_steps: std::mem::take(&mut settings.first_steps),
                     ..Settings::default()
                 };
@@ -1057,11 +1069,15 @@ impl Menu {
                 settings.narration_percent = after(&NARRATOR_PERCENT, settings.narration_percent);
             }
             (Page::Main, 7) => self.page = Page::Told(0),
-            (Page::Look(page), number) => match look::choose(page, number, &self.look(settings)) {
-                Chosen::Look(look) => settings.look = Some(look),
-                Chosen::Page(page) => self.page = Page::Look(page),
-                Chosen::Nothing => {}
-            },
+            (Page::Look(page), number) => {
+                let (look, characters) = (self.look(settings), self.characters(settings));
+                match look::choose(page, number, &look, characters) {
+                    Chosen::Look(look) => settings.look = Some(look),
+                    Chosen::Character(character) => settings.character = character,
+                    Chosen::Page(page) => self.page = Page::Look(page),
+                    Chosen::Nothing => {}
+                }
+            }
             (Page::Told(from), 1) if self.told.len() > from + SAID_A_PAGE => {
                 self.page = Page::Told(from + SAID_A_PAGE);
             }
@@ -1402,6 +1418,7 @@ mod tests {
             door,
             in_browser,
             look: None,
+            characters: Vec::new(),
             doable: crate::doable::doable(ow_session::PlayerActivity::OnFoot, &name),
             names: vec![(Key::M, "M".to_owned())],
             saved: Vec::new(),
@@ -1504,6 +1521,26 @@ mod tests {
         assert_eq!(menu.lines(&settings)[2], "1 Saved by you");
         press(&mut menu, &mut settings, &[Key::Digit0]);
         assert_eq!(menu.lines(&settings)[0], "Menu");
+    }
+
+    #[test]
+    fn a_character_of_a_mod_is_chosen_and_kept() {
+        let mut settings = Settings::default();
+        let mut menu = Menu::new().at_game(Whereabouts {
+            characters: vec![("zoo/cat".to_owned(), "Cat (Zoo)".to_owned())],
+            ..whereabouts(true, DoorStands::Shut, false)
+        });
+        // To the last page of it.
+        let keys = [Key::Digit9, Key::Digit1, Key::Digit9, Key::Digit8];
+        press(&mut menu, &mut settings, &keys);
+        assert_eq!(menu.lines(&settings)[5], "4 Character: none");
+        press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(menu.lines(&settings)[5], "4 Character: Cat (Zoo)");
+        let mut again = Settings::default();
+        again.read(&settings.to_text());
+        assert_eq!(again.character.as_deref(), Some("zoo/cat"));
+        press(&mut menu, &mut settings, &[Key::Digit4]);
+        assert_eq!(settings.character, None);
     }
 
     #[test]
