@@ -132,6 +132,7 @@ mod landmark;
 mod laps;
 mod lasting;
 mod law;
+mod left_at_work;
 mod lift;
 mod lifters;
 #[cfg(test)]
@@ -369,6 +370,7 @@ pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, 
 pub use laps::{LapReport, check_laps};
 pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
+pub use left_at_work::{LeftAtWorkReport, check_left_at_work};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lifters::{LiftersReport, check_lifters};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};

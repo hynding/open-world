@@ -102,6 +102,7 @@ impl PlayServer {
             sky: held,
             came_from: Some(came_from),
             since_s: seconds,
+            all: Vec::new(),
         });
         // Where it is taken up later, what came before is done, but for what is over by then.
         for effect in &caught_up {
