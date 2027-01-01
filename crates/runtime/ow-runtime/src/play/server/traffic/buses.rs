@@ -581,6 +581,10 @@ impl PlayServer {
             .railway
             .next_station(seat.bus, &self.config.train_stations);
         Some(match station {
+            Some((name, away_m)) if self.railway.has_to_brake(seat.bus, away_m) => {
+                let away = distance_words(away_m);
+                format!("{name} in {away}. Hold S to stop there. {words}")
+            }
             Some((name, away_m)) => format!("{name} in {}. {words}", distance_words(away_m)),
             None => match self
                 .trams

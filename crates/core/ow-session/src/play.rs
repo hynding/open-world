@@ -295,6 +295,8 @@ pub struct PlayerInput {
     pub lens_rad: f32,
     /// Hold a guard up against blows.
     pub guard: bool,
+    /// Fly an aeroplane with the stick alone, without the steady hand that keeps it in trim.
+    pub flies_by_hand: bool,
     /// The server's tick that the player was shown the others at when
     /// this was sent, so that the server can judge by what they saw. 0
     /// when nothing has been shown, or nothing is held back.
@@ -330,7 +332,8 @@ impl PlayerInput {
         w.u8(u8::from(self.sprint)
             | u8::from(self.jump) << 1
             | u8::from(self.crouch) << 2
-            | u8::from(self.guard) << 3);
+            | u8::from(self.guard) << 3
+            | u8::from(self.flies_by_hand) << 4);
         w.f32(self.pitch_rad);
         w.varint(u64::from(self.use_presses));
         w.varint(u64::from(self.gear_presses));
@@ -408,6 +411,7 @@ impl PlayerInput {
             picture_presses,
             lens_rad,
             guard: flags & 8 != 0,
+            flies_by_hand: flags & 16 != 0,
             seen_tick: r.varint()?,
         })
     }
@@ -1431,6 +1435,7 @@ mod tests {
             bag_presses: 1,
             wheel_presses: 3,
             push_presses: 5,
+            flies_by_hand: true,
             phone_presses: 3,
             strike_presses: 7,
             picture_presses: 8,

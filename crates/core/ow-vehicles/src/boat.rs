@@ -9,6 +9,12 @@ const PROPELLER_SHARE: f64 = 0.5;
 const AGROUND_DRAG_PER_S: f64 = 6.0;
 /// The speed at which the rudder has its full effect, in metres per second.
 const RUDDER_SPEED_M_S: f64 = 4.0;
+/// The acceleration of gravity, in metres per second squared.
+const GRAVITY_M_S2: f64 = 9.81;
+/// The share of its speed that a turn of one radian costs.
+const TURN_COSTS: f64 = 0.18;
+/// How quickly a hull leans over and back up, per second.
+const LEANS_PER_S: f64 = 3.0;
 /// How much of the turn rate the engine's own thrust gives at a standstill.
 const THRUST_STEER_SHARE: f64 = 0.35;
 /// How quickly the hull takes up the height of the water, per second. A
@@ -60,10 +66,20 @@ rule_struct! {
         /// The water's resistance going ahead, in newtons per (metre per
         /// second) squared.
         hull_drag_n_s2_per_m2: 16.0,
+        /// What the wave it pushes before it adds to that until it planes, in newtons per metre
+        /// per second: it brings the boat to a stop once the engine idles.
+        wave_drag_n_s_per_m: 150.0,
         /// How quickly sideways drift dies away, per second.
         keel_grip_per_s: 2.5,
         /// How fast full helm turns the boat at speed, in radians per second.
         turn_rate_rad_s: 0.8,
+        /// How hard its hull holds it in a turn, in times its weight: the faster it goes the
+        /// wider it turns.
+        turns_g: 0.85,
+        /// How quickly it takes up a turn and comes out of it, per second.
+        turns_in_per_s: 3.0,
+        /// How far it leans into the hardest turn, in radians.
+        leans_rad: 0.24,
         /// A boat taken off its berth goes back there once nobody steers it and every player is
         /// this far from it and from the berth, in metres.
         returns_m: 400.0,
@@ -122,6 +138,10 @@ pub struct Boat {
     pub aground: bool,
     /// How its engine is tilted, from -1, with the bow pressed down, to 1, with the bow up.
     pub trim: f64,
+    /// How fast it turns, in radians per second clockwise.
+    pub turning_rad_s: f64,
+    /// How far it leans to starboard, in radians.
+    pub heel_rad: f64,
     /// Where the bow is in its swing, in radians, when it has too much trim.
     bounce_rad: f64,
 }
@@ -136,6 +156,8 @@ impl Boat {
             drift_m_s: 0.0,
             aground: false,
             trim: 0.0,
+            turning_rad_s: 0.0,
+            heel_rad: 0.0,
             bounce_rad: 0.0,
         }
     }
@@ -240,9 +262,12 @@ impl Boat {
             } else {
                 throttle * rules.thrust_n * rules.astern_share
             };
+            let wave = rules.wave_drag_n_s_per_m.max(0.0) * (1.0 - self.planes());
             let drag =
-                drag_share * rules.hull_drag_n_s2_per_m2 * self.speed_m_s * self.speed_m_s.abs();
-            self.speed_m_s += (push - drag) / mass * dt;
+                drag_share * rules.hull_drag_n_s2_per_m2 * self.speed_m_s * self.speed_m_s.abs()
+                    + wave * self.speed_m_s;
+            let scrubbed = TURN_COSTS * self.turning_rad_s.abs() * self.speed_m_s;
+            self.speed_m_s += ((push - drag) / mass - scrubbed) * dt;
             if self.aground {
                 // The bottom holds the hull; only going astern gets it off.
                 self.speed_m_s -= self.speed_m_s.max(0.0) * (AGROUND_DRAG_PER_S * dt).min(1.0);
@@ -257,6 +282,15 @@ impl Boat {
                 * rules.turn_rate_rad_s
                 * turn_share
                 * (rudder + THRUST_STEER_SHARE * throttle * (1.0 - rudder.abs()));
+            // As tightly as its hull holds on to the water.
+            let most = rules.turns_g.max(0.0) * GRAVITY_M_S2 / self.speed_m_s.abs().max(0.1);
+            let asked = turn.clamp(-most, most);
+            self.turning_rad_s +=
+                (asked - self.turning_rad_s) * (rules.turns_in_per_s.max(0.0) * dt).min(1.0);
+            let turn = self.turning_rad_s;
+            let over = turn * self.speed_m_s / (rules.turns_g.max(0.05) * GRAVITY_M_S2);
+            let leans = rules.leans_rad * over.clamp(-1.0, 1.0) * self.planes();
+            self.heel_rad += (leans - self.heel_rad) * (LEANS_PER_S * dt).min(1.0);
             // Turning throws the hull outward a little.
             self.drift_m_s -= turn * self.speed_m_s * 0.15 * dt;
             self.heading_rad = ow_math::wrap_angle(self.heading_rad + turn * dt);
@@ -400,11 +434,23 @@ mod tests {
             20.0,
         );
         assert!(
-            (0.6..1.0).contains(&boat.heading_rad),
+            (0.25..0.6).contains(&boat.heading_rad),
             "{}",
             boat.heading_rad
         );
         assert!(boat.velocity().x > 3.0);
+        // No harder than its hull holds on, leaning into it, and it comes out of it again.
+        let pull_g = boat.turning_rad_s * boat.speed_m_s / GRAVITY_M_S2;
+        assert!((0.6..0.9).contains(&pull_g), "{pull_g} g");
+        assert!(boat.heel_rad > 0.1, "{boat:?}");
+        run(&mut boat, 2.0, BoatControls::default(), 20.0);
+        assert!(
+            boat.turning_rad_s < 0.01 && boat.heel_rad < 0.05,
+            "{boat:?}"
+        );
+        // Left to itself it lies nearly still before long.
+        run(&mut boat, 25.0, BoatControls::default(), 20.0);
+        assert!(boat.speed_m_s < 0.5, "{boat:?}");
 
         let mut astern = Boat::new(DVec3::ZERO, 0.0);
         run(
@@ -418,7 +464,7 @@ mod tests {
             20.0,
         );
         assert!(
-            (-12.0..-8.0).contains(&astern.speed_m_s),
+            (-9.0..-5.0).contains(&astern.speed_m_s),
             "{}",
             astern.speed_m_s
         );
