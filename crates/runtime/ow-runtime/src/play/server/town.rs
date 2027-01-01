@@ -20,6 +20,7 @@ mod chats;
 mod company;
 mod concert;
 mod crossing;
+mod deliveries;
 mod doings;
 mod drivers;
 mod fares;
@@ -43,11 +44,13 @@ mod mail_trucks;
 pub(super) mod market;
 mod missions;
 mod moving;
+mod nights;
 mod onlook;
 mod onward;
 mod parties;
 mod patrol;
 mod property;
+mod quarrels;
 pub(super) mod race;
 mod residents;
 mod riders;
@@ -57,6 +60,7 @@ mod shutters;
 mod sites;
 mod sitters;
 mod sleep;
+mod street_turns;
 mod streets;
 mod tables;
 mod tenancy;
@@ -82,6 +86,7 @@ pub(super) use camp::Camp;
 pub use camp::CampWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
+pub use deliveries::DeliveryWatch;
 pub use doings::DailyWatch;
 pub use fares::FareWatch;
 pub(super) use fares::Shift;
@@ -99,9 +104,11 @@ pub use law::{LawWatch, LookFrom, Seek, SeenFrom};
 pub(in crate::play) use mail::mail_on_foot;
 pub(super) use missions::{Jobs, Missions};
 pub use missions::{MissionState, MissionWatch};
+pub use nights::NightWatch;
 pub use parties::GroupWatch;
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
+pub use quarrels::QuarrelWatch;
 pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
@@ -118,6 +125,7 @@ pub(super) use trade::Work;
 pub(crate) use wheel::WHEEL_HEADING;
 pub(super) use work::Errand;
 
+use self::street_turns::StreetTurns;
 use super::offered::{PERSON_M, Sight};
 use super::open_ground::from_side_m;
 use super::ragdoll::{Fall, Ragdoll};
@@ -136,8 +144,8 @@ use market::Market;
 use onward::Onward;
 use ow_agents::{
     Composure, ConflictRules, Crossing, DailyRules, Deed, FestivalRules, Group, GroupRules,
-    Identity, LawRules, RegardRules, RunRules, Stance, StreetRules, Thrown, Topic, Walker,
-    going_round, identity, say, share_outdoors,
+    Identity, LawRules, NightRules, QuarrelRules, RegardRules, RunRules, Stance, StreetRules,
+    Thrown, Topic, Walker, going_round, identity, say,
 };
 use ow_agents::{LifeRules, TheftRules};
 use ow_bodies::StrikeRules;
@@ -145,8 +153,9 @@ use ow_built::{BuiltTile, Place, RoadKind, Stage, door_of};
 use ow_character::Mode;
 use ow_destruction::Material;
 use ow_economy::{
-    Customer, EconomyRules, FareRules, HallRules, HireRules, RebuildRules, RoundRules, Shop,
-    ShopKind, SupplyRules, TenancyRules, TillRules, TradeError, TradeRules, WorkRules,
+    Customer, DeliveryRules, EconomyRules, FareRules, HallRules, HireRules, RebuildRules,
+    RoundRules, Shop, ShopKind, SupplyRules, TenancyRules, TillRules, TradeError, TradeRules,
+    WorkRules,
 };
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -455,6 +464,8 @@ impl ShopUnit {
     /// What is told to whoever comes outside its hours.
     fn closed_words(&self) -> String {
         let (from, until) = self.shop.kind.opening_hours();
+        // One that shuts after midnight is told so by the clock.
+        let until = if until > 24.0 { until - 24.0 } else { until };
         let name = &self.shop.name;
         format!("{name} is closed. It is open from {from:.0} to {until:.0}.")
     }
@@ -776,6 +787,10 @@ pub(super) struct Town {
     pub(super) festival: FestivalRules,
     /// The stages that can be put up.
     concerts: Vec<Concert>,
+    /// The bars that are open late, the goods that are brought to shops, and who quarrels.
+    nights: nights::Nights,
+    deliveries: deliveries::Deliveries,
+    quarrels: quarrels::Quarrels,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
     /// The footpaths that are being looked over for where one can be.
@@ -1023,6 +1038,28 @@ impl Town {
         self
     }
 
+    /// Sets how people go out at night, how goods are brought to shops, and how people quarrel.
+    pub(super) fn with_street_life(
+        mut self,
+        nights: NightRules,
+        deliveries: DeliveryRules,
+        quarrels: QuarrelRules,
+    ) -> Self {
+        self.nights.rules = nights;
+        self.deliveries.rules = deliveries;
+        self.quarrels.rules = quarrels;
+        self
+    }
+
+    /// The rules of those.
+    pub(super) fn street_life_rules(&self) -> [ow_rules::RuleSet; 3] {
+        [
+            self.nights.rules.rule_set(),
+            self.deliveries.rules.rule_set(),
+            self.quarrels.rules.rule_set(),
+        ]
+    }
+
     /// The rules of how shops come and go, and of what runs short in them.
     pub(super) fn turnover_rules(&self) -> [ow_rules::RuleSet; 4] {
         let turnover = &self.turnover;
@@ -1112,6 +1149,9 @@ impl Town {
             decked: Vec::new(),
             festival: FestivalRules::default(),
             concerts: Vec::new(),
+            nights: nights::Nights::default(),
+            deliveries: deliveries::Deliveries::default(),
+            quarrels: quarrels::Quarrels::default(),
             looked_for_markets: BTreeSet::new(),
             market_search: None,
             wet: Vec::new(),
@@ -1395,7 +1435,7 @@ impl Town {
         players: &[DVec3],
         ceded: &[ServerArea],
         world: &mut World,
-        share: f64,
+        turns: &StreetTurns,
         size: Vec3,
         physics: &mut dyn PhysicsPort,
     ) {
@@ -1410,13 +1450,16 @@ impl Town {
         let tours_are_on = self.tours_are_on;
         let (day, groups) = (self.today as u64, self.groups);
         let mut guides = self.guides_at();
+        let nights = &self.nights;
         let is_wanted = |slot: &Slot| {
+            let turn = turns.at(slot.home);
             if slot.walk.is_some() {
-                tours_are_on && slot.tour.is_some()
+                tours_are_on && turn.has_tours && slot.tour.is_some()
             } else if slot.races {
-                race.is_some_and(|race| running.is_out_in(slot.id, &race))
+                race.is_some_and(|race| running.is_out_in(slot.id, &race)) && turn.race.is_some()
             } else {
-                slot.stays_in_below < share
+                slot.stays_in_below < turn.out_share
+                    || nights.has_out(slot.stays_in_below, slot.home, turn.outdoors)
             }
         };
         let stretches = &mut self.stretches;
@@ -2259,8 +2302,8 @@ impl PlayServer {
             self.town.settle_ruins(&self.ground, context.world, size);
         }
         self.step_halls(context);
-        let turn = self.street_turn(context.clock.simulated_seconds());
         let known = self.town.markets.len();
+        let turns = self.street_turns(context.clock.simulated_seconds());
         self.town.search_for_markets(&self.ceded, &self.ground);
         if self.town.markets.len() > known {
             self.take_aircraft_off_markets(context);
@@ -2274,27 +2317,29 @@ impl PlayServer {
             self.town.person_size = size;
             self.town.bus_stops = self.traffic.waiting_places();
             let players = self.watchers();
-            // More are out at the hours when more people are, and in
-            // weather that keeps fewer of them in.
-            let crowds = turn
-                .festival
-                .map_or(1.0, |_| self.town.festival.crowds.max(0.0));
-            let share = (share_outdoors(hour) * crowds).min(1.0)
-                * self.weather.outdoor_share().clamp(0.0, 1.0)
-                * self.town.groups.alone_share(&self.town.daily);
             self.town.sights = self.sights(&players);
             self.town.parked = self.car_spots().collect();
-            self.town.set_race(turn.race);
-            let has_tours = self
-                .town
-                .groups
-                .has_tours(hour, self.weather.outdoor_share());
-            self.town.set_tours(has_tours);
+            self.town.set_race(turns.find(|turn| turn.race));
+            self.town.set_tours(turns.any(|turn| turn.has_tours));
+            let bars = self.town.set_bars_out(
+                (self.local_hours(context.clock.simulated_seconds()), &turns),
+                &players,
+                &self.ceded,
+                &self.ground,
+                context.world,
+            );
+            if let Some((people, at)) = bars {
+                let (latitude_deg, longitude_deg) = (at.latitude_deg(), at.longitude_deg());
+                let line = format!(
+                    "{people} people stand before a bar at {latitude_deg:.6}, {longitude_deg:.6}"
+                );
+                context.ports.telemetry.log(Severity::Info, "play", &line);
+            }
             self.town.populate(
                 &players,
                 &self.ceded,
                 context.world,
-                share,
+                &turns,
                 size,
                 context.ports.physics.as_mut(),
             );
@@ -2319,6 +2364,7 @@ impl PlayServer {
             }
             self.town.call_out(&self.ceded, &self.ground, context.world);
             let arch = self.town.set_arches_up(
+                &turns,
                 &players,
                 &self.ceded,
                 &self.ground,
@@ -2336,19 +2382,20 @@ impl PlayServer {
                     ),
                 );
             }
-            let on_stage = turn.on_stage();
-            if turn.has_market || on_stage.is_some() {
+            if turns.any(|turn| turn.has_market || turn.on_stage().is_some()) {
                 self.town.look_for_markets(&players);
             }
             let decked = self.town.deck_streets(
-                turn.festival,
+                &turns,
                 &players,
                 &self.ceded,
                 &self.ground,
                 context.ports.physics.as_mut(),
                 context.world,
             );
-            if let (Some((garlands, at)), Some(held)) = (decked, turn.festival) {
+            if let Some((garlands, at)) = decked
+                && let Some(held) = turns.at(at.to_ecef()).festival
+            {
                 context.ports.telemetry.log(
                     Severity::Info,
                     "play",
@@ -2360,16 +2407,17 @@ impl PlayServer {
                     ),
                 );
             }
-            let stages = match turn.festival {
-                Some(_) => self.town.stages(),
-                None => Vec::new(),
+            let has_festival = turns.any(|turn| turn.festival.is_some());
+            let stages = if has_festival {
+                self.town.stages()
+            } else {
+                Vec::new()
             };
-            if turn.festival.is_some() {
+            if has_festival {
                 self.town.look_for_booths(&self.ground);
             }
             let market = self.town.set_markets_out(
-                turn.has_market,
-                turn.festival.map(|held| held.festival),
+                &turns,
                 &stages,
                 &players,
                 context.ports.physics.as_mut(),
@@ -2387,12 +2435,12 @@ impl PlayServer {
                 );
             }
             self.settle_booths(context);
-            if turn.has_trucks {
+            if turns.any(|turn| turn.has_trucks) {
                 self.town
                     .look_for_trucks(self.kerb.places(), &players, &self.ceded, &self.ground);
             }
             let truck = self.town.set_trucks_out(
-                turn.has_trucks,
+                &turns,
                 &players,
                 context.ports.physics.as_mut(),
                 context.world,
@@ -2408,12 +2456,12 @@ impl PlayServer {
                     ),
                 );
             }
-            if turn.yard_sales.is_some() {
+            if turns.any(|turn| turn.yard_sales.is_some()) {
                 self.town
                     .look_for_yard_sales(&players, &self.ceded, &self.ground);
             }
             let sale = self.town.set_yard_sales_out(
-                turn.yard_sales,
+                &turns,
                 &players,
                 context.ports.physics.as_mut(),
                 context.world,
@@ -2430,14 +2478,15 @@ impl PlayServer {
                 );
             }
             self.set_moves_out(hour, &players, context);
+            self.set_deliveries_out(hour, &players, context);
             let carrier = self.town.set_carriers_out(
-                turn.mail,
+                &turns,
                 &players,
                 &self.ceded,
                 &self.ground,
                 context.world,
             );
-            if turn.mail.is_some() {
+            if turns.any(|turn| turn.mail.is_some()) {
                 self.town
                     .look_for_mail_trucks(self.kerb.rooms(), &self.ground);
             }
@@ -2469,7 +2518,7 @@ impl PlayServer {
                 );
             }
             let concert = self.town.set_concerts_up(
-                on_stage,
+                &turns,
                 &players,
                 &self.ceded,
                 &self.ground,
@@ -2482,7 +2531,7 @@ impl PlayServer {
                     "play",
                     &format!(
                         "{} {people} people at {:.5}, {:.5}",
-                        match on_stage {
+                        match turns.at(at.to_ecef()).on_stage() {
                             Some(buskers::StageKind::Film) => "a film crew shoots a scene before",
                             _ => "a band plays to",
                         },
@@ -2492,7 +2541,7 @@ impl PlayServer {
                 );
             }
             self.town
-                .set_buskers_out(&turn, &players, &self.ceded, &self.ground, context.world);
+                .set_buskers_out(&turns, &players, &self.ceded, &self.ground, context.world);
             self.look_for_doings((passed_s, hour), &players, context);
         }
         self.step_grips(context);
@@ -2547,7 +2596,7 @@ impl PlayServer {
             .chain(self.blasts.craters())
             .collect();
         self.town.boarded = self.boards();
-        let turns = self.turns(context.clock.tick().0);
+        let far = self.turns(context.clock.tick().0);
         self.town.walk(
             dt,
             &self.ground,
@@ -2559,7 +2608,7 @@ impl PlayServer {
                 dark,
                 seconds: context.clock.simulated_seconds(),
                 cars: &cars,
-                turns: &turns,
+                turns: &far,
             },
         );
         // With sitting down switched off there is no bench to sit on.
@@ -2574,8 +2623,10 @@ impl PlayServer {
         self.town.step_parties(dt);
         let talks = self
             .town
-            .step_music(dt, &turn, &talking, &self.ground, context.world);
+            .step_music(dt, &turns, &talking, &self.ground, context.world);
         self.pass_on(&talks);
+        self.take_goods_in(context);
+        self.step_quarrels(dt, context);
         for at in std::mem::take(&mut self.town.boxes_down) {
             let kind = NoiseKind::Struck(Material::Wood, Material::Concrete);
             self.noise.make(kind, at, moving::BOX_DOWN_J);
@@ -2740,6 +2791,9 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| self.is_at_a_seat(player));
+        if self.use_goods(peer, context) {
+            return true;
+        }
         let keeper = self.town.keeper_near(place, KEEPER_REACH_M);
         if let Some(index) = keeper.filter(|_| !sits) {
             let unit = &self.town.shops[index];
@@ -2780,7 +2834,8 @@ impl PlayServer {
             }
             return true;
         }
-        if self.pick_up_bag(peer)
+        if self.steps_in(peer, context)
+            || self.pick_up_bag(peer)
             || self.help_up(peer, context)
             || self.hand_over_order(peer, context)
             || self.use_hall(peer)
@@ -2789,7 +2844,8 @@ impl PlayServer {
         {
             return true;
         }
-        if let Some(person) = self.town.person_near(place, TALK_REACH_M) {
+        let before = (self.players.get(&peer)).and_then(|player| self.person_before(player));
+        if let Some(person) = before {
             let (id, who) = (person.id, person.identity.clone());
             let (situation, topic) = match self
                 .players
@@ -3164,6 +3220,9 @@ impl PlayServer {
         {
             return None;
         }
+        if let Some(prompt) = self.goods_prompt(player) {
+            return Some(prompt);
+        }
         let keeper = self.town.keeper_near(player.place, KEEPER_REACH_M);
         if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
             let unit = &self.town.shops[index];
@@ -3176,6 +3235,9 @@ impl PlayServer {
         if let Some(prompt) = self.shutter_prompt(player.place) {
             return Some(prompt);
         }
+        if let Some(prompt) = self.quarrel_prompt(player) {
+            return Some(prompt);
+        }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
         let prompt = at_feet.or_else(|| self.order_prompt(peer, player));
         let prompt = prompt.or_else(|| self.hall_prompt(player));
@@ -3183,14 +3245,30 @@ impl PlayServer {
         if let Some(prompt) = prompt.or_else(|| self.drawer_prompt(player, seconds)) {
             return Some(prompt);
         }
-        self.town
-            .person_near(player.place, TALK_REACH_M)
+        self.person_before(player)
             .map(|person| format!("Press E to talk to {}", given(&person.identity)))
             .or_else(|| self.house_prompt(player))
     }
 
+    /// Whoever a player would talk to, unless a free seat is at hand and nearer: they may sit
+    /// down, though somebody goes by with boxes.
+    fn person_before(&self, player: &Player) -> Option<&Person> {
+        let person = self.town.person_near(player.place, TALK_REACH_M)?;
+        let away_m = (person.place.to_ecef()).distance(player.place.to_ecef());
+        let is_nearest = self
+            .seat_away_m(player)
+            .is_none_or(|seat_m| away_m < seat_m);
+        is_nearest.then_some(person)
+    }
+
     /// What or whom those words are about.
     pub(super) fn town_sight(&self, peer: PeerId, player: &Player, prompt: &str) -> Option<Sight> {
+        let is_goods = self
+            .goods_prompt(player)
+            .is_some_and(|words| words == prompt);
+        if is_goods {
+            return self.goods_sight(player);
+        }
         let keeper = self.town.keeper_near(player.place, KEEPER_REACH_M);
         if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
             return Some(Sight::spot(
@@ -3200,6 +3278,9 @@ impl PlayServer {
             ));
         }
         let is_said = |words: Option<String>| words.is_some_and(|words| words == prompt);
+        if is_said(self.quarrel_prompt(player)) {
+            return self.quarrel_sight(player);
+        }
         if is_said(self.shutter_prompt(player.place))
             || is_said(self.bag_prompt(player))
             || is_said(self.help_prompt(player))
@@ -3213,7 +3294,7 @@ impl PlayServer {
         if is_said(self.sitter_prompt(player)) {
             return self.sitter_sight(player);
         }
-        match self.town.person_near(player.place, TALK_REACH_M) {
+        match self.person_before(player) {
             Some(person) => self.town.person_sight(person.id),
             None if is_said(self.house_prompt(player)) => self.house_sight(player),
             None => None,

@@ -508,7 +508,10 @@ impl PlayServer {
     pub(super) fn step_phones(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         self.masts.step(dt, self.power.is_on());
         let seconds = context.clock.simulated_seconds();
-        self.masts.blown(self.weather.gust_m_s, &self.signal_rules);
+        // The masts are one for all: a gust counts by the share of the players it blows round.
+        let gusts = self.players.values().map(|player| player.below.gust_m_s);
+        let gust_m_s = gusts.sum::<f64>() / self.players.len().max(1) as f64;
+        self.masts.blown(gust_m_s, &self.signal_rules);
         if ow_assembly::Masts::fails_at(seconds, self.config.weather_seed, &self.signal_rules) {
             self.masts.failed();
         }

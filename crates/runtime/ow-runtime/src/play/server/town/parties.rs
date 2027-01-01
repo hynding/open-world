@@ -902,6 +902,7 @@ pub(super) fn everything_said_of_company() -> Vec<String> {
     use ow_agents::{Change, Occupation};
     let mut lines: Vec<String> = vec![AT_THE_GATE.to_owned()];
     lines.extend(super::moving::SAID.map(str::to_owned));
+    lines.extend(ow_agents::Quarrel::all_lines().map(str::to_owned));
     for kind in [
         GroupKind::Pair,
         GroupKind::Family,

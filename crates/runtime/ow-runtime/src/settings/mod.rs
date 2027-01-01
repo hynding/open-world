@@ -28,6 +28,7 @@ pub use touch::{Tilting, TouchProfile};
 pub use units::Units;
 pub use world::{Fate, OwnWorld};
 
+use crate::deeds::Deeds;
 use crate::devices::{Rig, Rigs};
 use crate::first_steps::FirstSteps;
 use crate::play::runs::Race;
@@ -140,6 +141,8 @@ pub struct Settings {
     pub hints_seen: BTreeSet<String>,
     /// How far they have come with their first steps.
     pub first_steps: FirstSteps,
+    /// What they have done so far.
+    pub deeds: Deeds,
     /// Someone who walks against a wall climbs it without being told to.
     pub climbs: bool,
     /// How the player looks, once they have chosen.
@@ -197,6 +200,7 @@ impl Default for Settings {
             hints: true,
             hints_seen: BTreeSet::new(),
             first_steps: FirstSteps::default(),
+            deeds: Deeds::default(),
             climbs: false,
             look: None,
             character: None,
@@ -328,6 +332,7 @@ impl Settings {
             let _ = writeln!(text, "hint_seen {word}");
         }
         self.first_steps.write(&mut text);
+        self.deeds.write(&mut text);
         self.keys.write(&mut text);
         self.touch.write(&mut text);
         self.pads.write(&mut text);
@@ -366,7 +371,7 @@ impl Settings {
                 }
                 continue;
             }
-            if self.first_steps.read(name, value) {
+            if self.first_steps.read(name, value) || self.deeds.read(name, value) {
                 continue;
             }
             if name == "language" {

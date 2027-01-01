@@ -193,8 +193,8 @@ pub use paint::{
     laid_over_m, streets_mesh,
 };
 pub use parking::{
-    PARKED_CAR_M, ParkingPlace, ParkingRoom, parked_out_m, parking_places, parking_places_beside,
-    parking_places_near,
+    PARKED_CAR_M, ParkingPlace, ParkingRoom, loading_places_near, parked_out_m, parking_places,
+    parking_places_beside, parking_places_near,
 };
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use playground::{
@@ -209,7 +209,7 @@ pub use runoff::runoff_mesh;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use species::{Dress, TreeSpecies};
 pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
-pub use stock::add_stock;
+pub use stock::{Stocking, add_next_stand, add_stock};
 pub use street_room::StreetRoom;
 pub use street_sign::{StreetSign, add_street_signs, street_signs, street_signs_in};
 pub use style::Style;

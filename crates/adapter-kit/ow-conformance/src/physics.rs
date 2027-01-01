@@ -115,6 +115,193 @@ fn check_surfaces(port: &mut dyn PhysicsPort) -> Result<(), String> {
     })
 }
 
+/// A body with one collider.
+fn body_with(
+    port: &mut dyn PhysicsPort,
+    (kind, at): (BodyKind, DVec3),
+    collider: ColliderDesc,
+) -> Result<BodyId, String> {
+    let desc = BodyDesc::new(kind, Transform::from_translation(at));
+    let body = must(port.create_body(desc), "create_body")?;
+    must(port.add_collider(body, collider), "add_collider")?;
+    Ok(body)
+}
+
+fn cuboid(x: f32, y: f32, z: f32) -> ColliderDesc {
+    ColliderDesc::new(Shape::Cuboid {
+        half_extents_m: Vec3::new(x, y, z),
+    })
+}
+
+/// How far a body is above a place, in metres.
+fn above(port: &dyn PhysicsPort, body: BodyId, place: DVec3) -> Result<f64, String> {
+    let state = must(port.body_state(body), "body_state")?;
+    Ok(state.transform.translation.y - place.y)
+}
+
+fn remove_all(port: &mut dyn PhysicsPort, bodies: &[BodyId]) -> Result<(), String> {
+    for body in bodies {
+        must(port.remove_body(*body), "remove_body")?;
+    }
+    Ok(())
+}
+
+/// Checks [`Surfaces::between`]: a box and a ball on a floor of something else.
+fn check_between(port: &mut dyn PhysicsPort) -> Result<(), String> {
+    const PUSHED_M_S: f32 = 4.0;
+    const FALLS_M: f64 = 2.0;
+    let at = FAR_ORIGIN + DVec3::new(0.0, 0.0, 300.0);
+    let mut floor = cuboid(60.0, 1.0, 60.0);
+    (floor.friction, floor.restitution) = (0.8, 0.0);
+    let mut smooth = cuboid(0.5, 0.25, 0.5);
+    smooth.friction = 0.2;
+    let mut lively = ColliderDesc::new(Shape::Sphere { radius_m: 0.25 });
+    lively.restitution = 0.8;
+    let floor = body_with(port, (BodyKind::Static, at - DVec3::Y), floor)?;
+    let pushed = at + DVec3::new(-20.0, 0.25, 0.0);
+    let pushed = body_with(port, (BodyKind::Dynamic, pushed), smooth)?;
+    let ball = at + DVec3::new(0.0, 0.25 + FALLS_M, 10.0);
+    let ball = body_with(port, (BodyKind::Dynamic, ball), lively)?;
+    must(
+        port.set_body_velocity(pushed, Vec3::new(PUSHED_M_S, 0.0, 0.0), Vec3::ZERO),
+        "set_body_velocity",
+    )?;
+    let (mut has_hit, mut back_m) = (false, 0.0_f64);
+    for _ in 0..180 {
+        port.step(STEP_SECONDS);
+        let up_m = above(port, ball, at)? - 0.25;
+        has_hit |= up_m < 0.05;
+        if has_hit {
+            back_m = back_m.max(up_m);
+        }
+    }
+    let went = must(port.body_state(pushed), "body_state")?;
+    let went_m = went.transform.translation.x - at.x + 20.0;
+    remove_all(port, &[ball, pushed, floor])?;
+    let friction = f64::from(Surfaces::between(0.8, 0.2));
+    let expected_m = f64::from(PUSHED_M_S).powi(2) / (2.0 * friction * 9.81);
+    ensure((went_m - expected_m).abs() < expected_m * 0.12, || {
+        format!("a box slides {went_m:.2} m, expected {expected_m:.2}")
+    })?;
+    // It comes back with this share of its speed, and so this squared of the way.
+    let expected = f64::from(Surfaces::between(0.8, 0.0)).powi(2);
+    let back = back_m / FALLS_M;
+    ensure((back - expected).abs() < 0.05, || {
+        format!("a ball comes back {back:.2} of the way, expected {expected:.2}")
+    })
+}
+
+/// Checks [`PhysicsPort::drain_contacts`]: something lands and then lies there, until it is
+/// asleep and after.
+fn check_contacts(port: &mut dyn PhysicsPort) -> Result<(), String> {
+    let at = FAR_ORIGIN + DVec3::new(300.0, 0.0, 300.0);
+    let slab = body_with(
+        port,
+        (BodyKind::Static, at - DVec3::Y),
+        cuboid(5.0, 1.0, 5.0),
+    )?;
+    let ready = (BodyKind::Dynamic, at + DVec3::new(0.0, 1.5, 0.0));
+    let fallen = body_with(port, ready, cuboid(0.5, 0.25, 0.5))?;
+    let _ = port.drain_contacts();
+    let mut told = Vec::new();
+    for _ in 0..300 {
+        port.step(STEP_SECONDS);
+        told.extend(port.drain_contacts());
+    }
+    remove_all(port, &[fallen, slab])?;
+    let first = told.first().ok_or("nothing was told of the landing")?;
+    let pair = [first.first, first.second];
+    ensure(pair.contains(&fallen) && pair.contains(&slab), || {
+        format!("the contact is told of {pair:?}")
+    })?;
+    // It may hop once as it lands.
+    ensure(told.len() <= 3, || {
+        format!("one landing was told {} times", told.len())
+    })
+}
+
+/// Checks that a loose body does not stay in one that nothing moves, be it ever so little:
+/// people keep two centimetres from what they walk against, and push it on when it is nearer.
+fn check_parting(port: &mut dyn PhysicsPort) -> Result<(), String> {
+    const INTO_M: f64 = 0.018;
+    const LEFT_M: f64 = 0.01;
+    let at = FAR_ORIGIN + DVec3::new(-300.0, 0.0, 300.0);
+    let slab = (BodyKind::Static, at - DVec3::Y);
+    let slab = body_with(port, slab, cuboid(5.0, 1.0, 5.0))?;
+    let crate_at = at + DVec3::new(0.0, 0.25, 0.0);
+    let loose = body_with(
+        port,
+        (BodyKind::Dynamic, crate_at),
+        cuboid(0.25, 0.25, 0.25),
+    )?;
+    let walker = at + DVec3::new(-0.55 + INTO_M, 0.9, 0.0);
+    let capsule = ColliderDesc::new(Shape::Capsule {
+        half_height_m: 0.5,
+        radius_m: 0.3,
+    });
+    let walker = body_with(port, (BodyKind::Kinematic, walker), capsule)?;
+    // The capsule's round end begins above the crate's middle, where it is at its widest.
+    step_for(port, 1.0);
+    let went = must(port.body_state(loose), "body_state")?;
+    let went_m = went.transform.translation.x - at.x;
+    remove_all(port, &[walker, loose, slab])?;
+    ensure(went_m > INTO_M - LEFT_M, || {
+        format!("a crate {INTO_M} m into someone was moved {went_m:.4} m")
+    })
+}
+
+/// Checks a mesh of two triangles, seen from in front and from behind.
+fn check_both_sides(port: &mut dyn PhysicsPort, sweeps: bool) -> Result<(), String> {
+    let at = FAR_ORIGIN + DVec3::new(0.0, 0.0, 600.0);
+    let corners = [[-5.0, -5.0], [5.0, -5.0], [5.0, 5.0], [-5.0, 5.0]];
+    for (is_back, indices) in [(false, [0, 2, 1, 0, 3, 2]), (true, [0, 1, 2, 0, 2, 3])] {
+        let sheet = ColliderDesc::new(Shape::TriangleMesh {
+            vertices: corners.map(|[x, z]| [x, 0.0, z]).to_vec(),
+            indices: indices.to_vec(),
+        });
+        let sheet = body_with(port, (BodyKind::Static, at), sheet)?;
+        let ball = at + DVec3::new(1.0, 1.5, 0.5);
+        let round = ColliderDesc::new(Shape::Sphere { radius_m: 0.5 });
+        let ball = body_with(port, (BodyKind::Dynamic, ball), round)?;
+        step_for(port, 3.0);
+        let rests_m = above(port, ball, at)?;
+        let mut wrong = None;
+        for up in [1.0_f32, -1.0] {
+            let side = DVec3::new(-2.0, f64::from(up), 0.5);
+            let toward = Vec3::new(0.0, -up, 0.0);
+            let normal = Vec3::new(0.0, up, 0.0);
+            let seen = port.raycast(at + side * 2.0, toward, 10.0, None);
+            if !seen.is_some_and(|hit| {
+                (hit.distance_m - 2.0).abs() < 0.01 && hit.normal.approx_eq(normal, 0.01)
+            }) {
+                wrong = wrong.or(Some(format!("a ray from {up} m up finds {seen:?}")));
+            }
+            if !sweeps {
+                continue;
+            }
+            // Across it already, with its middle a little to this side.
+            let from = Transform::from_translation(at + DVec3::new(-2.0, f64::from(up) * 0.1, 0.5));
+            let shape = Shape::Sphere { radius_m: 0.3 };
+            let out = port.cast_shape(&shape, from, normal, 1.0, None);
+            let further = port.cast_shape(&shape, from, toward, 1.0, None);
+            if out.is_some() || further.is_none_or(|hit| hit.distance_m > 0.01) {
+                wrong = wrong.or(Some(format!(
+                    "across it from {up}: out of it {out:?}, further in {further:?}"
+                )));
+            }
+        }
+        remove_all(port, &[ball, sheet])?;
+        // What falls on the back of one may go through it or stay.
+        ensure(is_back || (rests_m - 0.5).abs() < 0.05, || {
+            format!("a ball rests {rests_m:.2} m above a sheet wound {indices:?}, expected 0.5")
+        })?;
+        if let Some(wrong) = wrong {
+            return Err(format!("a sheet wound {indices:?}: {wrong}"));
+        }
+    }
+    Ok(())
+}
+
 /// Runs the physics checks against a freshly made adapter with an empty world.
 pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
     let mut report = Report::new("physics");
@@ -563,6 +750,21 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
         report.check("surfaces grip and bounce as the world says", || {
             check_surfaces(port)
         });
+        report.check("two surfaces meet halfway between theirs", || {
+            check_between(port)
+        });
+        report.check("a contact is told once, when it begins", || {
+            check_contacts(port)
+        });
+        report.check("a body pushes a loose one out of itself", || {
+            check_parting(port)
+        });
+        if capabilities.triangle_meshes {
+            report.check(
+                "a mesh is met from both sides and carries on its front",
+                || check_both_sides(port, capabilities.shape_casts),
+            );
+        }
 
         report.check("a ray finds the surface it points at", || {
             let at = FAR_ORIGIN + DVec3::new(0.0, 0.0, -400.0);

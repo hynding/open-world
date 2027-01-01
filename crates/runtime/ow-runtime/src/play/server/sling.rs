@@ -35,6 +35,8 @@ const LINE_COLOR: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
 const PARTS_OVER_M: f64 = 0.5;
 /// How long word of it is shown, in seconds.
 const TOLD_FOR_S: f64 = 4.0;
+/// What a pilot is told who would lift something while somebody hangs on the line.
+pub(super) const ON_LINE: &str = "Wait until nobody is on the line.";
 
 /// How far round the hook is looked for something to lift, and how far aside of it a car and
 /// something loose are for a pilot who hovers to be told the way there, in metres.
@@ -170,15 +172,20 @@ impl PlayServer {
     /// it is from the hook, in metres east, up and south.
     fn round_the_hook(&self, physics: &dyn PhysicsPort, hook: DVec3) -> Vec<(Below, f64, DVec3)> {
         let frame = LocalFrame::at(Geodetic::from_ecef(hook));
-        let loose = self.props.iter().filter_map(|prop| {
+        // What another helicopter lifts is not there to be had.
+        let hangs: Vec<BodyId> = self.slings.bodies().collect();
+        let loose = self.props.iter().filter(|prop| !hangs.contains(&prop.body));
+        let loose = loose.filter_map(|prop| {
             let at = physics.body_state(prop.body).ok()?.transform.translation;
             Some((Below::Loose(prop.body), f64::from(prop.mass_kg), at))
         });
         let cars = self.cars.iter().filter(|unit| !unit.gone);
-        let cars = cars.filter(|unit| unit.driver.is_none()).map(|unit| {
-            let at = unit.place.to_ecef();
-            (Below::Car(unit.body), unit.made.mass_kg, at)
-        });
+        let cars = cars
+            .filter(|unit| unit.driver.is_none() && !hangs.contains(&unit.body))
+            .map(|unit| {
+                let at = unit.place.to_ecef();
+                (Below::Car(unit.body), unit.made.mass_kg, at)
+            });
         let parked = self
             .kerb
             .all()
@@ -249,7 +256,10 @@ impl PlayServer {
             return Some("The line has parted: fly more gently with a load".to_owned());
         }
         let (hook, lifts_kg) = self.hook_under(&unit.craft, unit.place)?;
-        if self.slings.rules.enabled < 0.5 || self.buckets.hangs_under(unit.entity) {
+        if self.slings.rules.enabled < 0.5
+            || self.buckets.hangs_under(unit.entity)
+            || self.has_somebody_on_line(unit.net_id)
+        {
             return None;
         }
         let here = self.below(physics, hook).map(|below| match below {
@@ -295,7 +305,9 @@ impl PlayServer {
         if self.slings.rules.enabled < 0.5 {
             return false;
         }
+        let is_climbed = self.has_somebody_on_line(unit.net_id);
         let words = match self.hook_under(&craft, place) {
+            Some(_) if is_climbed => ON_LINE.to_owned(),
             None => "Take off first, and hover over what you want to lift.".to_owned(),
             Some(_) if self.buckets.hangs_under(helicopter) => {
                 "Wind the water bucket in first.".to_owned()
@@ -417,10 +429,10 @@ impl PlayServer {
             let pull_n = rules.pull_n(way.length(), parts.dot(along), one.end.mass_kg);
             if pull_n > rules.breaks_n {
                 parted += 1;
-                self.slings.told.push((one.under, TOLD_S));
                 let energy_j = pull_n * PARTS_OVER_M;
                 let snaps = NoiseKind::Broke(Material::Rope);
                 self.noise.make(snaps, hook, energy_j);
+                self.slings.told.push((one.under, TOLD_S));
                 context.world.despawn(one.line);
                 return false;
             }

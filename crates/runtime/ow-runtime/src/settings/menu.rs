@@ -7,6 +7,7 @@ use super::{
     STICK_REST_PERCENT, Settings, TEXT_PERCENT, TILT_FULL_DEG, TRIGGER_REST_PERCENT, Tilting,
     Units, VIEW_DEG, VOLUME_PERCENT, after, button_name, percent,
 };
+use crate::deeds::Deeds;
 use crate::devices::{InHand, Learner, Learns, Rig, Rigs};
 use crate::doable::Doable;
 use crate::{DoorStands, SaveSlot, SaveWish, Spelling, StoredGame};
@@ -38,6 +39,10 @@ enum Page {
     Welcome,
     /// So many pages into what there is to do.
     Todo(usize),
+    /// What the player has done so far.
+    Deeds,
+    /// What they can still come to.
+    Milestones,
     /// How the player looks, by the page of what there is to choose.
     Look(usize),
     /// What the player can do just now, from a number on.
@@ -132,7 +137,7 @@ pub(crate) enum Stands {
 
 /// How many outings are on the first page of what there is to do, beside its other lines, and how
 /// many on each page after it.
-pub(crate) const OUTINGS_FIRST: usize = 4;
+pub(crate) const OUTINGS_FIRST: usize = 3;
 const OUTINGS_AFTER: usize = 8;
 
 /// Which outings are on a page, from and up to.
@@ -348,6 +353,7 @@ impl Menu {
                 }
                 if turned == 0 {
                     ways.push(press("Challenges and missions", Key::U));
+                    ways.push(page("What you have done", Page::Deeds));
                     if at.plays {
                         // Its messages have a page of it.
                         ways.push(press("What is on in town, on your phone", Key::N));
@@ -466,6 +472,8 @@ impl Menu {
             Page::Save(_) => Some(Page::Saves),
             Page::Saves if self.whereabouts.plays => Some(Page::More),
             Page::Todo(turned) if turned > 0 => Some(Page::Todo(turned - 1)),
+            Page::Deeds => Some(Page::Todo(0)),
+            Page::Milestones => Some(Page::Deeds),
             Page::Here(_) | Page::More | Page::Main | Page::Saves | Page::Todo(_) => {
                 Some(self.root)
             }
@@ -864,6 +872,28 @@ impl Menu {
                     .chain(["More keys".to_owned(), "Put every key back".to_owned()])
                     .collect(),
             ),
+            Page::Deeds => {
+                let deeds = &settings.deeds;
+                let mut lines = vec![
+                    "What you have done".to_owned(),
+                    format!("Challenges finished: {}", deeds.challenges),
+                ];
+                lines.extend(deeds.lines());
+                let (reached, all) = (deeds.reached(), Deeds::MILESTONES);
+                lines.push(format!("1 Milestones: {reached} of {all}"));
+                lines.push("0 Back".to_owned());
+                return lines;
+            }
+            Page::Milestones => {
+                let (reached, all) = (settings.deeds.reached(), Deeds::MILESTONES);
+                let mut lines = vec![
+                    "Milestones".to_owned(),
+                    format!("Reached: {reached} of {all}"),
+                ];
+                lines.extend(settings.deeds.goals());
+                lines.push("0 Back".to_owned());
+                return lines;
+            }
             Page::Told(from) => {
                 let mut lines = vec![
                     "What you were told".to_owned(),
@@ -1157,13 +1187,14 @@ impl Menu {
             (Page::Main, 3) => self.page = Page::Controls,
             (Page::Main, 4) => self.page = Page::Keys(0),
             (Page::Main, 5) => {
-                // How they look and how far they came with their first steps is not something
-                // to be put right.
+                // How they look, how far they came with their first steps and what they have
+                // done is not something to be put right.
                 *settings = Settings {
                     look: settings.look,
                     character: settings.character.take(),
                     books: settings.books.clone(),
                     first_steps: std::mem::take(&mut settings.first_steps),
+                    deeds: std::mem::take(&mut settings.deeds),
                     ..Settings::default()
                 };
                 "Everything is as it was at first".clone_into(&mut self.said);
@@ -1172,6 +1203,7 @@ impl Menu {
                 settings.narration_percent = after(&NARRATOR_PERCENT, settings.narration_percent);
             }
             (Page::Main, 7) => self.page = Page::Told(0),
+            (Page::Deeds, 1) => self.page = Page::Milestones,
             (Page::Look(page), number) => {
                 let (look, characters) = (self.look(settings), self.characters(settings));
                 match look::choose(page, number, &look, characters) {
@@ -1846,9 +1878,10 @@ mod tests {
         press(&mut menu, &mut settings, &[Key::Digit6]);
         let lines = menu.lines(&settings);
         assert_eq!(lines[2], "1 Take the first steps");
-        assert_eq!(lines[4], "3 What is on in town, on your phone");
-        assert_eq!(lines[5], "4 Outing 0: 210 m");
-        let led = press(&mut menu, &mut settings, &[Key::Digit5]);
+        assert_eq!(lines[4], "3 What you have done");
+        assert_eq!(lines[5], "4 What is on in town, on your phone");
+        assert_eq!(lines[6], "5 Outing 0: 210 m");
+        let led = press(&mut menu, &mut settings, &[Key::Digit6]);
         assert_eq!(led, Pressed::Outing(1));
         // While first steps are taken there are the most lines, which still fit.
         let mut menu = open(Stands::On);
@@ -1856,9 +1889,9 @@ mod tests {
         assert_eq!(menu.lines(&settings).len(), 12);
         // The others are on pages of their own, and 0 goes back a page.
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        assert_eq!(menu.lines(&settings)[2], "1 Outing 4: 210 m");
+        assert_eq!(menu.lines(&settings)[2], "1 Outing 3: 210 m");
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let last = press(&mut menu, &mut settings, &[Key::Digit3]);
+        let last = press(&mut menu, &mut settings, &[Key::Digit4]);
         assert_eq!(last, Pressed::Outing(14));
         press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
         let left_out = press(&mut menu, &mut settings, &[Key::Digit1]);
@@ -1866,11 +1899,33 @@ mod tests {
         let challenges = press(&mut menu, &mut settings, &[Key::Digit3]);
         assert_eq!(challenges, Pressed::Press(Key::U));
         let mut menu = open(Stands::Off);
-        let phone = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit3]);
+        let phone = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit4]);
         assert_eq!(phone, Pressed::Press(Key::N));
         // How far somebody came stays when everything is set back.
         settings.first_steps.begin();
+        settings.deeds.on_foot_m = 6_000;
         press(&mut Menu::new(), &mut settings, &[Key::Digit5]);
         assert!(settings.first_steps.is_on());
+        assert_eq!(settings.deeds.on_foot_m, 6_000);
+    }
+
+    #[test]
+    fn what_was_done_is_read_in_the_menu() {
+        let mut settings = Settings::default();
+        settings.deeds.on_foot_m = 6_300;
+        settings.deeds.played_s = 7_500;
+        let mut menu = Menu::new().at_game(whereabouts(true, DoorStands::Inside, false));
+        press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit3]);
+        let lines = menu.lines(&settings);
+        assert_eq!((lines[0].as_str(), lines.len()), ("What you have done", 12));
+        assert_eq!(lines[2], "Played: 2 h 5 min");
+        assert_eq!(lines[3], "On foot: 6.3 km");
+        assert_eq!(lines[10], "1 Milestones: 1 of 27");
+        press(&mut menu, &mut settings, &[Key::Digit1]);
+        let lines = menu.lines(&settings);
+        assert_eq!((lines[0].as_str(), lines.len()), ("Milestones", 12));
+        assert_eq!(lines[2], "Go 42 km on foot: 15%");
+        press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[0], "Things to do");
     }
 }

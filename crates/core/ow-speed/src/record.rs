@@ -52,6 +52,9 @@ pub struct SpeedRecord {
     pub spans: BTreeMap<String, Summary>,
     /// The values of each gauge.
     pub gauges: BTreeMap<String, Summary>,
+    /// The longest frames and what took them, in words. They are written for whoever looks into
+    /// them, and are not read again.
+    pub longest: Vec<String>,
 }
 
 /// Why a text is not read as records.
@@ -88,6 +91,10 @@ impl SpeedRecord {
             run: one_line(run),
             spans: spans.map(sum).collect(),
             gauges: gauges.map(sum).collect(),
+            longest: measured
+                .iter()
+                .flat_map(|half| half.longest.iter().map(ToString::to_string))
+                .collect(),
         }
     }
 
@@ -108,6 +115,9 @@ impl SpeedRecord {
             }
         }
         text.push_str("end\n");
+        for frame in &self.longest {
+            let _ = writeln!(text, "# longest {frame}");
+        }
         text
     }
 }

@@ -96,7 +96,7 @@ const CLOSE_NO_MORE_M: f64 = 2.8;
 const MAX_SEARCH_CHARS: usize = 40;
 
 /// What each key that types something types.
-const LETTERS: [(Key, char); 41] = [
+const LETTERS: [(Key, char); 42] = [
     (Key::A, 'a'),
     (Key::B, 'b'),
     (Key::C, 'c'),
@@ -138,6 +138,18 @@ const LETTERS: [(Key, char); 41] = [
     (Key::Comma, ','),
     (Key::Period, '.'),
     (Key::Slash, '/'),
+    (Key::Quote, '\''),
+];
+
+/// The marks that keys type with Shift held. Every other key types what it does without, a
+/// letter as a capital.
+const SHIFTED: [(Key, char); 6] = [
+    (Key::Digit1, '!'),
+    (Key::Digit7, '&'),
+    (Key::Digit9, '('),
+    (Key::Digit0, ')'),
+    (Key::Slash, '?'),
+    (Key::Semicolon, ':'),
 ];
 
 /// What the keys type on an Arabic keyboard, by where they are.
@@ -192,6 +204,15 @@ pub(crate) fn typed(key: Key) -> Option<char> {
         .iter()
         .find(|(candidate, _)| *candidate == key)
         .map(|(_, letter)| *letter)
+}
+
+/// The character a key types with Shift held, if it types one.
+pub(crate) fn typed_with_shift(key: Key) -> Option<char> {
+    SHIFTED
+        .iter()
+        .find(|(candidate, _)| *candidate == key)
+        .map(|(_, mark)| *mark)
+        .or_else(|| typed(key).map(|letter| letter.to_ascii_uppercase()))
 }
 
 /// The key that types a character, if one does.
@@ -317,6 +338,8 @@ pub struct PlayControls {
     /// Whether the player plays in Arabic, and whether what they say is typed in its letters.
     knows_arabic: bool,
     in_arabic: bool,
+    /// Whether Shift is held while something is typed.
+    shifted: bool,
     /// A name that has been typed and not yet taken.
     asked: Option<String>,
     /// Something typed to say and not yet taken.
@@ -395,6 +418,7 @@ impl PlayControls {
             spells: Spelling::Finding,
             knows_arabic: false,
             in_arabic: false,
+            shifted: false,
             asked: None,
             said: None,
             named: None,
@@ -452,6 +476,7 @@ impl PlayControls {
         };
         self.typing = Some(String::new());
         self.spells = spelling;
+        self.shifted = false;
     }
 
     /// Has what the player says be typed in Arabic letters, by where the keys are on an Arabic
@@ -564,12 +589,22 @@ impl PlayControls {
                 };
                 // The names of the map and of the player's own things are in Latin letters.
                 let arabic = (self.in_arabic && self.spells.is_in_own_language())
-                    .then(|| typed_in_arabic(other))
+                    .then(|| match other {
+                        Key::Slash if self.shifted => Some("؟"),
+                        other => typed_in_arabic(other),
+                    })
                     .flatten();
+                // What is looked for is found in small letters.
+                let is_looked_for = matches!(self.spells, Spelling::Finding | Spelling::Seeking);
+                let letter = if self.shifted && !is_looked_for {
+                    typed_with_shift(other)
+                } else {
+                    typed(other)
+                };
                 let room = most.saturating_sub(text.chars().count());
                 if let Some(letters) = arabic {
                     text.extend(letters.chars().take(room));
-                } else if let Some(letter) = typed(other)
+                } else if let Some(letter) = letter
                     && room > 0
                 {
                     text.push(letter);
@@ -702,7 +737,9 @@ impl PlayControls {
         for event in input {
             match *event {
                 InputEvent::Key { key, pressed } if self.typing.is_some() => {
-                    if pressed {
+                    if matches!(key, Key::ShiftLeft | Key::ShiftRight) {
+                        self.shifted = pressed;
+                    } else if pressed {
                         self.type_key(key);
                     }
                 }
@@ -1361,6 +1398,37 @@ mod tests {
         controls.handle(&[key(Key::Escape, true)], 0.016);
         controls.handle(&[key(Key::Enter, true), key(Key::Enter, true)], 0.016);
         assert!(controls.take_said().is_none() && controls.take_search().is_none());
+    }
+
+    #[test]
+    fn shift_types_capitals_and_marks_but_not_in_a_search() {
+        let mut controls = PlayControls::new(0.0);
+        controls.spell(Spelling::Writing);
+        let shift = |held| key(Key::ShiftLeft, held);
+        let words = [
+            shift(true),
+            key(Key::W, true),
+            shift(false),
+            key(Key::H, true),
+            key(Key::O, true),
+            key(Key::Quote, true),
+            key(Key::S, true),
+            shift(true),
+            key(Key::Slash, true),
+            key(Key::Digit1, true),
+        ];
+        controls.handle(&words, 0.016);
+        assert_eq!(controls.writing(), Some("Who's?!"));
+        // What was held when one line ended is not held in the next.
+        controls.handle(&[key(Key::Enter, true)], 0.016);
+        controls.spell(Spelling::Seeking);
+        controls.handle(&[key(Key::A, true), shift(true), key(Key::B, true)], 0.016);
+        assert_eq!(controls.seeking(), Some("ab"));
+        // An Arabic question has its own mark.
+        controls.know_arabic(true);
+        controls.spell(Spelling::Writing);
+        controls.handle(&[shift(true), key(Key::Slash, true)], 0.016);
+        assert_eq!(controls.writing(), Some("؟"));
     }
 
     #[test]

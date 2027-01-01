@@ -175,13 +175,22 @@ impl Carpet {
 }
 
 impl PlayServer {
-    /// What goes on before the halls after so many seconds of play.
+    /// What goes on before the halls after so many seconds of play, where there is any player
+    /// with the weather for it.
     pub(super) fn gala_phase(&self, seconds: f64) -> Option<GalaPhase> {
-        let outdoors = self.weather.outdoor_share();
-        let has_halls = !self.config.halls.is_empty();
-        has_halls
-            .then(|| self.gala.rules.phase(self.local_hours(seconds), outdoors))
-            .flatten()
+        if self.config.halls.is_empty() {
+            return None;
+        }
+        let players = self.watchers().into_iter();
+        players
+            .filter_map(|at| self.gala_phase_at(seconds, at))
+            .next()
+    }
+
+    /// What goes on before a hall at a place, in Earth-centred metres, by the weather there.
+    fn gala_phase_at(&self, seconds: f64, at: ow_math::DVec3) -> Option<GalaPhase> {
+        let outdoors = self.weather_near(at).outdoor_share();
+        self.gala.rules.phase(self.local_hours(seconds), outdoors)
     }
 
     /// One tick of what goes on before the halls.
@@ -192,7 +201,7 @@ impl PlayServer {
         let phase = self.gala_phase(context.clock.simulated_seconds());
         self.gala.ticks += 1;
         if self.gala.ticks % LOOK_EVERY_TICKS == 1 {
-            self.look_at_halls(phase, context);
+            self.look_at_halls(context);
         }
         let person = self.person_size();
         let stops = self.traffic.hall_stops();
@@ -282,8 +291,9 @@ impl PlayServer {
 
     /// Puts out what belongs before the halls near players, and takes away what is over. Nobody
     /// sees either.
-    fn look_at_halls(&mut self, phase: Option<GalaPhase>, context: &mut ServerContext<'_>) {
+    fn look_at_halls(&mut self, context: &mut ServerContext<'_>) {
         let players = self.watchers();
+        let seconds = context.clock.simulated_seconds();
         let physics = context.ports.physics.as_mut();
         let over: Vec<usize> = self
             .gala
@@ -292,7 +302,8 @@ impl PlayServer {
             .filter(|(_, carpet)| {
                 let away_m = nearest_m(&players, carpet.kerb.to_ecef());
                 away_m > VANISH_BEYOND_M
-                    || (away_m > SEEN_WITHIN_M * 2.0 && phase != Some(carpet.phase))
+                    || (away_m > SEEN_WITHIN_M * 2.0
+                        && self.gala_phase_at(seconds, carpet.kerb.to_ecef()) != Some(carpet.phase))
             })
             .map(|(hall, _)| *hall)
             .collect();
@@ -308,10 +319,10 @@ impl PlayServer {
             .collect();
         let seen: Vec<usize> = near.iter().map(|kerb| kerb.hall).collect();
         let before = std::mem::replace(&mut self.gala.seen, seen);
-        let Some(phase) = phase else {
-            return;
-        };
         for kerb in near {
+            let Some(phase) = self.gala_phase_at(seconds, kerb.at.to_ecef()) else {
+                continue;
+            };
             let away_m = nearest_m(&players, kerb.at.to_ecef());
             let is_first = !before.contains(&kerb.hall);
             if self.gala.carpets.contains_key(&kerb.hall)

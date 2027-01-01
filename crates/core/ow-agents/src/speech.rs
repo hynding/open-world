@@ -107,6 +107,8 @@ fn news_line(news: Seen, is_told: bool) -> &'static str {
         (Seen::Helpers, true) => "They say there are flashing lights down the street.",
         (Seen::Music, false) => "I've just been listening to some music. You should go.",
         (Seen::Music, true) => "They say there is music down the street.",
+        (Seen::Quarrel, false) => "Two people were shouting at each other back there.",
+        (Seen::Quarrel, true) => "I hear two people had a fight in the street.",
         (Seen::Film, false) => "They are shooting a film back there!",
         (Seen::Film, true) => "I hear they are shooting a film near here.",
     }

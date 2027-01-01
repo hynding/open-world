@@ -46,7 +46,7 @@ impl TenancyRules {
     /// that is there twice follows twice as often. Those that need what only they have, such
     /// as pumps, never change.
     pub fn follow() -> Vec<Vec<u8>> {
-        use ShopKind::{Cafe, Clothing, Food, General, Grocery, Hardware, Sport};
+        use ShopKind::{Bar, Cafe, Clothing, Food, General, Grocery, Hardware, Sport};
         let after = |kind| match kind {
             Food => &[Food, Food, Food, Cafe][..],
             Cafe => &[Cafe, Cafe, Food],
@@ -54,6 +54,7 @@ impl TenancyRules {
             Clothing => &[Clothing, Clothing, Clothing, General, Sport],
             Sport => &[Sport, Sport, Sport, Clothing],
             Hardware => &[Hardware, Hardware, Hardware, General],
+            Bar => &[Bar, Bar, Bar, Food],
             General => &[General, General, General, Clothing, Cafe, Sport],
             ShopKind::Fuel | ShopKind::YardSale => &[],
         };

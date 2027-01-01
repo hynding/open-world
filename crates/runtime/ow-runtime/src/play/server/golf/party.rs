@@ -173,9 +173,12 @@ impl PlayServer {
 
     fn parties_come_and_go(&mut self, context: &mut ServerContext<'_>) {
         let hour = self.hour(context.clock.simulated_seconds());
-        let is_open = (HOURS.0..HOURS.1).contains(&hour)
-            && self.weather.rain_mm_h < RAINED_OFF_MM_H
-            && self.golf.rules.enabled >= 0.5;
+        let is_open = (HOURS.0..HOURS.1).contains(&hour) && self.golf.rules.enabled >= 0.5;
+        let skies = self.skies();
+        let is_dry = |hole: &Hole| {
+            let tee = place_of(hole.tee.middle).to_ecef();
+            skies.at(tee).rain_mm_h < RAINED_OFF_MM_H
+        };
         let players: Vec<DVec3> = self
             .players
             .values()
@@ -187,6 +190,7 @@ impl PlayServer {
         };
         self.golf.parties.retain(|party| {
             let stays = is_open
+                && is_dry(&party.hole)
                 && party
                     .golfers
                     .iter()
@@ -212,7 +216,7 @@ impl PlayServer {
             .golf
             .holes
             .iter()
-            .filter(|hole| is_free(hole))
+            .filter(|hole| is_free(hole) && is_dry(hole))
             .map(|hole| (nearest_m(place_of(hole.tee.middle).to_ecef()), hole))
             .filter(|(away_m, hole)| {
                 *away_m < OUT_WITHIN_M && SeededRng::new(seed ^ number_of(hole)).next_f64() < share

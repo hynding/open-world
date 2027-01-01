@@ -49,6 +49,8 @@ pub(super) struct MakerLayer {
     /// Whether the keys were for this in this frame.
     has_keys: bool,
     here: Option<Here>,
+    /// The seconds of play since the viewer began.
+    played_s: f64,
     /// Whom the player was last beside, and whether a list is open since, which is then a talk
     /// with them.
     beside: Option<(String, bool)>,
@@ -61,6 +63,7 @@ impl Default for MakerLayer {
             marks: Presenter::new(),
             has_keys: false,
             here: None,
+            played_s: 0.0,
             beside: None,
         }
     }
@@ -162,17 +165,18 @@ fn here(status: &PlayerStatus, snapshot: &Snapshot, looks_deg: f64) -> Option<He
     })
 }
 
-/// How the world is around the player, who talks to somebody or not.
+/// How the world is around the player after so many seconds of play, and whom they talk to.
 fn seen<'a>(
     context: &ClientContext<'_>,
     here: Option<Here>,
+    at_s: f64,
     talks_to: Option<&'a str>,
 ) -> Option<Seen<'a>> {
     let status = context.status?;
     let longitude_deg = here?.place.longitude_deg;
     let hour = status.world_seconds / SECONDS_IN_HOUR + longitude_deg / DEG_IN_HOUR;
     Some(Seen {
-        at_s: context.elapsed_seconds,
+        at_s,
         weather: status.weather.kind,
         hour: hour.rem_euclid(24.0),
         power_on: status.power_on,
@@ -185,6 +189,7 @@ fn seen<'a>(
 fn around<'a>(
     context: &'a ClientContext<'_>,
     here: Option<Here>,
+    at_s: f64,
     beside: Option<&'a (String, bool)>,
 ) -> Around<'a> {
     let talks_to = beside.filter(|(_, talks)| *talks);
@@ -192,7 +197,7 @@ fn around<'a>(
     let welcome = context.session.welcome.as_ref();
     Around {
         here,
-        seen: seen(context, here, talks_to.map(|(name, _)| name.as_str())),
+        seen: seen(context, here, at_s, talks_to.map(|(name, _)| name.as_str())),
         is_shared,
         has_files: context.has_files(),
         shared: &context.session.challenges,
@@ -266,6 +271,7 @@ impl MakerLayer {
             return (None, None);
         };
         self.here = here(status, context.snapshot, looks_deg);
+        self.played_s += context.elapsed_seconds;
         // Whoever a list is opened beside is talked to.
         if let Some(name) = status.prompt.strip_prefix(TALK_TO) {
             self.beside = Some((name.to_owned(), false));
@@ -280,7 +286,7 @@ impl MakerLayer {
         // The store is lent out for as long as something is kept in it.
         let mut store = context.take_runs_store();
         let mut tell = self.workshop.follow(
-            &around(context, self.here, self.beside.as_ref()),
+            &around(context, self.here, self.played_s, self.beside.as_ref()),
             store.as_deref_mut(),
         );
         let mut texts = Vec::new();
@@ -313,7 +319,7 @@ impl MakerLayer {
                 let InputEvent::Key { key, pressed: true } = event else {
                     continue;
                 };
-                let around = around(context, self.here, self.beside.as_ref());
+                let around = around(context, self.here, self.played_s, self.beside.as_ref());
                 deeds.extend(self.workshop.press(*key, &around, store.as_deref_mut()));
                 if !self.workshop.is_open() {
                     break;
@@ -347,6 +353,7 @@ impl MakerLayer {
             context.show_list(&self.workshop.lines(&around(
                 context,
                 self.here,
+                self.played_s,
                 self.beside.as_ref(),
             )));
         }
@@ -403,8 +410,12 @@ impl MakerLayer {
     /// The list, when it is open.
     pub(super) fn list(&self, context: &ClientContext<'_>) -> Option<Vec<String>> {
         self.workshop.is_open().then(|| {
-            self.workshop
-                .lines(&around(context, self.here, self.beside.as_ref()))
+            self.workshop.lines(&around(
+                context,
+                self.here,
+                self.played_s,
+                self.beside.as_ref(),
+            ))
         })
     }
 
