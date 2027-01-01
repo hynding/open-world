@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 121;
+pub const PLAY_FORMAT_VERSION: u32 = 141;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -282,6 +282,8 @@ pub struct PlayerInput {
     pub strike_presses: u32,
     /// Hold a guard up against blows.
     pub guard: bool,
+    /// Fly an aeroplane with the stick alone, without the steady hand that keeps it in trim.
+    pub flies_by_hand: bool,
     /// The server's tick that the player was shown the others at when
     /// this was sent, so that the server can judge by what they saw. 0
     /// when nothing has been shown, or nothing is held back.
@@ -317,7 +319,8 @@ impl PlayerInput {
         w.u8(u8::from(self.sprint)
             | u8::from(self.jump) << 1
             | u8::from(self.crouch) << 2
-            | u8::from(self.guard) << 3);
+            | u8::from(self.guard) << 3
+            | u8::from(self.flies_by_hand) << 4);
         w.f32(self.pitch_rad);
         w.varint(u64::from(self.use_presses));
         w.varint(u64::from(self.gear_presses));
@@ -389,6 +392,7 @@ impl PlayerInput {
             phone_presses,
             strike_presses,
             guard: flags & 8 != 0,
+            flies_by_hand: flags & 16 != 0,
             seen_tick: r.varint()?,
         })
     }
@@ -1344,6 +1348,7 @@ mod tests {
             bag_presses: 1,
             wheel_presses: 3,
             push_presses: 5,
+            flies_by_hand: true,
             phone_presses: 3,
             strike_presses: 7,
             guard: true,

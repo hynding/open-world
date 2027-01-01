@@ -11,6 +11,10 @@ pub(in crate::play::server) const DRIVEN_FASTER: f64 = 2.0;
 /// What a train that nobody drives or brakes loses, in metres per second
 /// squared.
 pub(in crate::play::server) const ROLLS_M_S2: f64 = 0.015;
+/// A driver is told to brake for a station this many times as far before it as the brakes take,
+/// and so many metres more, to have time to read it.
+pub(super) const BRAKES_EARLY: f64 = 1.3;
+pub(super) const BRAKES_BEFORE_M: f64 = 15.0;
 /// How far ahead a driver is told of points and sets them, in metres.
 const POINTS_WITHIN_M: f64 = 600.0;
 /// How far a control is pushed before it counts, 0 to 1.

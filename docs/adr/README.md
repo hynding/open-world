@@ -665,3 +665,7 @@ core crate, and any exception to the engineering standards.
 | [1580](1580-a-new-player-is-told-where-they-stand.md) | What is new is told where it is used, until it was done once |
 | [1581](1581-a-rider-can-push-a-bike-back.md) | A rider can push a bike back |
 | [1582](1582-builders-are-known-by-what-they-wear.md) | Builders are known by the colours they wear |
+| [1710](1710-help-at-the-stick-goes-through-the-wing-and-can-be-turned-off.md) | Help at the stick goes through the wing, and can be turned off |
+| [1711](1711-keys-turn-a-wheel-little-by-little.md) | Keys turn a car's wheel little by little |
+| [1712](1712-what-floats-and-leans-loses-speed-as-it-turns.md) | Boats and bikes lean into a turn, and boats lose speed in it |
+| [1713](1713-the-view-tilts-with-the-road.md) | The view tilts with the road and goes back at speed |

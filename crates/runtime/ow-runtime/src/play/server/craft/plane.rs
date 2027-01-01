@@ -116,7 +116,7 @@ pub(super) fn step(
     let mut controls = FlightControls::default();
     match tick.input {
         Some(input) if !*wrecked => {
-            controls = plane_controls(&input, throttle, dt);
+            controls = plane_controls(&input, &gear.steady, throttle, dt);
         }
         _ => {
             // Nobody at the controls: the engine idles and,

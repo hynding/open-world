@@ -9,6 +9,10 @@ const IN_WATER_SHARE: f64 = 0.55;
 /// How quickly the board tips after a sideways push and back, per second.
 const TIPS_PER_S: f64 = 3.0;
 
+/// The speed at which its wave holds it back as much as the water along its hull, in metres
+/// per second.
+const WAVE_SHARE_M_S: f64 = 0.4;
+
 rule_struct! {
     /// One paddleboard. The defaults are a touring board with one person on it.
     pub struct PaddleboardRules under "paddleboard" {
@@ -23,7 +27,7 @@ rule_struct! {
         /// How deep it sits in the water, in metres.
         draught_m: 0.07,
         /// The mean push of steady strokes, in newtons.
-        push_n: 42.0,
+        push_n: 51.0,
         /// The share of that push there is going backwards.
         astern_share: 0.6,
         /// How many strokes are made in a second.
@@ -70,6 +74,9 @@ impl PaddleboardRules {
             hull_drag_n_s2_per_m2: self.hull_drag_n_s2_per_m2,
             keel_grip_per_s: self.keel_grip_per_s,
             turn_rate_rad_s: 0.0,
+            // Narrow as it is, it pushes next to no wave.
+            wave_drag_n_s_per_m: self.hull_drag_n_s2_per_m2 * WAVE_SHARE_M_S,
+            leans_rad: 0.0,
             ..BoatRules::default()
         }
     }

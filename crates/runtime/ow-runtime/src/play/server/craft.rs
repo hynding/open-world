@@ -421,7 +421,9 @@ impl PlayServer {
                         "The tank is empty: come down. Press E to jump out".to_owned()
                     } else if rigging::wants_wheels(&unit.craft, player.above_m) {
                         "Your wheels are up. Press G to lower them before you land".to_owned()
-                    } else if let Some(words) = rigging::sink_prompt(&unit.craft, player.above_m) {
+                    } else if let Some(words) =
+                        rigging::sink_prompt(&unit.craft, player.above_m, &self.gear)
+                    {
                         words.to_owned()
                     } else if let Some(words) = rigging::lever_prompt(&unit.craft, player.above_m) {
                         words.to_owned()

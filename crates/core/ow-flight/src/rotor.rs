@@ -70,7 +70,9 @@ rule_struct! {
         max_tilt_rad: 0.32,
         /// The furthest it leans to come to a hover by itself with the
         /// stick let go, in radians.
-        steady_tilt_rad: 0.14,
+        steady_tilt_rad: 0.2,
+        /// The furthest the nose comes up to stop with the stick pulled back, in radians.
+        stops_tilt_rad: 0.45,
         /// The steepest bank, in radians.
         max_bank_rad: 0.75,
         /// How fast the pedals turn it in a hover, in radians per second.
@@ -215,6 +217,7 @@ impl HelicopterRules {
             climb_speed_m_s: 12.0,
             max_tilt_rad: 0.5,
             steady_tilt_rad: 0.3,
+            stops_tilt_rad: 0.6,
             max_bank_rad: 1.0,
             turn_rate_rad_s: 1.6,
             spin_up_s: 2.0,
@@ -489,7 +492,12 @@ impl Helicopter {
         } else {
             rules.max_tilt_rad
         };
-        let pitch = -((wanted - going) * LEAN_PER_M_S).clamp(-most, most);
+        let most_up = if forward < 0.0 {
+            rules.stops_tilt_rad.max(most)
+        } else {
+            most
+        };
+        let pitch = -((wanted - going) * LEAN_PER_M_S).clamp(-most_up, most);
         // Fast, it turns only as quickly as its bank carries it round.
         let steepest = rules.max_bank_rad.clamp(0.0, 1.4);
         let quickest = if going.abs() > 1.0 {
@@ -621,6 +629,25 @@ mod tests {
         // Let go, it comes to a hover.
         fly(&mut craft, &rules, STILL, 90.0, None);
         assert!(craft.flyer.velocity.length() < 0.5, "{craft:?}");
+    }
+
+    #[test]
+    fn the_stick_back_stops_it_in_a_third_less_room_than_hands_off() {
+        let rules = HelicopterRules::realistic();
+        let along = |forward| HelicopterControls { forward, ..STILL };
+        let mut craft = aloft(300.0);
+        fly(&mut craft, &rules, along(1.0), 40.0, None);
+        let stops_m = |forward| {
+            let (mut craft, from) = (craft, craft.flyer.position);
+            while craft.flyer.velocity.z < -1.0 {
+                fly(&mut craft, &rules, along(forward), 0.1, None);
+            }
+            assert!((craft.flyer.position.y - from.y).abs() < 15.0, "{craft:?}");
+            craft.flyer.position.distance(from)
+        };
+        let (let_go, pulled) = (stops_m(0.0), stops_m(-1.0));
+        assert!((180.0..330.0).contains(&pulled), "{pulled} m");
+        assert!(pulled < 0.67 * let_go, "{pulled} m, {let_go} m");
     }
 
     #[test]

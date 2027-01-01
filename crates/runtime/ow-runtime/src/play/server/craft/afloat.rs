@@ -253,8 +253,8 @@ fn drive<'a>(
             }
             Afloat {
                 bow_up_rad: boat.bow_up_rad(),
+                heel_rad: boat.heel_rad,
                 boat,
-                heel_rad: 0.0,
                 hull: Hull {
                     length_m: rules.length_m,
                     width_m: rules.width_m,
