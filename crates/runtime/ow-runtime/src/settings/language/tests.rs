@@ -16,6 +16,14 @@ fn a_line_is_said_whole_or_a_part_at_a_time() {
         ),
         ("Wait. Do you smell that?", "Espera. ¿Hueles eso?"),
         (
+            "This is someone's car. Its alarm goes off. C with E stops it.",
+            "Este auto es de alguien. Salta su alarma. C con E la detiene.",
+        ),
+        (
+            "Press E to go up on the line to Ana",
+            "Pulsa E para subir por el cable hasta Ana",
+        ),
+        (
             "2 Dark ground behind text: off",
             "2 Fondo oscuro tras el texto: no",
         ),
@@ -860,6 +868,7 @@ fn the_games_on_the_pier_are_told() {
             "Giant bear: you need 300 tickets. You have 12 tickets",
             "Oso gigante: necesitas 300 boletos. Tienes 12 boletos",
         ),
+        ("Prizes. You have 1 ticket", "Premios. Tienes 1 boleto"),
         ("8 Giant bear: 300 tickets", "8 Oso gigante: 300 boletos"),
         ("0 Close", "0 Cerrar"),
     ] {

@@ -50,8 +50,13 @@ impl Orchard {
 }
 
 impl PlayServer {
+    /// The day of the year by the world's clock, counted from its turn, 0 to 366.
+    pub(super) fn day_of_year(&self, seconds: f64) -> f64 {
+        self.days(seconds).rem_euclid(YEAR_DAYS)
+    }
+
     /// Days since the start of 1970 by the world's clock.
-    fn days(&self, seconds: f64) -> f64 {
+    pub(super) fn days(&self, seconds: f64) -> f64 {
         self.world_time(seconds).unix_seconds / SECONDS_PER_DAY
     }
 

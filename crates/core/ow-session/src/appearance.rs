@@ -453,6 +453,14 @@ pub enum StandIn {
     /// A hole where a road has fallen in, measured in the same way. The client opens the road
     /// over it.
     Sinkhole,
+    /// A person on the seat of a swing with their legs out ahead of them and their hands on its
+    /// chains, measured as they are standing.
+    SwingingOut,
+    /// The same with their legs folded under the seat, as they come back.
+    SwingingBack,
+    /// A person who sits with their legs straight ahead of them, leaning back, as they go down
+    /// a slide, measured in the same way.
+    GoingDown,
     /// A string of lanterns and flags between two poles over a path along Z, in the colours of
     /// the festival whose colour it has. The size is width, height and depth; the origin is on
     /// the ground under its middle.
@@ -463,7 +471,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 155] = [
+    pub const ALL: [Self; 158] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -617,6 +625,9 @@ impl StandIn {
         Self::TroubledPlane,
         Self::Sagging,
         Self::Sinkhole,
+        Self::SwingingOut,
+        Self::SwingingBack,
+        Self::GoingDown,
         Self::Garland,
         Self::FestivalGate,
     ];
@@ -671,6 +682,9 @@ impl StandIn {
                 | Self::Beekeeper
                 | Self::OnLadder
                 | Self::OnRings
+                | Self::SwingingOut
+                | Self::SwingingBack
+                | Self::GoingDown
                 | Self::Struggling
                 | Self::Floating
                 | Self::Kneeling

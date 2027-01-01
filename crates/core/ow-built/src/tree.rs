@@ -175,6 +175,49 @@ fn crown_of(habit: Habit) -> Option<Crown> {
     })
 }
 
+/// Where somebody can sit in the crown of a tree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Perch {
+    /// How high over its foot the branch is where it leaves the trunk, in metres.
+    pub up_m: f64,
+    /// How far out along the branch from the middle of the trunk they sit, in metres.
+    pub out_m: f64,
+    /// The colour of its bark, as linear red, green, blue and alpha.
+    pub bark: [f32; 4],
+}
+
+/// The lowest branch people climb to, the highest, how slim a trunk they still trust, and how
+/// far out they go, as a share of the crown and at most: all but the share in metres.
+const PERCH_M: (f64, f64) = (2.2, 9.0);
+const TRUSTED_TRUNK_M: f64 = 0.11;
+const PERCH_OUT: (f64, f64) = (0.45, 1.5);
+
+/// Where in a tree somebody can sit: where the limbs of its crown begin. `None` for one with
+/// boughs, fronds or a narrow crown, and for one that is too small.
+pub fn perch_in(tree: &Tree) -> Option<Perch> {
+    if !matches!(
+        tree.species.habit(),
+        Habit::Round | Habit::Dome | Habit::Umbrella
+    ) {
+        return None;
+    }
+    let crown = crown_of(tree.species.habit())?;
+    let (radius_m, _) = trunk_of(tree)?;
+    let up_m = f64::from(tree.height_m) * crown.trunk.0.max(crown.from);
+    let is_fit = radius_m >= TRUSTED_TRUNK_M && up_m >= PERCH_M.0;
+    is_fit.then(|| Perch {
+        up_m: up_m.min(PERCH_M.1),
+        out_m: (f64::from(tree.crown_radius_m) * PERCH_OUT.0).min(PERCH_OUT.1),
+        bark: linear(tree.species.bark(), 1.0),
+    })
+}
+
+/// Whether a species has leaves enough on a day, counted from the turn of the year, to hide
+/// whoever sits among them.
+pub fn hides_climbers(species: TreeSpecies, day_of_year: f64) -> bool {
+    species.dress(day_of_year).fullness() >= THIN
+}
+
 /// Adds a tree as it looks from near on a day, counted from the turn of the year.
 pub(crate) fn add_near_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool, day_of_year: f64) {
     let height = f64::from(tree.height_m);
@@ -874,6 +917,29 @@ mod tests {
                 assert!((place.height_m - f64::from(tree.base_m)).abs() < 0.01);
             }
         }
+    }
+
+    #[test]
+    fn people_sit_in_trees_that_spread_and_bear_them() {
+        let of = |species, height_m, crown_radius_m| {
+            let mut tree = sample().trees[0];
+            (tree.species, tree.height_m, tree.crown_radius_m) =
+                (species, height_m, crown_radius_m);
+            perch_in(&tree)
+        };
+        let oak = of(TreeSpecies::Broadleaf, 10.0, 4.0).unwrap();
+        assert!((3.0..6.0).contains(&oak.up_m), "{oak:?}");
+        assert!((0.8..1.6).contains(&oak.out_m), "{oak:?}");
+        assert_eq!(of(TreeSpecies::Broadleaf, 3.0, 1.5), None);
+        for species in TreeSpecies::ALL {
+            let perch = of(species, 12.0, 4.0);
+            let spreads = matches!(
+                species.habit(),
+                Habit::Round | Habit::Dome | Habit::Umbrella
+            );
+            assert!(spreads || perch.is_none(), "{species:?}");
+        }
+        assert!(hides_climbers(TreeSpecies::Broadleaf, 200.0));
     }
 
     #[test]

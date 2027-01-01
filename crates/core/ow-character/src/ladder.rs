@@ -69,6 +69,17 @@ impl Ladder {
 }
 
 impl Character {
+    /// Has somebody who is beside a ladder or a trunk hold on to it, facing a compass direction
+    /// in radians, as they do who climb down from a branch.
+    pub fn holds_on(&mut self, facing_rad: f64) {
+        self.climb = None;
+        self.mode = Mode::Climbing;
+        self.on_ladder = true;
+        self.jump_held = true;
+        self.facing_rad = facing_rad;
+        self.velocity = DVec3::ZERO;
+    }
+
     /// Takes hold of a ladder they go at, if there is one, or of a trunk when they `jump` at
     /// it. Returns true when they did.
     pub(crate) fn takes_ladder(

@@ -88,6 +88,7 @@ mod fire;
 mod fishing;
 mod fixtures;
 mod flats;
+mod flowers;
 mod followed_in;
 mod friends;
 mod friends_share;
@@ -150,6 +151,7 @@ mod phone;
 #[cfg(test)]
 mod pier;
 mod pile;
+mod playground;
 mod pool;
 mod poor_lines;
 mod pursuit;
@@ -209,6 +211,7 @@ mod town;
 mod train;
 mod tram;
 mod traversal;
+mod treetops;
 mod truck;
 mod tunnel;
 mod turnover;
@@ -297,6 +300,7 @@ pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
 pub use fixtures::{FixturesReport, check_fixtures};
 pub use flats::{FlatsReport, check_flats};
+pub use flowers::{FlowerReport, check_flowers};
 pub use followed_in::{FollowedInReport, check_followed_in};
 pub use friends::{FriendsReport, check_friends};
 pub use friends_share::{FriendsShareReport, check_friends_share};
@@ -353,6 +357,7 @@ pub use pet::{PetReport, check_pet};
 pub use pets::{PetsReport, check_pets};
 pub use phone::{PhoneReport, check_phone};
 pub use pile::{PileReport, check_pile};
+pub use playground::{PlaygroundReport, check_playground};
 pub use pool::{PoolReport, check_pool};
 pub use poor_lines::{PoorLineReport, check_poor_lines};
 pub use pursuit::{
@@ -407,6 +412,7 @@ pub use town::{TownReport, check_town};
 pub use train::{TrainReport, check_train};
 pub use tram::{TramReport, check_tram, check_tram_driver, check_tram_riders};
 pub use traversal::{GearReport, JumpReport, check_gear, check_jump};
+pub use treetops::{TreetopReport, check_treetops};
 pub use truck::{TruckReport, check_truck};
 pub use tunnel::{TunnelReport, check_tunnel};
 pub use turnover::{TurnoverReport, check_turnover};
@@ -546,6 +552,8 @@ const MOTORWAY_REACH_M: f64 = 260.0;
 const SAPLING_HEIGHT_M: f32 = 5.0;
 /// How tall the palm is that somebody climbs, in metres.
 const PALM_M: f32 = 12.0;
+/// How tall the tree is that one can sit in, in metres.
+const SPREADING_TREE_M: f32 = 11.0;
 /// How tall the orange tree is that somebody picks from, in metres.
 const ORANGE_TREE_M: f32 = 3.2;
 /// How many trees the grove has along each side.
@@ -745,6 +753,8 @@ pub(super) struct Coast {
     house_height_m: f32,
     /// Whether so many houses stand behind the first that it is town there.
     has_many_houses: bool,
+    /// Whether flowers grow before the houses in June.
+    has_gardens: bool,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
     /// How far from its middle the road round the roundabout to the north runs, in metres, if
@@ -755,6 +765,8 @@ pub(super) struct Coast {
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
+    /// A tree one can sit in: how far east and north of the start it stands, in metres.
+    spreading_tree_m: Option<(f64, f64)>,
     /// A tall palm: how far east and north of the start it stands, in metres.
     palm_m: Option<(f64, f64)>,
     /// How far east and north of the start an orange tree stands, in metres.
@@ -873,6 +885,7 @@ impl Coast {
             hall_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
+            spreading_tree_m: None,
             palm_m: None,
             orange_tree_m: None,
             pier_north_m: None,
@@ -881,6 +894,7 @@ impl Coast {
             stair_north_m: None,
             house_height_m: HOUSE_HEIGHT_M,
             has_many_houses: false,
+            has_gardens: false,
         })
     }
 
@@ -1703,6 +1717,31 @@ impl Coast {
     }
 
     /// What is built on a tile.
+    /// Has the houses of a tile stand a little aside of where they do, each where flowers grow
+    /// before it in June: which house has some hangs on its place.
+    fn plant_gardens(&self, things: &mut BuiltTile) {
+        const JUNE: f64 = 161.0;
+        /// How far each step aside is, in degrees, and how many there are at most.
+        const STEP_DEG: f64 = 1e-6;
+        const STEPS: u32 = 60;
+        let here = self.start.to_ecef();
+        for index in 0..things.buildings.len() {
+            for _ in 0..STEPS {
+                // As it is read again: its places are rounded on the way.
+                let Ok(read) = BuiltTile::decode(&things.encode()) else {
+                    return;
+                };
+                let grows = ow_built::blossoms(&read, JUNE, here, 1_000.0);
+                if grows.iter().any(|it| it.building as usize == index) {
+                    break;
+                }
+                for corner in &mut things.buildings[index].footprint {
+                    corner.longitude_deg += STEP_DEG;
+                }
+            }
+        }
+    }
+
     fn built_on(&self, id: TileId) -> BuiltTile {
         let house_at = self.place(HOUSE_EAST_M, HOUSE_NORTH_M);
         let house_tile = TileId::containing(LEVEL, house_at.latitude_rad, house_at.longitude_rad);
@@ -1734,6 +1773,15 @@ impl Coast {
                 things.trees.push(Tree {
                     height_m: ORANGE_TREE_M,
                     species: TreeSpecies::Citrus,
+                    ..self.grove_tree(east_m, north_m)
+                });
+            }
+        }
+        if let Some((east_m, north_m)) = self.spreading_tree_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.trees.push(Tree {
+                    height_m: SPREADING_TREE_M,
                     ..self.grove_tree(east_m, north_m)
                 });
             }
@@ -2007,6 +2055,9 @@ impl Coast {
                     .map(|at| self.street_like(at, self.footpath_width_m, RoadKind::Path)),
             );
         }
+        if self.has_gardens {
+            self.plant_gardens(&mut things);
+        }
         things
     }
 
@@ -2079,6 +2130,10 @@ struct Shared {
     figure: Option<StandIn>,
     /// Where everyone else drawn as a person is.
     people: Vec<Geodetic>,
+    /// Where everyone who sits or swings is, and the middle of every seat of a swing with its
+    /// chains, in Earth-centred metres.
+    on_swings: Vec<ow_math::DVec3>,
+    swing_seats: Vec<ow_math::DVec3>,
     /// Where every car in traffic is: every car but the player's own.
     traffic: Vec<Geodetic>,
     /// The cars that signal a turn: whether to the right, and how each stands.
@@ -2177,6 +2232,21 @@ impl ClientModule for Scripted {
             _ => None,
         });
         let me = followed.map(|entity| entity.id);
+        shared.on_swings.clear();
+        shared.swing_seats.clear();
+        for entity in &context.snapshot.entities {
+            match entity.appearance {
+                Appearance::Figure {
+                    kind: StandIn::Sitting | StandIn::SwingingOut | StandIn::SwingingBack,
+                    ..
+                } => shared.on_swings.push(entity.transform.translation),
+                Appearance::Primitive {
+                    shape: ow_session::PrimitiveShape::Prop(ow_props::Prop::SwingSeat),
+                    ..
+                } => shared.swing_seats.push(entity.transform.translation),
+                _ => {}
+            }
+        }
         shared.people = context
             .snapshot
             .entities

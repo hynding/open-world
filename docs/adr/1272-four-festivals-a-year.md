@@ -17,7 +17,7 @@ The feature list asks for festivals (EVT-09). Markets, concerts, holidays and a 
 - **The street is decked:** garlands of lanterns and flags hang over the footpath on poles between
   the stalls, with a gate at either end that has the festival's name on it. They are two new
   figures, `Garland` and `FestivalGate`, whose colour says which festival it is. Play messages are
-  version 109.
+  version 110.
 - **Lanterns shine at night.** That is worked out by each client, as holiday lights are.
 - People speak of a festival in the days before it and while it is on, and the phone tells of it.
 - The rules are `festival`, with `festival.every_day` to try each one.

@@ -365,6 +365,14 @@ fn words_of(kind: PierGameKind) -> (&'static str, &'static str) {
     }
 }
 
+/// So many tickets, in words.
+fn tickets_text(tickets: u32) -> String {
+    match tickets {
+        1 => "1 ticket".to_owned(),
+        _ => format!("{tickets} tickets"),
+    }
+}
+
 /// How the game stands and what to do in it, for whoever plays it.
 fn playing_words(game: &PierGame, played_s: f64) -> String {
     let kind = game.kind();
@@ -463,6 +471,14 @@ impl PlayServer {
             self.landmarks
                 .has_lost_near(place.landmark, middle, BROKEN_WITHIN_M)
         })
+    }
+
+    /// Whether a player at a game watches its marks to let go at the right moment.
+    pub(super) fn times_a_throw(&self, player: &Player) -> bool {
+        let set_up = player.at_pier.and_then(|at| self.pier.out.get(&at.stand));
+        set_up
+            .and_then(|set_up| set_up.game.as_ref())
+            .is_some_and(|game| !game.is_over() && game.standing().power.is_some())
     }
 
     /// What is told to a player at a game, or before one.
@@ -640,9 +656,9 @@ impl PlayServer {
     pub(super) fn prize_lines(&self, player: &Player, said: &str) -> Vec<String> {
         let tickets = player.inventory.count(TICKETS);
         let mut lines = vec![if said.is_empty() {
-            format!("Prizes. You have {tickets} tickets")
+            format!("Prizes. You have {}", tickets_text(tickets))
         } else {
-            format!("{said}. You have {tickets} tickets")
+            format!("{said}. You have {}", tickets_text(tickets))
         }];
         for (number, (prize, size)) in on_the_shelves().enumerate() {
             let name = name_of(&self.town.catalogue, prize);
@@ -723,7 +739,8 @@ impl PlayServer {
             self.noise.make(NoiseKind::PrizeBell, place, 0.0);
             self.pier.watch.tickets += tickets;
             let _ = player.inventory.add(TICKETS, tickets, &self.town.catalogue);
-            format!("You won {tickets} tickets. The prize counter takes them")
+            let won = tickets_text(tickets);
+            format!("You won {won}. The prize counter takes them")
         } else {
             // Said no longer than they have to wait, so that they see how to play again.
             player.said = Some(("Nothing won this time".to_owned(), seconds + RESTS_S));

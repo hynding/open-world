@@ -113,6 +113,17 @@ impl<'a> Walls<'a> {
         Some(on.on_ground((ground(index), ground(index + 1)), length_m))
     }
 
+    /// What a wall is drawn with: its windows, or the boards or bricks of one too short to have
+    /// any, which from far off nobody misses.
+    pub(crate) fn finish(&self, index: usize, near: bool) -> Option<WallWindows> {
+        self.windows(index, near).or_else(|| {
+            let (_, _, length_m) = self.ends(index);
+            let heights_m = (self.floor_m, self.height_m);
+            near.then(|| WallWindows::narrow(self.front, length_m, heights_m, self.draw, index))
+                .flatten()
+        })
+    }
+
     /// The heights at which one storey ends and the next begins, in metres above the foot of the
     /// walls, from below.
     pub(crate) fn storeys_m(&self) -> Vec<f64> {

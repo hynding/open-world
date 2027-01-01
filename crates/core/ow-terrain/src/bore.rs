@@ -14,6 +14,8 @@ type At = (f64, f64);
 
 /// Corners are stored in steps of this share of a tile's side: a centimetre in the finest.
 const STEPS: f64 = 65_536.0;
+/// A share of a tile's side that is nothing: less than a step.
+const NEARLY: f64 = 1e-6;
 /// Heights are stored as whole centimetres.
 const CENTIMETRES_PER_METRE: f64 = 100.0;
 /// The most sections a tunnel may have.
@@ -207,6 +209,15 @@ impl Bore {
 
     /// What there is of it at a place, as shares of the tile's side.
     pub(crate) fn at(&self, site: &Site, u: f64, v: f64) -> Option<InBore> {
+        // Whoever asks is hardly ever near it, and to cut it across takes a while.
+        let is_beside = |axis: usize, share: f64| {
+            let feet = || self.sections.iter().flat_map(|of| [of.left, of.right]);
+            let sides = || feet().filter_map(|foot| foot.get(axis).copied());
+            sides().all(|side| side > share + NEARLY) || sides().all(|side| side < share - NEARLY)
+        };
+        if is_beside(0, u) || is_beside(1, v) {
+            return None;
+        }
         let at = site.at(u, v);
         self.cuts(site).windows(2).find_map(|pair| {
             let [near, far] = pair else { return None };

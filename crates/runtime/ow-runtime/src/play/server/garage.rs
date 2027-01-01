@@ -43,8 +43,12 @@ pub(super) struct Garage {
 
 impl CarUnit {
     /// How far off somebody at a place is, in metres, by the reach there is to a saloon: along
-    /// a longer and beside a wider one they come as near its doors.
+    /// a longer and beside a wider one they come as near its doors. It is out of all reach from
+    /// a deck above it.
     pub(super) fn away_m(&self, here: DVec3) -> f64 {
+        if !super::is_on_a_level(here, self.place.to_ecef()) {
+            return f64::INFINITY;
+        }
         let to = here - self.place.to_ecef();
         let frame = LocalFrame::at(self.place);
         let ahead = frame.direction_to_world(ow_character::heading_vector(self.heading_rad));

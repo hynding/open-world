@@ -2,8 +2,8 @@
 
 use crate::models::{
     attire, balls, civic, decor, dress, dwelling, fixtures, food, gadgets, gear, home, house, kerb,
-    larder, leisure, living, pantry, pastimes, pavement, pier, play, public, rooms, sand, serving,
-    shed, shelf, street, tools, trade, wear, workshop, worktop, yard,
+    larder, leisure, living, outdoors, pantry, pastimes, pavement, pier, play, public, rooms, sand,
+    serving, shed, shelf, street, tools, trade, wear, workshop, worktop, yard,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -1284,6 +1284,14 @@ props! {
     StationDoor "station-door" (3.8, 3.6, 0.08) public::station_door;
     /// A rack with the coats, trousers, boots and helmets of a fire crew.
     TurnoutRack "turnout-rack" (2.0, 2.0, 0.5) public::turnout_rack;
+    /// The seat of a swing on its chains.
+    SwingSeat "swing-seat" (0.54, 1.94, 0.24) outdoors::swing_seat;
+    /// The plank of a seesaw with its seats and handles.
+    SeesawPlank "seesaw-plank" (0.4, 0.6, 3.56) outdoors::seesaw_plank;
+    /// A limb of a tree.
+    TreeLimb "tree-limb" (0.75, 0.43, 2.4) outdoors::tree_limb;
+    /// A flower with its stem.
+    CutFlower "cut-flower" (0.09, 0.31, 0.09) outdoors::cut_flower;
 }
 
 impl Prop {

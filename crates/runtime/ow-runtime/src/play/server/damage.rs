@@ -19,12 +19,13 @@ use super::bench::{Bench, BenchWay, by_bench};
 use super::ladders::Stem;
 use super::noise::LANDS_IN_S;
 use super::parts::Shed;
+use super::treetops::Crown;
 use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
     BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, POST_RADIUS_M, Panel,
-    Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, panels, pier_piles,
-    timber_poles, trunk_of,
+    Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, panels, perch_in,
+    pier_piles, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -203,6 +204,26 @@ pub(super) type StandingKey = (TileId, ObjectKey);
 
 /// Whether it is a wild tree, which is kept under its cell: cells are finer
 /// than any tile of the map.
+/// Where the limbs of a wild tree begin, as a share of its height, and how far out somebody
+/// sits, as a share of its crown and at most, in metres.
+const WILD_LIMBS_AT: f64 = 0.36;
+const WILD_OUT: (f64, f64) = (0.35, 1.4);
+/// The lowest branch of one that is worth climbing to and the slimmest trunk that bears
+/// somebody, in metres.
+const WILD_LEAST_M: (f64, f64) = (2.0, 0.09);
+/// The bark of wild trees.
+const WILD_BARK: [f32; 4] = [0.12, 0.09, 0.065, 1.0];
+
+/// Where in a wild tree somebody can sit, by its height, its crown and its trunk in metres.
+fn wild_perch(height_m: f64, crown_m: f64, trunk_m: f64) -> Option<Perch> {
+    let up_m = height_m * WILD_LIMBS_AT;
+    (up_m >= WILD_LEAST_M.0 && trunk_m >= WILD_LEAST_M.1).then(|| Perch {
+        up_m,
+        out_m: (crown_m * WILD_OUT.0).min(WILD_OUT.1),
+        bark: WILD_BARK,
+    })
+}
+
 fn is_wild(key: &StandingKey) -> bool {
     key.0.level == ow_ecology::CELL_LEVEL
 }
@@ -406,6 +427,8 @@ struct Trunk {
     /// The whole height, in metres.
     height_m: f64,
     top: Top,
+    /// Where somebody can sit in its crown.
+    perch: Option<Perch>,
 }
 
 impl Trunk {
@@ -665,6 +688,7 @@ impl Damage {
             {
                 continue;
             }
+            let grown = trees;
             let trees = trees.iter().enumerate().filter_map(|(index, tree)| {
                 let (radius_m, bare_m) = trunk_of(tree)?;
                 Some((
@@ -694,6 +718,13 @@ impl Damage {
                     bare_m,
                     height_m,
                     top,
+                    perch: match top {
+                        Top::Crown(_, crown_m) if is_wild(&key) => {
+                            wild_perch(height_m, crown_m, radius_m)
+                        }
+                        Top::Crown(..) => (grown.get(object.index as usize)).and_then(perch_in),
+                        _ => None,
+                    },
                 };
                 if cars.iter().any(|(middle, to_car, half_m)| {
                     trunk.is_reached(*middle, *to_car, half_m.0, half_m.1)
@@ -789,7 +820,20 @@ impl Damage {
                 foot: trunk.foot_ecef,
                 radius_m: trunk.radius_m,
                 bare_m: trunk.bare_m,
+                crown_m: trunk.perch.map(|perch| perch.up_m),
             })
+    }
+
+    /// The trees near the players that somebody can sit in.
+    pub(super) fn crowns(&self) -> impl Iterator<Item = Crown> + '_ {
+        self.trunks.iter().filter_map(|(key, trunk)| {
+            Some(Crown {
+                key: *key,
+                foot: trunk.foot_ecef,
+                radius_m: trunk.radius_m,
+                perch: trunk.perch?,
+            })
+        })
     }
 
     /// The benches that stand near the players.

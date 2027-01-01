@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 109;
+pub const PLAY_FORMAT_VERSION: u32 = 110;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -462,11 +462,19 @@ pub enum PlayerActivity {
     DrivingTrain,
     /// Playing a game at a stall or a machine.
     AtGame,
+    /// On the seat of a swing.
+    OnSwing,
+    /// On the way down a slide.
+    OnSlide,
+    /// On one end of a seesaw.
+    OnSeesaw,
+    /// Sitting on a branch in the crown of a tree.
+    InTree,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 39] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -502,6 +510,10 @@ impl PlayerActivity {
         Self::Sleeping,
         Self::DrivingTrain,
         Self::AtGame,
+        Self::OnSwing,
+        Self::OnSlide,
+        Self::OnSeesaw,
+        Self::InTree,
     ];
 
     /// The activity's code on the wire.
@@ -555,6 +567,10 @@ impl PlayerActivity {
             Self::Sleeping => "asleep",
             Self::DrivingTrain => "driving a train",
             Self::AtGame => "playing a game",
+            Self::OnSwing => "on a swing",
+            Self::OnSlide => "on a slide",
+            Self::OnSeesaw => "on a seesaw",
+            Self::InTree => "up a tree",
         }
     }
 

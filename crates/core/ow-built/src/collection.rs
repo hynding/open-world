@@ -6,9 +6,9 @@
 
 use crate::entrance::{HouseDoor, house_doors};
 use crate::fittings::nearest;
-use crate::lights::Clear;
 use crate::paint::{PARKING_M, laid_over_m};
 use crate::parking::{CLEAR_OF_ENDS_M, EVERY_M, PARKED_CAR_M};
+use crate::street_room::StreetRoom;
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot};
@@ -62,6 +62,11 @@ pub fn kerb_bins(tile: &BuiltTile) -> Vec<KerbBins> {
 
 /// [`kerb_bins`] of a tile whose [`house_doors`] are known, for it takes a while to find those.
 pub fn kerb_bins_before(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<KerbBins> {
+    kerb_bins_in(tile, doors, &StreetRoom::default())
+}
+
+/// [`kerb_bins_before`], with what is known of the streets of the tile.
+pub fn kerb_bins_in(tile: &BuiltTile, doors: &[HouseDoor], room: &StreetRoom) -> Vec<KerbBins> {
     if doors.is_empty() {
         return Vec::new();
     }
@@ -72,7 +77,7 @@ pub fn kerb_bins_before(tile: &BuiltTile, doors: &[HouseDoor]) -> Vec<KerbBins> 
         );
         (at.x, -at.z)
     };
-    let clear = Clear::new(tile, &local);
+    let clear = room.clear(tile);
     let mut taken: BTreeSet<(usize, bool, i64)> = BTreeSet::new();
     let mut found = Vec::new();
     for door in doors {

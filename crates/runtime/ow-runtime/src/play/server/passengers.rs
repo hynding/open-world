@@ -130,6 +130,7 @@ impl PlayServer {
         along
             .filter(move |along| along.vehicle == vehicle)
             .map(|along| along.seat)
+            .chain(self.seats_kept(vehicle))
     }
 
     /// How many players ride along with one who steers.
@@ -147,6 +148,11 @@ impl PlayServer {
             return None;
         }
         (1..=vehicle.room).find(|seat| !taken.contains(seat))
+    }
+
+    /// The first seat that is free in something a player steers, by what it is.
+    pub(super) fn free_seat_of(&self, driver: PeerId, id: NetId) -> Option<usize> {
+        self.free_seat(driver, &self.vehicle(id)?, id)
     }
 
     /// The friend whose vehicle a player could get in: what it is, the seat, and who steers.
@@ -244,7 +250,7 @@ impl PlayServer {
         true
     }
 
-    fn seat_along(
+    pub(super) fn seat_along(
         &mut self,
         peer: PeerId,
         vehicle: NetId,
@@ -285,7 +291,7 @@ impl PlayServer {
     }
 
     /// Whoever rode along in what is gone stands where it was.
-    fn is_put_out(&mut self, peer: PeerId) {
+    pub(super) fn is_put_out(&mut self, peer: PeerId) {
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };

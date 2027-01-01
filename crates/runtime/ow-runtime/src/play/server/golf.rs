@@ -334,6 +334,12 @@ fn metres(m: f64) -> String {
 }
 
 impl PlayServer {
+    /// Whether somebody watches the marks of their swing to hit at the right moment.
+    pub(super) fn times_a_swing(&self, peer: PeerId) -> bool {
+        let round = self.golf.rounds.get(&peer);
+        round.is_some_and(|round| matches!(round.golf.phase(), GolfPhase::Swings(_)))
+    }
+
     /// What somebody who plays a hole is told.
     pub(super) fn golf_prompt(&self, player: &Player, peer: PeerId) -> Option<String> {
         let round = self.golf.rounds.get(&peer)?;

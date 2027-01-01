@@ -1,7 +1,7 @@
 //! Instances, lights, the camera and the environment.
 
 use crate::{MaterialHandle, MeshHandle, RenderError, TextureHandle};
-use ow_math::{Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3};
 
 /// One placed copy of a mesh.
 #[derive(Debug, Clone, PartialEq)]
@@ -200,6 +200,39 @@ impl Default for SeaDesc {
     }
 }
 
+/// The most plumes of hot air a renderer is told of at once.
+pub const MAX_PLUMES: usize = 4;
+
+/// Hot air that rises over a fire: what is seen through it trembles.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plume {
+    /// Where it begins and where nothing of it is left, in world metres.
+    pub foot: DVec3,
+    /// See [`Plume::foot`].
+    pub top: DVec3,
+    /// How far it reaches from its middle at its foot, in metres; it grows wider upwards. 0 is
+    /// no plume.
+    pub wide_m: f32,
+}
+
+impl Plume {
+    /// No plume at all.
+    pub const NONE: Self = Self {
+        foot: DVec3::ZERO,
+        top: DVec3::ZERO,
+        wide_m: 0.0,
+    };
+
+    /// Whether there is anything of it to draw.
+    pub fn is_there(&self) -> bool {
+        self.wide_m > 0.0
+            && self.wide_m.is_finite()
+            && self.foot.is_finite()
+            && self.top.is_finite()
+            && self.foot.distance(self.top) > 0.0
+    }
+}
+
 /// Hot air close over the ground, which bends the light that comes through it from far off:
 /// what is seen near the horizon wavers, and distant ground shows the sky as water would.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -212,6 +245,15 @@ pub struct Shimmer {
     pub up: Vec3,
     /// The time the air is drawn at, in seconds. It may start anywhere and run any way.
     pub seconds: f32,
+    /// The hot air over fires. Those that are there come first, the nearest before the others.
+    pub plumes: [Plume; MAX_PLUMES],
+}
+
+impl Shimmer {
+    /// Whether there is anything of it to draw.
+    pub fn is_seen(&self) -> bool {
+        self.up.is_finite() && (self.wavers > 0.0 || self.plumes[0].is_there())
+    }
 }
 
 /// Everything around the scene that is not an object.

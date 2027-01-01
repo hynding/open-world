@@ -6,16 +6,18 @@ use super::strike::resource;
 use super::together::{Table, table_on};
 use super::town::{choice_for, choose};
 use super::{Coast, Session, expect, lock};
-use crate::play::{HallWatch, SleepWatch};
+use crate::play::{FixtureWatch, HallWatch, SleepWatch};
 use ow_built::Hall;
+use ow_math::Transform;
 use ow_null::NullPhysics;
-use ow_session::{PlayerActivity, PlayerStatus};
+use ow_session::{Appearance, PlayerActivity, PlayerStatus};
 
 /// The number of seconds in an hour.
 const HOUR_S: f64 = 3_600.0;
 
-/// Buys the house on the made-up street an hour before midnight, and goes to bed there.
-fn in_bed() -> Result<(Session, PlayerStatus), String> {
+/// Buys the house on the made-up street an hour before midnight, and goes to bed there so many
+/// seconds later. Its rooms are laid out a moment after it is bought.
+fn in_bed_after(seconds: f64) -> Result<(Session, PlayerStatus), String> {
     let physics = Box::new(NullPhysics::new());
     let (mut session, _) = at_the_door_as(physics, Coast::with_town()?, None, true, |config| {
         let _ = config.rules.set("time.fixed_hour", -1.0);
@@ -24,14 +26,19 @@ fn in_bed() -> Result<(Session, PlayerStatus), String> {
     session.set(|input| input.use_presses += 1);
     session.run("looking the house over", 0.2)?;
     let line = choice_for(&session.status(), "Buy it")?;
-    let bought = choose(&mut session, line)?;
-    let line = choice_for(&bought, "Sleep until 08:00")?;
+    choose(&mut session, line)?;
+    session.run("looking round the rooms", seconds)?;
+    let line = choice_for(&session.status(), "Sleep until 08:00")?;
     let before = choose(&mut session, line)?;
     expect(
         before.activity == PlayerActivity::Sleeping && before.panel.is_empty(),
         || format!("the player does not sleep: {before:?}"),
     )?;
     Ok((session, before))
+}
+
+fn in_bed() -> Result<(Session, PlayerStatus), String> {
+    in_bed_after(0.1)
 }
 
 /// The hours that went by between two moments of the world.
@@ -63,6 +70,37 @@ fn the_night_goes_by_while_the_player_sleeps_at_home() {
     assert!(after.health > 0.99);
     let watch: SleepWatch = resource(&session);
     assert_eq!((watch.asleep, watch.nights), (0, 1));
+}
+
+#[test]
+fn whoever_sleeps_at_home_is_seen_lying_on_their_bed() {
+    let (mut session, _) = in_bed_after(2.5).unwrap();
+    session.run("lying down", 0.3).unwrap();
+    let beside = resource::<FixtureWatch>(&session).beds[0].to_ecef();
+    let up = beside.normalize_or(ow_math::DVec3::Y).as_vec3();
+    // Where a person's head is over the middle of them, as a share of their length, and how
+    // far off the way to the bed they are, in metres.
+    let nearest = |session: &Session| {
+        let world = session.simulation.server().unwrap().world();
+        world
+            .iter::<Appearance>()
+            .filter(|(_, looks)| {
+                matches!(looks, Appearance::Figure { size, .. } if size.y > 1.4 && size.x < 1.0)
+            })
+            .filter_map(|(entity, _)| world.get::<Transform>(entity))
+            .map(|it| {
+                let head = it.rotation.rotate(ow_math::Vec3::Y).dot(up);
+                (it.translation.distance(beside), head)
+            })
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap()
+    };
+    let (away_m, head) = nearest(&session);
+    assert!(away_m < 2.0 && head.abs() < 0.05, "{away_m} m off, {head}");
+    session.set(|input| input.use_presses += 1);
+    session.run("getting up", 0.5).unwrap();
+    let head = nearest(&session).1;
+    assert!(head > 0.95 || nearest(&session).0 > 2.0, "{head}");
 }
 
 #[test]
