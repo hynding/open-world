@@ -355,17 +355,24 @@ impl PlayServer {
         players: &[DVec3],
         context: &mut ServerContext<'_>,
     ) {
-        let carries_in = self
-            .town
-            .life
-            .carries_in(hour)
-            .filter(|_| self.weather.outdoor_share() >= MOVES_WEATHER);
+        let today = self.town.life.carries_in(hour);
+        let carries_in = |at: DVec3| {
+            let outdoors = self.weather_near(at).outdoor_share();
+            today.filter(|_| outdoors >= MOVES_WEATHER)
+        };
+        // Whoever is in fair weather may see one begin.
+        let dry: Vec<DVec3> = (players.iter().copied())
+            .filter(|at| carries_in(*at).is_some())
+            .collect();
+        let goes_on: Vec<bool> = (self.town.moves.iter())
+            .map(|moves| carries_in(moves.gate) == Some(moves.is_in))
+            .collect();
         let mut over: Vec<u64> = Vec::new();
-        for mut moves in std::mem::take(&mut self.town.moves) {
+        let under_way = std::mem::take(&mut self.town.moves);
+        for (mut moves, goes_on) in under_way.into_iter().zip(goes_on) {
             let away = players.iter().map(|eye| eye.distance(moves.gate));
             let away_m = away.fold(f64::MAX, f64::min);
-            let is_on = carries_in == Some(moves.is_in)
-                && self.town.life.moves_on(moves.house, self.town.today);
+            let is_on = goes_on && self.town.life.moves_on(moves.house, self.town.today);
             let is_gone = !self.town.settled.contains(&moves.tile) || away_m > VANISH_BEYOND_M;
             if !is_on || is_gone {
                 over.extend(moves.movers);
@@ -382,8 +389,8 @@ impl PlayServer {
                 person.music = Some(Music::Leaves);
             }
         }
-        if let Some(is_in) = carries_in {
-            self.begin_a_move(is_in, players, context);
+        if let Some(is_in) = today.filter(|_| !dry.is_empty()) {
+            self.begin_a_move(is_in, &dry, context);
         }
         self.put_trucks_out(players, context);
     }

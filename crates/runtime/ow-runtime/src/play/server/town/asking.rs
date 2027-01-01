@@ -6,6 +6,7 @@
 //! where things are, what the sky will do and what goes on near by. A dialogue adapter, if there
 //! is one, may put what is not a fact in better words.
 
+use super::super::occasions::parade::Procession;
 use super::buskers::StageKind;
 use super::halls::HallKey;
 use super::onlook::seen_from;
@@ -511,12 +512,18 @@ impl PlayServer {
         let plays = self.town.people.iter().filter(|person| person.plays());
         found.extend(plays.map(|person| (Happening::Guitar, Some(way(from, person.place)))));
         found.retain(|(_, way)| way.is_none_or(|(_, away_m)| away_m <= KNOWS_WITHIN_M));
+        let weather = self.weather_near(from.to_ecef());
+        let outdoors = weather.outdoor_share();
+        let goes = self.procession(seconds, outdoors);
         for (is_so, what) in [
             (!self.power.is_on(), Happening::PowerOut),
-            (self.has_parade(seconds), Happening::Parade),
-            (self.has_march(seconds), Happening::March),
-            (self.has_air_show(seconds), Happening::AirShow),
-            (self.has_fireworks(seconds), Happening::Fireworks),
+            (goes == Some(Procession::Parade), Happening::Parade),
+            (matches!(goes, Some(Procession::March(_))), Happening::March),
+            (self.has_air_show(seconds, &weather), Happening::AirShow),
+            (
+                self.fireworks_of(seconds, &weather).is_some(),
+                Happening::Fireworks,
+            ),
         ] {
             found.extend(is_so.then_some((what, None)));
         }
@@ -538,7 +545,8 @@ impl PlayServer {
         seconds: f64,
         is_quiet: bool,
     ) -> Option<String> {
-        if let Some(held) = self.festival_held(seconds) {
+        let outdoors = self.weather_near(at.to_ecef()).outdoor_share();
+        if let Some(held) = self.festival_held(seconds, outdoors) {
             return Some(held.festival.is_on_words().to_owned());
         }
         if !is_quiet && who.traits.patience < CARES_FOR_SHOPS {

@@ -199,7 +199,8 @@ impl PlayServer {
     fn builders_come_and_go(&mut self, context: &mut ServerContext<'_>) {
         let hours = self.local_hours(context.clock.simulated_seconds());
         let rules = self.town.turnover.rebuild;
-        let works = rules.at_work(hours, self.weather.rain_mm_h);
+        let skies = self.skies();
+        let works_at = |at: Geodetic| rules.at_work(hours, skies.at(at.to_ecef()).rain_mm_h);
         let watchers = self.watchers();
         let near_m = |at: Geodetic| {
             let at = at.to_ecef();
@@ -223,7 +224,9 @@ impl PlayServer {
             .filter(|(key, crew)| {
                 let away_m = near_m(crew.middle);
                 let is_as_was = (sites.get(*key)).is_some_and(|(_, it)| it.stage == crew.stage);
-                !is_as_was || away_m > VANISH_BEYOND_M || (!works && away_m > INDOORS_BEYOND_M)
+                !is_as_was
+                    || away_m > VANISH_BEYOND_M
+                    || (away_m > INDOORS_BEYOND_M && !works_at(crew.middle))
             })
             .map(|(key, _)| *key)
             .collect();
@@ -240,6 +243,7 @@ impl PlayServer {
                 continue;
             }
             let first_seen = !crews.seen.contains_key(key);
+            let works = works_at(*middle);
             seen.insert(*key, works);
             let comes = works && (first_seen || away_m > INDOORS_BEYOND_M);
             if !comes

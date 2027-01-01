@@ -662,6 +662,9 @@ core crate, and any exception to the engineering standards.
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
 | [1530](1530-no-aircraft-stands-in-a-market.md) | No aircraft is parked where a market is held |
+| [1550](1550-what-goes-on-goes-by-the-weather-there.md) | What goes on at a place goes by the weather there, not by the first player's |
+| [1551](1551-what-was-taken-today-is-kept.md) | Flowers, oranges, drawers and purses taken today stay taken after a restart |
+| [1552](1552-two-at-one-thing.md) | Two players at one tent, purse, question, load or chase |
 | [1560](1560-light-from-all-around-has-a-direction.md) | Light from all around has a direction, and corners are darker |
 | [1561](1561-fingers-close-round-what-is-held.md) | Fingers bend, and close round what is held |
 | [1562](1562-light-aircraft-are-round-and-shops-in-brick-have-painted-fronts.md) | Light aircraft are round, and shops in brick have painted fronts |

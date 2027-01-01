@@ -100,7 +100,6 @@ impl PlayServer {
     /// Has groups of children set out near the players on their evening, and go home after it.
     pub(super) fn look_for_treats(&mut self, players: &[DVec3], context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
-        let is_on = self.has_treats(seconds);
         let mut groups = std::mem::take(&mut self.occasions.treats.groups);
         groups.retain(|group| {
             let away = group
@@ -108,6 +107,8 @@ impl PlayServer {
                 .iter()
                 .map(|figure| nearest_m(players, figure.place.to_ecef()));
             let away_m = away.fold(f64::MAX, f64::min);
+            let first = group.members.first().map(|figure| figure.place.to_ecef());
+            let is_on = first.is_some_and(|at| self.has_treats(seconds, at));
             let stays = away_m < VANISH_BEYOND_M && (is_on || away_m < SEEN_WITHIN_M);
             if !stays {
                 for figure in &group.members {
@@ -117,8 +118,8 @@ impl PlayServer {
             stays
         });
         let mut fronts: Vec<Front> = Vec::new();
-        if is_on {
-            for player in players {
+        for player in players {
+            if self.has_treats(seconds, *player) {
                 for front in self.town.fronts_near(*player, HOUSES_WITHIN_M) {
                     let is_new = !fronts.iter().any(|other| other.building == front.building);
                     if is_new && self.is_dressed(Holiday::Halloween, front.building, seconds) {

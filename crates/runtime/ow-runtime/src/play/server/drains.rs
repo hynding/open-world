@@ -19,7 +19,7 @@ use ow_math::{DVec3, Vec3, hypot, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, Dents, StandIn};
+use ow_session::{Appearance, Dents, StandIn, TakenFrom, TakenPlace};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
@@ -47,6 +47,11 @@ const WAYS: u32 = 24;
 const TOLD_FOR_S: f64 = 6.0;
 /// What is said of a cover that cannot be lifted.
 const HEAVY: &str = "Something heavy stands on the cover.";
+const STOOD_ON: &str = "Somebody is standing on the cover.";
+const KNOCKS: &str = "Somebody wants to open the cover you are standing on.";
+const ON_RUNGS: &str = "Somebody else is on the rungs. Wait a moment.";
+/// How near the middle of a cover somebody stands on it, or goes up or down under it, in metres.
+const ON_COVER_M: f64 = 0.65;
 /// How many degrees of latitude are a metre, about, for a first look at what is near.
 const DEGREES_A_M: f64 = 1.0 / 110_000.0;
 const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -117,8 +122,6 @@ pub(super) struct Underground {
     pub(super) rules: DrainRules,
     out: BTreeMap<u64, Net>,
     next: u64,
-    /// What has been picked up: the chamber, by its tile and its cover, and the day.
-    taken: BTreeSet<(TileId, usize, u64)>,
     watch: DrainWatch,
 }
 
@@ -128,10 +131,14 @@ impl Underground {
             rules,
             out: BTreeMap::new(),
             next: 0,
-            taken: BTreeSet::new(),
             watch: DrainWatch::default(),
         }
     }
+}
+
+/// The chamber under a cover of a tile as a place that things are taken from.
+fn chamber_of(tile: TileId, cover: usize) -> TakenPlace {
+    TakenPlace::in_tile(TakenFrom::Drain, tile, cover as u64)
 }
 
 fn piece(kind: StandIn, size: Vec3, color: [f32; 4], ground_drop: f32) -> Appearance {
@@ -334,7 +341,7 @@ impl PlayServer {
             return Some(self.prompt_below(player, below).to_owned());
         }
         self.cover_under(player)?;
-        let is_flooded = (self.underground.rules).are_flooded(self.weather.rain_mm_h);
+        let is_flooded = (self.underground.rules).are_flooded(player.below.rain_mm_h);
         let words = if is_flooded {
             "The storm drain is full of rushing water"
         } else {
@@ -357,7 +364,7 @@ impl PlayServer {
         if net.laid.shaft_at(player.place, RUNGS_WITHIN_M).is_some() {
             return "Press E to climb up to the street";
         }
-        if rules.are_flooded(self.weather.rain_mm_h) {
+        if rules.are_flooded(player.below.rain_mm_h) {
             return "The water is rising. Go to the nearest ladder";
         }
         ""
@@ -391,6 +398,35 @@ impl PlayServer {
             .is_some_and(|hit| !people.contains(&hit.body))
     }
 
+    /// Whether another player stands on a cover or is on the rungs under it, and tells both so.
+    /// Whoever climbed through them would lift them off the street.
+    fn is_taken_by_others(&mut self, peer: PeerId, top: Geodetic, seconds: f64) -> bool {
+        let at = top.to_ecef();
+        let found = (self.players.iter())
+            .filter(|(other, _)| **other != peer)
+            .find_map(|(other, player)| match player.at_play.map(|play| play.on) {
+                Some(On::Drain(below)) => (below.phase != Phase::Walks
+                    && below.over.to_ecef().distance(at) < ON_COVER_M)
+                    .then_some((*other, ON_RUNGS)),
+                _ => {
+                    (player.place.to_ecef().distance(at) < ON_COVER_M).then_some((*other, STOOD_ON))
+                }
+            });
+        let Some((other, why)) = found else {
+            return false;
+        };
+        let until_s = seconds + TOLD_FOR_S;
+        if why == STOOD_ON
+            && let Some(other) = self.players.get_mut(&other)
+        {
+            other.said = Some((KNOCKS.to_owned(), until_s));
+        }
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.said = Some((why.to_owned(), until_s));
+        }
+        true
+    }
+
     /// The use control on an iron cover, or below. Returns whether the press was used up.
     pub(super) fn use_drain(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
         let Some(player) = self.players.get(&peer) else {
@@ -405,7 +441,7 @@ impl PlayServer {
         };
         let physics = context.ports.physics.as_ref();
         let seconds = context.clock.simulated_seconds();
-        let is_flooded = (self.underground.rules).are_flooded(self.weather.rain_mm_h);
+        let is_flooded = (self.underground.rules).are_flooded(player.below.rain_mm_h);
         let joined = (self.underground.out.iter())
             .filter(|(_, net)| net.tile == tile)
             .find_map(|(id, net)| {
@@ -417,16 +453,13 @@ impl PlayServer {
             let day = self.day_number(seconds);
             let seed = self.config.weather_seed ^ u64::from(tile.x) << 32 ^ u64::from(tile.y);
             let Underground {
-                rules,
-                taken,
-                out,
-                next,
-                ..
+                rules, out, next, ..
             } = &mut self.underground;
+            let takings = &self.takings;
             let washed_up = |cover: usize| {
                 let number = seed.wrapping_add(cover as u64);
                 let cents = rules.washed_up_cents(number, day);
-                cents.filter(|_| !taken.contains(&(tile, cover, day)))
+                cents.filter(|_| takings.on(chamber_of(tile, cover), day as i64) == 0)
             };
             let id = *next;
             *next += 1;
@@ -447,6 +480,9 @@ impl PlayServer {
             if let Some(player) = self.players.get_mut(&peer) {
                 player.said = Some((HEAVY.to_owned(), seconds + TOLD_FOR_S));
             }
+            return true;
+        }
+        if self.is_taken_by_others(peer, top, seconds) {
             return true;
         }
         let below = Below {
@@ -507,16 +543,28 @@ impl PlayServer {
             return;
         }
         if let Some(shaft) = Self::purse_near(net, player.place) {
-            let Some(net) = self.underground.out.get_mut(&below.net) else {
+            let (Some((cents, ..)), Some(cover)) = (
+                net.finds.get(&shaft).copied(),
+                net.laid.shafts.get(shaft).map(|it| it.cover),
+            ) else {
                 return;
             };
-            let Some((cents, _, entity)) = net.finds.remove(&shaft) else {
-                return;
-            };
-            context.world.despawn(entity);
-            if let Some(shaft) = net.laid.shafts.get(shaft) {
-                self.underground.taken.insert((net.tile, shaft.cover, day));
+            let tile = net.tile;
+            // The drains somebody else went down into may reach the same chamber.
+            let of_tile = self
+                .underground
+                .out
+                .values_mut()
+                .filter(|net| net.tile == tile);
+            for net in of_tile {
+                let shafts = net.laid.shafts.iter();
+                if let Some(shaft) = shafts.clone().position(|it| it.cover == cover)
+                    && let Some((_, _, entity)) = net.finds.remove(&shaft)
+                {
+                    context.world.despawn(entity);
+                }
             }
+            self.takings.take(chamber_of(tile, cover), day as i64);
             if let Some(player) = self.players.get_mut(&peer) {
                 let money = &mut player.inventory.money_cents;
                 *money = money.saturating_add(cents);
@@ -532,13 +580,16 @@ impl PlayServer {
         let Some(top) = net.laid.shafts.get(shaft).map(|it| it.top) else {
             return;
         };
+        let deep_m = net.deep_m(shaft);
         if self.is_under_something(top, player, context.ports.physics.as_ref()) {
             if let Some(player) = self.players.get_mut(&peer) {
                 player.said = Some((HEAVY.to_owned(), seconds + TOLD_FOR_S));
             }
             return;
         }
-        let deep_m = net.deep_m(shaft);
+        if self.is_taken_by_others(peer, top, seconds) {
+            return;
+        }
         if let Some(play) = self
             .players
             .get_mut(&peer)
@@ -574,13 +625,13 @@ impl PlayServer {
             let input = inputs.of(peer).copied().unwrap_or_default();
             let rules = self.character_rules;
             let drains = self.underground.rules;
-            let rain_mm_h = self.weather.rain_mm_h;
             let (Some(net), Some(player)) = (
                 self.underground.out.get(&at.net),
                 self.players.get_mut(&peer),
             ) else {
                 continue;
             };
+            let rain_mm_h = player.below.rain_mm_h;
             let there = player
                 .at_play
                 .map_or(DVec3::ZERO, |play| play.shown.translation);

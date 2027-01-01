@@ -35,6 +35,8 @@ const LINE_COLOR: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
 const PARTS_OVER_M: f64 = 0.5;
 /// How long word of it is shown, in seconds.
 const TOLD_FOR_S: f64 = 4.0;
+/// What a pilot is told who would lift something while somebody hangs on the line.
+pub(super) const ON_LINE: &str = "Wait until nobody is on the line.";
 
 /// What has been lifted in a session, kept as a resource of the server's world for checks and
 /// tools to read.
@@ -128,6 +130,8 @@ impl PlayServer {
     /// What lies nearest under a hook, within reach of the line.
     fn below(&self, physics: &dyn PhysicsPort, hook: DVec3) -> Option<Below> {
         let rules = &self.slings.rules;
+        // What another helicopter lifts is not there to be had.
+        let hangs: Vec<BodyId> = self.slings.bodies().collect();
         let frame = LocalFrame::at(Geodetic::from_ecef(hook));
         let aside_m = |at: DVec3| {
             let from = frame.to_local(at);
@@ -137,13 +141,14 @@ impl PlayServer {
                 && aside_m <= rules.aside_m;
             is_near.then_some(aside_m)
         };
-        let loose = self.props.iter().filter_map(|prop| {
+        let loose = self.props.iter().filter(|prop| !hangs.contains(&prop.body));
+        let loose = loose.filter_map(|prop| {
             let at = physics.body_state(prop.body).ok()?.transform.translation;
             Some((Below::Loose(prop.body), aside_m(at)?))
         });
         let cars = self.cars.iter().filter(|unit| !unit.gone);
         let cars = cars
-            .filter(|unit| unit.driver.is_none())
+            .filter(|unit| unit.driver.is_none() && !hangs.contains(&unit.body))
             .filter_map(|unit| {
                 let at = unit.place.to_ecef();
                 Some((Below::Car(unit.body), aside_m(at)?))
@@ -170,7 +175,10 @@ impl PlayServer {
             return Some("Press G to let go of what hangs on the line");
         }
         let (hook, _) = self.hook_under(&unit.craft, unit.place)?;
-        if self.slings.rules.enabled < 0.5 || self.buckets.hangs_under(unit.entity) {
+        if self.slings.rules.enabled < 0.5
+            || self.buckets.hangs_under(unit.entity)
+            || self.has_somebody_on_line(unit.net_id)
+        {
             return None;
         }
         self.below(physics, hook).map(|below| match below {
@@ -204,7 +212,9 @@ impl PlayServer {
         if self.slings.rules.enabled < 0.5 {
             return false;
         }
+        let is_climbed = self.has_somebody_on_line(unit.net_id);
         let words = match self.hook_under(&craft, place) {
+            Some(_) if is_climbed => ON_LINE.to_owned(),
             None => "Take off first, and hover over what you want to lift.".to_owned(),
             Some(_) if self.buckets.hangs_under(helicopter) => {
                 "Wind the water bucket in first.".to_owned()

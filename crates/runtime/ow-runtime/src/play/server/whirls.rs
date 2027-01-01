@@ -82,7 +82,7 @@ impl PlayServer {
     /// The feet of the dust devils near a place and how far out their rims are, in metres.
     fn whirls_by(&self, near: Geodetic, seconds: f64) -> Vec<(Geodetic, f64)> {
         let time = self.world_time(seconds);
-        let weather = &self.weather;
+        let weather = self.weather_near(near.to_ecef());
         let wavers = weather.wavers(sun_elevation_rad(time, near));
         let wind_m_s = (weather.wind_east_m_s, weather.wind_north_m_s);
         let middle = (near.latitude_rad, near.longitude_rad);

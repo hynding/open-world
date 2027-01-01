@@ -288,6 +288,9 @@ fn up_on_a_line(coast: &Coast, physics: Box<dyn PhysicsPort>) -> Result<(f64, u3
     expect(told.contains("Bo is coming up on the line"), || {
         format!("with Bo on the line Ada is told {told:?}")
     })?;
+    // Nothing else hangs on a line that somebody is on, nor does anybody on one that is taken.
+    two.set(ADA, |input| input.gear_presses += 1);
+    two.run(0.3);
     two.uses(BO, "You are coming up on the line. Press E to let go")?;
     two.doing("Bo dropping onto his feet", BO, 8.0, OnFoot)?;
     two.run(1.0);
@@ -298,6 +301,11 @@ fn up_on_a_line(coast: &Coast, physics: Box<dyn PhysicsPort>) -> Result<(f64, u3
     })?;
     let over = "Press E to go down on the line, or C with E to jump out";
     let before = two.status(BO).health;
+    two.set(ADA, |input| input.gear_presses += 1);
+    two.until("the line being taken", BO, 6.0, |told| {
+        told.prompt == "Press E to jump out"
+    })?;
+    two.set(ADA, |input| input.gear_presses += 1);
     two.uses(BO, over)?;
     two.doing("Bo going down on the line", BO, 3.0, Rescued)?;
     two.run(0.5);

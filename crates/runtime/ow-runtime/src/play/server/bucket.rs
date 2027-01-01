@@ -149,6 +149,15 @@ impl PlayServer {
             self.buckets.hanging.remove(index).take_away(context);
             return true;
         }
+        let mut crafts = self.crafts.iter();
+        let flown = crafts.find(|unit| unit.entity == helicopter);
+        if flown.is_some_and(|unit| self.has_somebody_on_line(unit.net_id)) {
+            let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((super::sling::ON_LINE.to_owned(), until_s));
+            }
+            return true;
+        }
         let above_m = self
             .players
             .get(&peer)
