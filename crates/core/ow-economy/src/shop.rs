@@ -403,10 +403,22 @@ impl Shop {
     /// A shop of this kind, named and stocked from the catalogue. The same
     /// seed always gives the same shop.
     pub fn stocked(kind: ShopKind, seed: u64, catalogue: &Catalogue, rules: &EconomyRules) -> Self {
+        Self::stocked_with(kind, kind.word(), seed, catalogue, rules)
+    }
+
+    /// A shop of a kind that sells what the catalogue has for another word, such as the stall
+    /// at a festival. The same seed always gives the same shop.
+    pub fn stocked_with(
+        kind: ShopKind,
+        word: &str,
+        seed: u64,
+        catalogue: &Catalogue,
+        rules: &EconomyRules,
+    ) -> Self {
         let mut rng = SeededRng::new(seed).fork(1);
         let spread = rules.price_spread.clamp(0.0, 0.9);
         let stock = catalogue
-            .sold_by(kind.word())
+            .sold_by(word)
             .map(|item| {
                 let factor = rules.markup.max(0.0) * (1.0 + rng.range(-spread, spread));
                 let pack_cents = item.price_cents as f64 * f64::from(item.pack);

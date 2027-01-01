@@ -1216,6 +1216,7 @@ mod tests {
         let mut lines: Vec<String> = Vec::new();
         lines.extend(super::super::parties::everything_said_of_company());
         lines.extend(super::super::tenancy::everything_said_of_shops());
+        lines.extend(crate::play::server::guessing::everything_asked());
         let hurts = Impression {
             is_hurt: true,
             ..Impression::default()

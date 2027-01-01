@@ -6,6 +6,7 @@
 //! the same day, however much time was skipped. In the week that counting begins with, every
 //! shop is as the map has it.
 
+use crate::rebuilding::Rebuilding;
 use crate::tile::Place;
 use ow_math::SeededRng;
 use ow_wire::{ByteReader, ByteWriter, WireError};
@@ -93,7 +94,7 @@ pub struct Held {
     pub turn: i64,
 }
 
-/// Who has the shops on a day.
+/// Who has the shops on a day, and which houses have been rebuilt.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Lets {
     /// The day, counted from 1 January 1970.
@@ -107,37 +108,59 @@ pub struct Lets {
     pub held: Vec<Held>,
     /// Has every shop that changes hands be at this stage, for trying it out.
     pub everywhere: Option<Stage>,
+    /// How houses are rebuilt; `None` where they all stay as the map has them.
+    pub houses: Option<Rebuilding>,
 }
 
-/// One business in a shop: how many were before it, on what day of its time it is, and how long
-/// it trades and how long the shop is then empty, in days.
-struct Spell {
-    turn: i64,
-    since: i64,
-    trades: i64,
-    empty: i64,
+/// One turn of something that goes and is followed by another, such as a business in a shop: how
+/// many were before it, on what day of its time it is, and how long it stays and how long there
+/// is then none, in days.
+pub(crate) struct Spell {
+    pub(crate) turn: i64,
+    pub(crate) since: i64,
+    pub(crate) trades: i64,
+    pub(crate) empty: i64,
 }
 
 impl Lets {
-    fn spell(&self, seed: u32) -> Spell {
-        let terms = &self.terms;
-        let mut rng = SeededRng::new(u64::from(seed) ^ LEASE_SALT);
-        let mut long = |days: f64, least: f64| {
+    /// The turn that a day is in of whatever has a number. `long` is how long one stays and how
+    /// long there is then none, each in the middle and at least, and `unsettled` how long one
+    /// is new and how long before its end it is about to go, all in days.
+    pub(crate) fn spell_of(
+        number: u64,
+        day: i64,
+        long: [(f64, f64); 2],
+        unsettled: (f64, f64),
+    ) -> Spell {
+        let mut rng = SeededRng::new(number);
+        let [trades, empty] = long.map(|(days, least)| {
             let share = rng.range(GIVE_OR_TAKE.0, GIVE_OR_TAKE.1);
             (days * share).round().max(least).max(1.0) as i64
-        };
-        let trades = long(terms.trades_days, terms.closing_days + terms.opening_days);
-        let empty = long(terms.empty_days, terms.fitting_days);
-        // When the count begins, nobody is about to close or has just opened.
-        let settled = trades - (terms.closing_days + terms.opening_days).ceil() as i64;
-        let from = terms.opening_days.ceil() as i64 + rng.index(settled.max(1) as usize) as i64;
-        let days = from + self.day - FROM_DAY;
+        });
+        // When the count begins, nobody is about to go or has just come.
+        let settled = trades - (unsettled.0 + unsettled.1).ceil() as i64;
+        let from = unsettled.0.ceil() as i64 + rng.index(settled.max(1) as usize) as i64;
+        let days = from + day - FROM_DAY;
         Spell {
             turn: days.div_euclid(trades + empty),
             since: days.rem_euclid(trades + empty),
             trades,
             empty,
         }
+    }
+
+    fn spell(&self, seed: u32) -> Spell {
+        let terms = &self.terms;
+        let (new, ends) = (terms.opening_days, terms.closing_days);
+        Self::spell_of(
+            u64::from(seed) ^ LEASE_SALT,
+            self.day,
+            [
+                (terms.trades_days, ends + new),
+                (terms.empty_days, terms.fitting_days),
+            ],
+            (new, ends),
+        )
     }
 
     /// The kind and the number of the business that comes after so many others.
@@ -231,6 +254,10 @@ impl Lets {
             w.signed_varint(held.turn);
         }
         w.u8(self.everywhere.map_or(u8::MAX, Stage::code));
+        w.bool(self.houses.is_some());
+        if let Some(houses) = &self.houses {
+            houses.write(w);
+        }
     }
 
     /// Reads what [`Lets::write`] wrote.
@@ -267,6 +294,8 @@ impl Lets {
             u8::MAX => None,
             code => Some(Stage::from_code(code).ok_or(WireError::UnknownTag(code))?),
         };
+        let has_houses = r.bool()?;
+        let houses = has_houses.then(|| Rebuilding::read(r, MOST_DAYS));
         Ok(Self {
             // No day that a clock can show is farther off.
             day: day.clamp(-MOST_DAYS as i64, MOST_DAYS as i64),
@@ -274,6 +303,7 @@ impl Lets {
             follow,
             held,
             everywhere,
+            houses: houses.transpose()?,
         })
     }
 }
@@ -409,6 +439,12 @@ mod tests {
     fn what_is_written_comes_back() {
         let mut all = lets(77);
         all.held = vec![Held { seed: 3, turn: -2 }, Held { seed: 9, turn: 4 }];
+        all.houses = Some(Rebuilding {
+            stands_days: 20_000.0,
+            takes_days: 300.0,
+            kept: vec![(u64::MAX - 5, 2)],
+            everywhere: Some(crate::HouseStage::Framed),
+        });
         for everywhere in [None, Some(Stage::Vacant)] {
             all.everywhere = everywhere;
             let mut w = ByteWriter::new();
