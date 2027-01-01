@@ -19,14 +19,18 @@ const HUNG_APART_M: f64 = 1.4;
 /// How high the hand is that shoots, in metres, and how high up the side of the car is hit.
 const HAND_M: f64 = 1.3;
 const SIDE_UP_M: f64 = 0.7;
+/// How far inside its near side the car is aimed at once it has drifted along, in metres: a shot
+/// at the side itself would only graze it.
+const INTO_IT_M: f64 = 0.6;
 /// How long the car is given to rise and to come down, in seconds, and how high it must get,
 /// in metres.
 const RISES_S: f64 = 8.0;
 const FALLS_S: f64 = 25.0;
 const LIFTED_M: f64 = 5.0;
-/// How long a thruster pushes it, in seconds, and how far it must go, in metres.
+/// How long a thruster pushes it, in seconds, and how far off it must be then, in metres: one
+/// that holds on near an end also turns the car round, so its way is longer than that.
 const PUSHED_S: f64 = 4.0;
-const WENT_M: f64 = 8.0;
+const WENT_M: f64 = 5.0;
 
 /// What the check of balloons and thrusters measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -145,9 +149,12 @@ pub fn check_lifters(physics: Box<dyn PhysicsPort>) -> Result<Option<LiftersRepo
     two.says(BO, "Thruster strength")?;
     two.says(BO, "Thruster strength")?;
     two.choose(BO, 0);
-    let told = shoots(&mut two, BO, (fell.0, fell.1), fell.2 - LAND_M);
+    let told = shoots(&mut two, BO, (fell.0 + INTO_IT_M, fell.1), fell.2 - LAND_M);
     expect(told.contains("The thruster holds"), || {
-        format!("the thruster found no hold on the car: {told:?}")
+        format!(
+            "the thruster found no hold on the car: {told:?}, from {:?} to {fell:?}",
+            two.at(BO)
+        )
     })?;
     let stood = hangs_at(&two)?;
     // Away from him, and a little up.
