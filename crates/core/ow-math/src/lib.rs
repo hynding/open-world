@@ -21,7 +21,7 @@ pub use quat::{DQuat, Quat};
 pub use random::SeededRng;
 pub use scalar::{
     approx_eq, approx_eq_f32, clamp01, hypot, inverse_lerp, length_2d, lerp, shorter_2d,
-    smoothstep, wrap_angle,
+    sin_of_turns, smoothstep, wrap_angle,
 };
 pub use transform::Transform;
 pub use vector::{DVec2, DVec3, DVec4, Vec2, Vec3, Vec4};

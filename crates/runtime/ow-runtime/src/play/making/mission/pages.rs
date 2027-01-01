@@ -351,7 +351,7 @@ impl Desk {
             Sheet::Vehicles => {
                 let all = (0..)
                     .zip(draft.vehicles())
-                    .map(|(number, it)| go(it.kind.word(), Sheet::Vehicle(number)));
+                    .map(|(number, it)| go(it.kind.name(), Sheet::Vehicle(number)));
                 let add = go("Put another before you", Sheet::VehicleKinds(0));
                 all.chain([add]).take(MOST).collect()
             }
@@ -546,7 +546,7 @@ impl Desk {
                 listed(all.collect(), from, Vec::new(), again)
             }
             Sheet::VehicleKinds(from) => {
-                let all = (PropKind::ALL.iter()).map(|kind| act(kind.word(), Act::Vehicle(*kind)));
+                let all = (PropKind::ALL.iter()).map(|kind| act(kind.name(), Act::Vehicle(*kind)));
                 listed(all.collect(), from, Vec::new(), Sheet::VehicleKinds)
             }
             _ => Vec::new(),
@@ -740,7 +740,7 @@ impl Desk {
                 let kind = draft
                     .vehicles()
                     .get(vehicle)
-                    .map_or("", |it| it.kind.word());
+                    .map_or("", |it| it.kind.name());
                 (kind.to_owned(), String::new())
             }
             Sheet::Endings(_) => heading(

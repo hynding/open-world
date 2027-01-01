@@ -52,7 +52,10 @@ impl PlayServer {
         }
         let players = self.watchers();
         let is_asked = asked == Some(Surprise::FailingLights);
-        let every_s = rules.every_s(self.weather.rain_mm_h);
+        // Water in the boxes is what fails them: where it rains hardest counts.
+        let skies = self.skies();
+        let rain_mm_h = |at: &ow_math::DVec3| skies.at(*at).rain_mm_h;
+        let every_s = rules.every_s(players.iter().map(rain_mm_h).fold(0.0, f64::max));
         let lot = self.surprises.rng.next_f64();
         let can = rules.enabled >= 0.5 && self.power.is_on() && !players.is_empty();
         let is_due = can

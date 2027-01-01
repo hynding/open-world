@@ -42,7 +42,7 @@ impl PlayServer {
         let now = (
             simulated_seconds,
             self.hour(simulated_seconds),
-            self.weather().gust_m_s,
+            self.weather.gust_m_s,
         );
         let routes = &self.config.sea_routes;
         let ways = self.hulls.ways.get_or_insert_with(|| SeaWays::of(routes));

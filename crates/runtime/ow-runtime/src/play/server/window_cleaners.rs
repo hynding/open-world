@@ -152,10 +152,7 @@ impl PlayServer {
     /// Puts out those who are to be there and takes in the others.
     fn look_for_window_cleaners(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
         let local_hours = self.local_hours(seconds);
-        let works = self
-            .town
-            .street
-            .windows_are_cleaned(local_hours, self.weather.outdoor_share());
+        let skies = self.skies();
         let day = (local_hours / 24.0).floor() as i64 as u64;
         let watchers = self.watchers();
         let away_m = |at: &TallWall| {
@@ -164,7 +161,11 @@ impl PlayServer {
             away.fold(f64::MAX, f64::min)
         };
         let street = &self.town.street;
-        let is_day = |seed: u64| works && street.cleans(seed, day);
+        let is_day = |wall: &TallWall, seed: u64| {
+            let at = before(wall, 0.0, 0.0, 0.0).to_ecef();
+            street.windows_are_cleaned(local_hours, skies.at(at).outdoor_share())
+                && street.cleans(seed, day)
+        };
         let person_m = self.person_size();
         let cleaners = &mut self.window_cleaners;
         let tiles: BTreeSet<TileId> = self.ground.built_tiles().map(|tile| tile.id).collect();
@@ -193,7 +194,7 @@ impl PlayServer {
                 away_m > IN_BEYOND_M
                     || !tiles.contains(&key.0)
                     || !is_whole(**key)
-                    || (!is_day(platform.seed) && away_m > UNSEEN_BEYOND_M)
+                    || (away_m > UNSEEN_BEYOND_M && !is_day(&platform.wall, platform.seed))
             })
             .map(|(key, _)| *key)
             .collect();
@@ -208,9 +209,9 @@ impl PlayServer {
                 let key = (*tile, wall.building);
                 let seed = number_of(*tile, wall.building);
                 let away_m = away_m(wall);
-                if !is_day(seed)
+                if away_m > OUT_WITHIN_M
+                    || !is_day(wall, seed)
                     || cleaners.out.contains_key(&key)
-                    || away_m > OUT_WITHIN_M
                     || !(is_new || away_m > UNSEEN_BEYOND_M)
                     || !is_whole(key)
                     || Self::is_ceded(&self.ceded, before(wall, 0.0, 0.0, 0.0).to_ecef())

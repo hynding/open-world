@@ -197,6 +197,11 @@ impl Collidable for BuiltTile {
     type Worked = BuiltWork;
     const SOLID: &'static str = errands::SOLID_TOWN;
     const WORKING: &'static [Work<Self>] = &[
+        |tile, work| work.room.prepare(tile),
+        |tile, work| {
+            // They are kept with what is known of its streets.
+            street_lights_in(tile, &work.room);
+        },
         |tile, work| {
             let lights = street_lights_in(tile, &work.room);
             let things = street_things(tile, &road_marks(tile), &work.room);
@@ -214,10 +219,8 @@ impl Collidable for BuiltTile {
             work.afloat = posts_afloat(tile);
         },
         |tile, work| work.parking = Some(Arc::new(ParkingRoom::within(tile, &work.room))),
-        |tile, work| {
-            work.doors = house_doors(tile);
-            work.flats = flat_doors(tile);
-        },
+        |tile, work| work.doors = house_doors(tile),
+        |tile, work| work.flats = flat_doors(tile),
         |tile, work| {
             work.bins = kerb_bins_in(tile, &work.doors, &work.room);
             // Nobody asks for it again.
@@ -231,10 +234,10 @@ impl Collidable for BuiltTile {
             let links = drains_between(tile, &covers);
             work.manholes = (covers, links);
         },
+        |tile, work| work.windows = shop_windows(tile),
+        |tile, work| work.lifts = lifts(tile),
+        |tile, work| work.halls = halls(tile, &|_| 0),
         |tile, work| {
-            work.windows = shop_windows(tile);
-            work.lifts = lifts(tile);
-            work.halls = halls(tile, &|_| 0);
             work.reaches = tile.buildings.iter().map(reach_of).collect();
             work.spans = spans_of(tile);
         },

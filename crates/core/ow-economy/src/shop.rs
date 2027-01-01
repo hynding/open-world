@@ -27,11 +27,13 @@ pub enum ShopKind {
     General,
     /// Tables on the grass before a house, with what its people no longer want.
     YardSale,
+    /// Bars and clubs, which open when the other shops shut.
+    Bar,
 }
 
 impl ShopKind {
     /// Every kind of shop.
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Food,
         Self::Cafe,
         Self::Grocery,
@@ -41,6 +43,7 @@ impl ShopKind {
         Self::Fuel,
         Self::General,
         Self::YardSale,
+        Self::Bar,
     ];
 
     /// The word for this kind in an item's `sold-by` line.
@@ -55,6 +58,7 @@ impl ShopKind {
             Self::Fuel => "fuel",
             Self::General => "general",
             Self::YardSale => "yard-sale",
+            Self::Bar => "bar",
         }
     }
 
@@ -70,6 +74,7 @@ impl ShopKind {
             Self::Fuel => "fuel station",
             Self::General => "general store",
             Self::YardSale => "yard sale",
+            Self::Bar => "bar",
         }
     }
 
@@ -115,6 +120,8 @@ impl ShopKind {
             "bar_and_grill",
         ]) {
             Some(Self::Food)
+        } else if is_bar(&category) {
+            Some(Self::Bar)
         } else if has(&[
             "grocery",
             "supermarket",
@@ -154,7 +161,8 @@ impl ShopKind {
         }
     }
 
-    /// The hours of the day the shop is open, from and until, 0 to 24.
+    /// The hours of the day the shop is open, from and until. One that shuts after midnight is
+    /// open until more than 24.
     pub fn opening_hours(self) -> (f64, f64) {
         match self {
             Self::Cafe => (6.0, 18.0),
@@ -165,14 +173,45 @@ impl ShopKind {
             Self::Hardware => (8.0, 18.0),
             // It is only there while it sells.
             Self::YardSale => (0.0, 24.0),
+            Self::Bar => (17.0, 26.0),
         }
     }
 
     /// True when the shop is open at this hour of the local day, 0 to 24.
     pub fn is_open(self, hour: f64) -> bool {
         let (from, until) = self.opening_hours();
-        hour >= from && hour < until
+        // What opened the evening before may still be open.
+        (from..until).contains(&hour) || (from..until).contains(&(hour + 24.0))
     }
+}
+
+/// Whether a place category from map data is somewhere people go in the evening to drink, hear
+/// music or dance. Whole words count: a barber is none, and a shop that sells bottles is a shop.
+fn is_bar(category: &str) -> bool {
+    const ARE: [&str; 9] = [
+        "bar",
+        "pub",
+        "brewery",
+        "lounge",
+        "nightclub",
+        "speakeasy",
+        "karaoke",
+        "jazz",
+        "taproom",
+    ];
+    const NAMED: [&str; 3] = ["night_club", "dance_club", "beer_garden"];
+    const NOT: [&str; 8] = [
+        "dry",
+        "oxygen",
+        "crawl",
+        "airport",
+        "store",
+        "shop",
+        "supply",
+        "equipment",
+    ];
+    let has = |words: &[&str]| category.split('_').any(|part| words.contains(&part));
+    (has(&ARE) || NAMED.iter().any(|name| category.contains(name))) && !has(&NOT)
 }
 
 const FIRST_WORDS: [&str; 16] = [
@@ -215,6 +254,7 @@ pub fn shop_name(kind: ShopKind, seed: u64) -> String {
         ShopKind::Sport => &["Surf and Sport", "Outdoors", "Board Shop"],
         ShopKind::Hardware => &["Hardware", "Tool and Supply", "Mercantile"],
         ShopKind::Fuel => &["Fuel", "Gas and Go", "Service Station"],
+        ShopKind::Bar => &["Taproom", "Bar", "Lounge"],
         ShopKind::YardSale | ShopKind::General => &["General Store", "Trading Post", "Goods"],
     };
     let ending = endings[rng.index(endings.len())];
@@ -682,6 +722,18 @@ mod tests {
             ("clothing_store", Some(ShopKind::Clothing)),
             ("hardware_store", Some(ShopKind::Hardware)),
             ("gift_shop", Some(ShopKind::General)),
+            ("cocktail_bar", Some(ShopKind::Bar)),
+            ("sports_bar", Some(ShopKind::Bar)),
+            ("dive_bar", Some(ShopKind::Bar)),
+            ("irish_pub", Some(ShopKind::Bar)),
+            ("dance_club", Some(ShopKind::Bar)),
+            ("smoothie_juice_bar", Some(ShopKind::Cafe)),
+            ("bar_and_grill_restaurant", Some(ShopKind::Food)),
+            ("liquor_store", Some(ShopKind::Grocery)),
+            ("dive_shop", Some(ShopKind::Sport)),
+            ("blow_dry_bar", None),
+            ("barber", None),
+            ("airport_lounge", None),
             ("elementary_school", None),
             ("law_firm", None),
         ] {
@@ -691,6 +743,15 @@ mod tests {
             assert_eq!(ShopKind::from_index(kind.index()), Some(kind));
         }
         assert_eq!(ShopKind::from_index(200), None);
+    }
+
+    #[test]
+    fn a_bar_is_open_past_midnight_and_shut_by_day() {
+        let open = |hour: f64| ShopKind::Bar.is_open(hour);
+        assert!(open(17.0) && open(23.9) && open(0.0) && open(1.9));
+        assert!(!open(2.0) && !open(12.0) && !open(16.9));
+        assert!(ShopKind::Cafe.is_open(6.0) && !ShopKind::Cafe.is_open(18.0));
+        assert!(ShopKind::Fuel.is_open(0.0) && ShopKind::Fuel.is_open(23.9));
     }
 
     #[test]

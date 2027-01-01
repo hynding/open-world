@@ -1445,7 +1445,7 @@ pub fn buildings_mesh_as(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) -> B
 }
 
 /// How many parts [`add_buildings_part`] cuts the buildings of a tile into.
-pub const BUILDING_PARTS: usize = 4;
+pub const BUILDING_PARTS: usize = 8;
 
 /// Adds one part of what [`buildings_mesh_as`] makes to `mesh`, for a program
 /// that has other things to do in between. `broken` gives the numbers of the broken windows of a

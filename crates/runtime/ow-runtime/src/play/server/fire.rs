@@ -127,8 +127,11 @@ impl PlayServer {
             );
         }
         let rules = self.damage.fire_rules;
-        let weather = self.weather;
-        let wind_m_s = weather.wind_east_m_s.hypot(weather.wind_north_m_s);
+        let skies = self.skies();
+        let sky_over = |tree: &Tree| {
+            let at = Geodetic::from_degrees(tree.point.latitude_deg, tree.point.longitude_deg, 0.0);
+            skies.at(at.to_ecef())
+        };
         let tiles: BTreeMap<TileId, &BuiltTile> = self
             .ground
             .built_tiles()
@@ -164,7 +167,7 @@ impl PlayServer {
                 Material::Plant,
                 mass_kg,
                 dt,
-                weather.rain_mm_h,
+                sky_over(tree).rain_mm_h,
                 &rules,
             );
             self.damage.book.set(*tile, key, condition);
@@ -175,7 +178,6 @@ impl PlayServer {
 
         // And may pass the fire on. The reach is the furthest fire can
         // pass at all, straight downwind.
-        let reach_m = rules.reach_m + rules.wind_reach_m_per_m_s * wind_m_s;
         let mut caught = Vec::new();
         let from = (self.damage.fire_steps as usize * SPREAD_FROM_MOST) % burning.len().max(1);
         for (tile, index) in burning
@@ -190,6 +192,9 @@ impl PlayServer {
             else {
                 continue;
             };
+            let weather = sky_over(source);
+            let wind_m_s = weather.wind_east_m_s.hypot(weather.wind_north_m_s);
+            let reach_m = rules.reach_m + rules.wind_reach_m_per_m_s * wind_m_s;
             let here = (source.point.latitude_deg, source.point.longitude_deg);
             let far_deg = (reach_m + 40.0) / super::EARTH_RADIUS_M;
             for (other_tile, held) in &tiles {
@@ -257,6 +262,12 @@ impl PlayServer {
                 }
             }
         }
+        // The weather told is that over one of them.
+        let first = burning.first().and_then(|(tile, index)| {
+            let held = tiles.get(tile)?;
+            held.trees.get(*index as usize)
+        });
+        let weather = first.map_or(self.weather, |tree| *sky_over(tree));
         drop(tiles);
         for (tile, index) in caught {
             let key = Damage::tree_key(index);
@@ -314,6 +325,7 @@ impl PlayServer {
                 (was == 0) != (now == 0) || now.max(1).ilog2() != was.max(1).ilog2();
             self.damage.fire_told = counts;
             if worth_telling {
+                let wind_m_s = weather.wind_east_m_s.hypot(weather.wind_north_m_s);
                 let message = if now == 0 {
                     format!("fire: the fire is out; {} trees burnt down", counts.1)
                 } else {

@@ -170,6 +170,8 @@ pub enum Seen {
     Music,
     /// A film crew at work.
     Film,
+    /// Two people who shout at each other.
+    Quarrel,
 }
 
 /// Where an occupation has somebody go to work, as words that follow "on my way to".

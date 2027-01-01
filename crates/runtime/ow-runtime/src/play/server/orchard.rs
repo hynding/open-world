@@ -2,7 +2,7 @@
 //!
 //! Whoever stands under the crown of an orange tree while its fruit is ripe picks one with the
 //! use control. A tree has so many within reach in a day, and as many again the next day. What
-//! was picked is forgotten with the session.
+//! was picked is kept with the world.
 
 use super::damage::StandingKey;
 use super::offered::Sight;
@@ -11,7 +11,7 @@ use crate::ServerContext;
 use ow_character::Mode;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use std::collections::BTreeMap;
+use ow_session::{TakenFrom, TakenPlace};
 
 /// The item that is picked.
 const ORANGE: &str = "orange";
@@ -32,22 +32,16 @@ pub struct OrchardWatch {
     pub picked: u32,
 }
 
-/// What has been picked from the trees.
+/// What is known of the picking.
 #[derive(Default)]
 pub(super) struct Orchard {
-    /// By tree: the day of the last one, counted from 1970, and how many that day.
-    picked: BTreeMap<StandingKey, (i64, u32)>,
     watch: OrchardWatch,
 }
 
-impl Orchard {
-    /// How many were picked from a tree on a day.
-    fn picked_on(&self, tree: StandingKey, day: i64) -> u32 {
-        match self.picked.get(&tree) {
-            Some((last, count)) if *last == day => *count,
-            _ => 0,
-        }
-    }
+/// A tree as a place that fruit is taken from.
+fn place_of((tile, key): StandingKey) -> TakenPlace {
+    let number = u64::from(key.kind.number()) << 32 | u64::from(key.index);
+    TakenPlace::in_tile(TakenFrom::Tree, tile, number)
 }
 
 impl PlayServer {
@@ -89,7 +83,7 @@ impl PlayServer {
             });
             if bears
                 && nearest.is_none_or(|(least_m, _)| far_m < least_m)
-                && self.orchard.picked_on(key, days.floor() as i64) < most
+                && self.takings.on(place_of(key), days.floor() as i64) < most
             {
                 nearest = Some((far_m, key));
             }
@@ -138,8 +132,7 @@ impl PlayServer {
         if added.is_err() {
             return true;
         }
-        let count = self.orchard.picked_on(key, day) + 1;
-        self.orchard.picked.insert(key, (day, count));
+        self.takings.take(place_of(key), day);
         self.orchard.watch.picked += 1;
         context.world.insert_resource(self.orchard.watch);
         context

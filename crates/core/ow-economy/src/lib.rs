@@ -6,6 +6,7 @@
 //! named.
 
 mod cab;
+mod delivery;
 mod fares;
 mod halls;
 mod hire;
@@ -20,6 +21,7 @@ mod trade;
 mod work;
 
 pub use cab::CabRules;
+pub use delivery::DeliveryRules;
 pub use fares::FareRules;
 pub use halls::HallRules;
 pub use hire::HireRules;

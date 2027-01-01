@@ -198,6 +198,12 @@ impl PlayServer {
             .then(|| format!("{name}. R chops at the fallen tree"))
     }
 
+    /// What somebody beside the tree that lies is told who has no axe in the hand.
+    pub(in crate::play::server) fn fallen_tree_words(&self, player: &Player) -> Option<String> {
+        self.is_by_tree(player)
+            .then(|| "An axe clears the fallen tree, or wait for the crew".to_owned())
+    }
+
     /// A blow with an axe at the tree that lies. Returns whether there is one in reach.
     pub(in crate::play::server) fn chops_windfall(
         &mut self,
@@ -236,6 +242,7 @@ impl PlayServer {
     ) {
         let rules = self.surprises.rules.windfall;
         let now_s = context.clock.simulated_seconds();
+        let skies = self.skies();
         let players = self.watchers();
         if let Some(tree) = &mut self.surprises.windfalls.now {
             if nearest_m(&players, tree.foot.to_ecef()) < NEAR_M {
@@ -246,8 +253,10 @@ impl PlayServer {
             return;
         }
         let is_asked = asked == Some(Surprise::Windfall);
-        let blows = self.weather.gust_m_s >= rules.gusts_from_m_s;
-        let can = rules.enabled >= 0.5 && blows && !players.is_empty();
+        // A gust fells a tree where it blows.
+        let blows_at = |at: &DVec3| skies.at(*at).gust_m_s >= rules.gusts_from_m_s;
+        let blown: Vec<DVec3> = players.iter().copied().filter(blows_at).collect();
+        let can = rules.enabled >= 0.5 && !blown.is_empty();
         let lot = self.surprises.rng.next_f64();
         let is_due = can
             && self
@@ -258,7 +267,8 @@ impl PlayServer {
         if !is_asked && !is_due {
             return;
         }
-        if self.blows_one_down(&players, now_s, context) && is_due {
+        let round = if is_asked { &players } else { &blown };
+        if self.blows_one_down(round, now_s, context) && is_due {
             let next_s = self.surprises.waits_s(rules.every_s);
             self.surprises.windfalls.due.in_s = Some(next_s);
         }

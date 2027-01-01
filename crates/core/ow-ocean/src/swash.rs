@@ -11,7 +11,7 @@
 //! sea's flat map. Nothing here keeps anything: the clock says how it is.
 
 use crate::{GRAVITY_M_S2, SurfRules};
-use ow_math::{SeededRng, smoothstep};
+use ow_math::{SeededRng, sin_of_turns, smoothstep};
 use std::f64::consts::TAU;
 
 /// How steep the sand is that the run-up is worked out for, in metres up for each metre
@@ -60,8 +60,8 @@ impl Strand {
     pub fn new(surf: &SurfRules, east_m: f64, north_m: f64) -> Self {
         let lobe = |(long_m, from): (f64, f64)| {
             // Across two ways at once, so that a shore that runs any way has them.
-            let turns = TAU / long_m;
-            ((east_m * turns + from).sin() + (north_m * turns * 1.13 + 2.0 * from).sin()) * 0.5
+            let east = sin_of_turns(east_m / long_m, from);
+            (east + sin_of_turns(north_m / long_m * 1.13, 2.0 * from)) * 0.5
         };
         Self {
             along_m: surf.along_across_m(east_m, north_m).0,

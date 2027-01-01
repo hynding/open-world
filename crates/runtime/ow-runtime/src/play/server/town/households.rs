@@ -23,6 +23,7 @@ use ow_geo::Geodetic;
 use ow_inventory::{Effect, money_text};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_session::{TakenFrom, TakenPlace};
 use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 
@@ -178,10 +179,17 @@ pub struct VisitWatch {
 pub(in crate::play::server) struct Households {
     pub(in crate::play::server) rules: VisitRules,
     homes: Vec<Household>,
-    /// The day each drawer of a home was last looked through on.
-    searched: BTreeMap<(u64, usize), i64>,
     watch: VisitWatch,
     ticks: u64,
+}
+
+/// A drawer of the home of a number as a place that things are taken from.
+fn drawer_of(home: u64, index: usize) -> TakenPlace {
+    TakenPlace {
+        from: TakenFrom::Drawer,
+        within: home,
+        number: index as u64,
+    }
 }
 
 /// How often what there is to know of homes is written down for checks, in ticks.
@@ -192,7 +200,6 @@ impl Households {
         Self {
             rules,
             homes: Vec::new(),
-            searched: BTreeMap::new(),
             watch: VisitWatch::default(),
             ticks: 0,
         }
@@ -926,9 +933,7 @@ impl PlayServer {
             for (index, spot) in spots.enumerate() {
                 let holds_things =
                     matches!(spot.kind, HomeSpotKind::Bookcase | HomeSpotKind::Wardrobe);
-                if !holds_things
-                    || self.households.searched.get(&(home.number, index)) == Some(&day)
-                {
+                if !holds_things || self.takings.on(drawer_of(home.number, index), day) > 0 {
                     continue;
                 }
                 let (away_m, up_m) = apart(player.place, Geodetic::from_ecef(spot.at));
@@ -967,7 +972,7 @@ impl PlayServer {
             return false;
         };
         let (number, minds) = (home.number, home.minds(peer));
-        self.households.searched.insert((number, index), day);
+        self.takings.take(drawer_of(number, index), day);
         self.households.watch.searched += 1;
         let drawer = self.households.rules.drawer(number, index, day);
         let thing = drawer

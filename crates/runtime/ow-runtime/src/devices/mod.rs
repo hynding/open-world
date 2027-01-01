@@ -20,7 +20,7 @@ mod words;
 use crate::play::OWN_WORDS;
 use crate::settings::PadHand;
 use crate::{DoorStands, Settings};
-use board::Board;
+use board::{Board, Stroke};
 use list::Marker;
 use ow_built::Escalator;
 use ow_math::DVec3;
@@ -634,10 +634,24 @@ impl Devices {
         self.press(wanted, &mut out);
         // A tap that began and ended within the frame is still a press.
         let taps = self.pad.take_taps().into_iter();
-        for key in taps.chain(self.touches.take_taps()).chain(spelt) {
+        // The buttons that lie under the letters are not there while a word is spelt.
+        let tapped = self.touches.take_taps();
+        let is_spelling = moment.spelling.is_some();
+        for key in taps.chain(tapped.into_iter().filter(|_| !is_spelling)) {
             for pressed in [true, false] {
                 out.push(InputEvent::Key { key, pressed });
             }
+        }
+        for Stroke { key, shifted } in spelt {
+            let shift = |pressed| InputEvent::Key {
+                key: Key::ShiftLeft,
+                pressed,
+            };
+            out.extend(shifted.then(|| shift(true)));
+            for pressed in [true, false] {
+                out.push(InputEvent::Key { key, pressed });
+            }
+            out.extend(shifted.then(|| shift(false)));
         }
         // One that touched the world is a click there.
         for (x, y) in self.touches.take_pokes() {
@@ -1005,6 +1019,10 @@ mod tests {
             keys,
             [key(Key::Backspace, true), key(Key::Backspace, false)]
         );
+        // A tap that is over within a frame presses no button that lies under the letters.
+        let over_jump = [TouchPhase::Started, TouchPhase::Ended]
+            .map(|phase| touch(2, phase, 1280.0 - 68.0, 720.0 - 68.0));
+        assert_eq!(frame(&mut devices, &over_jump).0, []);
         assert_eq!(steering, Steering::default());
         let moment = Moment::of(Some(&walking), Viewport::default(), &spelling);
         assert!(devices.widgets(&moment).len() > 80);

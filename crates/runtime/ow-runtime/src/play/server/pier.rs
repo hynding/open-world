@@ -28,6 +28,9 @@ use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How near a player a game is set up, and beyond which it is taken away, in metres.
+/// How long after somebody guessed the answers of others at the booth still count as those to
+/// what was asked before, in seconds.
+const READS_ANEW_S: f64 = 1.5;
 const SET_UP_WITHIN_M: f64 = 50.0;
 const TAKEN_BEYOND_M: f64 = 65.0;
 /// How near to where one plays somebody has to be to begin, in metres.
@@ -208,6 +211,8 @@ struct SetUp {
     screen: Option<(Entity, Option<Screen>)>,
     /// What is asked there, and what lies there to guess from.
     question: Option<(Question, Vec<Entity>)>,
+    /// Who guessed last, and when, in seconds of play.
+    guessed: Option<(PeerId, f64)>,
     keeper: Option<Entity>,
     regular: Option<Regular>,
 }
@@ -796,6 +801,15 @@ impl PlayServer {
         let Some(answer) = question.answers.get(line) else {
             return;
         };
+        // Whoever chose just as somebody else did chose an answer to what is asked no more.
+        let now_s = context.clock.simulated_seconds();
+        let others = (set_up.guessed)
+            .is_some_and(|(by, at_s)| by != peer && (0.0..READS_ANEW_S).contains(&(now_s - at_s)));
+        if others {
+            let said = "Somebody else was quicker. Here is the next one".to_owned();
+            player.panel = Panel::Guess { counter, said };
+            return;
+        }
         if price > 0 && player.inventory.pay(price).is_err() {
             let said = "You cannot pay for that".to_owned();
             player.panel = Panel::Guess { counter, said };
@@ -820,6 +834,7 @@ impl PlayServer {
         player.panel = Panel::Guess { counter, said };
         self.pier.watch.finished += 1;
         set_up.games += 1;
+        set_up.guessed = Some((peer, now_s));
         let words = if is_right { "right" } else { "wrong" };
         let line = format!("a player guessed {words} at a festival");
         context.ports.telemetry.log(Severity::Info, "play", &line);
@@ -1217,6 +1232,7 @@ impl PlayServer {
                 parts,
                 screen,
                 question: None,
+                guessed: None,
                 keeper,
                 regular,
             };

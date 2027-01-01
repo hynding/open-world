@@ -30,6 +30,10 @@ use std::f64::consts::FRAC_PI_2;
 
 /// The name of an ice cream in the catalogue.
 pub(super) const ICE_CREAM: &str = "ice-cream";
+/// The glass of a window counts as this much before the wall it is set in, in metres, for it is
+/// drawn and broken in the plane of the wall: which of the two was met first was up to
+/// rounding, and a shot at a window could bounce off it.
+const GLASS_BEFORE_WALL_M: f64 = 0.001;
 /// How near something on the ground a player must be to pick it up, in metres.
 const PICK_UP_REACH_M: f64 = 1.5;
 /// How far in front of a player what they put down lands, in metres.
@@ -578,14 +582,21 @@ impl PlayServer {
             .then(|| self.damage.lamp_met(&flying.frame, (from, to)))
             .flatten()
             .map(|(share, key)| (share, Met::Lamp(key)));
+        let way = to - from;
+        let far = way.length();
         let window = flying
             .strike
             .is_some_and(|strike| strike != Strike::Paint)
             .then(|| self.window_met(&flying.frame, (from, to)))
             .flatten()
-            .map(|(share, pane)| (share, Met::Window(pane)));
-        let way = to - from;
-        let far = way.length();
+            // It is in the same plane as the wall it is in, and is what is met there.
+            .map(|(share, pane)| {
+                (
+                    share - GLASS_BEFORE_WALL_M / far.max(1e-9),
+                    Met::Window(pane),
+                )
+            })
+            .map(|(share, met)| (share.max(0.0), met));
         let physics = context.ports.physics.as_ref();
         let solid = (far > 1e-9)
             .then(|| {

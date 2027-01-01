@@ -101,7 +101,8 @@ pub struct ShapeHit {
     pub normal: Vec3,
 }
 
-/// Two bodies that started touching during the last step.
+/// Two bodies that started touching during the last step, told once for each pair of their
+/// colliders. They may be told again after they parted, not because they fell asleep.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ContactEvent {
     /// One of the bodies.
@@ -117,7 +118,8 @@ pub trait PhysicsPort: Send {
     /// What this engine can do.
     fn capabilities(&self) -> PhysicsCapabilities;
 
-    /// Sets gravity as an acceleration in metres per second squared.
+    /// Sets gravity as an acceleration in metres per second squared. What it is before this is
+    /// called is up to the adapter.
     fn set_gravity(&mut self, gravity: Vec3);
 
     /// Makes every surface more or less slippery and bouncy than what it is made of, for
@@ -149,7 +151,9 @@ pub trait PhysicsPort: Send {
     fn shape_packer(&self) -> Option<ShapePacker> {
         None
     }
-    /// Attaches a collider to a body.
+    /// Attaches a collider to a body. Where two touch, their friction and their restitution are
+    /// halfway between those of the one and of the other ([`Surfaces::between`]). A mesh is for
+    /// bodies that forces do not move; on one that they do, an adapter may refuse it.
     fn add_collider(
         &mut self,
         body: BodyId,
@@ -224,6 +228,9 @@ pub trait PhysicsPort: Send {
     /// the first thing it touches within `max_distance_m`. The direction need
     /// not be unit length. `ignore` skips one body, usually the mover. Sensors
     /// are never hit. Adapters without the capability return `None`.
+    ///
+    /// A shape that touches something from the start, or is across a triangle, may go away
+    /// from it: it is hit, at 0 m, only when it goes further in.
     fn cast_shape(
         &self,
         shape: &Shape,
