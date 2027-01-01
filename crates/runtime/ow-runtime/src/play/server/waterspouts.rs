@@ -15,7 +15,7 @@ use ow_math::{DVec3, SeededRng};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_sound::NoiseKind;
-use ow_weather::{MOST_SPOUTS, Spout, SpoutRules, Swirl, WeatherKind, spouts_air_m_s};
+use ow_weather::{MOST_SPOUTS, Spout, SpoutRules, Swirl, Weather, WeatherKind, spouts_air_m_s};
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -170,12 +170,12 @@ impl PlayServer {
         })
     }
 
-    /// Whether the weather makes one in this second of play.
-    fn weather_makes_one(&self, rng: &mut SeededRng) -> bool {
+    /// Whether the weather where somebody is makes one in this second of play.
+    fn weather_makes_one(&self, weather: &Weather, rng: &mut SeededRng) -> bool {
         let rules = &self.waterspouts.rules;
-        let share = match self.weather.kind {
+        let share = match weather.kind {
             WeatherKind::Storm => 1.0,
-            _ if self.weather.rain_mm_h >= SHOWERS_MM_H => rules.showers_share.max(0.0),
+            _ if weather.rain_mm_h >= SHOWERS_MM_H => rules.showers_share.max(0.0),
             _ => return false,
         };
         rng.next_f64() < rules.an_hour.max(0.0) * share / 3_600.0
@@ -192,13 +192,16 @@ impl PlayServer {
         let mut rng = SeededRng::new(self.config.weather_seed ^ SALT).fork(tick);
         let has_room = self.waterspouts.now.len() < MOST_SPOUTS;
         let asked = self.waterspouts.asked.take();
-        let by_weather = asked.is_none()
-            && tick.is_multiple_of(LOOKS_EVERY_TICKS)
-            && self.weather_makes_one(&mut rng);
         let begins = raised.or_else(|| {
+            if asked.is_none() && !tick.is_multiple_of(LOOKS_EVERY_TICKS) {
+                return None;
+            }
+            // Players may be in different weather: one of them is looked at in each second.
+            let chosen = rng.index(self.players.len());
+            let (near, weather) =
+                (self.players.values().nth(chosen)).map(|player| (player.place, player.weather))?;
+            let by_weather = asked.is_none() && self.weather_makes_one(&weather, &mut rng);
             let far_m = asked.or(by_weather.then_some(self.waterspouts.rules.begins_m))?;
-            let players: Vec<Geodetic> = self.players.values().map(|one| one.place).collect();
-            let near = *players.get(rng.index(players.len()))?;
             self.spout_begins(near, far_m, &mut rng)
         });
         if let Some(begins) = begins.filter(|_| has_room) {
