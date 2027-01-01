@@ -211,7 +211,7 @@ impl End {
     }
 
     /// Pulls on what it holds with a force in newtons.
-    fn pull(&self, force: Vec3, at: DVec3, physics: &mut dyn PhysicsPort) {
+    pub(super) fn pull(&self, force: Vec3, at: DVec3, physics: &mut dyn PhysicsPort) {
         if let Some(body) = self.body() {
             // What nothing moves takes no notice.
             let _ = physics.apply_force_at_point(body, force, at);

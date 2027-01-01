@@ -245,8 +245,8 @@ impl PlayServer {
         }
         for unit in self.crafts.iter().filter(|unit| unit.rider.is_none()) {
             let half_m = match unit.craft {
-                Craft::Plane { .. } => self.gear.plane.span_m / 2.0,
-                Craft::Helicopter { .. } => self.gear.helicopter.length_m / 2.0,
+                Craft::Plane { make, .. } => self.gear.plane_of(make).span_m / 2.0,
+                Craft::Helicopter { make, .. } => self.gear.helicopter_of(make).length_m / 2.0,
                 _ => continue,
             };
             let local = frame.to_local(unit.place.to_ecef());

@@ -24,6 +24,41 @@ rule_struct! {
     }
 }
 
+rule_struct! {
+    /// The line that a helicopter lifts cars and loose things on.
+    pub struct SlingRules under "sling" {
+        /// 1 has helicopters lift things; 0 has none do.
+        enabled: 1.0,
+        /// How long the line is, in metres.
+        line_m: 9.0,
+        /// How far to the side of the hook something may stand to be hooked up, in metres.
+        aside_m: 4.0,
+        /// How hard the line may be pulled before it parts, in newtons.
+        breaks_n: 180_000.0,
+        /// How fast the crew steady what swings, as a share a second.
+        steadies_a_second: 0.35,
+    }
+}
+
+/// How stiff the line is: how fast a load bounces on it, in radians per second.
+const BOUNCES_RAD_S: f64 = 11.0;
+/// How soon that bouncing dies away, as a share of the soonest it can.
+const DAMPED_SHARE: f64 = 0.8;
+
+impl SlingRules {
+    /// The pull in newtons on a load of `mass_kg` kilograms that is `apart_m` metres from the
+    /// hook and leaves it at `parting_m_s` metres per second. 0 while the line is slack.
+    pub fn pull_n(&self, apart_m: f64, parting_m_s: f64, mass_kg: f64) -> f64 {
+        let past_m = apart_m - self.line_m.max(0.1);
+        if past_m <= 0.0 {
+            return 0.0;
+        }
+        let back = past_m * BOUNCES_RAD_S * BOUNCES_RAD_S;
+        let held = parting_m_s * 2.0 * DAMPED_SHARE * BOUNCES_RAD_S;
+        (mass_kg.max(0.0) * (back + held)).max(0.0)
+    }
+}
+
 /// A load that hangs on a line and swings, in a frame with Y up.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlungLoad {
@@ -132,5 +167,27 @@ mod tests {
             load.step(DT, hook, &rules, EARTH_GRAVITY_M_S2, Some(0.0));
         }
         assert!(load.at.y.abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_line_holds_what_hangs_on_it_near_its_own_length() {
+        const DT: f64 = 1.0 / 60.0;
+        let rules = SlingRules::default();
+        let (mass_kg, gravity_m_s2) = (1_500.0, 9.81);
+        // It falls the last metre into the line.
+        let (mut down_m, mut falls_m_s) = (rules.line_m - 1.0, 0.0);
+        let mut most_n = 0.0_f64;
+        for _ in 0..600 {
+            let pull_n = rules.pull_n(down_m, falls_m_s, mass_kg);
+            most_n = most_n.max(pull_n);
+            falls_m_s += (gravity_m_s2 - pull_n / mass_kg) * DT;
+            down_m += falls_m_s * DT;
+        }
+        assert!((down_m - rules.line_m - 0.08).abs() < 0.02, "{down_m} m");
+        assert!(
+            falls_m_s.abs() < 0.01 && most_n < rules.breaks_n,
+            "{most_n} N"
+        );
+        assert_eq!(rules.pull_n(rules.line_m - 0.1, 5.0, mass_kg), 0.0);
     }
 }

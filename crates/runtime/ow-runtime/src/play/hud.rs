@@ -5,7 +5,7 @@ use ow_built::{Road, RoadKind};
 use ow_geo::{GeoRect, Geodetic};
 use ow_port_platform::Viewport;
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
-use ow_session::{PlayerActivity, PlayerStatus, Police};
+use ow_session::{FlownRigging, PlayerActivity, PlayerStatus, Police};
 use std::sync::Arc;
 
 /// Soreness below this, of 255, is not worth a word.
@@ -1647,6 +1647,9 @@ impl Hud {
                         status.fuel.clamp(0.0, 1.0) * 100.0
                     ));
                 }
+                if let Some(rigging) = &status.rigging {
+                    line.push_str(&rigged(rigging));
+                }
                 line
             }
             _ => format!("{:.1} m/s", status.speed_m_s),
@@ -1673,6 +1676,31 @@ impl Hud {
         });
         widgets
     }
+}
+
+/// How an aeroplane is rigged: how hard a jet's engines run, its flaps and its wheels.
+fn rigged(rigging: &FlownRigging) -> String {
+    let mut line = String::new();
+    if rigging.folds {
+        let percent = rigging.runs.clamp(0.0, 1.0) * 100.0;
+        line.push_str(&format!("   power {percent:.0}%"));
+    }
+    line.push_str(match rigging.flaps {
+        0 => "",
+        1 => "   flaps for take-off",
+        _ => "   flaps for landing",
+    });
+    if rigging.folds {
+        let to = f32::from(u8::from(rigging.wheels));
+        line.push_str(if (rigging.wheels_out - to).abs() > 0.02 {
+            "   wheels moving"
+        } else if rigging.wheels {
+            "   wheels down"
+        } else {
+            "   wheels up"
+        });
+    }
+    line
 }
 
 /// How fast somebody goes with a sail, `how` they do it, and what wind they have to go by.

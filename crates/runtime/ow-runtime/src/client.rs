@@ -1684,6 +1684,13 @@ impl Client {
                     ..
                 } => Wheels::Floats,
                 Appearance::Figure {
+                    kind: StandIn::Jet, ..
+                } => Wheels::Folding,
+                Appearance::Figure {
+                    kind: StandIn::HeavyHelicopter | StandIn::HeavyHelicopterRunning,
+                    ..
+                } => Wheels::Heavy,
+                Appearance::Figure {
                     kind: StandIn::Horse,
                     ..
                 } => Wheels::Hooves,
@@ -2308,7 +2315,12 @@ fn seen_around(snapshot: &Snapshot, own: NetId) -> Vec<Seen> {
                     })
                 }
                 Appearance::Figure {
-                    kind: kind @ (StandIn::Plane | StandIn::Seaplane | StandIn::Helicopter),
+                    kind:
+                        kind @ (StandIn::Plane
+                        | StandIn::Seaplane
+                        | StandIn::Helicopter
+                        | StandIn::Jet
+                        | StandIn::HeavyHelicopter),
                     size,
                     ground_drop,
                     ..
@@ -2384,9 +2396,21 @@ fn held_at(ahead: &SeenCar, behind: &SeenCar) -> Option<DVec3> {
     })
 }
 
-/// How long what a car has behind it on its hitch is, in metres, or 0 with nothing there.
+/// How much farther back a craft larger than most is seen from, in metres.
+const LARGE_CRAFT_M: f64 = 9.0;
+
+/// How much farther back the camera has to be to see all that somebody drives, in metres: as
+/// far as what a car has behind it on its hitch is long, and more for a large craft.
 pub(crate) fn towed_m(entities: &[ReplicatedEntity], own: NetId) -> f64 {
     let own_car = entities.iter().find(|entity| entity.id == own);
+    if let Some(Appearance::Figure { kind, .. }) = own_car.map(|entity| &entity.appearance)
+        && matches!(
+            kind,
+            StandIn::Jet | StandIn::HeavyHelicopter | StandIn::HeavyHelicopterRunning
+        )
+    {
+        return LARGE_CRAFT_M;
+    }
     let Some(ahead) = own_car.and_then(car_in) else {
         return 0.0;
     };

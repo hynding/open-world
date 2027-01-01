@@ -4,7 +4,7 @@
 use super::mixer::{Mixer, Sounding};
 use super::others::{
     beeps, begins, board, diesel, dips_every_m, engine, has_a_diesel, hoof_beat, hoof_beat_m,
-    motor, motorcycle, slide,
+    motor, motorcycle, slide, turbofan,
 };
 use super::scene::{SoundScene, Underfoot};
 use super::worn::worn;
@@ -21,6 +21,10 @@ use ow_vehicles::{CarKind, has_flat_tyres};
 /// it.
 const IN_CAR_DB: f32 = -8.0;
 const IN_PLANE_DB: f32 = -18.0;
+/// The same in a jet, whose engines are far behind.
+const IN_JET_DB: f32 = -22.0;
+/// The same for the pump that moves its wheels.
+const GEAR_DB: f32 = -8.0;
 /// The same of the beeps of a truck that backs, which come from its far end.
 const BEHIND_CAB_DB: f32 = -20.0;
 /// The slowest a car's engine turns, in turns a minute, and the share of its
@@ -341,6 +345,21 @@ impl Own {
                 }
                 air_db = Some(-4.0);
             }
+            PlayerActivity::Flying if rides_a(scene, |kind, _| kind == StandIn::Jet) => {
+                let rigging = status.rigging;
+                let runs = rigging.map_or(1.0, |rigging| rigging.runs);
+                hold("own engine", turbofan(runs).louder(IN_JET_DB));
+                // The pump that folds the wheels away or lets them down.
+                if rigging.is_some_and(|it| (0.01..0.99).contains(&it.wheels_out)) {
+                    hold(
+                        "own gear",
+                        Sounding::here(Recipe::Hydraulics).louder(GEAR_DB),
+                    );
+                }
+                // Wheels and flaps that hang out stand in the wind.
+                let out = rigging.map_or(0.0, |it| it.wheels_out.max(it.flaps_out * 0.6));
+                air_db = Some(-14.0 + 6.0 * out);
+            }
             PlayerActivity::Flying => {
                 let recipe = Recipe::Propeller;
                 let pitch = 0.75 + 0.35 * (through_air / 50.0).min(1.0);
@@ -351,10 +370,12 @@ impl Own {
                 air_db = Some(-12.0);
             }
             PlayerActivity::Helicopter => {
-                hold(
-                    "own engine",
-                    Sounding::here(Recipe::Rotor).louder(IN_PLANE_DB),
-                );
+                let recipe = if rides_a(scene, is_heavy_helicopter) {
+                    Recipe::HeavyRotor
+                } else {
+                    Recipe::Rotor
+                };
+                hold("own engine", Sounding::here(recipe).louder(IN_PLANE_DB));
                 air_db = Some(-12.0);
             }
             PlayerActivity::Boating => {
@@ -489,6 +510,14 @@ fn own_figure<'a>(scene: &SoundScene<'a>) -> Option<(&'a ReplicatedEntity, Stand
         Appearance::Figure { kind, size, .. } => Some((entity, *kind, *size)),
         _ => None,
     }
+}
+
+/// Whether that is a heavy helicopter.
+fn is_heavy_helicopter(kind: StandIn, _: Vec3) -> bool {
+    matches!(
+        kind,
+        StandIn::HeavyHelicopter | StandIn::HeavyHelicopterRunning
+    )
 }
 
 /// Whether what the player is drawn as, which is what they ride, is of a kind and a size

@@ -13,6 +13,7 @@ use ow_agents::ConflictRules;
 use ow_bodies::Region;
 use ow_character::Mode;
 use ow_entity::World;
+use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Vec3};
 use ow_port_net::PeerId;
@@ -43,6 +44,8 @@ const SCOOTER_SIZE_M: (f32, f32) = (0.5, 1.2);
 const PLANE_SIZE_M: (f32, f32) = (1.6, 7.0);
 /// The same for a helicopter: its cabin, not its tail or rotor.
 const HELICOPTER_SIZE_M: (f32, f32) = (1.6, 4.0);
+const JET_SIZE_M: (f32, f32) = (1.9, 13.0);
+const HEAVY_HELICOPTER_SIZE_M: (f32, f32) = (2.6, 7.0);
 /// The same for a boat.
 const BOAT_SIZE_M: (f32, f32) = (2.2, 6.0);
 /// The same for a sailing dinghy.
@@ -253,7 +256,15 @@ impl PlayServer {
                 Craft::Skateboard(_) => ("a skateboard", SCOOTER_SIZE_M),
                 Craft::Skates(_) => ("a skater", SCOOTER_SIZE_M),
                 Craft::Horse { .. } => ("a horse", HORSE_SIZE_M),
+                Craft::Plane {
+                    make: PlaneMake::Jet,
+                    ..
+                } => ("a jet", JET_SIZE_M),
                 Craft::Plane { .. } => ("an aeroplane", PLANE_SIZE_M),
+                Craft::Helicopter {
+                    make: HelicopterMake::Heavy,
+                    ..
+                } => ("a heavy helicopter", HEAVY_HELICOPTER_SIZE_M),
                 Craft::Helicopter { .. } => ("a helicopter", HELICOPTER_SIZE_M),
                 Craft::Boat(_) => ("a boat", BOAT_SIZE_M),
                 Craft::Dinghy(_) => ("a dinghy", DINGHY_SIZE_M),

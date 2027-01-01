@@ -125,6 +125,7 @@ mod scooters;
 mod skateboard;
 mod skunks;
 mod slide;
+mod sling;
 mod snakes;
 mod trains;
 mod trams;
@@ -232,6 +233,7 @@ pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
 pub use skunks::SkunkWatch;
 pub use slide::{SlideWatch, Slip};
+pub use sling::SlingWatch;
 pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
 pub use surf::SurfWatch;
@@ -1412,6 +1414,8 @@ pub struct PlayServer {
     hydrants: hydrants::Hydrants,
     /// The buckets that hang under helicopters.
     buckets: bucket::Buckets,
+    /// What hangs on lines under helicopters.
+    slings: sling::Slings,
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
@@ -1729,6 +1733,7 @@ impl PlayServer {
         let mut destruction_rules = ow_destruction::DestructionRules::default();
         let mut brigade_rules = ow_destruction::BrigadeRules::default();
         let mut bucket_rules = ow_flight::BucketRules::default();
+        let mut sling_rules = ow_flight::SlingRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
         let mut structure_rules = ow_destruction::StructureRules::default();
@@ -1877,6 +1882,7 @@ impl PlayServer {
             .and_then(|()| escalator_rules.apply(&rules))
             .and_then(|()| hydrant_rules.apply(&rules))
             .and_then(|()| bucket_rules.apply(&rules))
+            .and_then(|()| sling_rules.apply(&rules))
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
@@ -2027,6 +2033,7 @@ impl PlayServer {
             brigade: brigade::Brigade::new(brigade_rules),
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             buckets: bucket::Buckets::new(bucket_rules),
+            slings: sling::Slings::new(sling_rules),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
             blasts: blast::Blasts::new(blast_rules),
@@ -2207,6 +2214,7 @@ impl PlayServer {
             self.escalator_rules.rule_set(),
             self.hydrants.rules.rule_set(),
             self.buckets.rules.rule_set(),
+            self.slings.rules.rule_set(),
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
             self.collapses.rules().rule_set(),
@@ -4145,7 +4153,7 @@ impl PlayServer {
         if let Some(prompt) = self.fixture_prompt(player, hour) {
             return prompt;
         }
-        if let Some(prompt) = self.craft_prompt(player) {
+        if let Some(prompt) = self.craft_prompt(physics, player) {
             // Whoever rides with orders is told the way when there is nothing else to say.
             let rides = player.riding.is_some();
             return match self.way_besides(peer, player, seconds).filter(|_| rides) {
@@ -4880,6 +4888,7 @@ impl PlayServer {
                 dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
                 close_up: self.close_up(player),
+                rigging: craft.and_then(|unit| craft::rigging::told(&unit.craft)),
                 has_fireworks: fireworks.is_some(),
                 fireworks_of: fireworks.unwrap_or_default(),
                 has_air_show: self.has_air_show(context.clock.simulated_seconds()),
@@ -5112,7 +5121,7 @@ impl ServerModule for PlayServer {
             }
             if input.gear_presses != player.gear_presses {
                 player.gear_presses = input.gear_presses;
-                if !self.bucket_pressed(peer, context) {
+                if !self.bucket_pressed(peer, context) && !self.flaps_pressed(peer) {
                     self.gear_pressed(peer, &input);
                 }
             }
@@ -5121,7 +5130,9 @@ impl ServerModule for PlayServer {
             };
             if input.grapple_presses != player.grapple_presses {
                 player.grapple_presses = input.grapple_presses;
-                self.grapple_pressed(peer, &input, context);
+                if !self.wheels_pressed(peer, context) && !self.sling_pressed(peer, context) {
+                    self.grapple_pressed(peer, &input, context);
+                }
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -5260,6 +5271,7 @@ impl ServerModule for PlayServer {
             self.step_equipment(dt, context);
             self.step_lines(context);
             self.step_haul(&inputs, dt, context);
+            self.step_slings(dt, context);
         });
         context.timed("play.traffic", |context| {
             self.step_trams(dt, context);

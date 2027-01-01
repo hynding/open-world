@@ -1,4 +1,5 @@
-//! Yards where dirt bikes, kayaks and golf carts wait for whoever wants one.
+//! Yards where dirt bikes, kayaks, golf carts, jets and heavy helicopters wait for whoever
+//! wants one.
 //!
 //! They stand side by side and are put out when a player comes near. Whoever likes takes one
 //! and leaves it where they like: once everybody has gone from it, it is back at its yard.
@@ -8,6 +9,7 @@ use super::craft::Craft;
 use super::open_ground::Room;
 use crate::ServerContext;
 use ow_character::heading_vector;
+use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Vec3};
 use ow_session::NetId;
@@ -17,6 +19,9 @@ use ow_vehicles::{Bike, Flight, GOLF_CART_PAINTS, Paddleboard};
 const PUT_OUT_WITHIN_M: f64 = 250.0;
 /// How far everybody has gone before what was left goes back, in metres.
 const GOES_BACK_BEYOND_M: f64 = 350.0;
+/// The same for what is seen from far across an airfield, in metres.
+const LARGE_WITHIN_M: f64 = 600.0;
+const LARGE_BEYOND_M: f64 = 800.0;
 /// How often the yards are looked at, in ticks.
 const LOOKED_AT_EVERY_TICKS: u64 = 30;
 /// The most that wait in one yard.
@@ -40,6 +45,20 @@ pub enum YardKind {
     Kayaks,
     /// Golf carts, by a course.
     GolfCarts,
+    /// Jets, on an airfield.
+    Jets,
+    /// Heavy helicopters, on an airfield.
+    HeavyHelicopters,
+}
+
+/// How far everybody has gone from something that was left before it goes back, in metres.
+fn beyond_m(craft: &Craft) -> f64 {
+    let is_large = matches!(craft, Craft::Plane { .. } | Craft::Helicopter { .. });
+    if is_large {
+        LARGE_BEYOND_M
+    } else {
+        GOES_BACK_BEYOND_M
+    }
 }
 
 impl YardKind {
@@ -49,6 +68,23 @@ impl YardKind {
             Self::DirtBikes => 1.5,
             Self::Kayaks => 2.2,
             Self::GolfCarts => 2.4,
+            Self::Jets => 19.0,
+            Self::HeavyHelicopters => 24.0,
+        }
+    }
+
+    /// Whether it is so large that it is seen from far, and stands on an airfield.
+    fn is_large(self) -> bool {
+        matches!(self, Self::Jets | Self::HeavyHelicopters)
+    }
+
+    /// How near a player comes before it is put out, and how far all have gone before it goes
+    /// back, in metres.
+    fn is_out_within_m(self) -> (f64, f64) {
+        if self.is_large() {
+            (LARGE_WITHIN_M, LARGE_BEYOND_M)
+        } else {
+            (PUT_OUT_WITHIN_M, GOES_BACK_BEYOND_M)
         }
     }
 }
@@ -112,17 +148,17 @@ impl PlayServer {
 
     fn take_yards_back(&mut self, context: &mut ServerContext<'_>) {
         let watchers = self.watchers();
-        let is_left = |at: DVec3| {
+        let is_left = |at: DVec3, beyond_m: f64| {
             watchers
                 .iter()
-                .all(|watcher| watcher.distance(at) > GOES_BACK_BEYOND_M)
+                .all(|watcher| watcher.distance(at) > beyond_m)
         };
         // From the last on, so that the numbers of those to come stay.
         for index in (0..self.crafts.len()).rev() {
             if self.crafts.get(index).is_some_and(|unit| {
                 self.yards.owns(unit.net_id)
                     && unit.rider.is_none()
-                    && is_left(unit.place.to_ecef())
+                    && is_left(unit.place.to_ecef(), beyond_m(&unit.craft))
             }) {
                 self.send_off_craft(index, context);
             }
@@ -133,7 +169,7 @@ impl PlayServer {
                     && self.yards.owns(unit.net_id)
                     && unit.driver.is_none()
                     && !self.is_hitched_behind(unit)
-                    && is_left(unit.place.to_ecef())
+                    && is_left(unit.place.to_ecef(), GOES_BACK_BEYOND_M)
             }) {
                 self.send_off_car(index, context);
             }
@@ -144,7 +180,7 @@ impl PlayServer {
                 || cars.iter().any(|unit| !unit.gone && unit.net_id == *id)
         });
         for (yard, out) in self.config.yards.iter().zip(&mut self.yards.out) {
-            *out = *out && !is_left(yard.place.to_ecef());
+            *out = *out && !is_left(yard.place.to_ecef(), yard.kind.is_out_within_m().1);
         }
     }
 
@@ -157,11 +193,13 @@ impl PlayServer {
             };
             let at = yard.place;
             let middle = at.to_ecef();
-            let is_near = |watcher: &DVec3| watcher.distance(middle) < PUT_OUT_WITHIN_M;
+            let is_near =
+                |watcher: &DVec3| watcher.distance(middle) < yard.kind.is_out_within_m().0;
             let is_out = self.yards.out.get(index).copied().unwrap_or(true);
             let is_wanted = match yard.kind {
                 YardKind::Kayaks => self.gear.kayak.present >= 0.5,
-                YardKind::DirtBikes | YardKind::GolfCarts => true,
+                YardKind::HeavyHelicopters => self.gear.helicopter.present >= 0.5,
+                YardKind::DirtBikes | YardKind::GolfCarts | YardKind::Jets => true,
             };
             if is_out
                 || !is_wanted
@@ -175,7 +213,7 @@ impl PlayServer {
             let half_row_m = f64::from(yard.count.min(MOST)) * 0.5 * yard.kind.apart_m();
             let room = match yard.kind {
                 YardKind::GolfCarts => self.room_near(at, half_row_m + CART_CLEAR_M),
-                YardKind::DirtBikes | YardKind::Kayaks => Room::At(at),
+                _ => Room::At(at),
             };
             if room == Room::Unknown {
                 continue;
@@ -198,7 +236,12 @@ impl PlayServer {
                     (f64::from(number) - f64::from(count.max(1) - 1) * 0.5) * yard.kind.apart_m();
                 let spot = Geodetic::from_ecef(frame.to_world(aside * along_m));
                 let here = spot.to_ecef();
-                let is_taken = cars.iter().any(|car| car.distance(here) < CAR_CLEAR_M);
+                let is_taken = cars.iter().any(|car| car.distance(here) < CAR_CLEAR_M)
+                    || yard.kind.is_large()
+                        && self
+                            .crafts
+                            .iter()
+                            .any(|unit| unit.place.to_ecef().distance(here) < yard.kind.apart_m());
                 if is_taken {
                     continue;
                 }
@@ -243,6 +286,20 @@ impl PlayServer {
                 let sea_m = self.config.ocean.level_m();
                 Craft::Kayak(Paddleboard::new(DVec3::Y * sea_m, yard.heading_rad))
             }
+            YardKind::Jets | YardKind::HeavyHelicopters => {
+                let (on_wheels, made): (f64, fn(f64, f64) -> Craft) = if yard.kind == YardKind::Jets
+                {
+                    (self.gear.jet.gear_height_m, |height_m, heading_rad| {
+                        Craft::parked_plane(PlaneMake::Jet, height_m, heading_rad)
+                    })
+                } else {
+                    let stands_m = self.gear.heavy_helicopter.gear_height_m;
+                    (stands_m, |height_m, heading_rad| {
+                        Craft::parked_helicopter(HelicopterMake::Heavy, height_m, heading_rad)
+                    })
+                };
+                made(ground_m + on_wheels, yard.heading_rad)
+            }
             YardKind::GolfCarts => {
                 let [r, g, b] = *GOLF_CART_PAINTS.get(number % GOLF_CART_PAINTS.len())?;
                 let heading_rad = yard.heading_rad;
@@ -255,7 +312,7 @@ impl PlayServer {
         };
         let height_m = match yard.kind {
             YardKind::Kayaks => self.config.ocean.level_m() + craft.stands_m(&self.gear),
-            _ => ground_m,
+            _ => ground_m + craft.stands_m(&self.gear),
         };
         let place = Geodetic { height_m, ..spot };
         let index = self.add_craft(context, craft, place, yard.heading_rad);

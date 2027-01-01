@@ -15,7 +15,7 @@ use crate::play::server::weather::wind_of;
 use ow_character::Rope;
 use ow_flight::{
     Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Helicopter,
-    HelicopterControls, Jetpack, JetpackControls, heading_of,
+    HelicopterControls, HelicopterMake, Jetpack, JetpackControls, PlaneMake, Rigging, heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat, Vec3};
@@ -190,6 +190,30 @@ pub(crate) enum Wheels {
     /// Four hooves.
     Hooves,
     Floats,
+    /// The wheels of a jet, which fold.
+    Folding,
+    /// The wheels of a heavy helicopter.
+    Heavy,
+}
+
+impl Wheels {
+    /// Which aeroplane stands on them.
+    fn of_plane(self) -> PlaneMake {
+        match self {
+            Self::Floats => PlaneMake::Seaplane,
+            Self::Folding => PlaneMake::Jet,
+            _ => PlaneMake::Light,
+        }
+    }
+
+    /// Which helicopter stands on them, or on skids.
+    fn of_helicopter(self) -> HelicopterMake {
+        if self == Self::Heavy {
+            HelicopterMake::Heavy
+        } else {
+            HelicopterMake::Light
+        }
+    }
 }
 
 /// What a pilot's keys ask of a submersible.
@@ -236,10 +260,11 @@ pub(crate) fn reins(input: &PlayerInput) -> BikeControls {
 enum Shadow {
     Plane {
         flyer: Flyer,
-        floats: bool,
+        make: PlaneMake,
+        rigging: Rigging,
         throttle: f64,
     },
-    Helicopter(Helicopter),
+    Helicopter(Helicopter, HelicopterMake),
     Wingsuit(Flyer),
     Canopy(Canopy),
     Freefall {
@@ -328,6 +353,19 @@ fn moving(status: &PlayerStatus, heading_rad: f64) -> DVec3 {
         + DVec3::new(0.0, f64::from(status.climb_m_s), 0.0)
 }
 
+/// How the server says the aeroplane that a player flies is rigged.
+fn rigging_of(status: &PlayerStatus) -> Rigging {
+    status
+        .rigging
+        .map_or_else(Rigging::default, |told| Rigging {
+            flaps: told.flaps,
+            wheels: told.wheels,
+            flaps_out: told.flaps_out.into(),
+            wheels_out: told.wheels_out.into(),
+            runs: told.runs.into(),
+        })
+}
+
 impl Shadow {
     /// The shadow of what someone doing `activity` moves in, where and as
     /// the server has it. `None` for what is not led.
@@ -352,16 +390,20 @@ impl Shadow {
         Some(match status.activity {
             PlayerActivity::Flying => Self::Plane {
                 flyer,
-                floats: wheels == Wheels::Floats,
+                make: wheels.of_plane(),
+                rigging: rigging_of(status),
                 throttle: 0.0,
             },
-            PlayerActivity::Helicopter => Self::Helicopter(Helicopter {
-                flyer,
-                // Off the ground it turns at full speed. On the ground the
-                // server says when it is up.
-                rotor_share: if status.above_m > 0.0 { 1.0 } else { 0.0 },
-                turning_rad_s: 0.0,
-            }),
+            PlayerActivity::Helicopter => {
+                let machine = Helicopter {
+                    flyer,
+                    // Off the ground it turns at full speed. On the ground the
+                    // server says when it is up.
+                    rotor_share: if status.above_m > 0.0 { 1.0 } else { 0.0 },
+                    turning_rad_s: 0.0,
+                };
+                Self::Helicopter(machine, wheels.of_helicopter())
+            }
             PlayerActivity::Wingsuit => Self::Wingsuit(flyer),
             PlayerActivity::Parachute => {
                 Self::Canopy(Canopy::open(position, velocity, heading_rad))
@@ -437,11 +479,9 @@ impl Shadow {
     /// Whether the player still moves in the same sort of thing.
     fn is_for(&self, activity: PlayerActivity, now: Wheels) -> bool {
         match (self, activity) {
-            (Self::Plane { floats, .. }, PlayerActivity::Flying) => {
-                *floats == (now == Wheels::Floats)
-            }
-            (Self::Helicopter(_), PlayerActivity::Helicopter)
-            | (Self::Wingsuit(_), PlayerActivity::Wingsuit)
+            (Self::Plane { make, .. }, PlayerActivity::Flying) => *make == now.of_plane(),
+            (Self::Helicopter(_, make), PlayerActivity::Helicopter) => *make == now.of_helicopter(),
+            (Self::Wingsuit(_), PlayerActivity::Wingsuit)
             | (Self::Canopy(_), PlayerActivity::Parachute)
             | (Self::Freefall { .. }, PlayerActivity::Freefall)
             | (Self::Jetpack { .. }, PlayerActivity::Jetpack)
@@ -461,7 +501,7 @@ impl Shadow {
     fn position(&self) -> DVec3 {
         match self {
             Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => flyer.position,
-            Self::Helicopter(craft) => craft.flyer.position,
+            Self::Helicopter(craft, _) => craft.flyer.position,
             Self::Canopy(canopy) => canopy.position,
             Self::Freefall { fall, .. } => fall.position,
             Self::Jetpack { pack, .. } => pack.position,
@@ -480,7 +520,7 @@ impl Shadow {
             Self::Plane { flyer, .. } | Self::Wingsuit(flyer) => {
                 (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad)
             }
-            Self::Helicopter(Helicopter { flyer, .. }) => {
+            Self::Helicopter(Helicopter { flyer, .. }, _) => {
                 (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad)
             }
             Self::Canopy(canopy) => (canopy.heading_rad, 0.0, 0.0),
@@ -513,7 +553,7 @@ impl Shadow {
         match self {
             Self::Plane { flyer, .. }
             | Self::Wingsuit(flyer)
-            | Self::Helicopter(Helicopter { flyer, .. }) => {
+            | Self::Helicopter(Helicopter { flyer, .. }, _) => {
                 flyer.position = at;
                 (flyer.heading_rad, flyer.pitch_rad, flyer.bank_rad) = to;
                 flyer.velocity += faster;
@@ -590,28 +630,35 @@ impl Shadow {
         match self {
             Self::Plane {
                 flyer,
-                floats,
+                make,
+                rigging,
                 throttle,
             } => {
                 let mut controls = plane_controls(input, throttle, dt);
                 let grounded = around.rest_m.is_some_and(|rest| flyer.position.y <= rest);
                 let aloft = if grounded { aloft.calm() } else { aloft };
-                let plane = rules.plane_on(*floats);
-                let mut wing = plane.wing();
-                let foot_m = flyer.position.y - plane.gear_height_m;
-                if *floats && foot_m < around.sea_m + IN_WATER_M {
-                    wing = rules.floats.in_water(wing);
-                }
+                let airspeed_m_s = (flyer.velocity - wind).length();
+                rules.rig(rigging, *make, (airspeed_m_s, controls.throttle), dt);
+                controls.throttle = rigging.runs;
+                let foot_m = flyer.position.y - rules.stands_m(*make, rigging);
+                let in_water = foot_m < around.sea_m + IN_WATER_M;
+                let mut wing = rules.wing_of(*make, rigging, in_water);
                 rules.wear_wing(&mut wing, &mut controls, grounded);
                 flyer.step(dt, &wing, &controls, &aloft, around.rest_m);
             }
-            Self::Helicopter(craft) => {
+            Self::Helicopter(craft, make) => {
                 let mut controls = helicopter_controls(input);
                 rules.wear_rotors(&mut controls, around.rest_m.is_some());
                 if around.rest_m.is_none() {
                     craft.rotor_share = 1.0;
                 }
-                craft.step(dt, &rules.helicopter, &controls, &aloft, around.rest_m);
+                craft.step(
+                    dt,
+                    &rules.helicopter_of(*make),
+                    &controls,
+                    &aloft,
+                    around.rest_m,
+                );
             }
             Self::Wingsuit(suit) => {
                 let controls = wingsuit_controls(input);
@@ -677,7 +724,11 @@ impl Shadow {
                     return;
                 }
                 let moving = match wheels {
-                    Wheels::Motorcycle | Wheels::Floats | Wheels::Hooves => rules.bike,
+                    Wheels::Motorcycle
+                    | Wheels::Floats
+                    | Wheels::Folding
+                    | Wheels::Heavy
+                    | Wheels::Hooves => rules.bike,
                     Wheels::DirtBike => rules.dirt_bike.moving(),
                     Wheels::Bicycle => rules.bicycle.moving(input.sprint && input.forward > 0.0),
                     Wheels::Scooter => rules.scooter.moving(bike.speed_m_s),
@@ -966,6 +1017,9 @@ impl CraftLead {
         };
         if let Shadow::Jetpack { pack, .. } = &mut shadow {
             pack.fuel_kg = f64::from(status.fuel) * self.rules.jetpack.fuel_kg;
+        }
+        if let Shadow::Plane { rigging, .. } = &mut shadow {
+            *rigging = rigging_of(status);
         }
         if let Shadow::Bike { wheels, flight, .. } = &mut shadow {
             flight.is_up = *wheels == Wheels::DirtBike && status.above_m > LEAPS_FROM_M;

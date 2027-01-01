@@ -46,6 +46,8 @@ pub(super) struct Tick<'a> {
     pub(super) input: Option<PlayerInput>,
     /// Whether its tank is empty.
     pub(super) is_dry: bool,
+    /// What hangs on a line under it weighs so much, in kilograms.
+    pub(super) slung_kg: f64,
 }
 
 impl Tick<'_> {
@@ -116,6 +118,7 @@ impl PlayServer {
             .filter(|prop| prop.mass_kg <= LIGHT_KG)
             .map(|prop| prop.body)
             .chain(self.damage.loose())
+            .chain(self.slings.bodies())
             .collect();
         // Where the boats with decks are now.
         let mut decks: Vec<(BodyId, Transform)> = Vec::new();
@@ -173,6 +176,7 @@ impl PlayServer {
                 rider,
                 input,
                 is_dry,
+                slung_kg: self.slings.felt_kg(unit.entity),
             };
             let mut toll = Toll::default();
             let wheels = wheels_of(&unit.craft);
@@ -202,7 +206,13 @@ impl PlayServer {
             }
             let look = context.world.get_mut::<Appearance>(unit.entity);
             let placed = match &mut unit.craft {
-                craft @ Craft::Plane { .. } => plane::step(craft, &tick, &mut unit.wear, &mut toll),
+                craft @ Craft::Plane { .. } => plane::step(
+                    craft,
+                    &tick,
+                    &mut unit.wear,
+                    (context.world, unit.entity),
+                    &mut toll,
+                ),
                 craft @ Craft::Helicopter { .. } => {
                     helicopter::step(craft, &tick, &mut unit.wear, look, &mut toll)
                 }

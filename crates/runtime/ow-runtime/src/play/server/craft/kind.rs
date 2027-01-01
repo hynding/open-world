@@ -3,7 +3,7 @@
 use super::rules::GearRules;
 use crate::play::server::parts::Wear;
 use ow_entity::Entity;
-use ow_flight::{Canopy, Flyer, Freefall, Helicopter, Jetpack};
+use ow_flight::{Canopy, Flyer, Freefall, Helicopter, HelicopterMake, Jetpack, PlaneMake, Rigging};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_port_net::PeerId;
@@ -72,14 +72,16 @@ impl Air {
 pub(in crate::play::server) enum Craft {
     Plane {
         flyer: Flyer,
-        /// It stands on floats and not on wheels alone.
-        floats: bool,
+        make: PlaneMake,
+        /// How its flaps, its wheels and its engines are.
+        rigging: Rigging,
         throttle: f64,
         on_ground: bool,
         wrecked: bool,
     },
     Helicopter {
         machine: Helicopter,
+        make: HelicopterMake,
         on_ground: bool,
         wrecked: bool,
     },
@@ -136,7 +138,10 @@ impl Craft {
                 | Self::Windsurfer(_)
                 | Self::Kayak(_)
                 | Self::Sub(_)
-                | Self::Plane { floats: true, .. }
+                | Self::Plane {
+                    make: PlaneMake::Seaplane,
+                    ..
+                }
         )
     }
 
@@ -204,9 +209,15 @@ impl Craft {
 
     pub(super) fn name(&self) -> &'static str {
         match self {
-            Self::Plane { floats: true, .. } => "fly the seaplane",
-            Self::Plane { .. } => "fly",
-            Self::Helicopter { .. } => "fly the helicopter",
+            Self::Plane { make, .. } => match make {
+                PlaneMake::Light => "fly",
+                PlaneMake::Seaplane => "fly the seaplane",
+                PlaneMake::Jet => "fly the jet",
+            },
+            Self::Helicopter { make, .. } => match make {
+                HelicopterMake::Light => "fly the helicopter",
+                HelicopterMake::Heavy => "fly the heavy helicopter",
+            },
             Self::Boat(_) => "take the boat",
             Self::Dinghy(_) => "sail the dinghy",
             Self::JetSki(_) => "ride the jet ski",
@@ -226,8 +237,12 @@ impl Craft {
 }
 
 impl Craft {
-    /// An aeroplane standing on its wheels with its balance point `height_m` metres up.
-    pub(in crate::play::server) fn parked_plane(height_m: f64, heading_rad: f64) -> Self {
+    /// An aeroplane of this make standing with its balance point `height_m` metres up.
+    pub(in crate::play::server) fn parked_plane(
+        make: PlaneMake,
+        height_m: f64,
+        heading_rad: f64,
+    ) -> Self {
         Self::Plane {
             flyer: Flyer {
                 position: DVec3::new(0.0, height_m, 0.0),
@@ -236,39 +251,24 @@ impl Craft {
                 pitch_rad: 0.0,
                 bank_rad: 0.0,
             },
-            floats: false,
+            make,
+            rigging: Rigging::default(),
             throttle: 0.0,
             on_ground: true,
             wrecked: false,
         }
     }
 
-    /// A helicopter standing with its rotor still and its balance point
+    /// A helicopter of this make standing with its rotor still and its balance point
     /// `height_m` metres up.
-    pub(in crate::play::server) fn parked_helicopter(height_m: f64, heading_rad: f64) -> Self {
-        Self::Helicopter {
-            machine: Helicopter::new(DVec3::new(0.0, height_m, 0.0), heading_rad),
-            on_ground: true,
-            wrecked: false,
-        }
-    }
-
-    /// A seaplane at rest on water at `at`, its balance point `stands_m` metres over it.
-    pub(in crate::play::server) fn moored_seaplane(
-        at: DVec3,
-        stands_m: f64,
+    pub(in crate::play::server) fn parked_helicopter(
+        make: HelicopterMake,
+        height_m: f64,
         heading_rad: f64,
     ) -> Self {
-        Self::Plane {
-            flyer: Flyer {
-                position: at + DVec3::Y * stands_m,
-                velocity: DVec3::ZERO,
-                heading_rad,
-                pitch_rad: 0.0,
-                bank_rad: 0.0,
-            },
-            floats: true,
-            throttle: 0.0,
+        Self::Helicopter {
+            machine: Helicopter::new(DVec3::new(0.0, height_m, 0.0), heading_rad),
+            make,
             on_ground: true,
             wrecked: false,
         }
@@ -342,8 +342,8 @@ impl Craft {
     /// How high its place is above the ground it stands on, in metres.
     pub(in crate::play::server) fn stands_m(&self, gear: &GearRules) -> f64 {
         match self {
-            Self::Plane { floats, .. } => gear.plane_on(*floats).gear_height_m,
-            Self::Helicopter { .. } => gear.helicopter.gear_height_m,
+            Self::Plane { make, rigging, .. } => gear.stands_m(*make, rigging),
+            Self::Helicopter { make, .. } => gear.helicopter_of(*make).gear_height_m,
             _ => 0.0,
         }
     }
@@ -394,6 +394,9 @@ impl CraftUnit {
         if let Craft::Plane { wrecked, .. } | Craft::Helicopter { wrecked, .. } = &mut self.craft {
             *wrecked = false;
         }
+        if let Craft::Plane { rigging, .. } = &mut self.craft {
+            *rigging = Rigging::default();
+        }
     }
 
     /// How much its tank holds, in litres. Nothing for what burns no petrol.
@@ -402,8 +405,14 @@ impl CraftUnit {
             Craft::Bike(_) | Craft::DirtBike { .. } => rules.bike_tank_l,
             Craft::Boat(_) => rules.boat_tank_l,
             Craft::JetSki(_) => rules.jet_ski_tank_l,
-            Craft::Plane { .. } => rules.plane_tank_l,
-            Craft::Helicopter { .. } => rules.helicopter_tank_l,
+            Craft::Plane { make, .. } => match make {
+                PlaneMake::Light | PlaneMake::Seaplane => rules.plane_tank_l,
+                PlaneMake::Jet => rules.jet_tank_l,
+            },
+            Craft::Helicopter { make, .. } => match make {
+                HelicopterMake::Light => rules.helicopter_tank_l,
+                HelicopterMake::Heavy => rules.heavy_helicopter_tank_l,
+            },
             Craft::Dinghy(_)
             | Craft::Paddleboard(_)
             | Craft::Windsurfer(_)

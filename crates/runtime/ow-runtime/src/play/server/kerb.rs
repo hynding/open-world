@@ -211,6 +211,11 @@ impl Kerb {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    /// Every parked car: its place and where it stands, in Earth-centred metres.
+    pub(super) fn all(&self) -> impl Iterator<Item = (PlaceKey, DVec3)> + '_ {
+        self.out.iter().map(|(key, car)| (*key, car.at))
+    }
+
     /// Where the car of a place stands, in Earth-centred metres, if one is out there.
     pub(super) fn at(&self, key: PlaceKey) -> Option<DVec3> {
         self.out.get(&key).map(|car| car.at)

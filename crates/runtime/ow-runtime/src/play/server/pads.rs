@@ -9,6 +9,7 @@ use super::craft::{Craft, CraftUnit};
 use super::traffic::tile_seed;
 use crate::ServerContext;
 use ow_built::{FittingKind, aircraft_stands};
+use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, SeededRng};
 use ow_session::Appearance;
@@ -223,17 +224,18 @@ impl PlayServer {
         for (_, id, pad) in wanted {
             let (latitude, longitude) = (pad.place.latitude_rad, pad.place.longitude_rad);
             let (craft, stands_m, ground_m) = if pad.plane_rgb.is_some() {
-                let stands_m = self.gear.plane_on(false).gear_height_m;
+                let stands_m = self.gear.plane.gear_height_m;
                 let Some(ground_m) = self.ground.height_m(latitude, longitude) else {
                     continue;
                 };
                 let height_m = ground_m + stands_m;
-                let craft = Craft::parked_plane(height_m, pad.heading_rad);
+                let craft = Craft::parked_plane(PlaneMake::Light, height_m, pad.heading_rad);
                 (craft, stands_m, ground_m)
             } else {
                 let stands_m = self.gear.helicopter.gear_height_m;
                 let height_m = pad.place.height_m + stands_m;
-                let craft = Craft::parked_helicopter(height_m, pad.heading_rad);
+                let craft =
+                    Craft::parked_helicopter(HelicopterMake::Light, height_m, pad.heading_rad);
                 (craft, stands_m, pad.place.height_m)
             };
             let place = Geodetic {

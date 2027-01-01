@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 115;
+pub const PLAY_FORMAT_VERSION: u32 = 119;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -796,6 +796,53 @@ pub struct PlayerStatus {
     pub attempt: Option<AttemptStatus>,
     /// The view of the game they play, while they play one.
     pub close_up: Option<CloseUp>,
+    /// How the aeroplane they fly is rigged, while they fly one.
+    pub rigging: Option<FlownRigging>,
+}
+
+/// How the aeroplane a player flies is rigged. Shares travel in steps of a 255th.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FlownRigging {
+    /// The notch the lever of the flaps is in: 0 for in, 1 for taking off, 2 for landing.
+    pub flaps: u8,
+    /// Whether the lever of the wheels is down. Wheels that do not fold always are.
+    pub wheels: bool,
+    /// Whether the wheels fold at all.
+    pub folds: bool,
+    /// How far down the flaps are, 0 to 1.
+    pub flaps_out: f32,
+    /// How far down the wheels are, 0 to 1.
+    pub wheels_out: f32,
+    /// How hard the engines run, 0 to 1.
+    pub runs: f32,
+}
+
+impl FlownRigging {
+    fn write(&self, w: &mut ByteWriter) {
+        w.u8(1 + (self.flaps.min(2) | u8::from(self.wheels) << 2 | u8::from(self.folds) << 3));
+        for share in [self.flaps_out, self.wheels_out, self.runs] {
+            w.u8((share.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+    }
+
+    fn read(r: &mut ByteReader<'_>) -> Result<Option<Self>, WireError> {
+        let code = r.u8()?;
+        let Some(levers) = code.checked_sub(1) else {
+            return Ok(None);
+        };
+        if levers > 15 || levers & 3 == 3 {
+            return Err(WireError::UnknownTag(code));
+        }
+        let mut share = || Ok::<_, WireError>(f32::from(r.u8()?) / 255.0);
+        Ok(Some(Self {
+            flaps: levers & 3,
+            wheels: levers & 4 != 0,
+            folds: levers & 8 != 0,
+            flaps_out: share()?,
+            wheels_out: share()?,
+            runs: share()?,
+        }))
+    }
 }
 
 /// A taut or slack line from a player to where its hook holds.
@@ -984,6 +1031,10 @@ impl PlayerStatus {
                 w.f32(number);
             }
         }
+        match &self.rigging {
+            Some(rigging) => rigging.write(&mut w),
+            None => w.u8(0),
+        }
         w.into_bytes()
     }
 
@@ -1062,6 +1113,7 @@ impl PlayerStatus {
             planned: None,
             attempt: None,
             close_up: None,
+            rigging: None,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -1238,6 +1290,7 @@ impl PlayerStatus {
                 aims: near == 2,
             });
         }
+        status.rigging = FlownRigging::read(&mut r)?;
         Ok(status)
     }
 }
@@ -1400,6 +1453,14 @@ mod tests {
                 heading_rad: 2.5,
                 pitch_rad: -0.25,
                 aims: true,
+            }),
+            rigging: Some(FlownRigging {
+                flaps: 2,
+                wheels: false,
+                folds: true,
+                flaps_out: 0.4,
+                wheels_out: 1.0,
+                runs: 0.2,
             }),
             wheels: vec![WheelState {
                 angle_rad: 1.25,

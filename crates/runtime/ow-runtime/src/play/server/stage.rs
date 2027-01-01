@@ -6,7 +6,7 @@ use super::{CAR_COLOR, DECK_WAIT_TICKS, PlayConfig, PlayServer, Player, deck_und
 use crate::play::Digest;
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::Entity;
-use ow_flight::Flyer;
+use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
@@ -177,7 +177,9 @@ fn floats(kind: PropKind) -> bool {
         | PropKind::DirtBike
         | PropKind::Bicycle
         | PropKind::Aeroplane
-        | PropKind::Helicopter => false,
+        | PropKind::Helicopter
+        | PropKind::Jet
+        | PropKind::HeavyHelicopter => false,
     }
 }
 
@@ -210,7 +212,7 @@ impl PlayServer {
             PropKind::Seaplane => {
                 let stands_m = self.gear.floats.stands_m;
                 (
-                    Craft::moored_seaplane(up(sea_m), stands_m, heading),
+                    Craft::parked_plane(PlaneMake::Seaplane, sea_m + stands_m, heading),
                     sea_m + stands_m,
                 )
             }
@@ -235,27 +237,23 @@ impl PlayServer {
             }
             PropKind::Motorcycle => (Craft::Bike(Bike::new(heading)), ground_m),
             PropKind::Bicycle => (Craft::Cycle(Bike::new(heading)), ground_m),
-            PropKind::Helicopter => {
-                let height_m = ground_m + self.gear.helicopter.gear_height_m;
-                (Craft::parked_helicopter(height_m, heading), height_m)
+            PropKind::Helicopter | PropKind::HeavyHelicopter => {
+                let make = if prop.kind == PropKind::Helicopter {
+                    HelicopterMake::Light
+                } else {
+                    HelicopterMake::Heavy
+                };
+                let height_m = ground_m + self.gear.helicopter_of(make).gear_height_m;
+                (Craft::parked_helicopter(make, height_m, heading), height_m)
             }
-            PropKind::Aeroplane => {
-                let height_m = ground_m + self.gear.plane.gear_height_m;
-                let flyer = Flyer {
-                    position: up(height_m),
-                    velocity: DVec3::ZERO,
-                    heading_rad: heading,
-                    pitch_rad: 0.0,
-                    bank_rad: 0.0,
+            PropKind::Aeroplane | PropKind::Jet => {
+                let make = if prop.kind == PropKind::Jet {
+                    PlaneMake::Jet
+                } else {
+                    PlaneMake::Light
                 };
-                let parked = Craft::Plane {
-                    flyer,
-                    floats: false,
-                    throttle: 0.0,
-                    on_ground: true,
-                    wrecked: false,
-                };
-                (parked, height_m)
+                let height_m = ground_m + self.gear.plane_of(make).gear_height_m;
+                (Craft::parked_plane(make, height_m, heading), height_m)
             }
         };
         let place = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);

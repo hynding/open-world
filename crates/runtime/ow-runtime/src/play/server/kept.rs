@@ -5,6 +5,7 @@ use super::craft::{Craft, CraftUnit};
 use super::garage::THEIRS_WITHIN_M;
 use super::handover::arriving_craft;
 use crate::ServerContext;
+use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::Geodetic;
 use ow_session::{HandedRide, KeptCraft, RideKind};
 
@@ -19,9 +20,15 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::Plane { wrecked, .. } | Craft::Helicopter { wrecked, .. } if *wrecked => {
             return None;
         }
-        Craft::Plane { floats: true, .. } => RideKind::Seaplane,
-        Craft::Plane { .. } => RideKind::Aeroplane,
-        Craft::Helicopter { .. } => RideKind::Helicopter,
+        Craft::Plane { make, .. } => match make {
+            PlaneMake::Light => RideKind::Aeroplane,
+            PlaneMake::Seaplane => RideKind::Seaplane,
+            PlaneMake::Jet => RideKind::Jet,
+        },
+        Craft::Helicopter { make, .. } => match make {
+            HelicopterMake::Light => RideKind::Helicopter,
+            HelicopterMake::Heavy => RideKind::HeavyHelicopter,
+        },
         Craft::Boat(_) => RideKind::Boat,
         Craft::Dinghy(_) => RideKind::Dinghy,
         Craft::JetSki(_) => RideKind::JetSki,
@@ -57,6 +64,8 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
         | RideKind::Kayak
         | RideKind::DirtBike
         | RideKind::Seaplane
+        | RideKind::Jet
+        | RideKind::HeavyHelicopter
         | RideKind::Scooter
         | RideKind::DockBicycle
         | RideKind::Horse => None,

@@ -40,6 +40,10 @@ pub enum Recipe {
     Propeller,
     /// A helicopter's engine and rotor.
     Rotor,
+    /// A heavy helicopter's two engines and its rotor of four blades.
+    HeavyRotor,
+    /// The engines of a small jet, heard from near by.
+    Turbofan,
     /// A jetpack.
     Jet,
     /// The engines of an airliner that passes high over.
@@ -471,7 +475,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 210] = [
+        const PLAIN: [Recipe; 212] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -488,6 +492,8 @@ impl Recipe {
             Outboard,
             Propeller,
             Rotor,
+            HeavyRotor,
+            Turbofan,
             Jet,
             Airliner,
             Thrusters,
@@ -702,6 +708,8 @@ impl Recipe {
                 | Outboard
                 | Propeller
                 | Rotor
+                | HeavyRotor
+                | Turbofan
                 | Jet
                 | Airliner
                 | Thrusters
@@ -803,6 +811,8 @@ impl Recipe {
             Outboard => 92.0,
             Propeller => 112.0,
             Rotor => 110.0,
+            HeavyRotor => 115.0,
+            Turbofan => 121.0,
             Jet => 118.0,
             Airliner => 134.0,
             Thrusters => 60.0,
@@ -1025,6 +1035,7 @@ impl Recipe {
             Outboard => 3_000.0,
             Propeller => 2_400.0,
             Rotor => 410.0,
+            HeavyRotor => 255.0,
             Freewheel => 5.0,
             Tyres | TyresWet => 14.0,
             TyresLoose => 9.0,
@@ -1103,6 +1114,8 @@ impl Recipe {
             Outboard => engine((140.0, 1_200.0)),
             Propeller => engine((80.0, 700.0)),
             Rotor => engine((40.0, 700.0)),
+            HeavyRotor => engine((30.0, 600.0)),
+            Turbofan => like((1.5, 6.0), (150.0, 2_600.0), (0.02, 1.0)),
             Jet => like((1.5, 6.0), (250.0, 3_000.0), (0.1, 1.0)),
             Airliner => like((6.0, 12.0), (60.0, 900.0), (0.0, 0.5)),
             Thrusters => like((1.0, 6.0), (90.0, 700.0), (0.0, 0.3)),
@@ -1488,6 +1501,8 @@ impl Recipe {
             Airliner => "an airliner",
             Propeller => "an aeroplane",
             Rotor => "a helicopter",
+            HeavyRotor => "a heavy helicopter",
+            Turbofan => "a jet",
             _ => return None,
         })
     }
@@ -1602,6 +1617,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 204 + 28);
+        assert_eq!(Recipe::all().count(), 206 + 28);
     }
 }

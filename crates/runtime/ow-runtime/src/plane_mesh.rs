@@ -9,7 +9,7 @@ use ow_vehicles::plane_part;
 
 /// The size it is drawn from: its wing span and length in metres. Everything below is in
 /// metres for an aeroplane of that size, forward of its balance point being negative.
-const DRAWN_AT: (f32, f32) = (11.0, 8.3);
+pub(crate) const DRAWN_AT: (f32, f32) = (11.0, 8.3);
 /// How far the top of its fin is over its balance point, in metres.
 const FIN_TOP_M: f32 = 1.44;
 const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
@@ -96,7 +96,13 @@ fn push_hull(mesh: &mut MeshData, cuts: &[Cut], middle: Vec3, [top, side, foot]:
 
 /// Adds a flat wing between two edges, each from its leading to its trailing corner,
 /// `thick` metres thick across `up`.
-fn push_wing(mesh: &mut MeshData, root: [Vec3; 2], tip: [Vec3; 2], up: Vec3, color: [f32; 4]) {
+pub(crate) fn push_wing(
+    mesh: &mut MeshData,
+    root: [Vec3; 2],
+    tip: [Vec3; 2],
+    up: Vec3,
+    color: [f32; 4],
+) {
     let over = |at: Vec3, by: f32| at + up * by;
     let [a, b] = root;
     let [d, c] = tip;

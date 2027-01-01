@@ -5,11 +5,12 @@
 //! as a piece like any other, and the vehicle is shown and driven without it.
 
 use super::PlayServer;
-use super::craft::{Craft, CraftUnit};
+use super::craft::{Craft, CraftUnit, rigging};
 use crate::ServerContext;
 use crate::primitives::part_in_place;
 use ow_destruction::Material;
 use ow_entity::{Entity, World};
+use ow_flight::{HelicopterMake, PlaneMake};
 use ow_math::{Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::Shape;
@@ -40,6 +41,7 @@ fn body_dollars(build: Build) -> f64 {
         Build::Boat => 220.0,
         Build::Aeroplane | Build::Seaplane => 900.0,
         Build::Helicopter => 1_400.0,
+        Build::Jet | Build::HeavyHelicopter => 6_000.0,
     }
 }
 
@@ -49,6 +51,7 @@ fn frailty(build: Build) -> f64 {
         Build::Car | Build::Boat => 1.0,
         Build::Motorcycle => 1.6,
         Build::Helicopter => 2.0,
+        Build::Jet | Build::HeavyHelicopter => 1.8,
         Build::Aeroplane | Build::Seaplane => 2.5,
     }
 }
@@ -58,9 +61,15 @@ fn build_of(craft: &Craft) -> Option<Build> {
     Some(match craft {
         Craft::Bike(_) | Craft::DirtBike { .. } => Build::Motorcycle,
         Craft::Boat(_) => Build::Boat,
-        Craft::Plane { floats: true, .. } => Build::Seaplane,
-        Craft::Plane { .. } => Build::Aeroplane,
-        Craft::Helicopter { .. } => Build::Helicopter,
+        Craft::Plane { make, .. } => match make {
+            PlaneMake::Light => Build::Aeroplane,
+            PlaneMake::Seaplane => Build::Seaplane,
+            PlaneMake::Jet => Build::Jet,
+        },
+        Craft::Helicopter { make, .. } => match make {
+            HelicopterMake::Light => Build::Helicopter,
+            HelicopterMake::Heavy => Build::HeavyHelicopter,
+        },
         _ => return None,
     })
 }
@@ -195,7 +204,8 @@ impl PlayServer {
                 let half = (half * SOLID_SHARE).max(Vec3::splat(LEAST_HALF_M));
                 // Out from the middle of the vehicle, by the shares of its size.
                 let out = Vec3::new(middle.x / size.x, middle.y / size.y, middle.z / size.z);
-                let is_rotor = (build, part) == (Build::Helicopter, helicopter_part::ROTOR);
+                let is_rotor = matches!(build, Build::Helicopter | Build::HeavyHelicopter)
+                    && part == helicopter_part::ROTOR;
                 let out = if is_rotor {
                     Vec3::Y
                 } else {
@@ -270,6 +280,10 @@ impl PlayServer {
             return;
         }
         unit.mend();
+        if let Craft::Plane { make, rigging, .. } = &unit.craft {
+            let shown = rigging::shown(rigging, *make);
+            rigging::show(context.world, unit.entity, shown);
+        }
         show_parts(context.world, unit.entity, Parts::WHOLE);
         context.ports.telemetry.log(
             Severity::Info,
@@ -291,6 +305,8 @@ fn called(build: Build) -> &'static str {
         Build::Aeroplane => "an aeroplane",
         Build::Seaplane => "a seaplane",
         Build::Helicopter => "a helicopter",
+        Build::Jet => "a jet",
+        Build::HeavyHelicopter => "a heavy helicopter",
     }
 }
 

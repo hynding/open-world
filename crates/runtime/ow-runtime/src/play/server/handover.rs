@@ -12,7 +12,7 @@ use super::craft::Craft;
 use super::{Parked, PlayServer};
 use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
 use ow_entity::Entity;
-use ow_flight::{Flyer, Helicopter};
+use ow_flight::{FLAPS_FULL, Flyer, Helicopter, HelicopterMake, PlaneMake, Rigging};
 use ow_geo::Geodetic;
 use ow_inventory::Inventory;
 use ow_math::{DVec3, Transform, Vec3};
@@ -22,7 +22,7 @@ use ow_port_telemetry::Severity;
 use ow_session::{
     Across, Appearance, Guise, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn,
 };
-use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
+use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind, Rigged};
 use ow_vehicles::{Bike, Boat, Dinghy, Flight, JetSki, Leap, Paddleboard, Sub, Windsurfer};
 use std::collections::BTreeMap;
 
@@ -939,8 +939,12 @@ impl PlayServer {
                             Some(RideKind::Kayak) => " in a kayak",
                             Some(RideKind::Boat | RideKind::Dinghy) => " at the helm",
                             Some(RideKind::Submersible) => " in a submersible",
-                            Some(RideKind::Aeroplane | RideKind::Seaplane) => " flying",
-                            Some(RideKind::Helicopter) => " flying a helicopter",
+                            Some(RideKind::Aeroplane | RideKind::Seaplane | RideKind::Jet) => {
+                                " flying"
+                            }
+                            Some(RideKind::Helicopter | RideKind::HeavyHelicopter) => {
+                                " flying a helicopter"
+                            }
                             None => "",
                         }
                     }
@@ -1106,7 +1110,8 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
         },
         Craft::Plane {
             flyer,
-            floats,
+            make: _,
+            rigging,
             throttle,
             on_ground,
             wrecked,
@@ -1114,30 +1119,35 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
             if *wrecked {
                 return None;
             }
-            handed_flyer(
-                if *floats {
-                    RideKind::Seaplane
-                } else {
-                    RideKind::Aeroplane
-                },
-                flyer,
-                *throttle,
-                *on_ground,
-                height_m,
-                fuel,
-            )
+            let rigged = Rigged {
+                flaps: rigging.flaps,
+                wheels_up: !rigging.wheels,
+                runs: rigging.runs > 0.0,
+            };
+            HandedRide {
+                look: rigged.to_byte(),
+                ..handed_flyer(
+                    super::kept::kind_of(craft)?,
+                    flyer,
+                    *throttle,
+                    *on_ground,
+                    height_m,
+                    fuel,
+                )
+            }
         }
         Craft::Helicopter {
             machine,
             on_ground,
             wrecked,
+            ..
         } => {
             if *wrecked {
                 return None;
             }
             let share = machine.rotor_share;
             handed_flyer(
-                RideKind::Helicopter,
+                super::kept::kind_of(craft)?,
                 &machine.flyer,
                 share,
                 *on_ground,
@@ -1208,12 +1218,21 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
             sub.climb_m_s = f64::from(ride.climb_m_s);
             Craft::Sub(sub)
         }
-        RideKind::Aeroplane | RideKind::Seaplane | RideKind::Helicopter => {
+        RideKind::Aeroplane
+        | RideKind::Seaplane
+        | RideKind::Jet
+        | RideKind::Helicopter
+        | RideKind::HeavyHelicopter => {
             let (sin, cos) = ride.heading_rad.sin_cos();
             let velocity = DVec3::new(sin * speed_m_s, f64::from(ride.climb_m_s), -cos * speed_m_s);
             let mut flyer = Flyer::new(at, velocity, ride.heading_rad);
             flyer.heading_rad = ride.heading_rad;
-            if ride.kind == RideKind::Helicopter {
+            let helicopter = match ride.kind {
+                RideKind::Helicopter => Some(HelicopterMake::Light),
+                RideKind::HeavyHelicopter => Some(HelicopterMake::Heavy),
+                _ => None,
+            };
+            if let Some(make) = helicopter {
                 // It flies level whichever way it climbs.
                 flyer.pitch_rad = 0.0;
                 return Craft::Helicopter {
@@ -1222,18 +1241,40 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
                         rotor_share: f64::from(ride.throttle),
                         turning_rad_s: 0.0,
                     },
+                    make,
                     on_ground: ride.on_ground,
                     wrecked: false,
                 };
             }
+            let make = match ride.kind {
+                RideKind::Seaplane => PlaneMake::Seaplane,
+                RideKind::Jet => PlaneMake::Jet,
+                _ => PlaneMake::Light,
+            };
             Craft::Plane {
                 flyer,
-                floats: ride.kind == RideKind::Seaplane,
+                make,
+                rigging: arriving_rigging(ride, make),
                 throttle: f64::from(ride.throttle),
                 on_ground: ride.on_ground,
                 wrecked: false,
             }
         }
+    }
+}
+
+/// How an aeroplane that arrives is rigged: its flaps and its wheels are where their levers
+/// are.
+fn arriving_rigging(ride: &HandedRide, make: PlaneMake) -> Rigging {
+    let rigged = Rigged::from_byte(ride.look);
+    let wheels = !rigged.wheels_up || !make.folds() || ride.on_ground;
+    let share = |is: bool| f64::from(u8::from(is));
+    Rigging {
+        flaps: rigged.flaps,
+        wheels,
+        flaps_out: f64::from(rigged.flaps) / f64::from(FLAPS_FULL),
+        wheels_out: share(wheels),
+        runs: share(rigged.runs) * f64::from(ride.throttle),
     }
 }
 
@@ -1284,7 +1325,11 @@ mod tests {
             },
             Craft::Plane {
                 flyer,
-                floats: true,
+                make: PlaneMake::Seaplane,
+                rigging: Rigging {
+                    runs: 0.5,
+                    ..Rigging::default()
+                },
                 throttle: 0.5,
                 on_ground: false,
                 wrecked: false,
@@ -1295,6 +1340,15 @@ mod tests {
                     rotor_share: 1.0,
                     turning_rad_s: 0.0,
                 },
+                make: HelicopterMake::Heavy,
+                on_ground: false,
+                wrecked: false,
+            },
+            Craft::Plane {
+                flyer,
+                make: PlaneMake::Jet,
+                rigging: Rigging::taken_in(0.5),
+                throttle: 0.5,
                 on_ground: false,
                 wrecked: false,
             },
@@ -1337,7 +1391,8 @@ mod tests {
             handed_ride(
                 &Craft::Plane {
                     flyer,
-                    floats: false,
+                    make: PlaneMake::Light,
+                    rigging: Rigging::default(),
                     throttle: 0.0,
                     on_ground: true,
                     wrecked: true,
