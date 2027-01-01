@@ -311,7 +311,7 @@ impl Menu {
                     ]),
                 }
                 if turned == 0 {
-                    ways.push(press("Challenges", Key::U));
+                    ways.push(press("Challenges and missions", Key::U));
                 }
                 let (from, to) = outings_of(turned);
                 let outings = at.todo.outings.iter().enumerate();
@@ -624,7 +624,7 @@ impl Menu {
                     format!("Walls are climbed without jumping: {}", on(settings.climbs)),
                     format!("Throws go to who is close by: {}", on(settings.aim_help)),
                     format!("Race against: {}", settings.race.words()),
-                    "Challenges".to_owned(),
+                    "Challenges and missions".to_owned(),
                     format!("Speed of a world of your own: {}%", settings.pace_percent),
                     "Friends".to_owned(),
                     "Physics of a world of your own".to_owned(),

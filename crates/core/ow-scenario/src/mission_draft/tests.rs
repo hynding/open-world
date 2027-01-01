@@ -259,13 +259,13 @@ fn free_play_becomes_a_mission() {
     check(&draft);
     let words: Vec<&str> = draft.scenes().iter().map(|it| it.text.as_str()).collect();
     let expected = [
-        "Go to the marker.",
+        "Go where the marker is.",
         "Talk to Ann Ray.",
         "Get in the car.",
-        "Go to the marker.",
-        "Go to the marker.",
+        "Go where the marker is.",
+        "Go where the marker is.",
         "Get out.",
-        "Go to the marker.",
+        "Go where the marker is.",
     ];
     assert_eq!(words, expected);
     assert_eq!(draft.vehicles().len(), 1);

@@ -246,6 +246,8 @@ pub(crate) struct Mark {
     pub(crate) at_deg: (f64, f64),
     /// How high it stands, in metres, if that is known.
     pub(crate) height_m: Option<f64>,
+    /// Which way it faces, in degrees clockwise from north.
+    pub(crate) heading_deg: f64,
     pub(crate) kind: MarkKind,
 }
 
@@ -341,6 +343,7 @@ impl Desk {
         let mark = |at_deg, height_m, kind| Mark {
             at_deg,
             height_m,
+            heading_deg: 0.0,
             kind,
         };
         let start = (draft.start()).map(|it| {
@@ -350,12 +353,11 @@ impl Desk {
                 MarkKind::Start,
             )
         });
-        let people = (draft.people().iter()).map(|it| {
-            mark(
-                (it.latitude_deg, it.longitude_deg),
-                it.deck_m,
-                MarkKind::Person,
-            )
+        let people = (draft.people().iter()).map(|it| Mark {
+            at_deg: (it.latitude_deg, it.longitude_deg),
+            height_m: it.deck_m,
+            heading_deg: it.heading_deg,
+            kind: MarkKind::Person,
         });
         let things = (draft.things().iter()).map(|it| {
             mark(

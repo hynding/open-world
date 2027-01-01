@@ -4,13 +4,13 @@
 use crate::play::making::{Around, Deed, FILE_ENDING, Here, MarkKind, Seen, Workshop, is_aloft};
 use crate::{ClientContext, Presenter, Spelling};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::Delivery;
 use ow_port_platform::{InputEvent, Key};
 use ow_port_telemetry::Severity;
 use ow_scenario::{Activity, DraftPlace, PropKind};
 use ow_session::{
-    Appearance, ChallengeNews, NetId, PlayerActivity, PlayerStatus, PrimitiveShape,
+    Appearance, ChallengeNews, Dents, NetId, PlayerActivity, PlayerStatus, PrimitiveShape,
     ReplicatedEntity, Snapshot, StandIn,
 };
 
@@ -20,12 +20,16 @@ const MARK_SIZE_M: (f32, f32) = (14.0, 0.5);
 /// The colours of the start line and of the places after it, as linear red, green and blue.
 const START_COLOR: [f32; 4] = [0.05, 0.75, 0.2, 1.0];
 const PLACE_COLOR: [f32; 4] = [0.05, 0.4, 1.0, 1.0];
+/// How near the player is to a start or a place for it to lie on the ground, in metres, so that
+/// they see what they do there, and how tall and how wide it then is.
+const UNDERFOOT_M: f64 = 5.0;
+const UNDERFOOT_SIZE_M: (f32, f32) = (0.12, 1.4);
 /// The same for somebody, something to pick up and a vehicle of a mission. Each has a height
 /// and a width of its own too, in metres, for whoever does not tell the colours apart.
 const PERSON_COLOR: [f32; 4] = [1.0, 0.35, 0.05, 1.0];
 const THING_COLOR: [f32; 4] = [1.0, 0.8, 0.05, 1.0];
 const VEHICLE_COLOR: [f32; 4] = [0.6, 0.15, 0.9, 1.0];
-const PERSON_SIZE_M: (f32, f32) = (1.9, 0.6);
+const PERSON_SIZE_M: (f32, f32) = (1.75, 0.46);
 const THING_SIZE_M: (f32, f32) = (0.35, 0.35);
 const VEHICLE_SIZE_M: (f32, f32) = (1.6, 2.4);
 /// What a player is told that they can do by somebody, before the name.
@@ -403,6 +407,11 @@ impl MakerLayer {
             return;
         }
         let near_m = self.here.and_then(|here| here.place.height_m);
+        let stands = self.here.map(|here| {
+            let (latitude, longitude) = (here.place.latitude_deg, here.place.longitude_deg);
+            let height_m = here.place.height_m.unwrap_or(0.0);
+            Geodetic::new(latitude.to_radians(), longitude.to_radians(), height_m).to_ecef()
+        });
         let marks = places.iter().enumerate().map(|(number, mark)| {
             let (latitude, longitude) = (mark.at_deg.0.to_radians(), mark.at_deg.1.to_radians());
             let foot_m = mark
@@ -410,18 +419,38 @@ impl MakerLayer {
                 .or_else(|| ground_m(latitude, longitude))
                 .or(near_m)
                 .unwrap_or(0.0);
-            let ((tall, wide), color) = look_of(mark.kind);
-            let middle = Geodetic::new(latitude, longitude, foot_m + f64::from(tall) * 0.5);
-            let frame = LocalFrame::at(middle);
-            ReplicatedEntity {
-                id: NetId(number as u64 + 1),
-                transform: Transform::from_translation(frame.origin)
-                    .with_rotation(frame.orientation().as_quat()),
-                appearance: Appearance::Primitive {
+            let (mut looks, color) = look_of(mark.kind);
+            let foot = Geodetic::new(latitude, longitude, foot_m);
+            let is_tall = matches!(mark.kind, MarkKind::Start | MarkKind::Place);
+            if is_tall && stands.is_some_and(|at| at.distance(foot.to_ecef()) < UNDERFOOT_M) {
+                looks = UNDERFOOT_SIZE_M;
+            }
+            let (tall, wide) = looks;
+            let (up_m, appearance) = if mark.kind == MarkKind::Person {
+                let size = Vec3::new(wide, tall, wide * 0.6);
+                let appearance = Appearance::Figure {
+                    kind: StandIn::Person,
+                    size,
+                    color,
+                    ground_drop: 0.0,
+                    dents: Dents::NONE,
+                };
+                (0.0, appearance)
+            } else {
+                let appearance = Appearance::Primitive {
                     shape: PrimitiveShape::Sphere,
                     size: Vec3::new(wide, tall, wide),
                     color,
-                },
+                };
+                (f64::from(tall) * 0.5, appearance)
+            };
+            let frame = LocalFrame::at(Geodetic::new(latitude, longitude, foot_m + up_m));
+            let turned = Quat::from_rotation_y(-(mark.heading_deg.to_radians() as f32));
+            ReplicatedEntity {
+                id: NetId(number as u64 + 1),
+                transform: Transform::from_translation(frame.origin)
+                    .with_rotation(frame.orientation().as_quat() * turned),
+                appearance,
                 guise: None,
             }
         });

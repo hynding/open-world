@@ -607,3 +607,7 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1450](1450-missions-are-made-sheet-by-sheet.md) | A mission is made in the game, sheet by sheet |
+| [1451](1451-what-goes-on-beside-the-scenes.md) | What goes on beside the scenes stands in lines of its own |
+| [1452](1452-a-players-mission-on-a-server.md) | What a player's mission may do to a server's world |
+| [1453](1453-what-somebody-did-becomes-a-mission.md) | What somebody did in free play becomes a mission |

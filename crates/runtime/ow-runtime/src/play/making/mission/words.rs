@@ -141,7 +141,7 @@ pub(super) fn effect_words(draft: &MissionDraft, effect: &Effect) -> String {
         Effect::Come(person) => format!("{} turns up", of(person)),
         Effect::Go(person) => format!("{} goes away", of(person)),
         Effect::Pose(person, Pose::Dances) => format!("{} dances", of(person)),
-        Effect::Pose(person, _) => format!("{} stands still", of(person)),
+        Effect::Pose(person, _) => format!("{} stands where they are", of(person)),
         Effect::Thank(person) => format!("{} is grateful", of(person)),
         Effect::Wrong(person) => format!("{} holds it against them", of(person)),
         Effect::Mark(word) => format!("Noted: {word}"),

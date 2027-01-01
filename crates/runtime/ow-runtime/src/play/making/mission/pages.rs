@@ -83,7 +83,7 @@ fn goal_kinds(target: Target) -> Vec<Offer> {
         with("Bring somebody to where you are", About::Bring),
         with("Stay near somebody", About::Near),
         with("Get away from somebody", About::Away),
-        with("Hurt somebody", About::Push),
+        with("Push somebody over", About::Push),
         go(
             "Get hold of something",
             Sheet::WhatItem(ItemFor::Have(target), 0),

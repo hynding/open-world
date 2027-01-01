@@ -327,6 +327,7 @@ impl Workshop {
         let marks = places.iter().zip(kinds).map(|(place, kind)| Mark {
             at_deg: at(place),
             height_m: place.height_m,
+            heading_deg: place.heading_deg,
             kind,
         });
         marks.collect()
@@ -556,7 +557,10 @@ impl Workshop {
                     offer("Leave this mission".to_owned(), Act::Leave);
                 } else if let Some((trace, _)) = &self.trace {
                     offer(
-                        format!("Make a mission of it: {} things you did", trace.moves()),
+                        format!(
+                            "Make a mission of what you did. Noted so far: {}",
+                            trace.moves()
+                        ),
                         Act::OfWhatTheyDid,
                     );
                     offer("Forget what you did".to_owned(), Act::StopFollowing);
@@ -578,7 +582,10 @@ impl Workshop {
                     );
                 }
                 if around.has_files {
-                    offer("Take in a challenge from a file".to_owned(), Act::TakeFiles);
+                    offer(
+                        "Take in a challenge or mission from a file".to_owned(),
+                        Act::TakeFiles,
+                    );
                 }
                 if is_in_one {
                     offer("Leave this challenge".to_owned(), Act::Leave);

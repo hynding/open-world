@@ -1,4 +1,5 @@
 use super::*;
+use crate::settings::Language;
 use ow_null::MemoryStorage;
 use ow_session::Finish;
 
@@ -24,6 +25,30 @@ fn on_foot(north_m: f64) -> Here {
         },
         vehicle: None,
         above_m: 0.0,
+    }
+}
+
+/// Every line of the maker is in both books, but for what a player typed.
+fn known(line: &str) {
+    const TYPED: [&str; 10] = [
+        "",
+        "Ann",
+        "Dash",
+        "Pier dash",
+        "The parcel",
+        "You kept it",
+        "No, sorry",
+        "Can you fetch my parcel?",
+        "Will you fetch my parcel?",
+        "kayak",
+    ];
+    let words = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
+    for language in [Language::Spanish, Language::Arabic] {
+        let said = language.line(line);
+        assert!(
+            said != line || TYPED.contains(&words),
+            "{language:?}: {line}"
+        );
     }
 }
 
@@ -74,6 +99,9 @@ impl Player {
     fn lines(&mut self) -> Vec<String> {
         let lines = self.with(|workshop, around, _| workshop.lines(around));
         assert!(lines.len() <= 10, "too many for a phone: {lines:?}");
+        for line in &lines {
+            known(line);
+        }
         lines
     }
 
@@ -84,7 +112,13 @@ impl Player {
         let line = line.unwrap_or_else(|| panic!("no {words:?} in {lines:?}"));
         let number = line.chars().next().unwrap();
         let key = crate::play::key_of(number).unwrap();
-        self.with(|workshop, around, store| workshop.press(key, around, store))
+        let deeds = self.with(|workshop, around, store| workshop.press(key, around, store));
+        for deed in &deeds {
+            if let Deed::Tell(told) = deed {
+                known(told);
+            }
+        }
+        deeds
     }
 
     fn put(&mut self, words: &str) -> String {
@@ -532,9 +566,9 @@ fn what_somebody_did_becomes_a_mission() {
         player.walk_to(100.0);
     }
     player.workshop.open();
-    player.choose("Make a mission of it: ");
+    player.choose("Make a mission of what you did");
     assert_eq!(player.lines()[0], "My mission");
     assert!(!player.workshop.is_following());
     player.choose("Scenes: 1");
-    player.choose("Scene 1: Go to the marker.");
+    player.choose("Scene 1: Go where the marker is.");
 }
