@@ -419,6 +419,102 @@ price 0.75
 effect eat 0.04 6
 look round 0.075 0.075 0.075 0.9 0.32 0.03
 
+item sesame-balls
+name Sesame balls
+mass 0.15
+price 6.00
+effect eat 0.12 18
+look round 0.085 0.085 0.085 0.62 0.32 0.08
+sold-by lanterns
+
+item steamed-buns
+name Steamed buns
+mass 0.25
+price 8.00
+effect eat 0.2 15
+look egg-box 0.16 0.124 0.141 0.82 0.76 0.66
+sold-by lanterns
+
+item lucky-tangerine
+name Lucky tangerine
+mass 0.12
+price 2.00
+effect eat 0.05 8
+look round 0.065 0.058 0.065 0.9 0.28 0.02
+sold-by lanterns
+
+item rice-dumplings
+name Sweet rice dumplings
+mass 0.15
+price 7.00
+effect eat 0.1 20
+look round 0.07 0.06 0.07 0.85 0.45 0.55
+sold-by blossom
+
+item cherry-tart
+name Cherry tart
+mass 0.2
+price 8.00
+effect eat 0.15 15
+look pie 0.13 0.04 0.13 0.5 0.03 0.06
+sold-by blossom
+
+item flower-lemonade
+name Flower lemonade
+mass 0.35
+price 5.00
+effect eat 0 40
+look cup 0.09 0.14 0.09 0.85 0.5 0.62
+sold-by blossom
+
+item fish-taco
+name Fish taco
+mass 0.25
+price 9.00
+effect eat 0.25 12
+look sandwich 0.15 0.06 0.1 0.8 0.58 0.2
+sold-by seaside
+
+item grilled-corn
+name Grilled corn
+mass 0.3
+price 6.00
+effect eat 0.15 15
+look corn 0.186 0.047 0.221 0.85 0.6 0.08
+sold-by seaside
+
+item shaved-ice
+name Shaved ice
+mass 0.25
+price 5.00
+effect eat 0.03 35
+look ice-cream-cone 0.09 0.271 0.09 0.1 0.45 0.85
+sold-by seaside
+
+item caramel-apple
+name Caramel apple
+mass 0.2
+price 6.00
+effect eat 0.1 20
+look round 0.085 0.08 0.085 0.45 0.16 0.03
+sold-by harvest
+
+item pumpkin-pie-slice
+name Slice of pumpkin pie
+mass 0.2
+price 7.00
+effect eat 0.2 12
+look sandwich 0.14 0.05 0.14 0.75 0.3 0.05
+sold-by harvest
+
+item hot-cider
+name Hot cider
+mass 0.35
+price 5.00
+effect eat 0.02 40
+look cup 0.09 0.14 0.09 0.5 0.22 0.05
+sold-by harvest
+
 item rose
 name Rose
 mass 0.02
@@ -1545,7 +1641,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 91);
+        assert_eq!(catalogue.len(), 103);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1644,7 +1740,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 92);
+        assert_eq!(catalogue.len(), 104);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

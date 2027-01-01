@@ -21,46 +21,34 @@ pub struct Coast {
 }
 
 impl Coast {
-    /// Southern California from Point Conception to Mexico, to within a few
-    /// hundred metres around Santa Monica Bay and a few kilometres
-    /// elsewhere. Its weather is told for Santa Monica Pier.
-    pub fn southern_california() -> Self {
-        let shore = [
-            (34.450, -120.470),
-            (34.410, -119.690),
-            (34.270, -119.280),
-            (34.086, -119.060),
-            (34.045, -118.940),
-            (34.001, -118.806),
-            (34.027, -118.753),
-            (34.036, -118.678),
-            (34.039, -118.583),
-            (34.038, -118.555),
-            (34.030, -118.525),
-            (34.010, -118.497),
-            (33.985, -118.473),
-            (33.963, -118.457),
-            (33.940, -118.443),
-            (33.885, -118.411),
-            (33.840, -118.392),
-            (33.810, -118.392),
-            (33.775, -118.427),
-            (33.736, -118.398),
-            (33.706, -118.292),
-            (33.760, -118.190),
-            (33.740, -118.110),
-            (33.655, -118.005),
-            (33.595, -117.880),
-            (33.460, -117.700),
-            (33.200, -117.390),
-            (32.530, -117.120),
-        ];
-        let far = [(32.530, -114.0), (37.0, -114.0), (37.0, -120.470)];
+    /// The land behind a shore, its corners in degrees north and east. `shore` goes along the
+    /// water, and `far` closes the outline behind it, from the end of the shore back to its
+    /// beginning. The weather is told for `middle`.
+    pub fn new(shore: &[(f64, f64)], far: &[(f64, f64)], middle: (f64, f64)) -> Self {
         Self {
-            corners: shore.into_iter().chain(far).collect(),
-            shore: shore.len() - 1,
-            middle: (34.010, -118.497),
+            corners: shore.iter().chain(far).copied().collect(),
+            shore: shore.len().saturating_sub(1),
+            middle,
         }
+    }
+
+    /// The shore of [`crate::Climate::sample`]: a bay between two capes, open to the
+    /// south-west.
+    pub fn sample() -> Self {
+        Self::new(
+            &[
+                (34.45, -120.47),
+                (34.00, -118.81),
+                (34.04, -118.57),
+                (34.01, -118.50),
+                (33.84, -118.39),
+                (33.73, -118.35),
+                (33.75, -118.12),
+                (32.53, -117.12),
+            ],
+            &[(32.53, -114.0), (37.0, -114.0), (37.0, -120.47)],
+            (34.01, -118.50),
+        )
     }
 
     /// How far a place is from the shore, in metres: more than 0 inland and
@@ -117,24 +105,27 @@ mod tests {
     use super::*;
 
     fn inland_m(latitude: f64, longitude: f64) -> f64 {
-        Coast::southern_california().inland_m(latitude.to_radians(), longitude.to_radians())
+        Coast::sample().inland_m(latitude.to_radians(), longitude.to_radians())
     }
 
     #[test]
     fn places_are_as_far_from_the_sea_as_they_are() {
-        // The Palisades village, downtown Los Angeles, the bay and Catalina.
-        assert!((900.0..2_500.0).contains(&inland_m(34.0475, -118.5265)));
-        assert!((20_000.0..26_000.0).contains(&inland_m(34.0522, -118.2437)));
-        assert!((-9_000.0..-5_000.0).contains(&inland_m(33.96, -118.55)));
+        assert!((20_000.0..27_000.0).contains(&inland_m(34.05, -118.24)));
+        assert!((-10_000.0..-4_000.0).contains(&inland_m(33.96, -118.55)));
         assert!(inland_m(33.39, -118.42) < -25_000.0);
-        assert!(inland_m(34.20, -118.50) > 15_000.0);
-        // Nothing is known of London.
+        // Nothing is known of a place half the world away.
         assert_eq!(inland_m(51.5, -0.1), 0.0);
     }
 
     #[test]
+    fn a_coast_of_no_corners_says_nothing() {
+        let coast = Coast::new(&[], &[], (0.0, 0.0));
+        assert_eq!(coast.inland_m(0.0, 0.0), 0.0);
+    }
+
+    #[test]
     fn a_place_to_the_west_is_nearer_what_comes_from_there() {
-        let coast = Coast::southern_california();
+        let coast = Coast::sample();
         let west = std::f64::consts::PI * 1.5;
         let at = |east: f64| coast.toward_m(34.01_f64.to_radians(), east.to_radians(), west);
         assert!(at(-118.8) > 25_000.0 && at(-118.2) < -25_000.0);

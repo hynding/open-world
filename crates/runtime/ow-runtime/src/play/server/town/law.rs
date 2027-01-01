@@ -38,7 +38,7 @@ use ow_session::{Appearance, StandIn};
 use ow_sound::NoiseKind;
 
 /// The colour of an officer's uniform.
-const OFFICER_COLOR: [f32; 4] = [0.08, 0.10, 0.28, 1.0];
+pub(in crate::play::server) const OFFICER_COLOR: [f32; 4] = [0.08, 0.10, 0.28, 1.0];
 /// How long an officer stays beside a player they have stopped, in seconds.
 const OFFICER_STAYS_S: f64 = 6.0;
 /// How long a player is told what the law has done, in seconds.
@@ -94,7 +94,7 @@ const TURNS_RAD: [f64; 6] = [0.0, 0.5, 1.0, 1.5, 2.1, 2.7];
 /// Whoever has not come nearer for so long goes through what is in the way, in seconds.
 const HELD_UP_S: f64 = 12.0;
 /// The numbers police cars have, which no place on a lane is likely to have.
-pub(super) const POLICE_CAR_IDS: u64 = 0x636f_7000_0000_0000;
+pub(in crate::play::server) const POLICE_CAR_IDS: u64 = 0x636f_7000_0000_0000;
 /// How far above and below them a player can push someone, in metres.
 const PUSH_HEIGHT_M: f64 = 1.5;
 
@@ -267,6 +267,11 @@ impl Looks {
 }
 
 impl Town {
+    /// Whether no officer is after a player.
+    pub(in crate::play::server) fn is_law_idle(&self) -> bool {
+        self.officers.is_empty()
+    }
+
     /// Whether one of the officers who are after a player sees them.
     pub(super) fn is_seen_by_officers(&self, peer: PeerId) -> bool {
         let mut after = self.officers.iter();

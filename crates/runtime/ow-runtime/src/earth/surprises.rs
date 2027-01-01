@@ -3,6 +3,7 @@
 //! from here as well, for what is drawn of the ground to be open there.
 
 use super::flames::across;
+use super::materials::once;
 use super::ribbons::{Puff, push_ribbon};
 use crate::ClientPorts;
 use crate::opening::Opening;
@@ -161,18 +162,17 @@ impl SurpriseLayer {
     }
 
     fn made(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    base_color: [1.0; 4],
-                    unlit: true,
-                    double_sided: true,
-                    alpha_blend: true,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                base_color: [1.0; 4],
+                unlit: true,
+                double_sided: true,
+                alpha_blend: true,
+                ..MaterialDesc::default()
+            },
+        )
     }
 }
 

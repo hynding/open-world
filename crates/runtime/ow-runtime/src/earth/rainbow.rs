@@ -1,6 +1,7 @@
 //! The rainbow: a bow round the point opposite the sun, where there are drops in the air and
 //! the sun gets through to them.
 
+use super::materials::once;
 use crate::ClientPorts;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
@@ -180,19 +181,18 @@ impl Rainbow {
     }
 
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    base_color: [1.0; 4],
-                    unlit: true,
-                    double_sided: true,
-                    alpha_blend: true,
-                    depth_bias_fraction: BEFORE_CLOUDS,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                base_color: [1.0; 4],
+                unlit: true,
+                double_sided: true,
+                alpha_blend: true,
+                depth_bias_fraction: BEFORE_CLOUDS,
+                ..MaterialDesc::default()
+            },
+        )
     }
 }
 

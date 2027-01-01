@@ -7,7 +7,7 @@
 //! are grown up: children are not simulated, which the plan settles.
 
 use crate::identity::sketch;
-use crate::{DailyRules, Identity, Occupation};
+use crate::{DailyRules, Occupation};
 use ow_math::SeededRng;
 use ow_rules::rule_struct;
 
@@ -288,41 +288,10 @@ pub fn company_line(kind: GroupKind, leads: bool, names: &[&str]) -> Option<Stri
     })
 }
 
-/// How many things guides have to tell.
-const TOLD: usize = 12;
-
-/// What a guide tells those they show round, by the number of the guide and how many times
-/// they have stood, in the order of the sentences. What it says is true of the coast.
-pub fn guide_line(guide: &Identity, halts: u32) -> &'static str {
-    // Five steps at a time: every one of them comes once before any comes again.
-    let begins = (guide.seed >> 9) as usize;
-    let number = (begins + halts as usize * 5) % TOLD;
-    guide_lines().get(number).copied().unwrap_or_default()
-}
-
-/// Everything that guides have to tell.
-pub fn guide_lines() -> &'static [&'static str] {
-    const LINES: [&str; TOLD] = [
-        "The pier has stood here since 1909. The first one was built to carry a sewer pipe!",
-        "The bluffs are made of sand and stones that streams brought down from the hills.",
-        "Route 66 ends in this town, more than two thousand miles from Chicago.",
-        "The carousel on the pier dates from 1922, and every horse on it was carved by hand.",
-        "Gray whales swim past here every winter on their way to Mexico.",
-        "The big wheel on the pier runs on the power of the sun.",
-        "Those tall palms are not from here. Their kind grows wild in the deserts of Mexico.",
-        "Beach volleyball for two was first played on this sand, around 1930.",
-        "The mountains over there go on under the sea and come up again as islands.",
-        "Most afternoons the wind comes off the sea, because the land warms up faster.",
-        "The path along the beach goes on for more than twenty miles.",
-        "In early summer the morning is often grey here. We call it June gloom.",
-    ];
-    &LINES
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::identity;
+    use crate::{Identity, identity};
     use std::collections::BTreeSet;
 
     fn all_out() -> DailyRules {
@@ -382,16 +351,13 @@ mod tests {
     }
 
     #[test]
-    fn guides_show_visitors_round_by_day_and_tell_them_something_new_each_time() {
+    fn guides_show_visitors_round_by_day() {
         let rules = GroupRules::default();
         let tours: Vec<_> = (0..200).filter_map(|walk| rules.tour_on(walk, 9)).collect();
         assert!((70..130).contains(&tours.len()), "{}", tours.len());
-        for (guide, group) in &tours {
+        for (_, group) in &tours {
             assert_eq!(group.kind, GroupKind::Tour);
             assert!((5..=8).contains(&group.others.len()));
-            let guide = identity(*guide);
-            let told: BTreeSet<&str> = (0..12).map(|halt| guide_line(&guide, halt)).collect();
-            assert_eq!(told.len(), 12);
         }
         assert!(rules.has_tours(12.0, 1.0));
         assert!(!rules.has_tours(3.0, 1.0) && !rules.has_tours(12.0, 0.2));

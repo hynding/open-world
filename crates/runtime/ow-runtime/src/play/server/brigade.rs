@@ -1,4 +1,4 @@
-//! Fire engines that come to burning trees and to gas that leaks.
+//! Fire engines that come to burning trees, to gas that leaks and to trees over a road.
 //!
 //! Somebody reports a fire near a player. A fire engine sets out from out of sight,
 //! hurries there with its siren on and stops on the road. Its crew of two take a hose
@@ -11,15 +11,21 @@ use super::medics::{CREW_RUNS_M_S, CREW_WALKS_M_S, Medic, from_here, gets_out_at
 use super::town::apart;
 use super::traffic::Service;
 use crate::ServerContext;
-use ow_destruction::{BrigadeRules, ObjectKind};
+use ow_destruction::{BrigadeRules, Material, ObjectKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_port_telemetry::Severity;
 use ow_session::StandIn;
+use ow_sound::NoiseKind;
 
 /// What the crew wears.
 pub(super) const CREW_COLOR: [f32; 4] = [0.42, 0.3, 0.07, 1.0];
 /// How far from a tree they stand to hose it, in metres.
 const STANDS_OFF_M: f64 = 7.0;
+/// How far from the middle of a fallen tree they kneel to saw it, in metres, and how often and
+/// how hard that is heard, in seconds and joules.
+const SAWS_FROM_M: f64 = 1.1;
+const SAWS_EVERY_S: f64 = 1.2;
+const SAWS_J: f64 = 60.0;
 /// How often it is looked for fires, in ticks.
 const EVERY_TICKS: u64 = 60;
 /// The numbers fire engines have, which no place on a lane is likely to have.
@@ -50,6 +56,8 @@ enum At {
     Tree(TileId, u32),
     /// Gas that leaks, by the number of the leak.
     Gas(u32),
+    /// A tree that lies over a road.
+    Fallen,
 }
 
 /// Something a crew is needed at, and where.
@@ -134,6 +142,10 @@ impl PlayServer {
                 at: At::Gas(number),
                 place,
             }))
+            .chain(self.tree_to_saw().map(|place| Fire {
+                at: At::Fallen,
+                place,
+            }))
             .collect()
     }
 
@@ -192,6 +204,7 @@ impl PlayServer {
                 match fire.at {
                     At::Tree(..) => "a burning tree",
                     At::Gas(_) => "a gas leak",
+                    At::Fallen => "a tree over a road",
                 },
                 fire.place.latitude_rad.to_degrees(),
                 fire.place.longitude_rad.to_degrees()
@@ -352,15 +365,40 @@ impl PlayServer {
             }
             let way = LocalFrame::at(person.place).to_local(fire.place.to_ecef());
             let away_m = way.x.hypot(way.z).max(1e-6);
-            if away_m > STANDS_OFF_M + 0.5 {
-                let share = (away_m - STANDS_OFF_M) / away_m;
+            let stands_off_m = match fire.at {
+                At::Fallen => SAWS_FROM_M,
+                _ => STANDS_OFF_M,
+            };
+            if away_m > stands_off_m + 0.5 {
+                let share = (away_m - stands_off_m) / away_m;
                 let to = from_here(person.place, way.x * share, -way.z * share);
                 person.goes(to, CREW_RUNS_M_S, dt, &self.ground);
                 person.show(StandIn::Person, context.world);
                 continue;
             }
-            hosing += 1;
             person.heading_rad = way.x.atan2(-way.z);
+            if fire.at == At::Fallen {
+                person.show(StandIn::Kneeling, context.world);
+                let before_s = firefighter.hosed_s;
+                firefighter.hosed_s += dt;
+                if (before_s / SAWS_EVERY_S).floor() < (firefighter.hosed_s / SAWS_EVERY_S).floor()
+                {
+                    let with = NoiseKind::Struck(Material::Steel, Material::Wood);
+                    self.noise.make(with, fire.place.to_ecef(), SAWS_J);
+                }
+                // Each does half of it.
+                if self.saws_tree(dt * 0.5, context) {
+                    firefighter.at = None;
+                    self.tell_near(place, "The fire crew has cleared the tree away.", context);
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "play",
+                        "a fire crew cleared a fallen tree away",
+                    );
+                }
+                continue;
+            }
+            hosing += 1;
             person.show(StandIn::Hosing, context.world);
             firefighter.hosed_s += dt;
             match fire.at {
@@ -391,6 +429,7 @@ impl PlayServer {
                         "a fire crew shut the gas off",
                     );
                 }
+                At::Fallen => {}
             }
             firefighter.at = None;
         }

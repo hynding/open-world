@@ -234,10 +234,10 @@ impl Recording {
         }
     }
 
-    /// How the recorded session started. The sea is the calm one and the
-    /// climate the built-in one, as in every session so far. Places, such as
-    /// bus lines, hospitals and big wheels, belong to the world and not to
-    /// the recording: whoever plays it back adds those the world has.
+    /// How the recorded session started. The sea is the calm one.
+    /// The climate, the lore and the places, such as bus lines, hospitals and
+    /// big wheels, belong to the world and not to the recording: whoever plays
+    /// it back adds those the world has.
     pub fn config(&self) -> Result<PlayConfig, String> {
         let scenario = Scenario::parse(&self.scenario)
             .map_err(|error| format!("the recording's scenario does not read: {error}"))?;
@@ -255,7 +255,8 @@ impl Recording {
             aloft_m: self.aloft_m,
             deck_m: self.deck_m,
             start_time: WorldTime::from_unix_seconds(self.start_unix_seconds),
-            climate: Climate::santa_monica(),
+            climate: Climate::sample(),
+            lore: ow_agents::Lore::sample(),
             weather_seed: self.weather_seed,
             carries: self.carries.clone(),
             lockstep: true,

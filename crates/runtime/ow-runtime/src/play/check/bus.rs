@@ -45,21 +45,11 @@ pub struct BusReport {
 const WHEELS_OFF_M: f64 = 0.1;
 
 fn traffic(session: &Session) -> TrafficWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<TrafficWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn riding(session: &Session) -> RiderWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<RiderWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Waits for a bus, rides it and gets off, on the adapter `physics` makes,

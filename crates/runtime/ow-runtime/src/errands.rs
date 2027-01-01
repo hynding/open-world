@@ -29,6 +29,8 @@ pub(crate) const WALLS: &str = "walls";
 pub(crate) const LEAVES: &str = "leaves";
 pub(crate) const CLADDING: &str = "cladding";
 pub(crate) const WISPS: &str = "wisps";
+/// Makes a strip of the picture of the clouds of the whole globe, or of those round an eye in space.
+pub(crate) const GLOBE_CLOUDS: &str = "globe clouds";
 /// Makes the ground of a terrain tile and the picture on it.
 pub(crate) const GROUND: &str = "ground";
 /// Makes the meshes of a built tile.
@@ -70,6 +72,7 @@ pub fn run_errand(name: &str, input: &[u8], tools: &Tools<'_>) -> Option<Vec<u8>
         TOWN => crate::earth::town_errand(input, tools.meshes.as_ref()),
         SOLID_GROUND => crate::play::solid_errand::<TerrainTile>(input, tools.shapes.as_ref()?),
         SOLID_TOWN => crate::play::solid_errand::<BuiltTile>(input, tools.shapes.as_ref()?),
+        GLOBE_CLOUDS => crate::earth::cloud_strip(input),
         _ => draw(name),
     }
 }

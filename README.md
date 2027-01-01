@@ -7,7 +7,9 @@ port interfaces, null adapters, a conformance suite and the runtime that wires
 them together. It uses the Rust standard library and nothing else. Engines,
 renderers, physics libraries and every other third-party crate live in adapter
 crates in [open-world-earth](https://github.com/hynding/open-world-earth),
-which builds the first world on top of this one.
+which builds the first world on top of this one. No real place is named in the
+code here: a world says what it is like
+([1380](docs/adr/1380-a-world-says-what-its-place-is-like.md)).
 
 ## Layout
 
@@ -18,7 +20,7 @@ crates/
   adapter-kit/   ow-null (a null adapter per port), ow-conformance and
                  ow-tile-store (tiles from any storage port)
   runtime/       ow-runtime: server and client halves wired to adapters
-tools/ow-ci/     the dependency policy and layering check
+tools/ow-ci/     the check of dependencies, layers and place names
 ci/check.sh      the whole of continuous integration, run locally
 docs/adr/        architecture decision records
 docs/plans/      the feature plans
@@ -43,12 +45,17 @@ There are no hosted workflows. A change is ready when `ci/check.sh` exits 0.
    crate in another repository.
 2. Run the matching `ow_conformance::check_*` function against it in a test and
    unwrap `Report::into_result()`.
-3. Pass it to `ServerPorts` or `ClientPorts` in place of the null adapter.
+3. Pass it to `ServerPorts` or `ClientPorts` in place of the null adapter. Both
+   hold only ports that the runtime calls.
+
+Which adapters there are for each port is listed in
+[open-world-earth](https://github.com/hynding/open-world-earth/blob/main/docs/ports-and-adapters.md).
 
 ## Status
 
-Phase 0 (foundations) of the roadmap in `docs/plans/`. See `docs/adr/` for the
-decisions taken so far.
+Much of the plan in `docs/plans/` is built, and some things beyond it.
+The plans say what was meant; where they and the code differ, the
+decision records in `docs/adr/` say why.
 
 ## Licence
 

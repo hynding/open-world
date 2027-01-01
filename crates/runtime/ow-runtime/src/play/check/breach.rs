@@ -36,21 +36,11 @@ pub struct BreachReport {
 }
 
 fn watch(session: &Session) -> DamageWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<DamageWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn saved(session: &Session) -> Result<SaveGame, String> {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<SaveGame>())
-        .cloned()
-        .ok_or_else(|| "the session keeps no save".to_owned())
+    session.saved()
 }
 
 /// The wall sections knocked out of buildings in `book`.

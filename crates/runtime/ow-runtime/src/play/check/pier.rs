@@ -207,3 +207,27 @@ fn the_claw_goes_where_it_is_steered() {
         left(&session)
     );
 }
+
+#[test]
+fn whoever_guesses_right_at_a_festival_is_given_a_prize() {
+    for festival in ow_agents::Festival::ALL {
+        let mut session = session(GameStand::Guess(festival), 0.0, 20.0, &ALONE);
+        assert_eq!(session.status().prompt, "Press E to guess for a prize");
+        use_it(&mut session);
+        let before = session.status();
+        assert_eq!(before.panel.len(), 7, "{:?}", before.panel);
+        assert_eq!(before.panel[0], "One try costs $2.00");
+        let mut said = Vec::new();
+        for _ in 0..12 {
+            let after = super::town::choose(&mut session, 1).unwrap();
+            said.push(after.panel[0].clone());
+        }
+        let paid_cents = before.money_cents - session.status().money_cents;
+        assert_eq!(paid_cents, 12 * 200);
+        let right = said.iter().filter(|it| it.starts_with("That is right!"));
+        let right = right.count();
+        assert!((1..12).contains(&right), "{said:?}");
+        assert_eq!(watch(&session).prizes as usize, right);
+        assert_eq!(watch(&session).finished, 12);
+    }
+}

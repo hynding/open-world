@@ -11,8 +11,8 @@ a rose bush was offered the helicopter behind them, and flew off instead of clim
 ## Decision
 
 - **An aircraft farther off than a car would have to be (3.5 m) waits** while a player holds on to
-  something, or stands right at a tree to climb, a plant to pick a flower of, or a swing, slide or
-  seesaw with room for them. `is_at_something` in `craft.rs` says so.
+  something, or stands right at a tree to climb, a plant to pick a flower of, a swing, slide or
+  seesaw with room for them, an iron cover, or a tent. `is_at_something` in `craft.rs` says so.
 - **From closer by nothing changes**: whoever stands at the cabin gets in, tree or not.
 
 ## Consequences

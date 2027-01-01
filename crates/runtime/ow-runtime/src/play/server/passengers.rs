@@ -94,7 +94,7 @@ impl PlayServer {
             room: match unit.craft {
                 Craft::Boat(_) | Craft::Helicopter { .. } => 3,
                 Craft::Bike(_)
-                | Craft::DirtBike { .. }
+                | Craft::DirtBike(_)
                 | Craft::JetSki(_)
                 | Craft::Plane { .. }
                 | Craft::Sub(_) => 1,
