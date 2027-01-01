@@ -1576,6 +1576,9 @@ mod tests {
         let in_car = "Press E to get out, or C with E to sleep in the car";
         let car = labels(PlayerActivity::Driving, in_car);
         assert!(has(&car, "Out") && has(&car, "C"), "{car:?}");
+        // What a rider does with their weight has no key that is asked for, and no stick.
+        let bike = labels(PlayerActivity::Riding, "");
+        assert!(has(&bike, "Lift") && has(&bike, "Lean"), "{bike:?}");
     }
 
     #[test]

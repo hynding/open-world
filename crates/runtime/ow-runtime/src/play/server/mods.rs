@@ -925,8 +925,12 @@ impl PlayServer {
         Some(Sight::spot(foot, 0.0, MOD_PLACE_M))
     }
 
-    /// What the use control would do at a place of a mod.
+    /// What the use control would do at a place of a mod, which goes without saying once what
+    /// it opens is open.
     pub(super) fn mod_prompt(&self, player: &Player) -> Option<String> {
+        if matches!(player.panel, super::Panel::OfMod { .. }) {
+            return None;
+        }
         let (index, number) = self.mod_place_near(player)?;
         let place = self.mods.loaded.get(index)?.it.things.places.get(number)?;
         Some(format!("Press E to {}", place.offer.as_ref()?.words))

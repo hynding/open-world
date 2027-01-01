@@ -2260,7 +2260,11 @@ impl PlayServer {
         }
         self.step_halls(context);
         let turn = self.street_turn(context.clock.simulated_seconds());
+        let known = self.town.markets.len();
         self.town.search_for_markets(&self.ceded, &self.ground);
+        if self.town.markets.len() > known {
+            self.take_aircraft_off_markets(context);
+        }
         self.town.since_populated += 1;
         if self.town.since_populated >= POPULATE_EVERY_TICKS {
             self.town.since_populated = 0;

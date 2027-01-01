@@ -111,6 +111,7 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
         names,
         saved: Vec::new(),
         todo: Todo::default(),
+        reported: context.health.report().is_some(),
     }
 }
 
