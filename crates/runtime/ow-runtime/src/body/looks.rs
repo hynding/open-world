@@ -1,5 +1,6 @@
 //! What somebody wears and has with them, as it is drawn, and the colours of it.
 
+use super::hand::{Fingers, Hand};
 use super::worn::Costume;
 use ow_session::{Bag, Beard, Bottom, Feature, Frame, Glasses, Guise, Hair, Hat, Print, Top};
 
@@ -62,6 +63,8 @@ pub(crate) struct Looks {
     is_child: bool,
     /// Whether they are near enough for their eyes to be seen.
     is_close: bool,
+    /// What the left and the right hand do.
+    fingers: [Fingers; 2],
 }
 
 /// Whether a shirt of a colour is that of a uniform: the police and the ambulance wear dark ones,
@@ -101,6 +104,7 @@ impl Looks {
             suit: false,
             is_child: false,
             is_close: false,
+            fingers: [Fingers::Loose; 2],
         }
     }
 
@@ -215,6 +219,17 @@ impl Looks {
     /// The same person seen from close by, or not.
     pub(crate) fn seen_close(self, is_close: bool) -> Self {
         Self { is_close, ..self }
+    }
+
+    /// The same person with the left and the right hand like this.
+    pub(crate) fn with_fingers(self, fingers: [Fingers; 2]) -> Self {
+        Self { fingers, ..self }
+    }
+
+    /// The hand on a side, 0 for the left one.
+    pub(super) fn hand(&self, side: usize) -> Hand {
+        let fingers = self.fingers.get(side).copied().unwrap_or(Fingers::Loose);
+        Hand::new(fingers, side == 0)
     }
 
     /// The same person with what they wear or carry on some day, or without.

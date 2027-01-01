@@ -69,6 +69,28 @@ const MOON_SHADOWS_FROM_LUX: f32 = 0.4;
 /// the ellipsoid. The region's hills reach some 700.
 const SHADOWS_BELOW_M: f64 = 1_500.0;
 
+/// How much more of the light from all around comes from above than from the side, outdoors and
+/// in a room, and how much more from the side of the sun under a clear sky, as shares.
+const FROM_ABOVE: f32 = 0.24;
+const FROM_ABOVE_IN_ROOMS: f32 = 0.1;
+const FROM_THE_SUN: f32 = 0.24;
+/// How much of the light from all around outdoors there is in a room, as a share: walls and a
+/// ceiling keep off most of it, and the lights of the room stand for what comes in.
+const IN_ROOMS: f32 = 0.5;
+/// The colour of the light that sunny ground throws up, beside that which comes down from a
+/// blue sky, and the same of ground in the shade: less is thrown back of what is blue.
+const THROWN_UP: [f32; 3] = [1.24, 1.02, 0.74];
+const THROWN_UP_IN_SHADE: [f32; 3] = [1.06, 1.0, 0.92];
+/// How dark corners are where the sun shines, where only the sky does, and in a room, 0 to 1.
+/// The renderer cannot tell sunlight from the rest, and only the rest is kept out of a corner.
+const CORNERS_IN_SUN: f32 = 0.55;
+const CORNERS_IN_SHADE: f32 = 0.85;
+const CORNERS_IN_ROOMS: f32 = 1.0;
+/// The sunlight in which corners are as light as they get, in lux.
+const SUNNY_LUX: f32 = 50_000.0;
+/// How long the light from around takes to be that of a room or of the open, in seconds.
+const ROOFED_IN_S: f64 = 0.5;
+
 /// What a cover of cloud, 0 to 1, stops of the direct sunlight over what its clouds stop one
 /// by one, as a share of all of it: something only where it closes to a deck.
 pub(super) fn deck_stops(cover: f64) -> f64 {
@@ -213,6 +235,9 @@ pub struct SkyLayer {
     weather: Option<Weather>,
     under_sea_m: Option<f64>,
     is_deep: bool,
+    /// Whether the eye is in a room, and how far the light has gone over to that, 0 to 1.
+    is_roofed: bool,
+    roofed: f32,
     shade: Option<CloudShade>,
     toward: Option<DVec3>,
     low_over: f64,
@@ -238,6 +263,8 @@ impl SkyLayer {
             weather: None,
             under_sea_m: None,
             is_deep: false,
+            is_roofed: false,
+            roofed: 0.0,
             shade: None,
             toward: None,
             low_over: 0.0,
@@ -264,6 +291,34 @@ impl SkyLayer {
     /// Sets whether the eye is in a storm drain, where the lamps have to do.
     pub fn set_deep(&mut self, is_deep: bool) {
         self.is_deep = is_deep;
+    }
+
+    /// Sets whether the eye is under the ceiling of a room, a tunnel or a cave.
+    pub fn set_roofed(&mut self, is_roofed: bool) {
+        self.is_roofed = is_roofed;
+    }
+
+    /// Where the light from all around comes from for an eye over which is `up`, as
+    /// [`EnvironmentDesc::ambient_from`] has it, its colour from below, and how dark corners are.
+    fn around(&self, light: &SkyLight, sun_lux: f32, up: DVec3) -> (Vec3, [f32; 3], f32) {
+        let mix = |from: f32, to: f32, share: f32| from + (to - from) * share;
+        let sunny = (sun_lux / SUNNY_LUX).clamp(0.0, 1.0);
+        let (toward, _, _) = light.brightest();
+        let level = (toward - up * toward.dot(up)).as_vec3() * (FROM_THE_SUN * sunny);
+        let from = up.as_vec3() * mix(FROM_ABOVE, FROM_ABOVE_IN_ROOMS, self.roofed)
+            + level * (1.0 - self.roofed);
+        let below = std::array::from_fn(|channel| {
+            let thrown = mix(THROWN_UP_IN_SHADE[channel], THROWN_UP[channel], sunny);
+            mix(thrown, 1.0, self.roofed)
+        });
+        // Where the sun casts no shadows there is nobody near, or the device has no time for it.
+        let corners = if self.shadows_to_m <= 0.0 || self.under_sea_m.is_some() {
+            0.0
+        } else {
+            let open = mix(CORNERS_IN_SHADE, CORNERS_IN_SUN, sunny);
+            mix(open, CORNERS_IN_ROOMS, self.roofed)
+        };
+        (from, below, corners)
     }
 
     /// Sets what the clouds before the sun do to its light, or nothing for the
@@ -350,6 +405,8 @@ impl SkyLayer {
                 .time
                 .plus_seconds(elapsed_seconds * self.seconds_per_second);
         }
+        let step = 1.0 - (-elapsed_seconds.max(0.0) / ROOFED_IN_S).exp() as f32;
+        self.roofed += (f32::from(u8::from(self.is_roofed)) - self.roofed) * step;
         let mut light = sky_light(self.time, eye);
         if let Some(weather) = &self.weather
             && ow_geo::Geodetic::from_ecef(eye).height_m < WEATHER_CEILING_M
@@ -402,6 +459,12 @@ impl SkyLayer {
         {
             *illuminance_lux = 0.0;
         }
+        let sun_lux = match desc.kind {
+            LightKind::Directional { illuminance_lux } => illuminance_lux,
+            _ => 0.0,
+        };
+        let (ambient_from, ambient_below, corner_shade) =
+            self.around(&light, sun_lux, eye.normalize_or(DVec3::Y));
         let result = match self.sun {
             Some(handle) => ports.render.update_light(handle, desc),
             None => ports.render.spawn_light(desc).map(|handle| {
@@ -418,10 +481,14 @@ impl SkyLayer {
         }
         // Next to nothing of the sky's light comes down there.
         let share = if self.is_deep { DEEP_SHARE } else { 1.0 };
+        let roofed = if self.is_deep { 0.0 } else { self.roofed };
         ports.render.set_environment(EnvironmentDesc {
             clear_color: light.sky_color.map(|part| part * share),
             ambient_color: light.ambient_color,
-            ambient_lux: light.ambient_lux * share,
+            ambient_lux: light.ambient_lux * share * (1.0 + (IN_ROOMS - 1.0) * roofed),
+            ambient_from,
+            ambient_below,
+            corner_shade,
             fog_color: light.haze_color.map(|part| part * share),
             fog_half_distance_m: light.haze_half_distance_m,
             shimmer: self.shimmer,
