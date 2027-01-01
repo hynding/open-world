@@ -35,6 +35,7 @@ mod halls;
 mod homes;
 mod households;
 mod indoors;
+mod inspected;
 mod knock;
 pub(super) mod law;
 mod lookout;
@@ -131,6 +132,7 @@ pub(super) use company::on_foot;
 use company::{Hired, Passenger};
 use concert::Concert;
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
+pub(super) use inspected::Around;
 use market::Market;
 use onward::Onward;
 use ow_agents::{

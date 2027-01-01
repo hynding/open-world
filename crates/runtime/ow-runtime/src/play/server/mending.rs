@@ -132,7 +132,7 @@ fn found_again(key: ObjectKey, stood: (f64, f64), places: &Places) -> Option<Obj
 
 /// How a thing is once it has been mended: as built, but that a door somebody lives behind
 /// stays open.
-fn mended(condition: Condition) -> Condition {
+pub(super) fn mended(condition: Condition) -> Condition {
     let mut whole = Condition::AS_BUILT;
     if let (Some(steps), Some(less_deep_m)) = (condition.door_steps(), condition.less_deep_m()) {
         whole.open_door(steps, less_deep_m);

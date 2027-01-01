@@ -11,6 +11,7 @@ ow-world
 ow-sky
 ow-rules
 ow-nature
+ow-inspect
 ow-ocean
 ow-assembly
 ow-bodies

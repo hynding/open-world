@@ -668,3 +668,4 @@ core crate, and any exception to the engineering standards.
 | [1570](1570-a-seventh-library-of-models.md) | A seventh library of models, for the unkept and the working parts of a town |
 | [1571](1571-rubbish-stands-behind-the-building-it-is-from.md) | Rubbish stands behind the building it is from |
 | [1590](1590-what-happens-is-told-and-what-goes-on-is-seen.md) | What happens at once is told by the server, and what goes on is worked out from what is shown |
+| [1680](1680-anything-in-play-is-looked-at-and-changed-by-lines.md) | Anything in play is looked at and changed by lines |

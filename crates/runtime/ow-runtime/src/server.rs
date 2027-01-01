@@ -297,6 +297,7 @@ impl Server {
         world.insert_resource(crate::PlaceAsks::default());
         world.insert_resource(crate::mod_files::ModAsks::default());
         world.insert_resource(crate::LawAsks::default());
+        world.insert_resource(crate::InspectAsks::default());
         world.insert_resource(Lines::default());
         world.insert_resource(crate::guises::GuiseAsks::default());
         Self {
@@ -390,6 +391,7 @@ impl Server {
         world.insert_resource(crate::PlaceAsks::of(&events, members.as_ref()));
         world.insert_resource(crate::mod_files::ModAsks::of(&events, members.as_ref()));
         world.insert_resource(crate::LawAsks::of(&events, members.as_ref()));
+        world.insert_resource(crate::InspectAsks::of(&events, members.as_ref()));
         world.insert_resource(crate::guises::GuiseAsks::of(&events, members.as_ref()));
         if let Some(inputs) = world.resource_mut::<PlayerInputs>() {
             inputs.take(&events, members.as_ref());

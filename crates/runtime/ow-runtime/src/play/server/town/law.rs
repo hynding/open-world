@@ -209,6 +209,32 @@ pub(in crate::play::server) struct Officer {
     shouts_from_s: f64,
 }
 
+impl Officer {
+    /// What they do, and why, for whoever looks at them closely. `name_of` is what a player is
+    /// called.
+    pub(super) fn told(&self, name_of: &dyn Fn(PeerId) -> String) -> (String, Vec<String>) {
+        let whom = name_of(self.peer);
+        let doing = if self.grip.is_some() {
+            format!("holds {whom}")
+        } else if self.stays_s.is_some() {
+            format!("has stopped {whom}")
+        } else if self.sees {
+            format!("goes after {whom}")
+        } else {
+            format!("looks for {whom}")
+        };
+        let mut why = vec![format!("{whom} drew the attention of the police")];
+        why.push(if self.sees {
+            format!("they see {whom}")
+        } else if self.looks.is_there {
+            format!("they do not see {whom}, and look about where that was last")
+        } else {
+            format!("they do not see {whom}, and go to where that was last")
+        });
+        (doing, why)
+    }
+}
+
 /// An officer's hold on a player.
 #[derive(Debug, Clone, Copy, Default)]
 struct Grip {

@@ -190,6 +190,20 @@ pub(super) struct Visit {
     waited_s: f64,
 }
 
+impl Visit {
+    /// What its driver does at the station, for whoever looks at it closely.
+    pub(super) fn told(&self) -> String {
+        match self.stage {
+            Stage::Comes => "is on the way to a gas station".to_owned(),
+            Stage::In(_) => "drives up to a pump".to_owned(),
+            Stage::Stands(for_s, of_s) => {
+                format!("stands at a pump, {for_s:.0} of {of_s:.0} s")
+            }
+            Stage::Out(_) => "drives off from a pump".to_owned(),
+        }
+    }
+}
+
 /// Where a place is in the metres of a frame, east and north.
 pub(super) fn plan(frame: &LocalFrame, at: DVec3) -> (f64, f64) {
     let local = frame.to_local(at);

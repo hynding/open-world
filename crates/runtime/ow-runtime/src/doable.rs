@@ -59,6 +59,7 @@ const ALWAYS: &[Doing] = &[
     ("Place names", &[Key::L], Use::Press),
     ("Pin in the map", &[Key::K], Use::Press),
     ("Mark for friends", &[Key::J], Use::Press),
+    ("Look at and change things", &[Key::Backquote], Use::Press),
 ];
 
 fn ways(activity: PlayerActivity) -> Ways {

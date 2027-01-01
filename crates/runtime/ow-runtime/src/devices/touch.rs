@@ -312,7 +312,13 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         ]
     };
     // At the end, so that no other button moves. All else is in the menu.
-    if moment.making {
+    if moment.inspecting {
+        // In the place of the last one before the menu, as the words about what is looked at
+        // reach up to these.
+        if let Some(place) = labels.len().checked_sub(2) {
+            labels[place] = ("Hold", Key::Backquote);
+        }
+    } else if moment.making {
         labels.push(("Make", Key::U));
     } else if moment.races {
         labels.push(("Runs", Key::U));

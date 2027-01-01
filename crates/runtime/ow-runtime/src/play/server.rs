@@ -70,6 +70,7 @@ mod haulout;
 mod hitch;
 mod hurt;
 mod hydrants;
+mod inspect;
 mod kept;
 mod kerb;
 mod ladders;
@@ -1413,6 +1414,7 @@ pub struct PlayServer {
     guises: BTreeMap<PeerId, Option<ow_session::Guise>>,
     players: BTreeMap<PeerId, Player>,
     friends: friends::Friends,
+    inspect: inspect::Inspect,
     cars: Vec<CarUnit>,
     crafts: Vec<CraftUnit>,
     /// Whether the aeroplane, the motorcycle, the boat, the submersible, the
@@ -1769,6 +1771,7 @@ impl PlayServer {
         let mut surprise_rules = surprises::Rules::default();
         let mut whirl_rules = whirls::WhirlRules::default();
         let mut time_rules = TimeRules::default();
+        let mut inspect_rules = ow_inspect::InspectRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
         let mut ice_cream_rules = ow_traffic::IceCreamRules::default();
@@ -1913,6 +1916,7 @@ impl PlayServer {
             .and_then(|()| surprise_rules.getaway.apply(&rules))
             .and_then(|()| surprise_rules.air_show.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
+            .and_then(|()| inspect_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
             .and_then(|()| ice_cream_rules.apply(&rules))
@@ -2048,6 +2052,7 @@ impl PlayServer {
             laws,
             players: BTreeMap::new(),
             friends: friends::Friends::default(),
+            inspect: inspect::Inspect::new(inspect_rules),
             cars: Vec::new(),
             crafts: Vec::new(),
             craft_spawned: [false; 6],
@@ -2262,6 +2267,7 @@ impl PlayServer {
             self.alarms.rules.rule_set(),
             self.meters.rules.rule_set(),
             self.missions.rules.rule_set(),
+            self.inspect.rules.rule_set(),
             self.time_rules.rule_set(),
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
@@ -5124,6 +5130,7 @@ impl ServerModule for PlayServer {
         }
         self.note_safety(context);
         self.step_laws(context);
+        self.step_inspect(context);
         self.step_looks(context);
         self.step_challenges(context);
         self.step_weather(context);

@@ -47,6 +47,7 @@ fn long_keys(spelling: Spelling) -> Vec<(&'static str, Key, usize)> {
         Spelling::Saying => (Some("To find"), "Say"),
         Spelling::Naming | Spelling::Telling | Spelling::Writing => (None, "Done"),
         Spelling::Seeking => (None, "Find"),
+        Spelling::Commanding => (Some("Finish"), "Do"),
     };
     let mut keys = vec![
         ("Close", Key::Escape, 2),

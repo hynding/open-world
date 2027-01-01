@@ -11,10 +11,11 @@
 use super::PlayServer;
 use crate::play::course::{MARK_EVERY_TICKS, Mark};
 use crate::play::replay::{
-    Begin, Change, DIGEST_EVERY_TICKS, Digest, Maker, PlaceChange, Recording, ReplayOutcome,
-    TickInputs,
+    Begin, Change, ConsoleLine, DIGEST_EVERY_TICKS, Digest, Maker, PlaceChange, Recording,
+    ReplayOutcome, TickInputs,
 };
 use crate::{PlayerInputs, ServerContext};
+use ow_inspect::Subject;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::Wanted;
@@ -28,6 +29,7 @@ pub(super) struct Playback {
     begins: Vec<Begin>,
     changes: Vec<Change>,
     places: Vec<PlaceChange>,
+    lines: Vec<ConsoleLine>,
     recorded_with: Maker,
     /// How many ticks have been played.
     at: usize,
@@ -49,6 +51,14 @@ impl Playback {
     pub(super) fn places_now(&self) -> Vec<(u32, Option<String>)> {
         let now = (self.places.iter()).filter(|(tick, ..)| *tick == self.at as u64);
         now.map(|(_, number, text)| (*number, text.clone()))
+            .collect()
+    }
+
+    /// The lines of the console that changed something on the tick that is being played: who
+    /// gave each, and what it was about.
+    pub(super) fn lines_now(&self) -> Vec<(PeerId, Option<Subject>, String)> {
+        let now = (self.lines.iter()).filter(|(tick, ..)| *tick == self.at as u64);
+        now.map(|(_, peer, subject, line)| (*peer, *subject, line.clone()))
             .collect()
     }
 
@@ -86,6 +96,7 @@ impl PlayServer {
             begins: recording.begins.clone(),
             changes: recording.changes.clone(),
             places: recording.places.clone(),
+            lines: recording.lines.clone(),
             recorded_with: recording.maker.clone(),
             at: 0,
         });

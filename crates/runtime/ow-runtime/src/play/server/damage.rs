@@ -12,8 +12,10 @@
 
 mod by_hand;
 mod by_shot;
+mod inspected;
 pub(super) mod windfall;
 pub(super) use by_shot::{Glass, PaneKey};
+pub(super) use inspected::{foot_of, frame_of, meets_post, tells_of_post};
 
 use super::PlayServer;
 use super::bench::{Bench, BenchWay, by_bench};
@@ -367,7 +369,7 @@ impl Top {
     }
 
     /// The word for the whole thing in a log line.
-    fn words(self) -> &'static str {
+    pub(super) fn words(self) -> &'static str {
         match self {
             Top::Crown(..) => "tree",
             Top::Lamp(_) => "street light",

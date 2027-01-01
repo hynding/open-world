@@ -61,6 +61,7 @@ mod hidden;
 mod hints;
 mod holidays;
 mod hoses;
+mod inspect_layer;
 mod kelp;
 mod kerb_bins;
 mod kites;

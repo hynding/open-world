@@ -98,6 +98,44 @@ impl Wants {
     }
 }
 
+impl Hired {
+    /// What they do with whom, and why, for whoever looks at them closely. `name_of` is what a
+    /// player is called.
+    pub(super) fn told(&self, name_of: &dyn Fn(PeerId) -> String) -> (String, String) {
+        let whom = if self.by == NOBODY {
+            "somebody".to_owned()
+        } else {
+            name_of(self.by)
+        };
+        match self.wants {
+            Wants::Company => (
+                format!("goes along with {whom}"),
+                "they were hired".to_owned(),
+            ),
+            Wants::Ride => (
+                "waits for a ride".to_owned(),
+                format!("{whom} is to take them somewhere"),
+            ),
+            Wants::Order => (
+                "waits at their door".to_owned(),
+                format!("{whom} brings what they ordered"),
+            ),
+            Wants::Bag => (
+                "waits where they are".to_owned(),
+                format!("their bag was snatched, and {whom} is after it"),
+            ),
+            Wants::Part => (
+                "does what a mission says".to_owned(),
+                "they have a part in it".to_owned(),
+            ),
+            Wants::PartAlong => (
+                format!("goes along with {whom}"),
+                "they have a part in a mission".to_owned(),
+            ),
+        }
+    }
+}
+
 /// Whom somebody goes with who has a part in a mission and goes with nobody:
 /// no player has this number.
 const NOBODY: PeerId = PeerId(u64::MAX);

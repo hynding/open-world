@@ -121,6 +121,14 @@ pub(in crate::play::server) fn stumble(frame: &LocalFrame, facing_rad: f64, who:
 }
 
 impl Person {
+    /// Has them fall where they stand, once they have been knocked over.
+    pub(super) fn stumbles(&mut self, world: &mut World) {
+        self.fall = Some(stumble(&self.frame, self.heading_rad, self.id));
+        self.draw(world);
+    }
+}
+
+impl Person {
     /// Lets them fall limb by limb, if there is room for one more and the
     /// physics can. Otherwise they go down stiff.
     fn go_limp(&mut self, fall: &Fall, limp: &mut Limp<'_>, world: &mut World) {

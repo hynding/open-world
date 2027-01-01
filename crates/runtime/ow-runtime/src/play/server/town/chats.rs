@@ -43,6 +43,16 @@ pub(super) struct Chat {
     left_s: f64,
 }
 
+impl Chat {
+    /// Why they talk, for whoever looks at them closely.
+    pub(super) fn told(&self) -> String {
+        format!(
+            "they know each other and talk for {:.0} s more",
+            self.left_s.max(0.0)
+        )
+    }
+}
+
 impl Person {
     /// The number of whom they walk with, if they walk beside somebody.
     pub(super) fn beside(&self) -> Option<u64> {

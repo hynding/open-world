@@ -68,6 +68,8 @@ pub enum Spelling {
     Seeking,
     /// What somebody says, or a player is told, in something the player makes.
     Writing,
+    /// A line for the console.
+    Commanding,
 }
 
 impl Spelling {
@@ -116,6 +118,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) races: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
+    /// Whether the player is told of what they look at, and may hold on to it.
+    pub(crate) inspecting: bool,
     /// Whether they are building a place, at a camera of its own.
     pub(crate) building: bool,
     /// Whether somebody can step into the world or out of it.
@@ -156,6 +160,8 @@ pub(crate) struct Aside {
     pub(crate) dressing: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
+    /// Whether the player is told of what they look at, and may hold on to it.
+    pub(crate) inspecting: bool,
     /// The player is building a place, at a camera of its own. The world goes on meanwhile.
     pub(crate) building: bool,
     /// Whether somebody can step into the world or out of it.
@@ -164,6 +170,12 @@ pub(crate) struct Aside {
     pub(crate) unseen: Vec<NetId>,
     /// A list of the client's own, empty when none is open.
     pub(crate) list: Vec<String>,
+    /// The world goes on while that list is open.
+    pub(crate) goes_on: bool,
+    /// A world of the player's own stands still, and how many times as fast as it should it
+    /// goes otherwise, if they asked for that.
+    pub(crate) stands: bool,
+    pub(crate) times: Option<f64>,
     /// Keys are to come as they are, whatever they mean to the player: they
     /// spell something, or one is being chosen.
     pub(crate) raw_keys: bool,
@@ -200,7 +212,8 @@ impl Aside {
 
     /// Whether a world of the player's own waits for them.
     pub(crate) fn has_it_wait(&self) -> bool {
-        (self.picturing && !self.in_hand) || !self.list.is_empty() || self.film.is_some()
+        let lists = !self.list.is_empty() && !self.goes_on;
+        (self.picturing && !self.in_hand) || lists || self.film.is_some()
     }
 }
 
@@ -225,6 +238,7 @@ impl<'a> Moment<'a> {
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
                 making: false,
+                inspecting: false,
                 building: aside.building && aside.list.is_empty(),
                 door: DoorStands::Shut,
                 spelling: aside.spelling,
@@ -242,6 +256,7 @@ impl<'a> Moment<'a> {
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
+            inspecting: aside.inspecting,
             building: false,
             door: aside.door,
             spelling: aside.spelling,

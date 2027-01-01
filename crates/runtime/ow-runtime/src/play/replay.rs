@@ -13,6 +13,7 @@
 
 use super::{Mark, PlayConfig};
 use ow_geo::Geodetic;
+use ow_inspect::Subject;
 use ow_mods::{Files, Mod};
 use ow_ocean::Ocean;
 use ow_port_net::PeerId;
@@ -26,7 +27,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 /// The first four bytes of a recording.
 pub const REPLAY_MAGIC: [u8; 4] = *b"OWRP";
 /// The version of the recording format this build writes and reads.
-pub const REPLAY_FORMAT_VERSION: u32 = 9;
+pub const REPLAY_FORMAT_VERSION: u32 = 10;
 /// The oldest version of the format this build still reads: one without
 /// marks or a maker.
 const OLDEST_FORMAT_VERSION: u32 = 2;
@@ -42,6 +43,8 @@ const FILES_SINCE_VERSION: u32 = 7;
 const LAWS_SINCE_VERSION: u32 = 8;
 /// The first version that has the places that were put up while the world ran.
 const PLACES_SINCE_VERSION: u32 = 9;
+/// The first version that has the lines of the console that changed something.
+const LINES_SINCE_VERSION: u32 = 10;
 /// How often a digest of the world is taken, in ticks.
 pub const DIGEST_EVERY_TICKS: u64 = 60;
 /// A replay has kept to the course when a player was astray at no more than
@@ -136,6 +139,10 @@ pub type Change = (u64, Wanted);
 /// and it as a mod, or `None` when it was taken down.
 pub type PlaceChange = (u64, u32, Option<String>);
 
+/// A line of the console that changed something: how many ticks had been run, who gave it, what
+/// it was about, and the line.
+pub type ConsoleLine = (u64, PeerId, Option<Subject>, String);
+
 /// What a recording was made with. Two sessions made with the same come to
 /// the same world bit for bit; where any part differs they need not.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -198,6 +205,8 @@ pub struct Recording {
     pub changes: Vec<Change>,
     /// The places that players put up, and took down again, and on which tick.
     pub places: Vec<PlaceChange>,
+    /// The lines of the console that changed something, in the order they were given.
+    pub lines: Vec<ConsoleLine>,
 }
 
 impl Recording {
@@ -231,6 +240,7 @@ impl Recording {
             begins: Vec::new(),
             changes: Vec::new(),
             places: Vec::new(),
+            lines: Vec::new(),
         }
     }
 
@@ -385,6 +395,16 @@ impl Recording {
                 w.string(text);
             }
         }
+        w.varint(self.lines.len() as u64);
+        for (tick, peer, subject, line) in &self.lines {
+            w.varint(*tick);
+            w.varint(peer.0);
+            w.bool(subject.is_some());
+            if let Some(subject) = subject {
+                subject.write(&mut w);
+            }
+            w.string(line);
+        }
         w.into_bytes()
     }
 
@@ -509,6 +529,18 @@ impl Recording {
                 ));
             }
         }
+        let mut lines = Vec::new();
+        if version >= u64::from(LINES_SINCE_VERSION) {
+            for _ in 0..r.count(4)? {
+                let (tick, peer) = (r.varint()?, PeerId(r.varint()?));
+                let subject = if r.bool()? {
+                    Some(Subject::read(&mut r)?)
+                } else {
+                    None
+                };
+                lines.push((tick, peer, subject, r.string()?.to_owned()));
+            }
+        }
         Ok(Self {
             tick_rate_hz,
             start_deg,
@@ -531,6 +563,7 @@ impl Recording {
             begins,
             changes,
             places,
+            lines,
         })
     }
 }
@@ -630,6 +663,11 @@ mod tests {
         };
         recording.places = vec![(4, 1, Some("mod a".to_owned())), (91, 1, None)];
         recording.changes = vec![(3, wanted), (90, Wanted::default())];
+        let car = Some(Subject::Car(12));
+        recording.lines = vec![
+            (5, PeerId(3), car, "set fuel 0".to_owned()),
+            (6, PeerId(9), None, "hour 12".to_owned()),
+        ];
         recording.marks = vec![Mark::default(), crate::play::course::sample_mark()];
         recording
     }
@@ -660,17 +698,18 @@ mod tests {
         old.mod_files = Vec::new();
         old.changes = Vec::new();
         old.places = Vec::new();
+        old.lines = Vec::new();
         let mut bytes = old.encode();
-        // One from just before places could be put up lacks their count, one from before the laws of a world could be changed lacks their count, and one
-        // from before that the count of the files of mods too.
-        for (version, less) in [(8, 1), (7, 2), (6, 3)] {
+        // Each from before the lines of the console, the places put up, the laws changed and
+        // the files of mods lacks one more count.
+        for (version, less) in [(9, 1), (8, 2), (7, 3), (6, 4)] {
             let mut last = bytes[..bytes.len() - less].to_vec();
             last[4] = version;
             assert_eq!(Recording::decode(&last).unwrap(), old);
         }
         // Two empty strings and a count of none are what version 3 added,
-        // and one more count of none is what each version from 4 to 9 did.
-        bytes.truncate(bytes.len() - 9);
+        // and one more count of none is what each version from 4 to 10 did.
+        bytes.truncate(bytes.len() - 10);
         bytes[4] = 2;
         assert_eq!(Recording::decode(&bytes).unwrap(), old);
     }

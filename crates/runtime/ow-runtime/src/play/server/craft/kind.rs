@@ -225,6 +225,36 @@ impl Craft {
         }
     }
 
+    /// What it is, in words.
+    pub(in crate::play::server) fn noun(&self) -> &'static str {
+        match self {
+            Self::Plane { make, .. } => match make {
+                PlaneMake::Light => "an aeroplane",
+                PlaneMake::Seaplane => "a seaplane",
+                PlaneMake::Jet => "a jet",
+            },
+            Self::Helicopter { make, .. } => match make {
+                HelicopterMake::Light => "a helicopter",
+                HelicopterMake::Heavy => "a heavy helicopter",
+            },
+            Self::Boat(_) => "a boat",
+            Self::Dinghy(_) => "a sailing dinghy",
+            Self::JetSki(_) => "a jet ski",
+            Self::Paddleboard(_) => "a paddleboard",
+            Self::Windsurfer(_) => "a windsurfer",
+            Self::Kayak(_) => "a kayak",
+            Self::DirtBike(_) => "a dirt bike",
+            Self::Bike(_) => "a motorcycle",
+            Self::Cycle(_) => "a bicycle",
+            Self::DockCycle(_) => "a hire bicycle",
+            Self::Scooter(_) => "a scooter",
+            Self::Skateboard(_) => "a skateboard",
+            Self::Skates(_) => "a pair of skates",
+            Self::Horse { .. } => "a horse",
+            Self::Sub(_) => "a submersible",
+        }
+    }
+
     pub(super) fn name(&self) -> &'static str {
         match self {
             Self::Plane { make, .. } => match make {

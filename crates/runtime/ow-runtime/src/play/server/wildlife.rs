@@ -27,6 +27,7 @@ use ow_wildlife::{Group, Habitat, Species, TerritoryRules, WildlifeRules};
 use rivals::Told;
 use std::collections::BTreeMap;
 
+mod inspected;
 mod rivals;
 
 /// The number of cells to a degree of latitude: cells about 280 m across.
