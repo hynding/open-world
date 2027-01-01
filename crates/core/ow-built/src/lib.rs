@@ -57,6 +57,7 @@ mod mesh;
 mod mural;
 mod nearby;
 mod notices;
+mod outdoors;
 mod own_walls;
 mod pads;
 mod paint;
@@ -88,6 +89,7 @@ mod wares;
 mod wings;
 mod works;
 mod worn;
+mod yards;
 
 pub use approach::{
     Frontages, PavedWay, WayKind, add_porches, front_paths, front_paths_of_houses, frontages,
@@ -169,6 +171,7 @@ pub use mesh::{
 };
 pub use nearby::Nearby;
 pub use notices::add_shop_notices;
+pub use outdoors::OutdoorKind;
 pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use own_walls::bells;
 pub use pads::PAD_RADIUS_M;
@@ -212,3 +215,4 @@ pub use wings::{
     wings_down, wings_of,
 };
 pub use works::begin_sites;
+pub use yards::{YardThing, yard_things};

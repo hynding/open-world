@@ -165,7 +165,16 @@ impl Player {
             })
             .unwrap();
         self.builder.page = Some(Page::Themes);
-        for number in path {
+        let [theme, group, model] = path;
+        let to_theme = match theme.checked_sub(FIRST_THEMES) {
+            None => vec![theme],
+            Some(more) => {
+                let on = (0..more / A_PAGE).map(|_| A_PAGE);
+                let first = [FIRST_THEMES].into_iter();
+                first.chain(on).chain([more % A_PAGE]).collect()
+            }
+        };
+        for number in to_theme.into_iter().chain([group, model]) {
             let digit = char::from_digit(number as u32 + 1, 10).unwrap();
             let key = crate::play::key_of(digit).unwrap();
             self.with(|builder, around, store| builder.press(key, around, 0.0, store));
@@ -376,11 +385,11 @@ fn people_have_names_looks_and_things_to_say() {
     let deeds = player.choose("Something more they say");
     assert_eq!(deeds, [Deed::Type(Typing::Line)]);
     assert!(player.builder.awaits_words() && !player.builder.is_open());
-    player.with(|it, _, store| it.typed("  Mind the step ", store));
+    player.with(|it, _, store| it.typed("  Mind the step ", Language::English, store));
     let [Deed::Type(Typing::Name)] = player.choose("Give them a name").as_slice() else {
         panic!("no name is typed");
     };
-    player.with(|it, _, store| it.typed("Leo", store));
+    player.with(|it, _, store| it.typed("Leo", Language::English, store));
     let Content::Person {
         name, says, does, ..
     } = &player.puts()[0].content
@@ -413,7 +422,7 @@ fn a_place_goes_to_friends_and_back_as_a_file() {
     player.tool(Key::Escape);
     player.choose("Name it and share it");
     player.choose("Give it a name");
-    player.with(|it, _, store| it.typed("Beach camp", store));
+    player.with(|it, _, store| it.typed("Beach camp", Language::English, store));
     assert_eq!(player.lines()[0], "Beach camp");
     let deeds = player.choose("Make a file to send to friends");
     let [Deed::Give(name, text)] = deeds.as_slice() else {
@@ -469,12 +478,12 @@ fn a_server_is_asked_for_what_is_built_and_no_more_than_once_a_second() {
     assert_eq!(player.wait(3.0), 1);
     // By another name it is still the same place, and stands there once.
     player.builder.typed_for = Some(TypedFor::Title);
-    player.with(|it, _, store| it.typed("Camp", store));
+    player.with(|it, _, store| it.typed("Camp", Language::English, store));
     player.wait(4.0);
     let titles: Vec<_> = player.up.values().map(|up| &up.put.shown.title).collect();
     assert_eq!(titles, ["Camp"]);
     player.builder.typed_for = Some(TypedFor::Title);
-    player.with(|it, _, store| it.typed("My place", store));
+    player.with(|it, _, store| it.typed("My place", Language::English, store));
     player.wait(4.0);
     assert_eq!(player.up.len(), 1);
     player.builder.page = None;
@@ -799,4 +808,62 @@ fn a_copy_leaves_the_map_as_it_is_and_a_fence_only_goes() {
     assert!(matches!(player.tool(Key::Space)[..], [Deed::Tell(_)]));
     assert!(player.tool(Key::V).is_empty());
     assert_eq!(contents(&player).len(), 3);
+}
+
+#[test]
+fn every_theme_can_be_reached_and_gone_back_from() {
+    let mut player = Player::new();
+    player.begin();
+    for theme in kit() {
+        player.hold(theme.groups[0].models[0].word);
+        player.builder.work.as_mut().unwrap().held = None;
+    }
+    let last = kit().len() - 1;
+    let more = (last - FIRST_THEMES) / A_PAGE * A_PAGE;
+    for (page, before) in [
+        (Page::Group(last, 0), Page::Theme(last)),
+        (Page::Theme(last), Page::MoreThemes(more)),
+        (Page::MoreThemes(more), Page::Themes),
+        (Page::Theme(0), Page::Themes),
+        (Page::Found(Vec::new(), 0), Page::Themes),
+    ] {
+        assert_eq!(player.builder.before(&page), Some(before));
+    }
+}
+
+#[test]
+fn things_are_found_by_what_they_are_called() {
+    let mut player = Player::new();
+    player.begin();
+    player.builder.page = Some(Page::Themes);
+    let deeds = player.choose("Look for a thing by its name");
+    assert_eq!(deeds, [Deed::Type(Typing::Thing)]);
+    player.with(|it, _, store| it.typed("sail boat xyz", Language::English, store));
+    assert_eq!(player.lines()[1], "Nothing is called that");
+    for (words, language, wanted) in [
+        ("Greenhouse", Language::English, "greenhouse"),
+        ("  shipping CONT", Language::English, "shipping-container"),
+        (
+            "contenedor maritimo",
+            Language::Spanish,
+            "shipping-container",
+        ),
+        ("دفيئة", Language::Arabic, "greenhouse"),
+        ("greenh", Language::Arabic, "greenhouse"),
+        ("دفيئة", Language::English, ""),
+        ("", Language::English, ""),
+    ] {
+        let found = found(words, language);
+        let is_there = found.contains(&wanted);
+        assert_eq!(is_there, !wanted.is_empty(), "{words}: {found:?}");
+    }
+    // A group answers for all that is in it.
+    assert!(found("harbor", Language::English).len() > 3);
+
+    player.builder.page = None;
+    player.builder.have_typed(TypedFor::Thing);
+    player.with(|it, _, store| it.typed("a", Language::English, store));
+    player.choose("More");
+    player.choose("1 ");
+    assert!(player.builder.is_holding());
 }

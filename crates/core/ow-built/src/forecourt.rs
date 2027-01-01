@@ -241,6 +241,7 @@ mod tests {
                 kind: FittingKind::Pump,
                 point: GeoPoint::new(at.longitude_deg(), at.latitude_deg()),
                 base_m: 10.0,
+                heading_rad: None,
             });
         }
         let things = fittings(&tile, &[]);

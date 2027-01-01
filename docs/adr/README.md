@@ -314,7 +314,7 @@ core crate, and any exception to the engineering standards.
 | [0357](0357-a-flood-is-the-sea-itself.md) | A flood is the sea itself |
 | [0358](0358-dust-devils-follow-from-place-and-clock.md) | Dust devils follow from the place and the clock |
 | [0359](0359-harbour-seals-where-sea-lions-might-be.md) | Harbour seals where sea lions might be |
-- [0360. What is in view is sent again by turns](0360-what-is-in-view-is-sent-again-by-turns.md)
+| [0360](0360-what-is-in-view-is-sent-again-by-turns.md) | What is in view is sent again by turns |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -577,3 +577,6 @@ core crate, and any exception to the engineering standards.
 | [1280](1280-rip-currents-go-by-the-tide.md) | Rip currents are strong at low water and weak at high water, and take townspeople too |
 | [1281](1281-the-tide-runs-along-the-coast.md) | The tide runs up the coast while it rises and down while it falls |
 | [1282](1282-rip-currents-are-seen.md) | Sandy water, foam, signs and flags show a rip current |
+| [1290](1290-a-fourth-library-of-models-and-a-second-page-of-themes.md) | A fourth library of models, and a second page of themes |
+| [1291](1291-yards-have-things-of-their-own.md) | Yards have things of their own |
+| [1292](1292-building-sites-rooms-and-the-tide-line-hold-more.md) | Building sites, rooms and the tide line hold more |

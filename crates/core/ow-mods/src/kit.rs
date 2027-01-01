@@ -112,7 +112,6 @@ mod tests {
                 assert_eq!(reader.takes(line), Ok(true), "line {}", number + 1);
             }
         }
-        assert!((1..=9).contains(&kit().len()));
         let mut seen = BTreeSet::new();
         for theme in kit() {
             assert!((2..=9).contains(&theme.groups.len()), "{}", theme.title);

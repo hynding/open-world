@@ -176,7 +176,7 @@ pub(crate) fn within_of_stretch(
 
 /// The way from a point to the nearest place on a stretch of line, in metres
 /// east and north.
-fn to_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
+pub(crate) fn to_stretch_m(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     let along = (b.0 - a.0, b.1 - a.1);
     let square = along.0 * along.0 + along.1 * along.1;
     let share = if square > 0.0 {

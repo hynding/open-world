@@ -66,6 +66,7 @@ fn tile() -> BuiltTile {
         kind: FittingKind::Bench,
         point: beside(HERE, (20.0, 40.0)),
         base_m: -3.0,
+        heading_rad: None,
     }];
     tile
 }
