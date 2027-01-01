@@ -47,6 +47,7 @@ use crate::earth::hidden::{Hidden, may_be_short_m};
 use crate::earth::hints::{Hints, go_on_line, saved_line, whereabouts};
 use crate::earth::holidays::{self, HolidayLayer};
 use crate::earth::hoses::{HoseLayer, Spray};
+use crate::earth::inspect_layer::{Budget, InspectLayer};
 use crate::earth::kelp::KelpLayer;
 use crate::earth::kerb_bins::{self, BinLayer, Comer};
 use crate::earth::kites::KiteLayer;
@@ -237,6 +238,11 @@ const BUILT_AND_TERRAIN_SHARES: f64 = 1.5;
 const LENT_SHARE: f64 = 0.375;
 const LENT_STEPS: f64 = 6.0;
 const TERRAIN_KEEPS: f64 = 1.25;
+/// The least and the most memory the map may be given while the game runs, in megabytes, how
+/// far shadows may be drawn, in metres, and how few and how many frames a second may be aimed at.
+const TILES_MB: (f64, f64) = (48.0, 8_192.0);
+const SHADOWS_MOST_M: f64 = 2_000.0;
+const FRAMES_AIMED: (f64, f64) = (10.0, 240.0);
 /// How far below the level the sun is when the trails of airliners are dark, in radians, and how
 /// much light is left on them then.
 const TRAILS_DARK_RAD: f64 = 0.12;
@@ -420,6 +426,7 @@ pub struct EarthViewer {
     studio: Studio,
     /// The player's challenges, and the one they are making.
     maker: MakerLayer,
+    inspector: InspectLayer,
     builder: BuilderLayer,
     /// Who the player is together with.
     friends: FriendLayer,
@@ -591,6 +598,8 @@ pub struct EarthViewer {
     sharpness: f32,
     /// How far the tier draws the sun's shadows, in metres.
     shadows_to_m: f64,
+    /// How many frames a second are aimed at.
+    frames_aimed_at: f64,
     /// Seconds until shadows are drawn, or zero while the device keeps up
     /// with them.
     no_shadows_s: f64,
@@ -971,6 +980,7 @@ impl EarthViewer {
             survey: Survey::default(),
             studio: Studio::default(),
             maker: MakerLayer::default(),
+            inspector: InspectLayer::default(),
             builder: BuilderLayer::default(),
             friends: FriendLayer::default(),
             menu: None,
@@ -1095,6 +1105,7 @@ impl EarthViewer {
             resolution: Resolution::default(),
             sharpness: 1.0,
             shadows_to_m: 0.0,
+            frames_aimed_at: 60.0,
             no_shadows_s: 0.0,
             tier: config.tier.unwrap_or(QualityTier::Medium),
             pace: 1,
@@ -1528,6 +1539,9 @@ impl EarthViewer {
             };
             // What is being typed to say stands where the way does.
             let guidance = match (play.controls.saying(), play.controls.naming()) {
+                (None, None) if play.controls.commanding().is_some() => {
+                    format!("Line: {}_", play.controls.commanding().unwrap_or_default())
+                }
                 (None, None) if play.controls.writing().is_some() => {
                     self.maker.asks(play.controls.writing().unwrap_or_default())
                 }
@@ -2299,6 +2313,7 @@ impl EarthViewer {
             && self.menu.is_none()
             && !(self.runs.has_keys()
                 || self.maker.has_keys()
+                || self.inspector.has_keys()
                 || self.friends.has_keys()
                 || self.studio.has_keys())
             && !play.controls.is_typing()
@@ -3667,7 +3682,10 @@ impl EarthViewer {
         };
         let looks_deg = play.controls.rig().heading_rad.to_degrees();
         if let Some(name) = play.controls.take_name() {
-            if self.builder.awaits_words() {
+            if self.inspector.awaits_line() {
+                // The next line is typed at once.
+                self.spells = self.inspector.typed(&name, context);
+            } else if self.builder.awaits_words() {
                 self.builder.typed(&name, context);
             } else {
                 self.maker.named(&name, context);
@@ -3753,6 +3771,69 @@ impl EarthViewer {
             || self.builder.has_keys()
             || self.friends.has_keys()
             || self.studio.has_keys()
+            || self.inspector.has_keys()
+    }
+
+    /// Follows what the player looks at, if they want to know of it, and takes the keys that
+    /// are for that. `busy` is whether the keys are for something else.
+    fn step_inspector(&mut self, context: &mut ClientContext<'_>, busy: bool) {
+        let pose = self.camera.pose();
+        let eye = self.camera.eye();
+        let frame = LocalFrame::at(pose.position);
+        let (sin, cos) = pose.pitch_rad.sin_cos();
+        let level = frame.north * pose.heading_rad.cos() + frame.east * pose.heading_rad.sin();
+        let along = (level * cos + frame.up * sin).as_vec3();
+        let spelling = self.inspector.step(context, busy, (eye, along));
+        // The key that chose it is not its first letter.
+        self.spells = spelling.or(self.spells.take());
+        if let Some((name, much)) = self.inspector.take_budget() {
+            if !name.is_empty() {
+                self.set_budget(&name, much, context);
+            }
+            let budgets = self.budgets();
+            self.inspector.tell_budgets(budgets);
+        }
+    }
+
+    /// What may be used up on this device, and how much is.
+    fn budgets(&self) -> Vec<Budget> {
+        const MB: f64 = 1_048_576.0;
+        let used = (self.terrain_stats().bytes + self.built_stats().bytes) as f64 / MB;
+        let most = self.tile_memory_bytes as f64 * BUILT_AND_TERRAIN_SHARES / MB;
+        vec![
+            Budget {
+                name: "tiles",
+                told: format!("{used:.0} MB of {most:.0} MB used by the map"),
+            },
+            Budget {
+                name: "shadows",
+                told: format!("as far as {:.0} m", self.shadows_to_m),
+            },
+            Budget {
+                name: "frames",
+                told: format!("{:.0} a second are aimed at", self.frames_aimed_at),
+            },
+        ]
+    }
+
+    /// Changes one of them. What is no budget, or makes no sense for it, changes nothing.
+    fn set_budget(&mut self, name: &str, much: f64, context: &ClientContext<'_>) {
+        match name {
+            "tiles" => {
+                let (least, most) = TILES_MB;
+                let layer_mb = much.clamp(least, most) / BUILT_AND_TERRAIN_SHARES;
+                self.tile_memory_bytes = (layer_mb * 1_048_576.0) as u64;
+                // The layers are given their shares anew.
+                self.lent_steps = -LENT_STEPS;
+                self.share_memory(context);
+            }
+            "shadows" => self.shadows_to_m = much.clamp(0.0, SHADOWS_MOST_M),
+            "frames" => {
+                self.frames_aimed_at = much.clamp(FRAMES_AIMED.0, FRAMES_AIMED.1);
+                self.governor = Governor::new(self.frames_aimed_at);
+            }
+            _ => {}
+        }
     }
 
     /// Takes the keys that are for the player's friends, and tells what is new of them.
@@ -4091,9 +4172,12 @@ impl EarthViewer {
             return;
         }
         self.lent_steps = steps;
-        let settings = self
-            .tier
-            .settings(context.ports.platform.capabilities().browser);
+        let settings = QualitySettings {
+            tile_memory_bytes: self.tile_memory_bytes,
+            ..self
+                .tier
+                .settings(context.ports.platform.capabilities().browser)
+        };
         let step_bytes = settings.tile_memory_bytes as f64 * LENT_SHARE / LENT_STEPS;
         let lent = (step_bytes * steps) as u64;
         built.lend(settings, lent);
@@ -4128,6 +4212,7 @@ impl ClientModule for EarthViewer {
             .tier
             .unwrap_or_else(|| QualityTier::for_device(&device));
         let settings = self.tier.settings(platform.browser);
+        self.frames_aimed_at = settings.target_frames_per_second;
         self.governor = Governor::new(settings.target_frames_per_second);
         self.tile_memory_bytes = settings.tile_memory_bytes;
         self.shadows_to_m = settings.shadows_to_m;
@@ -4185,12 +4270,14 @@ impl ClientModule for EarthViewer {
             || self.builder.is_up()
             || self.friends.is_up()
             || self.studio.is_up()
+            || self.inspector.is_up()
             || self.survey.is_open();
         let typing = self.step_menu(context, is_busy) || typing;
         if self.play.is_some() {
             let others = self.runs.is_up()
                 || self.maker.is_up()
                 || self.builder.is_up()
+                || self.inspector.is_up()
                 || self.friends.is_up();
             self.step_studio(context, typing || others);
         }
@@ -4200,14 +4287,20 @@ impl ClientModule for EarthViewer {
                 || self.menu.is_some()
                 || self.runs.is_up()
                 || self.maker.is_up()
+                || self.inspector.is_up()
                 || self.friends.is_up();
             self.step_places(context, busy);
-            let typing = typing || self.builder.has_keys();
+            let typing = typing || self.builder.has_keys() || self.inspector.is_up();
             self.step_challenges(context, typing || self.friends.is_up());
             self.step_friends(
                 context,
                 typing || self.runs.has_keys() || self.maker.has_keys(),
             );
+            let others = self.runs.has_keys()
+                || self.maker.has_keys()
+                || self.friends.has_keys()
+                || self.studio.has_keys();
+            self.step_inspector(context, typing && !self.inspector.is_up() || others);
             if self.runs.is_watching() && self.map_on {
                 self.set_map(false);
             }
@@ -4612,6 +4705,7 @@ impl ClientModule for EarthViewer {
                     .list(context)
                     .or_else(|| self.maker.list(context))
                     .or_else(|| self.builder.list(context))
+                    .or_else(|| self.inspector.list())
                     .or_else(|| self.studio.list(context))
                     .or_else(|| self.friends.list(context))
                     .or_else(|| self.survey.is_open().then(|| self.survey.lines(&self.pins)))
@@ -4635,6 +4729,9 @@ impl ClientModule for EarthViewer {
             if let Some(told) = &first_step {
                 context.show_task(told);
             }
+            // The button for it is there only while it is of use.
+            let on_screen = (context.device == Device::Touch).then(|| "Hold".to_owned());
+            let inspect_key = context.name_of(Key::Backquote).or(on_screen);
             let set_aside = context
                 .status
                 .zip(settings.as_ref())
@@ -4644,6 +4741,21 @@ impl ClientModule for EarthViewer {
                     ..status.clone()
                 })
                 .or_else(|| self.runs.told(context))
+                .or_else(|| {
+                    let typed = (self.play.as_ref()).and_then(|play| play.controls.commanding());
+                    let told = self.inspector.told(
+                        context.status?,
+                        typed,
+                        inspect_key.as_deref(),
+                        context.device != Device::Keyboard,
+                    );
+                    told.map(|mut status| {
+                        for line in &mut status.panel {
+                            self.interpreter.turn(line);
+                        }
+                        status
+                    })
+                })
                 .or(first_step);
             let list_open = settings.is_some()
                 || context
@@ -4717,6 +4829,7 @@ impl ClientModule for EarthViewer {
             let told = own.iter().chain(context.on_screen);
             super::pins::clear_of_told(&mut widgets, told, (wide_px, high_px));
             widgets.append(&mut own);
+            widgets.extend(self.inspector.widget());
             widgets.extend(self.over_the_middle(
                 context.status,
                 context.settings.steady,
@@ -5239,6 +5352,8 @@ impl ClientModule for EarthViewer {
                 .filter(|status| is_framed && status.panel.is_empty())
                 .filter(|_| !is_hidden && play.photo.is_none() && !self.map_on)
                 .and_then(|status| status.offered);
+            // What is looked at comes before what can be used, and is framed in any case.
+            let offered = (self.inspector.mark().filter(|_| !self.map_on)).or(offered);
             let things = &context.snapshot.entities;
             play.outlines.draw(
                 context.ports,

@@ -21,6 +21,7 @@ mod growing;
 mod guise;
 mod handover;
 mod home;
+mod inspect;
 mod keepsake;
 mod lasting;
 mod laws;
@@ -77,6 +78,7 @@ pub use handover::{
     HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea, Unheard,
 };
 pub use home::KeptHome;
+pub use inspect::{INSPECT_FORMAT_VERSION, INSPECT_MAGIC, Inspection, MOST_SAID_LINES, Shown};
 pub use keepsake::{
     read_horizon, read_look, read_weather, write_horizon, write_look, write_weather,
 };

@@ -25,6 +25,7 @@ ow-destruction.workspace = true
 ow-sound.workspace = true
 ow-scenario.workspace = true
 ow-mods.workspace = true
+ow-inspect.workspace = true
 
 [lints]
 workspace = true

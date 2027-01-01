@@ -691,6 +691,7 @@ core crate, and any exception to the engineering standards.
 | [1670](1670-trees-grow-from-a-list-and-the-day.md) | Trees grow from a list and the day |
 | [1671](1671-gales-tear-limbs-off.md) | Gales tear limbs off trees |
 | [1672](1672-players-sow-beds-and-plant-trees.md) | Players sow beds and plant trees of their own |
+| [1680](1680-anything-in-play-is-looked-at-and-changed-by-lines.md) | Anything in play is looked at and changed by lines |
 | [1690](1690-quarters-follow-from-the-tiles.md) | Quarters, their yards and their masts are worked out on both sides |
 | [1691](1691-a-quarter-loses-what-is-broken-in-it.md) | A quarter loses what is broken in it until somebody mends it |
 | [1692](1692-faults-are-kept-with-the-world.md) | Faults of a quarter are kept with the world |

@@ -118,6 +118,7 @@ mod hurt;
 mod hydrant;
 mod ice_cream;
 mod indoors;
+mod inspect;
 mod jet;
 mod jet_ski;
 mod jobs;
@@ -350,6 +351,7 @@ pub use hurt::{DeathReport, HurtReport, check_death, check_hurt};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
 pub use indoors::{IndoorsReport, check_indoors};
+pub use inspect::{InspectReport, check_inspect};
 pub use jet::{JetReport, check_jet};
 pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use jobs::{JobsReport, check_jobs};
@@ -2212,6 +2214,7 @@ struct Shared {
     input: PlayerInput,
     /// What the server said about challenges, the newest last.
     challenge_news: Vec<ow_session::ChallengeNews>,
+    inspect_news: Vec<ow_session::Inspection>,
     status: Option<PlayerStatus>,
     followed: Option<Geodetic>,
     /// The way the followed entity faces, in radians clockwise from north.
@@ -2299,6 +2302,8 @@ impl ClientModule for Scripted {
         shared.noises.extend(context.noises);
         let news = context.challenge_news.iter().cloned();
         shared.challenge_news.extend(news);
+        let news = context.inspect_news.iter().cloned();
+        shared.inspect_news.extend(news);
         shared.mod_sounds.extend(context.mod_sounds);
         shared.place_news.extend(context.place_news.iter().cloned());
         if shared.mods != context.session.mods {

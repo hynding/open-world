@@ -126,6 +126,15 @@ fn on_the_way(long_m: f64, aside_m: f64, share: f64) -> (f64, f64, f64) {
 }
 
 impl Parks {
+    /// What its driver does at the kerb, for whoever looks at it closely.
+    pub(super) fn told(&self) -> &'static str {
+        match self.stage {
+            Stage::Comes => "is about to park",
+            Stage::Backs(_) => "backs into a place at the kerb",
+            Stage::Leaves(_) => "pulls out from the kerb",
+        }
+    }
+
     /// How far ahead the middle of a car still has to go to where it stops, in metres, for one
     /// that is `gone_m` along the lane.
     fn left_m(&self, gone_m: f64) -> f64 {

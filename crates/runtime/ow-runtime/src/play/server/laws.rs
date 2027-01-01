@@ -188,6 +188,65 @@ impl PlayServer {
         wanted: Wanted,
         context: &mut ServerContext<'_>,
     ) -> Result<(), String> {
+        self.lay_laws(wanted.clone(), context)?;
+        self.note_changed(&wanted, context);
+        Ok(())
+    }
+
+    /// Whether a rule is one of those that are laid over each other and worked out anew
+    /// whenever one of them changes.
+    pub(super) fn is_of_the_laws(&self, name: &str) -> bool {
+        self.laws.made.rule_set().get(name).is_some()
+            || ASKED_TOO.iter().any(|(known, _)| *known == name)
+    }
+
+    /// Changes one of those rules, whatever has been asked for before.
+    pub(super) fn change_law(
+        &mut self,
+        rule: &RuleSet,
+        context: &mut ServerContext<'_>,
+    ) -> Result<(), String> {
+        let before = self.laws.clone();
+        self.keep_rule(rule);
+        let mut asked = RuleSet::parse(&before.asked.rules).unwrap_or_default();
+        for (name, value) in rule.iter() {
+            if asked.get(name).is_some() {
+                let _ = asked.set(name, value);
+            }
+        }
+        let wanted = Wanted {
+            rules: asked.to_text(),
+            ..before.asked.clone()
+        };
+        let done = self.lay_laws(wanted, context);
+        if done.is_err() {
+            self.laws = before;
+        }
+        done
+    }
+
+    /// Keeps a rule that was changed while the world ran, for when its laws are laid anew.
+    pub(super) fn keep_rule(&mut self, rule: &RuleSet) {
+        self.laws.set_up.overlay(rule);
+        self.config.rules.overlay(rule);
+    }
+
+    /// Tells everybody the rules that are in force.
+    pub(super) fn tell_rules_in_force(&self, context: &mut ServerContext<'_>) {
+        let text = self.rules_in_force().to_text();
+        if let Some(greeting) = context.world.resource_mut::<crate::Greeting>() {
+            greeting.rules.clone_from(&text);
+        }
+        let told = WorldLaws::InForce(text);
+        // A recording that is played back has nobody to tell.
+        let heard_by = self.players.keys().filter(|_| self.playback.is_none());
+        for peer in heard_by.copied().collect::<Vec<_>>() {
+            send(peer, &told, context);
+        }
+    }
+
+    /// Has the world go by what it was set up with and what is asked for over that.
+    fn lay_laws(&mut self, wanted: Wanted, context: &mut ServerContext<'_>) -> Result<(), String> {
         let asked = read_asked(&wanted.rules)?;
         let arcade = wanted.arcade.unwrap_or(self.laws.set_up_arcade);
         let mut own = self.laws.set_up.clone();
@@ -207,7 +266,6 @@ impl PlayServer {
             .and_then(|()| emergency.apply(&rules))
             .map_err(|error| error.to_string())?;
 
-        self.note_changed(&wanted, context);
         self.laws.made = made;
         self.laws.asked = wanted;
         let here = made.in_world();
@@ -241,16 +299,7 @@ impl PlayServer {
             }
         }
 
-        let text = self.rules_in_force().to_text();
-        if let Some(greeting) = context.world.resource_mut::<crate::Greeting>() {
-            greeting.rules.clone_from(&text);
-        }
-        let told = WorldLaws::InForce(text);
-        // A recording that is played back has nobody to tell.
-        let heard_by = self.players.keys().filter(|_| self.playback.is_none());
-        for peer in heard_by.copied().collect::<Vec<_>>() {
-            send(peer, &told, context);
-        }
+        self.tell_rules_in_force(context);
         let nature = self.gear.nature;
         context.ports.telemetry.log(
             Severity::Info,

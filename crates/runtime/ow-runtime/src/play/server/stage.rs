@@ -126,6 +126,11 @@ pub(super) fn mixed(course: u32) -> u32 {
 }
 
 impl Stage {
+    /// Whether something only marks a place to go to.
+    pub(super) fn is_marker(&self, entity: Entity) -> bool {
+        self.markers.iter().any(|marker| marker.entity == entity)
+    }
+
     pub(super) fn new(props: &[Prop]) -> Self {
         Self {
             props: props.iter().map(|prop| Placed::new(*prop, None)).collect(),

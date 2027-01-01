@@ -700,7 +700,8 @@ impl PlayServer {
             .filter(|peer| !supplies.heard.contains(peer))
             .copied()
             .collect();
-        if new.is_empty() {
+        // A recording that is played back has nobody to tell.
+        if new.is_empty() || self.playback.is_some() {
             return;
         }
         let bytes = supplies.news.encode();

@@ -19,6 +19,7 @@ mod collection;
 mod emergency;
 mod galas;
 mod ice_cream;
+mod inspected;
 mod junctions;
 mod lines;
 mod near;
@@ -55,6 +56,7 @@ pub(super) use buses::{BusSeat, Cab, Carrier, OpenBus, PATH_WITHIN_M};
 pub(crate) use collection::round_of_tile;
 pub(super) use emergency::{BESIDE_ROAD_M, Responder, Service};
 use emergency::{Errand, PULLS_OVER_M, PULLS_OVER_M_S};
+pub(super) use inspected::speed_text;
 pub(crate) use junctions::road_marks;
 pub(super) use junctions::{Dark, Stop, stops_of};
 use junctions::{
@@ -1663,6 +1665,17 @@ impl Traffic {
         if let Some(body) = car.body {
             let _ = physics.remove_body(body);
         }
+    }
+
+    /// Takes one car out of the world. Returns whether it was there.
+    fn take_out(&mut self, id: u64, world: &mut World, physics: &mut dyn PhysicsPort) -> bool {
+        let Some(at) = self.cars.iter().position(|car| car.id == id) else {
+            return false;
+        };
+        let mut car = self.cars.remove(at);
+        Self::remove(&mut car, world, physics);
+        self.frees_place_of(&car);
+        true
     }
 
     /// Notes the lanes of tiles that have arrived and takes away the cars

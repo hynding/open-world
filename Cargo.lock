@@ -147,6 +147,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ow-inspect"
+version = "0.1.0"
+dependencies = [
+ "ow-rules",
+ "ow-wire",
+]
+
+[[package]]
 name = "ow-inventory"
 version = "0.1.0"
 dependencies = [
@@ -356,6 +364,7 @@ dependencies = [
  "ow-flight",
  "ow-games",
  "ow-geo",
+ "ow-inspect",
  "ow-inventory",
  "ow-math",
  "ow-mods",
@@ -415,6 +424,7 @@ dependencies = [
  "ow-ecology",
  "ow-entity",
  "ow-geo",
+ "ow-inspect",
  "ow-inventory",
  "ow-math",
  "ow-mods",

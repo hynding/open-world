@@ -22,10 +22,10 @@ use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Growing, Guise, GuiseAsk,
-    Hello, LineReport, MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION,
-    PlayerActivity, PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S, Refusal, ReplicatedEntity,
-    Roster, ShopLets, Snapshot, Speech, StandIn, SupplyNews, Update, Wanted, Welcome, WorldLaws,
-    message_kind,
+    Hello, Inspection, LineReport, MessageKind, ModShown, Modded, MoveTo, NetId,
+    PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S,
+    Refusal, ReplicatedEntity, Roster, ShopLets, Snapshot, Speech, StandIn, SupplyNews, Update,
+    Wanted, Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_speed::{Measured, Recent};
@@ -389,6 +389,8 @@ pub struct ClientContext<'a> {
     pub(crate) mod_sounds: &'a [ModSound],
     /// What the server said about challenges since the previous frame.
     pub(crate) challenge_news: &'a [ChallengeNews],
+    /// What the server told of what the player looks at and typed since the last frame.
+    pub(crate) inspect_news: &'a [Inspection],
     /// What the server said about places since the previous frame.
     pub(crate) place_news: &'a [String],
     /// What the server said was heard since the previous frame.
@@ -446,6 +448,8 @@ pub struct ClientContext<'a> {
     /// Whether the server is in this process, and waits when asked to.
     can_wait: bool,
     pub(crate) health: &'a mut Health,
+    /// For how many ticks a world that stands still goes on.
+    steps: &'a mut u32,
 }
 
 /// The way between looking at the world from outside and playing in it, as the host
@@ -554,6 +558,23 @@ impl ClientContext<'_> {
     /// waits meanwhile.
     pub fn show_list(&mut self, lines: &[String]) {
         lines.clone_into(&mut self.aside.list);
+    }
+
+    /// Says for this frame that the world goes on while the list of the client's own is open.
+    pub(crate) fn go_on(&mut self) {
+        self.aside.goes_on = true;
+    }
+
+    /// Says for this frame that a world of the player's own stands still, or how many times as
+    /// fast as it should it goes. One that others are in goes on as it does.
+    pub(crate) fn have_world_go(&mut self, stands: bool, times: Option<f64>) {
+        self.aside.stands = stands;
+        self.aside.times = times;
+    }
+
+    /// Has a world that stands still go on for so many ticks more.
+    pub(crate) fn have_it_step(&mut self, ticks: u32) {
+        *self.steps = self.steps.saturating_add(ticks);
     }
 
     /// Says for this frame that the player is choosing how they look: they go on breathing and
@@ -685,6 +706,11 @@ impl ClientContext<'_> {
     /// Says for this frame that the player is laying out a challenge.
     pub(crate) fn show_making(&mut self) {
         self.aside.making = true;
+    }
+
+    /// Says for this frame that the player is told of what they look at, and may hold on to it.
+    pub(crate) fn show_inspecting(&mut self) {
+        self.aside.inspecting = true;
     }
 
     /// Says for this frame that the player builds a place at a camera of its own. The world
@@ -935,6 +961,8 @@ pub struct Client {
     noises: Vec<Noise>,
     /// What the server said about challenges since the last frame.
     challenge_news: Vec<ChallengeNews>,
+    /// What the server told of what the player looks at since the last frame.
+    inspect_news: Vec<Inspection>,
     /// What the server said about places since the last frame.
     place_news: Vec<String>,
     mod_sounds: Vec<ModSound>,
@@ -969,6 +997,8 @@ pub struct Client {
     door: Door,
     aside: Aside,
     can_wait: bool,
+    /// For how many ticks a world that stands still goes on.
+    steps: u32,
     /// The laws of the world this server was last asked for; nothing until it is known
     /// whether they are to be asked for at all.
     laws_asked: Option<Wanted>,
@@ -1016,6 +1046,7 @@ impl Client {
             speech: Vec::new(),
             noises: Vec::new(),
             challenge_news: Vec::new(),
+            inspect_news: Vec::new(),
             place_news: Vec::new(),
             mod_sounds: Vec::new(),
             running_s: 0.0,
@@ -1039,6 +1070,7 @@ impl Client {
             door: Door::default(),
             aside: Aside::default(),
             can_wait: false,
+            steps: 0,
             laws_asked: None,
             look_asked: None,
             settings: Settings::default(),
@@ -1464,6 +1496,9 @@ impl Client {
                         WorldLaws::Refused(why) => self.tell(&why),
                         WorldLaws::Ask(_) => {}
                     })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Inspect) => Inspection::decode(&bytes)
+                    .map(|news| self.inspect_news.push(news))
                     .map_err(|error| error.to_string()),
                 // Not for a client, or not ours at all.
                 Some(
@@ -2024,14 +2059,28 @@ impl Client {
     /// Whether the world waits, because the player is taking pictures of it or
     /// is in their settings.
     pub(crate) fn is_waiting(&self) -> bool {
-        self.can_wait && self.aside.has_it_wait()
+        let stands = self.aside.stands && self.steps == 0;
+        self.can_wait && (self.aside.has_it_wait() || stands)
+    }
+
+    /// How many of `ticks` that are due the world goes on for: fewer where it stands still but
+    /// for so many.
+    pub(crate) fn let_pass(&mut self, ticks: u32) -> u32 {
+        if !self.aside.stands || !self.can_wait {
+            self.steps = 0;
+            return ticks;
+        }
+        let pass = ticks.min(self.steps);
+        self.steps -= pass;
+        pass
     }
 
     /// How fast the world goes, as a share of the usual: slower where a player with a world
     /// of their own asked for it. One that is shared goes as fast for everybody.
     pub(crate) fn pace(&self) -> f64 {
         if self.can_wait && !self.is_waiting() {
-            f64::from(self.settings.pace_percent.clamp(50, 100)) / 100.0
+            let usual = f64::from(self.settings.pace_percent.clamp(50, 100)) / 100.0;
+            self.aside.times.unwrap_or(1.0) * usual
         } else {
             1.0
         }
@@ -2244,6 +2293,7 @@ impl Client {
             door,
             aside,
             can_wait,
+            steps,
             devices,
             settings,
             settings_keeper,
@@ -2251,6 +2301,7 @@ impl Client {
             album_store,
             files,
             challenge_news,
+            inspect_news,
             place_news,
             mod_sounds,
             narrator,
@@ -2272,6 +2323,7 @@ impl Client {
             speech,
             noises,
             challenge_news,
+            inspect_news,
             place_news,
             mod_sounds,
             input: &input,
@@ -2299,6 +2351,7 @@ impl Client {
             files,
             can_wait: *can_wait,
             health,
+            steps,
             device: devices.using(),
             devices,
             settings,
@@ -2362,6 +2415,7 @@ impl Client {
         self.speech.clear();
         self.noises.clear();
         self.challenge_news.clear();
+        self.inspect_news.clear();
         self.place_news.clear();
         self.mod_sounds.clear();
     }
