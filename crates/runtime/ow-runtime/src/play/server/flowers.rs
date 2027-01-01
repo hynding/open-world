@@ -31,6 +31,8 @@ const AGAIN_AFTER_M: f64 = 18.0;
 const TOO_FAST_M_S: f32 = 4.0;
 /// How often it is looked what is in reach, in ticks.
 const LOOKS_EVERY_TICKS: u64 = 10;
+/// How likely it is each time that somebody who cuts flowers cuts one.
+const SNIPS_CHANCE: f64 = 0.05;
 /// How much a wild plant has to be in flower to have any to pick, 0 to 1.
 const IS_OUT: f64 = 0.15;
 /// How far out from the foot of what they cut those kneel who do, in metres.
@@ -317,6 +319,13 @@ impl PlayServer {
             }
         }
         let size = self.person_size();
+        let now = context.clock.tick().0;
+        for (house, gardener) in &self.flowers.gardeners {
+            let words = [house.0.x.into(), house.0.y.into(), house.1.into(), now];
+            if drawn(&words).chance(SNIPS_CHANCE) {
+                self.noise.make(NoiseKind::Snip, gardener.place, 0.0);
+            }
+        }
         for (house, blossom) in wanted {
             if self.flowers.gardeners.len() >= MOST_GARDENERS {
                 break;
@@ -408,6 +417,7 @@ impl PlayServer {
         self.flowers.picked.insert(plant, (day, count));
         self.flowers.in_reach.remove(&peer);
         self.flowers.watch.picked += 1;
+        self.noise.make(NoiseKind::Snip, foot, 0.0);
         context
             .ports
             .telemetry

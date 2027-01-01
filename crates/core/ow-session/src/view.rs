@@ -895,6 +895,10 @@ impl ClientView {
 
     /// Finds out how fast the server really goes: one with too much to do falls
     /// behind, and is then not to be drawn as if it kept up.
+    ///
+    /// None goes faster than it should. When more comes than that, what was held
+    /// up on the way is catching up, as it does behind the first long message
+    /// over a slow line, and says nothing of the server.
     fn measure_pace(&mut self) {
         let last_s = self.paces.back().map(|(at_s, _)| *at_s);
         // Just after something came, so that a line gone quiet is not taken for a
@@ -920,7 +924,7 @@ impl ClientView {
             return;
         }
         let ticks = self.newest_tick.saturating_sub(from) as f64;
-        let pace = (ticks / self.tick_hz / (self.now_s - from_s)).clamp(0.1, 4.0);
+        let pace = (ticks / self.tick_hz / (self.now_s - from_s)).clamp(0.1, 1.0);
         self.pace = if (pace - 1.0).abs() < KEEPS_PACE {
             1.0
         } else {
@@ -1384,6 +1388,50 @@ mod tests {
             });
         }
         assert!(client.is_empty());
+    }
+
+    #[test]
+    fn what_waited_behind_a_long_message_does_not_make_the_server_seem_fast() {
+        let mut view = ClientView::new();
+        // A thing that moves a tenth of a metre a tick, told every third tick. The line is taken
+        // for the first 1.2 s, and what waited comes four times as fast as it was sent.
+        let mut on_the_way: VecDeque<(f64, u64)> = (1..=160u64)
+            .map(|n| {
+                let sent_s = (3 * n) as f64 / HZ;
+                let drained_s = 1.2 + n as f64 * 3.0 / HZ / 4.0;
+                (drained_s.max(sent_s + 0.05), 3 * n)
+            })
+            .collect();
+        let mut last = None;
+        for frame in 1..=480u32 {
+            let now_s = f64::from(frame) / HZ;
+            while let Some((_, tick)) = on_the_way.pop_front_if(|(at_s, _)| *at_s <= now_s) {
+                view.apply(&Update {
+                    tick,
+                    tick_hz: 60.0,
+                    keep_ticks: 300,
+                    origin_m: DVec3::ZERO,
+                    entries: vec![Entry {
+                        id: NetId(1),
+                        offset_m: Vec3::new(tick as f32 * 0.1, 0.0, 0.0),
+                        rotation: Quat::IDENTITY,
+                        look: Some((Vec3::ONE, thing(1, 0.0).appearance, None)),
+                    }],
+                    gone: Vec::new(),
+                });
+            }
+            view.advance(1.0 / HZ);
+            let drawn = view.snapshot(None);
+            let east = drawn.entities.first().map(|e| e.transform.translation.x);
+            if let (Some(east), Some(before), true) = (east, last, now_s > 3.0) {
+                let step: f64 = east - before;
+                assert!(
+                    (0.07..0.13).contains(&step),
+                    "after {now_s:.2} s: stepped {step}"
+                );
+            }
+            last = east;
+        }
     }
 
     #[test]

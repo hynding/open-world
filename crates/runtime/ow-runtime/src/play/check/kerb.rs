@@ -213,6 +213,8 @@ pub fn check_kerb(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KerbRepo
         !status.signals.iter().any(flashes) && status.activity == Driving,
         || format!("the alarm did not stop: {status:?}"),
     )?;
+    let chirps = super::sound::said(&session, ow_sound::NoiseKind::AlarmOff);
+    expect(chirps == 1, || format!("the car chirped {chirps} times"))?;
     let after = watch(&session);
     expect(after.taken == 1 && after.awake == 2, || {
         format!("{} taken and {} awake", after.taken, after.awake)

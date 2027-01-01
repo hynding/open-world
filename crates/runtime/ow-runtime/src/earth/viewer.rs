@@ -2309,6 +2309,7 @@ impl EarthViewer {
         );
         let cave = (self.terrain.as_ref()).and_then(|terrain| terrain.cave_near(place));
         around.go_by_a_cave(cave);
+        around.rip = self.rips.heard(ear.translation);
         around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)

@@ -3507,6 +3507,9 @@ impl PlayServer {
             });
             if let Some(energy_j) = unit.underfoot.knocks_j(deepest_m, forward_speed) {
                 self.noise.make(underfoot::KNOCKS_AS, center, energy_j);
+                if self.weather.wetness > underfoot::FULL_FROM {
+                    self.noise.make(ow_sound::NoiseKind::Puddle, center, 0.0);
+                }
             }
             let view = CarView {
                 rotation,

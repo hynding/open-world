@@ -22,6 +22,7 @@ use ow_ocean::{
     TsunamiRules,
 };
 use ow_port_telemetry::Severity;
+use ow_sound::NoiseKind;
 
 /// How long a player is told about a surge, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
@@ -31,6 +32,13 @@ const OUT_OF_IT_S: f64 = 1.5;
 const BESIDE_IT: f64 = 0.2;
 /// How long the townspeople run when the sea begins to rise, in seconds.
 const RUN_SECONDS: f64 = 30.0;
+/// The sirens along the coast wail this often when the sea comes up, each time anew after so
+/// many seconds, which is a little before the sound of one wail ends, and are heard at the
+/// lifeguards' stations.
+const WAILS: u32 = 8;
+const WAILS_EVERY_S: f64 = 6.0;
+/// How high over those who hear it a siren is, in metres.
+const SIREN_UP_M: f64 = 8.0;
 
 /// A request for a storm surge, put in the server's world as a resource
 /// by a tool or a check. It is taken on the next tick.
@@ -87,6 +95,8 @@ pub(super) struct Surges {
     asked: Option<f64>,
     /// The sea's own level, to which it goes back, in metres.
     level_m: f64,
+    /// How often the sirens of the coast still wail, and when they do next, in seconds of play.
+    wails: (u32, f64),
     watch: SurgeWatch,
 }
 
@@ -116,6 +126,7 @@ impl Surges {
             has_begun: false,
             asked: None,
             level_m: 0.0,
+            wails: (0, 0.0),
             watch: SurgeWatch::default(),
         }
     }
@@ -382,6 +393,7 @@ impl PlayServer {
             self.surges.level_m = self.config.ocean.mean_level_m;
             self.surges.now = Some(Moved::Surge(surge));
             self.surges.watch.surges += 1;
+            self.surges.wails = (WAILS, seconds);
             self.surges.watch.peak_m = surge.peak_m;
             let (_, ran) = self.town.shaken(false, true, RUN_SECONDS, context.world);
             self.surges.watch.people_ran = ran as u32;
@@ -400,6 +412,7 @@ impl PlayServer {
             );
         }
         self.warn_of_tsunami(seconds, context);
+        self.sound_sirens(seconds);
         let Some(moved) = self.surges.now else {
             return;
         };
@@ -454,6 +467,33 @@ impl PlayServer {
         context.world.insert_resource(self.surges.watch);
     }
 
+    /// The sirens of the coast, each time anew while they wail: every player hears the one
+    /// nearest to them.
+    fn sound_sirens(&mut self, seconds: f64) {
+        let (left, next_s) = self.surges.wails;
+        if left == 0 || seconds < next_s {
+            return;
+        }
+        self.surges.wails = (left - 1, seconds + WAILS_EVERY_S);
+        for player in self.players.values() {
+            let here = player.place;
+            let posts = self.config.lifeguard_posts.iter().map(|post| {
+                // The height of a post does not matter, and is not known.
+                let height_m = here.height_m + SIREN_UP_M;
+                Geodetic {
+                    height_m,
+                    ..post.place
+                }
+                .to_ecef()
+            });
+            let ear = here.to_ecef();
+            let nearest = posts.min_by(|a, b| a.distance(ear).total_cmp(&b.distance(ear)));
+            if let Some(post) = nearest {
+                self.noise.make(NoiseKind::CoastSiren, post, 0.0);
+            }
+        }
+    }
+
     /// Warns everyone of a tsunami that is asked for, once it is time.
     fn warn_of_tsunami(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
         if let Some(TsunamiWave { metres }) = context.world.remove_resource::<TsunamiWave>() {
@@ -473,6 +513,7 @@ impl PlayServer {
         self.surges.now = Some(Moved::Tsunami(tsunami));
         self.surges.has_begun = false;
         self.surges.watch.tsunamis += 1;
+        self.surges.wails = (WAILS, seconds);
         self.surges.watch.peak_m = tsunami.peak_m;
         context.ports.telemetry.log(
             Severity::Info,
