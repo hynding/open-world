@@ -9,6 +9,7 @@ use crate::covering::{Covering, Eaves, Skin};
 use crate::entrance::{
     DoorIn, Doors, Streets, Wall, add_block, corners_of, door_ground_m, doors_of,
 };
+use crate::facade::{Front as Finish, WallWindows};
 use crate::mesh::{BuiltMesh, OPEN_DOOR, Site, linear, tone_of, variation};
 use crate::paint::{PAINT_FROM_LEVEL, PATH_COLOR, PAVEMENT_COLOR, Plan};
 use crate::solar::add_panels;
@@ -120,6 +121,8 @@ const WITH_CHIMNEY: f64 = 0.35;
 const CHIMNEY_M: Plan = (1.1, 0.55);
 const OVER_ROOF_M: f64 = 0.5;
 const CHIMNEY_WALL_M: f64 = 4.0;
+/// A chimney with no channel over this is laid in brick or stone, a paler one is plastered.
+const PLASTERED_FROM: u8 = 175;
 const CHIMNEYS: [[u8; 3]; 3] = [[142, 84, 66], [168, 152, 132], [206, 198, 184]];
 
 /// What a [`PavedWay`] is part of.
@@ -914,18 +917,34 @@ impl Lot<'_> {
         let site = &self.site;
         // Its back is inside the wall, and over the roof it is seen from behind as well.
         let at = |along: f64, up: f64, out: f64| by_wall(site, &wall, along, up, out - 0.1);
+        let is_brick = color.iter().all(|channel| *channel <= PLASTERED_FROM);
+        // The bricks of the picture are red and dark themselves.
+        let color = match is_brick {
+            true => color.map(|channel| channel + ((255 - channel) / 5) * 2),
+            false => color,
+        };
         let color = linear(color, tone_of(self.building.footprint[0]));
         let (left, right) = (middle_m - wide_m * 0.5, middle_m + wide_m * 0.5);
-        let place = (left, right, -DEEP_M, top_m);
-        add_block(mesh, &at, place, deep_m, false, color);
-        let low_m = f64::from(self.building.height_m) - 0.3;
-        let back = [
-            at(right, low_m, 0.0),
-            at(left, low_m, 0.0),
-            at(left, top_m, 0.0),
-            at(right, top_m, 0.0),
-        ];
-        mesh.quad(back, color);
+        let high_m = top_m + DEEP_M;
+        let bricks = |across_m: f64| {
+            let heights_m = (0.0, high_m);
+            (is_brick.then(|| WallWindows::narrow(Finish::Brick, across_m, heights_m, 0.0, 0)))
+                .flatten()
+        };
+        let from_foot = |along: f64, up: f64, out: f64| at(along, up - DEEP_M, out);
+        let face = (0.0, wide_m, 0.0, high_m);
+        let side = (0.0, deep_m, 0.0, high_m);
+        let front = |across: f64, up: f64| from_foot(left + across, up, deep_m);
+        mesh.windowed_wall(bricks(wide_m), &front, face, color);
+        let on_left = |across: f64, up: f64| from_foot(left, up, across);
+        mesh.windowed_wall(bricks(deep_m), &on_left, side, color);
+        let on_right = |across: f64, up: f64| from_foot(right, up, deep_m - across);
+        mesh.windowed_wall(bricks(deep_m), &on_right, side, color);
+        let low_m = f64::from(self.building.height_m) - 0.3 + DEEP_M;
+        let back = |across: f64, up: f64| from_foot(right - across, up, 0.0);
+        mesh.windowed_wall(bricks(wide_m), &back, (0.0, wide_m, low_m, high_m), color);
+        let lid = [(left, deep_m), (right, deep_m), (right, 0.0), (left, 0.0)];
+        mesh.wall_quad(lid.map(|(along, out)| at(along, top_m, out)), None, color);
     }
 }
 
@@ -1042,6 +1061,12 @@ pub(crate) mod tests {
             .collect();
         let have = whole.iter().filter(|count| **count > 0).count();
         assert!((8..38).contains(&have), "{have} of 40 have either");
+        // Some of the chimneys are brick, which has a place in the picture of the walls.
+        let has_bricks = |east: u32| {
+            let mesh = porches(&house(east), 0);
+            mesh.uvs.iter().any(|uv| *uv != crate::BARE_WALL_UV)
+        };
+        assert!((0..40).any(has_bricks) && !(0..40).all(has_bricks));
         assert!(whole.iter().all(|count| *count < 120));
         assert_eq!(porches(&house(0), 0).triangle_count(), whole[0]);
         assert!((0..40).all(|east| porches(&house(east), 1).triangle_count() == 0));
