@@ -5,7 +5,7 @@
 //! back through the arch, against the clock. The first three are paid.
 
 use super::market::{is_by_tree, solid_of};
-use super::turns::Turns;
+use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Stretch, Town, VANISH_BEYOND_M, apart, buskers, offset,
 };
@@ -14,11 +14,11 @@ use crate::play::GroundTiles;
 use crate::play::server::{PlayServer, Player};
 use crate::race_arch_mesh::arch_solids;
 use crate::spawn_replicated;
-use ow_agents::Walker;
+use ow_agents::{RaceMorning, RunRules, Walker};
 use ow_built::RoadKind;
 use ow_character::Mode;
 use ow_entity::{Entity, World};
-use ow_geo::{Geodetic, TileId};
+use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::money_text;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_net::PeerId;
@@ -30,7 +30,7 @@ use ow_session::{Appearance, ServerArea, StandIn};
 /// it to themselves, at least, in metres.
 pub(super) const WIDE_SIDE_M: f64 = 1.2;
 /// The colour of the shirts, and of the arch, linear.
-pub(super) const SHIRT: [f32; 4] = [0.85, 0.24, 0.03, 1.0];
+pub(in crate::play::server) const SHIRT: [f32; 4] = [0.85, 0.24, 0.03, 1.0];
 const CLOTH: [f32; 4] = [0.02, 0.16, 0.5, 1.0];
 /// The arch over a path: its width, height and depth, in metres.
 const ARCH_M: Vec3 = Vec3::new(7.2, 4.4, 1.0);
@@ -48,6 +48,10 @@ const OFF_PATH_M: f64 = 9.0;
 const OFF_FOR_S: f64 = 6.0;
 /// How long what is said at the arch is shown, in seconds.
 const TOLD_FOR_S: f64 = 8.0;
+/// How far from its arch the way of a race is known, and how near to one another the ends of two
+/// paths are that are one way, in metres.
+const COURSE_M: f64 = 260.0;
+const JOINS_M: f64 = 2.5;
 /// Mixed into a tile's number for the race there.
 const ARCH_SALT: u64 = 0x6172_6368;
 /// A player who takes longer than this is no longer waited for, in seconds.
@@ -76,6 +80,19 @@ impl Arch {
             let _ = physics.remove_body(body);
         }
     }
+}
+
+/// A way round the arch of a race: where the arch stands, the way it faces, as a compass
+/// direction in radians, how far the path reaches to each side of its middle, in metres, and
+/// the middle of the path from the arch on, as far as it goes, in metres to the right and ahead
+/// of the arch.
+pub(in crate::play::server) struct AtArch {
+    pub(in crate::play::server) race: u64,
+    pub(in crate::play::server) at: Geodetic,
+    pub(in crate::play::server) faces_rad: f64,
+    pub(in crate::play::server) course: Vec<(f64, f64)>,
+    /// The same of the path behind it.
+    pub(in crate::play::server) before: Vec<(f64, f64)>,
 }
 
 /// A player in a race, or one who has been in one.
@@ -121,6 +138,14 @@ pub(super) fn keeps_aside_m(who: u64, side_m: f64) -> f64 {
         .range(side_m * 0.25, side_m)
 }
 
+/// How far the origin is from the line between two places, in metres.
+fn aside_of(from: (f64, f64), to: (f64, f64)) -> f64 {
+    let way = (to.0 - from.0, to.1 - from.1);
+    let along = -(from.0 * way.0 + from.1 * way.1);
+    let share = (along / (way.0 * way.0 + way.1 * way.1).max(1e-9)).clamp(0.0, 1.0);
+    (from.0 + way.0 * share).hypot(from.1 + way.1 * share)
+}
+
 /// A time as minutes and seconds.
 fn clock_text(seconds: f64) -> String {
     let whole = seconds.max(0.0).floor() as u64;
@@ -145,6 +170,96 @@ impl Town {
         self.arches.iter().filter(|arch| arch.entity.is_some())
     }
 
+    /// The rules people run by.
+    pub(in crate::play::server) fn run_rules(&self) -> RunRules {
+        self.running
+    }
+
+    /// How far the morning of a race has come, if it is one.
+    pub(in crate::play::server) fn race_morning(&self) -> Option<RaceMorning> {
+        self.race_morning
+    }
+
+    /// The arches that stand, each with the path that leads on from it.
+    pub(in crate::play::server) fn at_arches(&self) -> Vec<AtArch> {
+        let at_arch = |arch: &Arch| AtArch {
+            race: arch.id,
+            at: arch.at,
+            faces_rad: arch.faces_rad,
+            course: self.course_from(arch, 1.0),
+            before: self.course_from(arch, -1.0),
+        };
+        self.arches_up().map(at_arch).collect()
+    }
+
+    /// The middle of the path ahead of an arch, or behind it if `ahead` is below 0, in metres to
+    /// its right and ahead of it.
+    fn course_from(&self, arch: &Arch, ahead: f64) -> Vec<(f64, f64)> {
+        let frame = LocalFrame::at(arch.at);
+        let (sin, cos) = arch.faces_rad.sin_cos();
+        let mut lines: Vec<Vec<(f64, f64)>> = self
+            .stretches
+            .values()
+            .flatten()
+            .filter(|stretch| {
+                stretch.is_wide_path() && stretch.is_near(arch.at.to_ecef(), COURSE_M)
+            })
+            .map(|stretch| {
+                let points = stretch.line.iter().map(|(east, north)| {
+                    let there = stretch.frame.to_world(DVec3::new(*east, 0.0, -north));
+                    let own = frame.to_local(there);
+                    (own.x * cos + own.z * sin, own.x * sin - own.z * cos)
+                });
+                points.collect()
+            })
+            .collect();
+        // From the arch along the line it stands on, and on from the end of each to the next
+        // that begins there.
+        let mut course = vec![(0.0, 0.0)];
+        let under = lines.iter().position(|line| {
+            line.windows(2).any(|pair| {
+                let (near, far) = (pair[0].1.min(pair[1].1), pair[0].1.max(pair[1].1));
+                let is_by = pair.iter().any(|(right, _)| right.abs() < COURSE_M * 0.5);
+                near <= 0.0 && far >= 0.0 && is_by && aside_of(pair[0], pair[1]) < 1.0
+            })
+        });
+        let Some(mut line) = under.map(|index| lines.swap_remove(index)) else {
+            return course;
+        };
+        let leads_on = |line: &[(f64, f64)]| {
+            line.windows(2)
+                .filter(|pair| aside_of(pair[0], pair[1]) < 1.0)
+                .any(|pair| (pair[1].1 - pair[0].1) * ahead > 0.0)
+        };
+        if !leads_on(&line) {
+            line.reverse();
+        }
+        let first = line
+            .windows(2)
+            .position(|pair| aside_of(pair[0], pair[1]) < 1.0)
+            .map_or(line.len(), |index| index + 1);
+        course.extend(line.drain(first..));
+        loop {
+            let end = course.last().copied().unwrap_or_default();
+            if end.0.hypot(end.1) > COURSE_M {
+                return course;
+            }
+            let meets = |point: Option<&(f64, f64)>| {
+                point.is_some_and(|point| (point.0 - end.0).hypot(point.1 - end.1) < JOINS_M)
+            };
+            let next = lines
+                .iter()
+                .position(|line| meets(line.first()) || meets(line.last()));
+            let Some(mut line) = next.map(|index| lines.swap_remove(index)) else {
+                return course;
+            };
+            if !meets(line.first()) {
+                line.reverse();
+            }
+            course.extend(line.drain(1..));
+        }
+    }
+
     /// Whether a place is this near the middle of a wide path, in metres.
     fn is_by_wide_path(&self, at: Geodetic, within_m: f64) -> bool {
         let place = at.to_ecef();
@@ -156,12 +271,14 @@ impl Town {
 
     /// Notes whether there is a race now. Whoever is to run in one that begins comes from
     /// out of sight.
-    pub(super) fn set_race(&mut self, is_on: bool) {
+    pub(super) fn set_race(&mut self, morning: Option<RaceMorning>) {
+        self.race_morning = morning;
+        let is_on = morning.is_some_and(|morning| morning.waves_gone > 0);
         if is_on && !self.race_is_on && self.has_looked_for_races {
             let slots = self
                 .stretches
-                .values_mut()
-                .flatten()
+                .tiles_mut()
+                .flat_map(|(_, list)| list)
                 .flat_map(|stretch| &mut stretch.slots);
             for slot in slots.filter(|slot| slot.races) {
                 slot.has_left = true;
@@ -175,14 +292,15 @@ impl Town {
     /// Nobody sees either happen. Returns where one was put up, if one was.
     pub(super) fn set_arches_up(
         &mut self,
-        turns: &Turns,
+        turns: &StreetTurns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
         physics: &mut dyn PhysicsPort,
         world: &mut World,
     ) -> Option<Geodetic> {
-        if self.race_is_on {
+        // It stands from when people gather there.
+        if self.race_morning.is_some() {
             self.look_for_arches(ceded, ground);
         }
         let mut put_up = None;
@@ -192,7 +310,7 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
-            let is_on = turns.at(at).has_race;
+            let is_on = turns.at(at).race.is_some();
             let first_seen = arch.seen.is_none();
             arch.seen = (near_m < APPEAR_WITHIN_M).then_some(is_on);
             let unseen = near_m > INDOORS_BEYOND_M;
@@ -221,7 +339,7 @@ impl Town {
     fn look_for_arches(&mut self, ceded: &[ServerArea], ground: &GroundTiles) {
         let turn_m = self.running.race_turn_m;
         let one_in = self.running.race_one_tile_in.max(1.0) as u64;
-        for (tile, stretches) in &self.stretches {
+        for (tile, stretches) in self.stretches.iter() {
             let salted = (u64::from(tile.x) << 32) ^ u64::from(tile.y) ^ ARCH_SALT;
             let id = SeededRng::new(salted).next_u64();
             let is_known = self.arches.iter().any(|arch| arch.tile == *tile);
@@ -362,9 +480,27 @@ impl PlayServer {
                 format!("Race {clock}. {left_m:.0} m along the path to the turn")
             });
         }
+        if let Some(said) = self.gathering_prompt(player) {
+            return Some(said);
+        }
         self.race_to_join(player, seconds)?;
         let pay = money_text(self.town.running.result(0, 0.0).cents);
         Some(format!("Press E to run the race. The first gets {pay}"))
+    }
+
+    /// What a player under the arch of a race that has not begun is told.
+    fn gathering_prompt(&self, player: &Player) -> Option<String> {
+        let morning = self.town.race_morning?;
+        let next_in_h = morning.next_in_h.filter(|_| morning.waves_gone == 0)?;
+        let is_under = self.town.arches_up().any(|arch| {
+            let (away_m, up_m) = apart(player.place, arch.at);
+            away_m < AT_ARCH_M && up_m.abs() < LEVEL_M
+        });
+        let minutes = (next_in_h * 60.0).ceil().max(1.0);
+        is_under.then(|| match minutes as u32 {
+            1 => "The race starts in 1 minute".to_owned(),
+            minutes => format!("The race starts in {minutes} minutes"),
+        })
     }
 
     /// The use key under the arch of a race. Returns whether it was for that.
@@ -432,6 +568,7 @@ impl PlayServer {
                 } else {
                     told.push_str(" Well run!");
                 }
+                told.push_str(" Here is your medal.");
                 if let Some(player) = self.players.get_mut(&peer) {
                     let money = &mut player.inventory.money_cents;
                     *money = money.saturating_add(result.cents);

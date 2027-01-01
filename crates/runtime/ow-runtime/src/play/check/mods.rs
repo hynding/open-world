@@ -6,7 +6,10 @@
 //! gets the item by using the place, with a sound that comes in a file. The
 //! files have come by then, as they were. A second mod asks for nothing: what it
 //! tries to change is refused, and it is stopped when it runs without end,
-//! while the first goes on. Then the recording is played back and must come
+//! while the first goes on. A third builds on the first: it has other words at the wall,
+//! hears from the script of the first that the wall was used, and shows a panel. What is
+//! chosen there begins an event, which everybody near is told of and which ends by itself.
+//! Then the recording is played back and must come
 //! to the same world.
 
 use super::replay::replay;
@@ -68,6 +71,7 @@ fn joined() {
 
 fn used(place) {
     play_sound_at(place, \"gong.wav\", 20);
+    raise(\"used\", place);
     keep(\"uses\", kept(\"uses\") + 1);
     if metres_to(place) < 3.0 && give(\"token\") {
         give_money(1234);
@@ -99,6 +103,55 @@ fn tick(seconds) {
 end script
 ";
 
+/// A mod that builds on the one with the wall.
+const FAIR: &str = "\
+mod check-fair
+title Check fair
+version 1.0
+for 1
+needs check-wall 1.0
+
+change check-wall
+use wall 2 touch the wall of the fair
+end change
+
+panel menu
+title Fair
+text ?
+button open Open the fair
+button shut Shut it
+end panel
+
+event opening
+title Opening
+about All are welcome.
+lasts 2 seconds
+near gate 50
+end event
+
+model gate
+piece box 0 5 0 0.1 0.1 0.1 1 1 1
+end model
+
+script
+fn heard(from, name, value) {
+    set_words(\"menu\", \"text\", from + \" \" + name + \" \" + value);
+    set_words(\"menu\", \"shut\", \"\");
+    show_panel(\"menu\");
+}
+
+fn pressed(panel, button) {
+    if panel == \"menu\" && button == \"open\" && begin_event(\"opening\") {
+        show_board(\"The fair is open.\");
+    }
+}
+
+fn event_ended(event) {
+    if !going_on(event) { show_board(\"The fair is over.\"); }
+}
+end script
+";
+
 /// What the check of mods measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ModsReport {
@@ -119,8 +172,16 @@ fn mods(coast: &Coast) -> Result<Vec<Mod>, String> {
     let wall = format!(
         "{WALL}place wall wall {lat:.8} {lon:.8} 0\nuse wall 2 touch the wall\n{WALL_SCRIPT}"
     );
+    // Beside the wall, where the event is, and out of the way.
+    let gate = coast.place(-20.0, WALL_NORTH_M);
+    let (lat, lon) = (gate.latitude_deg(), gate.longitude_deg());
+    let fair = format!("{FAIR}place gate gate {lat:.8} {lon:.8} 0\n");
     let mut mods = Vec::new();
-    for (text, files) in [(wall.as_str(), files()), (ROGUE, Files::new())] {
+    for (text, files) in [
+        (fair.as_str(), Files::new()),
+        (wall.as_str(), files()),
+        (ROGUE, Files::new()),
+    ] {
         let it = Mod::parse(text).and_then(|mut it| it.bring(files).map(|()| it));
         mods.push(it.map_err(|error| error.to_string())?);
     }
@@ -172,7 +233,7 @@ pub fn check_mods(
     {
         let shared = lock(&session.shared);
         let here = &shared.mods;
-        expect(here.mods.len() == 2 && here.feet.len() == 1, || {
+        expect(here.mods.len() == 3 && here.feet.len() == 2, || {
             format!("the client was told of {} mods", here.mods.len())
         })?;
         let things = here.mods.first().map(|it| &it.things);
@@ -209,7 +270,7 @@ pub fn check_mods(
     session.set(|input| input.forward = 0.0);
     session.run("standing at the wall", 0.5)?;
     let prompt = session.status().prompt;
-    expect(prompt.contains("touch the wall"), || {
+    expect(prompt.contains("touch the wall of the fair"), || {
         format!("the wall cannot be used: {prompt:?}")
     })?;
     session.set(|input| input.use_presses += 1);
@@ -229,6 +290,41 @@ pub fn check_mods(
             )
         },
     )?;
+    let panel = [
+        "Check fair: Fair",
+        "check-wall used wall",
+        "1 Open the fair",
+        "0 Close",
+    ];
+    expect(status.panel == panel, || {
+        format!(
+            "the panel of the third mod is not shown: {:?}",
+            status.panel
+        )
+    })?;
+    session.set(|input| {
+        input.choice = 1;
+        input.choice_presses += 1;
+    });
+    session.run("opening the fair", 0.5)?;
+    let status = session.status();
+    expect(
+        status.panel.is_empty()
+            && status.prompt == "Check fair: Opening. All are welcome."
+            && status.scenario_text == "The fair is open.",
+        || {
+            format!(
+                "the event did not begin: {:?}, {:?}, {:?}",
+                status.panel, status.prompt, status.scenario_text
+            )
+        },
+    )?;
+    session.run("waiting for the fair to end", 2.5)?;
+    let status = session.status();
+    expect(status.scenario_text == "The fair is over.", || {
+        format!("the event did not end: {:?}", status.scenario_text)
+    })?;
+
     let heard = lock(&session.shared).mod_sounds.clone();
     let gong = ModSound {
         file: 1,

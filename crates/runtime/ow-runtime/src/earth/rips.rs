@@ -45,7 +45,7 @@ const LOOKED_EVERY_S: f64 = 2.0;
 /// and how wide it is from its middle to its edge, in metres.
 const FLECKS: usize = 1_100;
 const LASTS_S: (f64, f64) = (9.0, 24.0);
-const LONG_M: (f64, f64) = (0.1, 0.5);
+const LONG_M: (f64, f64) = (0.06, 0.3);
 const WIDE_SHARE: f64 = 0.34;
 /// How many lines the foam gathers in, and how far from the middle of one it lies, as shares of
 /// half the width of a rip.
@@ -294,10 +294,10 @@ impl Rip {
             let first = mesh.positions.len() as u32;
             for corner in 0..CORNERS {
                 let turn = f64::from(corner) / f64::from(CORNERS) * TAU + fleck.turned_rad;
-                let ragged =
-                    0.72 + 0.28 * (f64::from(corner) * 2.4 + fleck.turned_rad * 37.0).sin();
+                let ragged = 0.62
+                    + 0.38 * (f64::from(corner * corner) * 2.4 + fleck.turned_rad * 37.0).sin();
                 let edge = ahead * (turn.cos() * long * ragged) as f32
-                    + beside * (turn.sin() * long * WIDE_SHARE) as f32;
+                    + beside * (turn.sin() * long * ragged * WIDE_SHARE) as f32;
                 mesh.positions.push((middle + edge).to_array());
                 mesh.normals.push([0.0, 1.0, 0.0]);
             }

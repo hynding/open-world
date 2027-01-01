@@ -48,6 +48,7 @@ const ON_FOOT: &[Doing] = &[
     ("Push", &[Key::Q], Use::Press),
     HOOK,
     ("Wings and packs", &[Key::F], Use::Press),
+    ("Wheel of what you can hold", &[Key::Tab], Use::Press),
 ];
 
 /// What can be done whatever else is.
@@ -155,10 +156,17 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Lean forward", &[Key::ShiftLeft], Use::Hold),
             ],
         ),
-        PlayerActivity::Boating
-        | PlayerActivity::JetSkiing
-        | PlayerActivity::Paddling
-        | PlayerActivity::Kayaking => (
+        PlayerActivity::Boating => (
+            "On the water",
+            &[
+                ("Go and go back", AHEAD, Use::Hold),
+                ("Steer", SIDES, Use::Hold),
+                ("Trim the bow up", UP, Use::Hold),
+                ("Trim the bow down", DOWN, Use::Hold),
+                ("Get off", USE, Use::Press),
+            ],
+        ),
+        PlayerActivity::JetSkiing | PlayerActivity::Paddling | PlayerActivity::Kayaking => (
             "On the water",
             &[
                 ("Go and go back", AHEAD, Use::Hold),

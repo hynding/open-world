@@ -316,6 +316,7 @@ core crate, and any exception to the engineering standards.
 | [0359](0359-harbour-seals-where-sea-lions-might-be.md) | Harbour seals where sea lions might be |
 | [0360](0360-what-is-in-view-is-sent-again-by-turns.md) | What is in view is sent again by turns |
 | [0361](0361-leaves-thin-out-before-whom-the-camera-follows.md) | Leaves thin out before whom the camera follows |
+| [0362](0362-shops-are-shut-for-the-night.md) | Shops are shut for the night |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -613,11 +614,48 @@ core crate, and any exception to the engineering standards.
 | [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
 | [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
 | [1390](1390-names-give-way-to-what-a-player-is-told.md) | The names of streets and shops give way to what a player is told |
+| [1400](1400-the-camera-keeps-to-the-middle-of-a-storm-drain.md) | The camera keeps to the middle of a storm drain |
+| [1401](1401-waves-and-rips-are-for-open-shores.md) | Waves and rip currents are for open shores |
+| [1402](1402-nobody-swims-up-through-what-floats-over-them.md) | Nobody swims up through what floats over them |
 | [1410](1410-stunts-come-from-how-a-thing-rides.md) | Stunts come from how a thing rides, and are measured beside it |
 | [1411](1411-trouble-in-the-streets-uses-what-is-there.md) | Trouble in the streets uses the drivers, crews and figures that are there |
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |
+| [1430](1430-what-is-out-of-reach-is-passed-over-first.md) | What is surely out of reach is passed over before it is measured |
+| [1431](1431-what-dies-away-in-a-note-is-multiplied-on.md) | What dies away in a note is multiplied on |
 | [1440](1440-wheels-fold-and-flaps-come-down.md) | A jet, a heavy helicopter, wheels that fold and flaps |
 | [1441](1441-loads-on-a-line-stay-bodies.md) | What a helicopter lifts stays a body in the physics |
+| [1450](1450-missions-are-made-sheet-by-sheet.md) | A mission is made in the game, sheet by sheet |
+| [1451](1451-what-goes-on-beside-the-scenes.md) | What goes on beside the scenes stands in lines of its own |
+| [1452](1452-a-players-mission-on-a-server.md) | What a player's mission may do to a server's world |
+| [1453](1453-what-somebody-did-becomes-a-mission.md) | What somebody did in free play becomes a mission |
+| [1460](1460-what-is-far-from-everybody-takes-turns.md) | Players spread over the map cost what is near them, and the far takes turns |
+| [1461](1461-clients-and-servers-compare-what-they-hold.md) | Clients and servers compare what they hold |
+| [1462](1462-players-tell-of-other-players.md) | Players tell of other players |
+| [1463](1463-watching-instead-of-playing.md) | Players watch instead of playing |
+| [1464](1464-places-where-nobody-can-be-harmed.md) | Places where nobody can be harmed |
+| [1480](1480-a-mod-changes-another-in-its-text.md) | A mod changes another in its text, before anybody is told of either |
+| [1481](1481-events-and-panels-of-mods.md) | Events and panels are lines of a mod, and what comes of them is its script's |
+| [1482](1482-a-bundle-is-a-zip-that-packs-nothing.md) | A bundle is a ZIP archive that packs nothing |
+| [1483](1483-tables-say-what-there-is.md) | Tables in the code say what there is, and pages are made from them |
+| [1490](1490-headphones-hear-through-a-computed-head.md) | Who wears headphones hears through a head that is worked out, not measured |
+| [1491](1491-a-step-is-of-the-ground-and-of-the-shoe.md) | A step is made of the ground and of the shoe |
+| [1492](1492-a-score-is-written-as-it-is-played.md) | The score is written as it is played, and follows what happens |
+| [1500](1500-a-sixth-library-of-models.md) | A sixth library of models, for gardens, farms, roads and feasts |
+| [1501](1501-tiles-write-kinds-of-things-in-wide-numbers.md) | Tiles write kinds of things in wide numbers |
+| [1502](1502-things-on-docks-come-down-and-move.md) | Things on docks come down and can be moved |
+| [1510](1510-what-can-be-used-is-told-with-the-status.md) | What can be used is told with the player's status |
+| [1511](1511-what-is-held-is-chosen-from-a-wheel.md) | What is held is chosen from a wheel |
+| [1512](1512-a-steady-view-is-a-setting-of-four-steps.md) | A steady view is a setting of four steps |
+| [1513](1513-one-hand-plays-with-any-device.md) | One hand plays with any device |
+| [1514](1514-the-globe-has-its-season-and-weather-in-a-list.md) | The globe has its season and weather in a list |
+| [1515](1515-heights-are-measured-between-pins.md) | Heights are measured between pins |
+| [1516](1516-what-death-is-follows-from-a-rule.md) | What death is follows from a rule |
+| [1517](1517-the-storage-port-says-how-much-room-is-left.md) | The storage port says how much room is left |
+| [1520](1520-car-parks-get-their-roofs-and-arms-from-their-own-shape.md) | Car parks get their solar roofs and barrier arms from their own shape |
+| [1521](1521-grass-is-trampled-where-it-is-drawn.md) | Grass is trampled where it is drawn |
+| [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
+| [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
+| [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
 | [1550](1550-what-goes-on-goes-by-the-weather-there.md) | What goes on at a place goes by the weather there, not by the first player's |
 | [1551](1551-what-was-taken-today-is-kept.md) | Flowers, oranges, drawers and purses taken today stay taken after a restart |
 | [1552](1552-two-at-one-thing.md) | Two players at one tent, purse, question, load or chase |

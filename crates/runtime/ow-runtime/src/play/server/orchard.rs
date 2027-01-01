@@ -5,6 +5,7 @@
 //! was picked is kept with the world.
 
 use super::damage::StandingKey;
+use super::offered::Sight;
 use super::{PlayServer, Player};
 use crate::ServerContext;
 use ow_character::Mode;
@@ -88,6 +89,18 @@ impl PlayServer {
             }
         }
         nearest.map(|(_, key)| key)
+    }
+
+    /// The tree a player could pick an orange from.
+    pub(super) fn orange_sight(&self, player: &Player, seconds: f64) -> Option<Sight> {
+        let key = self.orange_tree(player, seconds)?;
+        let (_, foot) = self.damage.planted().find(|(other, _)| *other == key)?;
+        let mut tiles = self.ground.built_tiles();
+        let tile = tiles.find(|tile| tile.id == key.0)?;
+        let tree = tile.trees.get(key.1.index as usize)?;
+        let wide_m = f64::from(tree.crown_radius_m) * 2.0;
+        let size_m = (wide_m, f64::from(tree.height_m), wide_m);
+        Some(Sight::spot(ow_geo::Geodetic::from_ecef(foot), 0.0, size_m))
     }
 
     /// What the use control would do under an orange tree.

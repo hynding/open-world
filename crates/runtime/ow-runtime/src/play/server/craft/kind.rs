@@ -119,6 +119,16 @@ pub(in crate::play::server) enum Craft {
 }
 
 impl Craft {
+    /// How it is off the ground or on one wheel, for what can be.
+    pub(in crate::play::server) fn flight(&self) -> Option<&Flight> {
+        match self {
+            Self::Bike(bike) | Self::DirtBike(bike) | Self::Cycle(bike) | Self::DockCycle(bike) => {
+                Some(&bike.flight)
+            }
+            _ => None,
+        }
+    }
+
     /// Whether it is a jet or a heavy helicopter, which need more room than the light ones.
     pub(in crate::play::server) fn is_large(&self) -> bool {
         matches!(
@@ -131,16 +141,6 @@ impl Craft {
                 ..
             }
         )
-    }
-
-    /// How it is off the ground or on one wheel, for what can be.
-    pub(in crate::play::server) fn flight(&self) -> Option<&Flight> {
-        match self {
-            Self::Bike(bike) | Self::DirtBike(bike) | Self::Cycle(bike) | Self::DockCycle(bike) => {
-                Some(&bike.flight)
-            }
-            _ => None,
-        }
     }
 
     /// Whether it comes out of the bag of whoever rides it, and goes back into it.

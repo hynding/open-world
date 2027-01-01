@@ -23,8 +23,11 @@ use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_sound::NoiseKind;
-use ow_wildlife::{Group, Habitat, Species, WildlifeRules};
+use ow_wildlife::{Group, Habitat, Species, TerritoryRules, WildlifeRules};
+use rivals::Told;
 use std::collections::BTreeMap;
+
+mod rivals;
 
 /// The number of cells to a degree of latitude: cells about 280 m across.
 const CELLS_PER_DEGREE: f64 = 400.0;
@@ -128,6 +131,7 @@ struct Beast {
 /// The animals.
 pub(super) struct Wildlife {
     pub(super) rules: WildlifeRules,
+    territory: TerritoryRules,
     groups: Vec<GroupUnit>,
     since_looked: u64,
     /// What was last written to the log.
@@ -139,6 +143,10 @@ pub(super) struct Wildlife {
     /// How many times a bird has fallen on a fish, and one animal run after another.
     plunges: u32,
     chases: u32,
+    /// How many times one has set off after a rival on its ground, and when it was last asked
+    /// who strays.
+    driven_off: u32,
+    asked: u64,
 }
 
 /// How the animals of a session are, kept as a resource of the server's
@@ -158,6 +166,8 @@ pub struct WildlifeWatch {
     pub plunges: u32,
     /// How many times one animal has set off after another.
     pub chases: u32,
+    /// How many times one has set off after a rival that was on its ground.
+    pub driven_off: u32,
 }
 
 /// The parts of an animal of a species that is so large against a grown one.
@@ -219,9 +229,10 @@ impl GroupUnit {
 }
 
 impl Wildlife {
-    pub(super) fn new(rules: WildlifeRules) -> Self {
+    pub(super) fn new(rules: WildlifeRules, territory: TerritoryRules) -> Self {
         Self {
             rules,
+            territory,
             groups: Vec::new(),
             since_looked: LOOK_EVERY_TICKS,
             told: String::new(),
@@ -229,6 +240,8 @@ impl Wildlife {
             leaps: 0,
             plunges: 0,
             chases: 0,
+            driven_off: 0,
+            asked: 0,
         }
     }
 
@@ -253,6 +266,7 @@ impl Wildlife {
             leaps: self.leaps,
             plunges: self.plunges,
             chases: self.chases,
+            driven_off: self.driven_off,
         }
     }
 
@@ -749,6 +763,24 @@ impl PlayServer {
                 beasts.map(move |beast| (species, beast.place.to_ecef()))
             })
             .collect();
+        let watchers: Vec<DVec3> = players.iter().map(|(at, ..)| *at).collect();
+        let seconds = context.clock.simulated_seconds();
+        for told in self.wildlife.hold_ground(dt, &watchers, seconds) {
+            let words = match told {
+                Told::Strays(species, away_m) => format!(
+                    "a {} strays to the ground of a neighbour {away_m:.0} m off",
+                    species.name()
+                ),
+                Told::SetsOff(species, rival, place) => format!(
+                    "a {} drives a {} off its ground at {:.6}, {:.6}",
+                    species.name(),
+                    rival.name(),
+                    place.latitude_deg(),
+                    place.longitude_deg()
+                ),
+            };
+            context.ports.telemetry.log(Severity::Info, "play", &words);
+        }
         for unit in &mut self.wildlife.groups {
             let species = unit.group.species;
             let (low, high) = species.height_band_m();

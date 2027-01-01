@@ -5,11 +5,15 @@
 //! high water and rests; by low water the sea must have left them standing on
 //! the sand. In the other a player sits in the boat, which must go down with
 //! the sea. Where the adapter has triangle meshes, a player in a third stands on a dock that
-//! must go down with it as well. All are told where it stands, and that must be where it stood on
+//! must go down with it as well, and takes one of the things that stand about there apart with a
+//! wrench, which must have gone down too. All are told where it stands, and that must be where it stood on
 //! the day.
 
+use super::equipment::from_bag;
+use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
+use crate::play::DamageWatch;
 use ow_built::PavedKind;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
@@ -30,6 +34,10 @@ const BOAT_NORTH_M: f64 = -78.0;
 /// it is, and how far north of the start the player waits on it, in metres.
 const DOCK_M: ((f64, f64), (f64, f64)) = ((14.0, -75.0), (3.0, 60.0));
 const WAITS_NORTH_M: f64 = -95.0;
+/// How far apart they stop on the way back to look for something to take apart, in metres, and
+/// how many times at most.
+const STOPS_APART_M: f64 = 1.5;
+const MOST_STOPS: u32 = 20;
 /// How high its deck is over the sea, in metres.
 const DECK_OVER_M: f64 = 0.5;
 /// The highest and the lowest level of the sea on the day, in metres, and how
@@ -72,6 +80,7 @@ impl Reach {
 /// Begins a session on the morning of the tide.
 fn morning(physics: Box<dyn PhysicsPort>, coast: Coast) -> Result<Session, String> {
     let mut session = Session::start(physics, coast, |config| {
+        config.carries = vec![("wrench".to_owned(), 1)];
         config.start_time = WorldTime::from_utc(2022, 12, 23, FROM_UTC_H, 0, 0.0);
         for (name, value) in [("tide.enabled", 1.0), ("time.speed", CLOCK_TIMES)] {
             let _ = config.rules.set(name, value);
@@ -106,6 +115,33 @@ fn wait_for_low_water(session: &mut Session) -> Result<(Reach, f64), String> {
     let at_high_m = above_m(&|level_m| level_m > sea.1 - NEAR_TURN_M);
     let at_low_m = above_m(&|level_m| level_m < sea.0 + NEAR_TURN_M);
     Ok((sea, sea.1 - sea.0 + at_high_m - at_low_m))
+}
+
+/// Has a player on the dock find something that stands there, take it apart and put it together
+/// again.
+fn take_apart_on_the_dock(session: &mut Session) -> Result<(), String> {
+    let mut said = String::new();
+    for stop in 0..MOST_STOPS {
+        let north_m = WAITS_NORTH_M + f64::from(stop) * STOPS_APART_M;
+        let to = (DOCK_M.0.0, north_m);
+        walk_to(session, "going along the dock", to, 0.5, 20.0)?;
+        session.set(|input| input.forward = 0.0);
+        session.run("looking about", 0.5)?;
+        said = from_bag(session, "Wrench", false)?.panel[1].clone();
+        if said.contains("you took the") {
+            break;
+        }
+    }
+    let seen: DamageWatch = resource(session);
+    expect(
+        said.contains("you took the") && seen.fittings_down == 1,
+        || format!("nothing on the dock could be taken apart: {said:?}, {seen:?}"),
+    )?;
+    session.run("it lying there", 1.0)?;
+    let told = from_bag(session, "Wrench", false)?;
+    expect(told.panel[1].contains("together again"), || {
+        format!("it was not put back on the dock: {:?}", told.panel)
+    })
 }
 
 /// Lets the tide go out under a swimmer and a boat on the adapters `physics`
@@ -212,6 +248,7 @@ fn on_the_dock(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
         is_on_foot && (fell_m - sea_fell_m).abs() < LEVEL_SLACK_M,
         || format!("the sea fell {sea_fell_m:.2} m and the dock {fell_m:.2} m"),
     )?;
+    take_apart_on_the_dock(&mut session)?;
     Ok((fell_m, session.frames))
 }
 

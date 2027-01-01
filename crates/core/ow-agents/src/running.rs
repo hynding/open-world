@@ -26,6 +26,15 @@ rule_struct! {
         race_from_hour: 8.0,
         /// The hour of the day at which it is over.
         race_until_hour: 11.0,
+        /// How long before that people gather at the arch, in hours.
+        race_gathers_h: 0.75,
+        /// How many groups set out one after another, the fastest first and those who walk
+        /// last, and how many minutes apart.
+        race_waves: 6.0,
+        /// How many minutes lie between two groups.
+        race_waves_apart_min: 15.0,
+        /// How many wait at the arch for the next group to set out, once it is nearly time.
+        race_waiting: 18.0,
         /// They are held while at least this share of those who would be out are not
         /// kept in by the weather, from 0 to 1.
         race_weather: 0.5,
@@ -53,6 +62,9 @@ const RACE_DAYS: [f64; 7] = [3.0, 2.0, 1.0, 0.0, 6.0, 5.0, 4.0];
 /// Mixed into somebody's number to settle whether they run, and how fast in a race.
 const RUN_SALT: u64 = 0x0072_756e;
 const RACE_SALT: u64 = 0x7261_6365;
+/// The same for which group they are in, and whether they are among those who are out.
+const WAVE_SALT: u64 = 0x7761_7665;
+const OUT_SALT: u64 = 0x006F_7574;
 
 /// How a race ended for somebody.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +77,92 @@ pub struct RaceResult {
     pub cents: i64,
 }
 
+/// How many groups are on their way at once, and how fast the first and the last of them go
+/// against what somebody runs in a race, as shares.
+const WAVES_OUT: u32 = 3;
+const FIRST_PACE: f64 = 1.1;
+const LAST_PACE: f64 = 0.45;
+/// How much of a full course is taken by the first group, and once the last is on its way until
+/// the end, as shares.
+const FIRST_SHARE: f64 = 0.45;
+const END_SHARE: f64 = 0.12;
+const MINUTES_PER_HOUR: f64 = 60.0;
+
+/// How far the morning of a race has come.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RaceMorning {
+    /// How many groups have set out.
+    pub waves_gone: u32,
+    /// In how many hours the next one does, if one does.
+    pub next_in_h: Option<f64>,
+    /// How long ago the last that has set out did, in hours.
+    pub since_h: f64,
+    /// How many of the runners there is room for are out, 0 to 1.
+    pub share: f64,
+}
+
 impl RunRules {
+    /// How far the morning of a race has come at a moment of local time, from when people
+    /// gather until it is over. Local time and the weather are as for
+    /// [`RunRules::race_is_held`].
+    pub fn race_morning(&self, local_hours: f64, outdoor_share: f64) -> Option<RaceMorning> {
+        let hour = local_hours.rem_euclid(24.0);
+        let gathers = self.race_from_hour - self.race_gathers_h.max(0.0);
+        // Whoever gathers does so for what is held a little later.
+        let held_hours = local_hours + (self.race_from_hour - hour).max(0.0);
+        if hour < gathers || !self.race_is_held(held_hours, outdoor_share) {
+            return None;
+        }
+        let since_h = hour - self.race_from_hour;
+        let waves = self.race_waves.clamp(1.0, 60.0).floor() as u32;
+        let apart_h = (self.race_waves_apart_min / MINUTES_PER_HOUR).max(1e-3);
+        if since_h < 0.0 {
+            return Some(RaceMorning {
+                waves_gone: 0,
+                next_in_h: Some(-since_h),
+                since_h: 0.0,
+                share: 0.0,
+            });
+        }
+        let gone = ((since_h / apart_h) as u32).saturating_add(1).min(waves);
+        let last_h = since_h - f64::from(gone - 1) * apart_h;
+        let share = if gone < waves {
+            let more = f64::from(gone - 1) / f64::from(WAVES_OUT - 1);
+            (FIRST_SHARE + (1.0 - FIRST_SHARE) * more).min(1.0)
+        } else {
+            let left_h =
+                self.race_until_hour - self.race_from_hour - f64::from(waves - 1) * apart_h;
+            1.0 - (1.0 - END_SHARE) * (last_h / left_h.max(1e-3)).clamp(0.0, 1.0)
+        };
+        Some(RaceMorning {
+            waves_gone: gone,
+            next_in_h: (gone < waves).then_some(apart_h - last_h),
+            since_h: last_h,
+            share,
+        })
+    }
+
+    /// How fast somebody of a number goes who sets out with a group, 0 for the first, in
+    /// metres per second.
+    pub fn wave_pace_m_s(&self, who: u64, wave: u32) -> f64 {
+        let last = (self.race_waves.clamp(1.0, 60.0) - 1.0).max(1.0);
+        let share = (f64::from(wave) / last).min(1.0);
+        self.race_pace_m_s(who) * (FIRST_PACE + (LAST_PACE - FIRST_PACE) * share)
+    }
+
+    /// Which group somebody of a number is in who is out on the course by now, 0 for the first.
+    pub fn wave_of(&self, who: u64, morning: &RaceMorning) -> u32 {
+        let latest = morning.waves_gone.saturating_sub(1);
+        let out = WAVES_OUT.min(morning.waves_gone).max(1);
+        let back = SeededRng::new(who).fork(WAVE_SALT).index(out as usize) as u32;
+        latest.saturating_sub(back)
+    }
+
+    /// Whether somebody of a number is out on the course by now.
+    pub fn is_out_in(&self, who: u64, morning: &RaceMorning) -> bool {
+        SeededRng::new(who).fork(OUT_SALT).next_f64() < morning.share
+    }
+
     /// How fast somebody of a number and an age in years runs, in metres per second, if
     /// they are one of those who run. `on_path` says whether they are out on a wide path
     /// without cars.
@@ -156,6 +253,38 @@ mod tests {
             !rules.race_is_held(20_079.0 * 24.0 + 9.0, 0.2),
             "in the rain"
         );
+    }
+
+    #[test]
+    fn a_race_takes_the_whole_morning_from_the_gathering_to_the_last_who_walk() {
+        let rules = RunRules::default();
+        let at = |hour: f64| rules.race_morning(20_079.0 * 24.0 + hour, 1.0);
+        assert!(at(7.0).is_none() && at(11.1).is_none());
+        let gathers = at(7.5).unwrap();
+        assert_eq!((gathers.waves_gone, gathers.share), (0, 0.0));
+        assert!((gathers.next_in_h.unwrap() - 0.5).abs() < 1e-9);
+        assert_eq!(at(8.1).unwrap().waves_gone, 1);
+        assert_eq!(at(8.3).unwrap().waves_gone, 2);
+        let full = at(9.0).unwrap();
+        assert_eq!((full.waves_gone, full.share), (5, 1.0));
+        let late = at(10.9).unwrap();
+        assert!(late.next_in_h.is_none() && late.share < 0.2, "{late:?}");
+        // The first run fast, and the last walk.
+        let pace = |wave| {
+            (0..200)
+                .map(|who| rules.wave_pace_m_s(who, wave))
+                .sum::<f64>()
+                / 200.0
+        };
+        assert!(
+            pace(0) > 3.5 && (1.2..2.0).contains(&pace(5)),
+            "{}",
+            pace(5)
+        );
+        assert!((0..200).all(|who| (2..5).contains(&rules.wave_of(who, &full))));
+        assert!((0..200).all(|who| rules.wave_of(who, &at(8.1).unwrap()) == 0));
+        // Nobody gathers on the day before.
+        assert!(rules.race_morning(20_078.0 * 24.0 + 7.5, 1.0).is_none());
     }
 
     #[test]

@@ -26,10 +26,28 @@
 //! end kept | You kept the ring.
 //! ```
 //!
-//! `then`, `do` and `need` belong to the `step`, `answer`, `way` or `end`
-//! before them. Whatever has no `then` goes on to the next step.
+//! `then`, `do` and `need` belong to the `step`, `answer`, `way`, `when` or
+//! `end` before them. Whatever has no `then` goes on to the next step.
+//!
+//! What goes on around the steps stands in `when` lines, after the cast and
+//! the things: each comes about once, whatever step the player is at, as soon
+//! as its goal is reached and what it needs was noted. `when wait 90` is a
+//! minute and a half after the mission was taken on, so that a run of them is
+//! a timeline of weather and events. One with a `then` leads somewhere.
+//!
+//! ```text
+//! when wait 1
+//! do weather overcast
+//! when wait 90
+//! do weather a storm
+//! do event quake 6.2
+//! do tell The ground! Get away from the walls.
+//! when harm rosa
+//! then sorry
+//! ```
 
 use crate::{Goal, Scenario, Step};
+use ow_weather::WeatherKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// The word that ends a mission with nothing decided: it is offered again.
@@ -106,6 +124,111 @@ pub enum Pose {
     Dances,
 }
 
+/// Something a mission has happen in the world around the player.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Happening {
+    /// An earthquake of this magnitude.
+    Quake(f64),
+    /// A storm surge that rises so many metres.
+    Surge(f64),
+    /// A tsunami that comes up so many metres, with its warning before.
+    Tsunami(f64),
+    /// The power goes for so many seconds.
+    PowerCut(f64),
+    /// A steep bank by a road comes down.
+    Landslide,
+    /// A water main bursts under the road.
+    WaterMain,
+    /// A gas main leaks.
+    GasLeak,
+    /// Somebody is missing in the hills.
+    LostHiker,
+    /// Bees hang in a tree.
+    Bees,
+    /// An aeroplane comes down on a beach.
+    Landing,
+    /// An aeroplane comes down in the water.
+    Ditching,
+    /// A road falls in.
+    Sinkhole,
+    /// A driver comes along a street the wrong way.
+    WrongWay,
+}
+
+impl Happening {
+    /// One of each kind, as strong as it is offered.
+    pub const ALL: [Self; 13] = [
+        Self::Quake(6.0),
+        Self::Surge(2.0),
+        Self::Tsunami(3.0),
+        Self::PowerCut(60.0),
+        Self::Landslide,
+        Self::WaterMain,
+        Self::GasLeak,
+        Self::LostHiker,
+        Self::Bees,
+        Self::Landing,
+        Self::Ditching,
+        Self::Sinkhole,
+        Self::WrongWay,
+    ];
+
+    /// The kind as a scenario file writes it.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Quake(_) => "quake",
+            Self::Surge(_) => "surge",
+            Self::Tsunami(_) => "tsunami",
+            Self::PowerCut(_) => "power-cut",
+            Self::Landslide => "landslide",
+            Self::WaterMain => "water-main",
+            Self::GasLeak => "gas-leak",
+            Self::LostHiker => "lost-hiker",
+            Self::Bees => "bees",
+            Self::Landing => "landing",
+            Self::Ditching => "ditching",
+            Self::Sinkhole => "sinkhole",
+            Self::WrongWay => "wrong-way",
+        }
+    }
+
+    /// How strong it is, where it can be more or less: a magnitude, metres or seconds.
+    pub fn size(self) -> Option<f64> {
+        match self {
+            Self::Quake(size) | Self::Surge(size) | Self::Tsunami(size) | Self::PowerCut(size) => {
+                Some(size)
+            }
+            _ => None,
+        }
+    }
+
+    /// The least and the most of it that a mission may ask for, and the step between two
+    /// sizes that are offered.
+    pub fn sizes(self) -> (f64, f64, f64) {
+        match self {
+            Self::Quake(_) => (4.0, 8.0, 0.5),
+            Self::Surge(_) => (0.5, 5.0, 0.5),
+            Self::Tsunami(_) => (1.0, 10.0, 1.0),
+            Self::PowerCut(_) => (10.0, 600.0, 10.0),
+            _ => (0.0, 0.0, 0.0),
+        }
+    }
+
+    /// The same of another size, kept within what there may be.
+    #[must_use]
+    pub fn of_size(self, size: f64) -> Self {
+        let (least, most, _) = self.sizes();
+        let size = size.clamp(least, most);
+        match self {
+            Self::Quake(_) => Self::Quake(size),
+            Self::Surge(_) => Self::Surge(size),
+            Self::Tsunami(_) => Self::Tsunami(size),
+            Self::PowerCut(_) => Self::PowerCut(size),
+            other => other,
+        }
+    }
+}
+
 /// What a mission does to its world as something in it is done.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
@@ -135,6 +258,14 @@ pub enum Effect {
     Wrong(usize),
     /// It is noted under a word that this was done, for later answers.
     Mark(String),
+    /// The player is told a line for a few seconds.
+    Tell(String),
+    /// The weather is of this kind until the mission is over, or with `None` what it would be.
+    Weather(Option<WeatherKind>),
+    /// The clock goes forward to this hour of the local day, 0 to 24.
+    Hour(f64),
+    /// Something happens around the player.
+    Happen(Happening),
 }
 
 /// What an answer asks for before it can be given.
@@ -150,6 +281,13 @@ pub enum Need {
     NoMark(String),
 }
 
+impl Need {
+    /// Whether it asks about what was noted, and nothing that anybody carries.
+    pub fn is_noted(&self) -> bool {
+        matches!(self, Self::Mark(_) | Self::NoMark(_))
+    }
+}
+
 /// Another way on from a step than doing what it asks.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Way {
@@ -161,6 +299,21 @@ pub struct Way {
     pub next: Next,
     /// What it does.
     pub effects: Vec<Effect>,
+}
+
+/// Something that comes about once while a mission is on, whatever step the player is at.
+#[derive(Debug, Clone, PartialEq)]
+pub struct When {
+    /// What has to happen. A time to wait counts from when the mission was taken on.
+    pub goal: Goal,
+    /// The item the goal names, if it names one.
+    pub function: String,
+    /// What has to have been noted, or not, for it to come about.
+    pub needs: Vec<Need>,
+    /// What it does.
+    pub effects: Vec<Effect>,
+    /// Where it leads; `None` to go on where the player is.
+    pub next: Option<Next>,
 }
 
 /// Something a player can say.
@@ -219,6 +372,10 @@ pub struct Plot {
     /// What whoever offers it calls out to a player who comes near; empty
     /// for nothing.
     pub hail: String,
+    /// What comes about while it is on, whatever step the player is at.
+    pub whens: Vec<When>,
+    /// The step whoever makes it takes it up at, to try it from there; `None` for its first.
+    pub taken_up: Option<usize>,
 }
 
 /// How a step is left on a way through a mission.
@@ -230,6 +387,30 @@ pub enum Leaves {
     Way(usize),
     /// By this answer.
     Answer(usize),
+    /// By this of the things that come about whatever the step is.
+    When(usize),
+}
+
+/// Where somebody can come to in a mission.
+#[derive(Debug, Default)]
+struct Walked {
+    /// The shortest way to each ending.
+    routes: BTreeMap<usize, Vec<(usize, Leaves)>>,
+    steps: BTreeSet<usize>,
+    failures: BTreeSet<usize>,
+    /// The way to the step that was sought.
+    to_step: Option<Vec<(usize, Leaves)>>,
+}
+
+/// What of a mission something leads to, each in the order it stands in there.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Reached {
+    /// Its steps.
+    pub steps: Vec<bool>,
+    /// Its endings.
+    pub endings: Vec<bool>,
+    /// The ways it can go wrong.
+    pub failures: Vec<bool>,
 }
 
 impl Scenario {
@@ -278,6 +459,14 @@ impl Scenario {
             let none: &[Need] = &[];
             (Leaves::Way(number), way.next, none, way.effects.as_slice())
         }));
+        exits.extend(self.plot.whens.iter().enumerate().map(|(number, when)| {
+            (
+                Leaves::When(number),
+                when.next.unwrap_or(Next::Step(index)),
+                when.needs.as_slice(),
+                when.effects.as_slice(),
+            )
+        }));
         exits
     }
 
@@ -286,38 +475,50 @@ impl Scenario {
     /// taken to be there. Of things the mission is to have given the player
     /// what it takes, unless the ending cannot be come to in that way.
     pub fn routes(&self) -> BTreeMap<usize, Vec<(usize, Leaves)>> {
-        let mut routes = self.walked(false).0;
-        for (ending, route) in self.walked(true).0 {
+        let mut routes = self.walk(false, None).routes;
+        for (ending, route) in self.walk(true, None).routes {
             routes.entry(ending).or_insert(route);
         }
         routes
     }
 
-    /// The routes to the endings, and the steps and the failures that can be
-    /// come to at all, by a player who has `brought` along what a mission may
-    /// ask for, or by one with empty hands.
-    #[allow(clippy::type_complexity)]
-    fn walked(
-        &self,
-        brought: bool,
-    ) -> (
-        BTreeMap<usize, Vec<(usize, Leaves)>>,
-        BTreeSet<usize>,
-        BTreeSet<usize>,
-    ) {
+    /// The shortest way through the mission to a step: which steps it goes through and how it
+    /// leaves each. `None` if nothing leads there.
+    pub fn route_to(&self, step: usize) -> Option<Vec<(usize, Leaves)>> {
+        [false, true]
+            .into_iter()
+            .find_map(|brought| self.walk(brought, Some(step)).to_step)
+    }
+
+    /// What is done on a way through the mission, in order.
+    pub fn done_on(&self, route: &[(usize, Leaves)]) -> Vec<Effect> {
+        let done = route.iter().flat_map(|(step, leaves)| {
+            let exits = self.exits(*step);
+            let exit = exits.into_iter().find(|(by, ..)| by == leaves);
+            exit.map_or(&[][..], |(.., effects)| effects).to_vec()
+        });
+        done.collect()
+    }
+
+    /// Where a player can come to who has `brought` along what a mission may ask for, or one
+    /// with empty hands. Stops early at the step `sought`.
+    fn walk(&self, brought: bool, sought: Option<usize>) -> Walked {
         // The marks are kept as they are, and things with this before them.
         const HAS: &str = "item ";
         type State = (usize, BTreeSet<String>);
-        let mut routes = BTreeMap::new();
-        let (mut steps, mut failures) = (BTreeSet::new(), BTreeSet::new());
+        let mut walked = Walked::default();
         if self.steps.is_empty() {
-            return (routes, steps, failures);
+            return walked;
         }
         let begin: State = (0, BTreeSet::new());
         let mut seen: BTreeSet<State> = BTreeSet::from([begin.clone()]);
         let mut open: VecDeque<(State, Vec<(usize, Leaves)>)> = VecDeque::from([(begin, vec![])]);
         while let Some(((index, marks), route)) = open.pop_front() {
-            steps.insert(index);
+            walked.steps.insert(index);
+            if sought == Some(index) {
+                walked.to_step = Some(route);
+                return walked;
+            }
             for (leaves, next, needs, effects) in self.exits(index) {
                 let may = needs.iter().all(|need| match need {
                     Need::Mark(word) => marks.contains(word),
@@ -332,10 +533,10 @@ impl Scenario {
                 route.push((index, leaves));
                 match next {
                     Next::End(ending) => {
-                        routes.entry(ending).or_insert(route);
+                        walked.routes.entry(ending).or_insert(route);
                     }
                     Next::Fail(failure) => {
-                        failures.insert(failure);
+                        walked.failures.insert(failure);
                     }
                     Next::Leave => {}
                     Next::Step(to) => {
@@ -356,7 +557,24 @@ impl Scenario {
                 }
             }
         }
-        (routes, steps, failures)
+        walked
+    }
+
+    /// Whether anything leads to each step, each ending and each way to go wrong, for a player
+    /// who has with them what the mission may ask for.
+    pub fn reached(&self) -> Reached {
+        let walked = self.walk(true, None);
+        Reached {
+            steps: (0..self.steps.len())
+                .map(|step| walked.steps.contains(&step))
+                .collect(),
+            endings: (0..self.plot.endings.len())
+                .map(|ending| walked.routes.contains_key(&ending))
+                .collect(),
+            failures: (0..self.plot.failures.len())
+                .map(|failure| walked.failures.contains(&failure))
+                .collect(),
+        }
     }
 
     /// What is wrong with the scenario as a mission, if anything.
@@ -374,6 +592,8 @@ impl Scenario {
                 && plot.things.is_empty()
                 && plot.failures.is_empty()
                 && plot.hail.is_empty()
+                && plot.whens.is_empty()
+                && plot.taken_up.is_none()
                 && !self.steps.iter().any(has_plot);
             return (!is_plain).then(|| "a mission needs at least one `end` line".to_owned());
         }
@@ -386,11 +606,16 @@ impl Scenario {
             return Some("a mission has no rules and no script of its own".to_owned());
         }
         let offers = self.offered_by().and_then(|at| self.plot.cast.get(at));
-        if offers.is_none_or(|member| member.later) {
-            return Some(
-                "the first step of a mission is a talk with somebody who is there from the start"
-                    .to_owned(),
-            );
+        if offers.is_some_and(|member| member.later) {
+            return Some("whoever offers a mission has to be there from the start".to_owned());
+        }
+        for when in &self.plot.whens {
+            if when.effects.is_empty() && when.next.is_none() {
+                return Some("a `when` needs something it does or leads to".to_owned());
+            }
+            if when.needs.iter().any(|need| !need.is_noted()) {
+                return Some("a `when` needs only what was noted".to_owned());
+            }
         }
         for (index, step) in self.steps.iter().enumerate() {
             let text = &step.text;
@@ -425,17 +650,17 @@ impl Scenario {
                 return Some(format!("the step {text:?} leads nowhere"));
             }
         }
-        let (routes, steps, failures) = self.walked(true);
-        if let Some(step) = (0..self.steps.len()).find(|step| !steps.contains(step)) {
+        let reached = self.reached();
+        if let Some(step) = reached.steps.iter().position(|is_reached| !is_reached) {
             let text = self.steps.get(step).map_or("", |step| &step.text);
             return Some(format!("nothing leads to the step {text:?}"));
         }
-        let ending = (self.plot.endings.iter().enumerate())
-            .find(|(index, _)| !routes.contains_key(index))
-            .map(|(_, ending)| &ending.id);
-        let failure = (self.plot.failures.iter().enumerate())
-            .find(|(index, _)| !failures.contains(index))
-            .map(|(_, failure)| &failure.id);
+        let ending = (self.plot.endings.iter().zip(&reached.endings))
+            .find(|(_, is_reached)| !**is_reached)
+            .map(|(ending, _)| &ending.id);
+        let failure = (self.plot.failures.iter().zip(&reached.failures))
+            .find(|(_, is_reached)| !**is_reached)
+            .map(|(failure, _)| &failure.id);
         ending
             .or(failure)
             .map(|id| format!("nothing leads to {id:?}"))
@@ -463,6 +688,12 @@ impl Scenario {
                     Need::Item(item, _) => Some(item.as_str()),
                     _ => None,
                 }));
+            }
+        }
+        for when in &self.plot.whens {
+            effects.push(&when.effects);
+            if matches!(when.goal, Goal::Have(_)) {
+                named.insert(when.function.as_str());
             }
         }
         effects.extend(self.plot.endings.iter().map(|end| end.effects.as_slice()));

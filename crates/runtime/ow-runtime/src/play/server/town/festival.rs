@@ -6,7 +6,7 @@
 
 use super::buskers::{Stage, Turn, is_in_building, is_on_road};
 use super::market::{FROM_PATH_M, LEVEL_WITHIN_M, STALL_EVERY_M, is_by_tree, solid_of};
-use super::turns::Turns;
+use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, REACH_HEIGHT_M, Town, VANISH_BEYOND_M, apart, offset,
 };
@@ -76,7 +76,7 @@ impl Town {
     /// that was done, if it was.
     pub(super) fn deck_streets(
         &mut self,
-        turns: &Turns,
+        turns: &StreetTurns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,

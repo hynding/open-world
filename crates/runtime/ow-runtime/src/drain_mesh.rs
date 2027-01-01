@@ -485,6 +485,19 @@ mod tests {
         });
         // The far end of a drain is open, for the next chamber is there.
         assert!(open <= 2, "{open} ways out");
+        // And closely round the mouth of each drain, from within a chamber.
+        for share in [0.3_f32, 0.72] {
+            for turn in -60_i32..=60 {
+                for tilt in -40..=20 {
+                    let (sin, cos) = (share * TAU + turn as f32 * 0.0131).sin_cos();
+                    let way =
+                        Vec3::new(-sin, tilt as f32 * 0.021 + 0.0003, -cos).normalize_or(Vec3::Y);
+                    let met = met_m(&mesh, Vec3::new(0.02, 1.4, 0.03), way);
+                    let is_out = met.is_none_or(|far| far > 39.0);
+                    assert!(!is_out || turn.abs() < 4, "out at {turn}, {tilt}");
+                }
+            }
+        }
         // Nor past the rim of a mouth, where the wall and the vault meet.
         let from = Vec3::new(0.1, 1.5, 0.05);
         let radius = CHAMBER_M as f32;

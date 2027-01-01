@@ -91,13 +91,13 @@ pub(super) fn stands_on(session: &mut Session, floor_m: f64, what: &str) -> Resu
 fn press(session: &mut Session, wants: &str) -> Result<(), String> {
     // What a player was just told stands in the place of an offer for a few seconds.
     for _ in 0..SAID_FOR_STEPS {
-        if session.status().prompt == wants {
+        if session.status().prompt.ends_with(wants) {
             break;
         }
         session.run("reading what was said", 0.5)?;
     }
     let prompt = session.status().prompt;
-    expect(prompt == wants, || {
+    expect(prompt.ends_with(wants), || {
         let (status, before) = (session.status(), session.before);
         format!("{wants:?} is not offered: {status:?} at {before:?}")
     })?;

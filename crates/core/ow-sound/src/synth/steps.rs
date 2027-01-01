@@ -129,3 +129,92 @@ pub(super) fn paddle() -> Tape {
     }
     out
 }
+
+pub(super) fn leather_heel() -> Tape {
+    // A stack of leather with a nailed tip: a knock with some wood in it.
+    Tape::ring(
+        0.1,
+        &[
+            (870.0, 0.007, 0.8),
+            (1_640.0, 0.005, 0.7),
+            (2_700.0, 0.0025, 0.4),
+        ],
+    )
+    .with(
+        &Tape::noise(0.1, 101)
+            .band(2_400.0, 0.8)
+            .struck(0.0006, 0.004),
+        1.0,
+    )
+}
+
+pub(super) fn heel_click() -> Tape {
+    // Hard plastic the size of a coin: short, high and dry, and then the ball of the foot.
+    let tip = Tape::ring(
+        0.06,
+        &[
+            (2_350.0, 0.005, 1.0),
+            (3_900.0, 0.003, 0.7),
+            (5_600.0, 0.0015, 0.4),
+        ],
+    )
+    .with(
+        &Tape::noise(0.06, 102).high(2_500.0).struck(0.0004, 0.002),
+        0.7,
+    );
+    let ball = Tape::noise(0.08, 103)
+        .band(1_500.0, 0.7)
+        .struck(0.003, 0.012);
+    foot(&tip, &ball, 0.07)
+}
+
+pub(super) fn boot_thud() -> Tape {
+    // Much rubber and a heavy foot: low, with the sole's edge rolling down after it.
+    let heel = Tape::ring(
+        0.22,
+        &[
+            (105.0, 0.032, 1.0),
+            (185.0, 0.022, 0.8),
+            (330.0, 0.012, 0.6),
+        ],
+    )
+    .with(
+        &Tape::noise(0.2, 104).band(520.0, 0.6).struck(0.002, 0.018),
+        1.6,
+    );
+    let roll = Tape::noise(0.16, 105).band(700.0, 0.6).struck(0.02, 0.03);
+    foot(&heel, &roll, 0.06)
+}
+
+pub(super) fn sandal_slap() -> Tape {
+    // The sole hangs from the toes, and claps up against the heel as it is lifted.
+    let clap = Tape::noise(0.1, 106)
+        .band(1_350.0, 0.6)
+        .struck(0.0008, 0.011)
+        .with(&Tape::ring(0.1, &[(620.0, 0.01, 0.7)]), 0.5);
+    Tape::blank(0.24).with_at(&clap, 0.11, 1.0)
+}
+
+pub(super) fn bare_pat() -> Tape {
+    // Skin: soft, low, and a little sticky as it peels off.
+    let heel = Tape::ring(0.14, &[(140.0, 0.02, 1.0), (260.0, 0.012, 0.6)]).with(
+        &Tape::noise(0.14, 107).band(480.0, 0.6).struck(0.003, 0.016),
+        1.4,
+    );
+    let peel = Tape::noise(0.05, 108)
+        .band(1_500.0, 0.8)
+        .struck(0.004, 0.008);
+    foot(&heel, &peel, 0.09)
+}
+
+pub(super) fn sole_squeak() -> Tape {
+    // Rubber that sticks and slips, a little faster as the foot lets go.
+    let seconds = 0.11;
+    Tape::tone(
+        seconds,
+        |t| 2_050.0 + 5_200.0 * t + 90.0 * (t * 400.0).sin(),
+        &[1.0, 0.5, 0.3],
+    )
+    .with(&Tape::noise(seconds, 109).band(2_600.0, 2.0), 0.5)
+    .shaped(move |t| (std::f32::consts::PI * t / seconds).sin().powi(2))
+}

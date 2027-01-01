@@ -18,7 +18,7 @@ of somebody else, and where the first player flew high over the sea, it was cold
 - Whatever goes on at a place goes by the weather on the ground at whichever player is nearest to it.
   `PlayServer::weather_near` answers for one place, `skies` for many in a tick.
 - What the town does by the hour is worked out as one `Turn` for each player, and each market, stage,
-  race or street asks `Turns::at` for that of where it stands.
+  race or street asks `StreetTurns::at` for that of where it stands.
 - What there is one of in the world counts by the share of the players it is near: lightning that cuts
   the power, and gusts that take the masts down. A storm does not darken the world more often for
   there being more players.

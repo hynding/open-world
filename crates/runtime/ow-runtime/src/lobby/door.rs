@@ -3,8 +3,8 @@
 
 use super::{
     AdminRequest, AdminRequests, Bans, CHAT_WINDOW_S, COMMAND_MARK, DEFAULT_NAME, GROUP_MARK,
-    Greeting, Handovers, Lobby, LobbyRules, Member, Members, Moderators, SeenAcross, ServerKey,
-    ServerName, send,
+    Greeting, Handovers, Lobby, LobbyRules, Member, Members, Moderators, Reports, SafeHere,
+    SeenAcross, ServerKey, ServerName, Watchers, send,
 };
 use crate::play::{InTalk, SaidInTalk};
 use crate::{Eyes, Groups, HouseInvitation, KnownDevices, Secrets};
@@ -13,25 +13,28 @@ use ow_port_net::{NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_session::{
     About, Across, BanList, Chat, GroupAsk, Handover, Hello, MessageKind, ModeratorList,
-    PLAY_FORMAT_VERSION, RefusalReason, Roster, SpeechAcross, StartPlace, Welcome, clean_chat,
-    clean_name, message_kind,
+    PLAY_FORMAT_VERSION, RefusalReason, ReportList, Roster, SafePlaces, SpeechAcross, StartPlace,
+    Welcome, clean_chat, clean_name, message_kind,
 };
 
 /// What the door holds for one tick: who is in, taken out of the world to be changed, and what
 /// it speaks through.
-struct Door<'a> {
-    world: &'a mut World,
+pub(super) struct Door<'a> {
+    pub(super) world: &'a mut World,
     net: &'a mut dyn NetPort,
-    telemetry: &'a mut dyn TelemetryPort,
+    pub(super) telemetry: &'a mut dyn TelemetryPort,
     /// The time of the session, in seconds.
-    seconds: f64,
-    rules: LobbyRules,
+    pub(super) seconds: f64,
+    pub(super) rules: LobbyRules,
     server_name: String,
-    members: Members,
-    groups: Groups,
+    pub(super) members: Members,
+    pub(super) groups: Groups,
     secrets: Secrets,
     bans: BanList,
-    moderators: ModeratorList,
+    pub(super) moderators: ModeratorList,
+    pub(super) reports: ReportList,
+    pub(super) watchers: Watchers,
+    pub(super) safe: SafePlaces,
     /// What moderators ask for on this tick.
     by_moderators: Vec<AdminRequest>,
 }
@@ -85,6 +88,15 @@ impl<'a> Door<'a> {
                 .remove_resource::<Moderators>()
                 .map(|moderators| moderators.0)
                 .unwrap_or_default(),
+            reports: world
+                .remove_resource::<Reports>()
+                .map(|reports| reports.0)
+                .unwrap_or_default(),
+            safe: world
+                .remove_resource::<SafeHere>()
+                .map(|safe| safe.0)
+                .unwrap_or_default(),
+            watchers: world.remove_resource::<Watchers>().unwrap_or_default(),
             by_moderators: Vec::new(),
             world,
             net,
@@ -99,9 +111,17 @@ impl<'a> Door<'a> {
         self.world.insert_resource(self.members);
         self.world.insert_resource(Bans(self.bans));
         self.world.insert_resource(Moderators(self.moderators));
+        self.world.insert_resource(Reports(self.reports));
+        self.world.insert_resource(self.watchers);
+        self.world.insert_resource(SafeHere(self.safe));
     }
 
-    fn log(&mut self, severity: Severity, words: &str) {
+    /// How many of the members play.
+    pub(super) fn playing(&self) -> usize {
+        self.members.len().saturating_sub(self.watchers.len())
+    }
+
+    pub(super) fn log(&mut self, severity: Severity, words: &str) {
         self.telemetry.log(severity, "lobby", words);
     }
 
@@ -126,7 +146,7 @@ impl<'a> Door<'a> {
         Lobby::refuse(self.net, self.telemetry, peer, reason, words);
     }
 
-    fn say(&mut self, to: PeerId, text: String) {
+    pub(super) fn say(&mut self, to: PeerId, text: String) {
         send(self.net, self.telemetry, to, notice(text).encode());
     }
 
@@ -167,10 +187,23 @@ impl<'a> Door<'a> {
             };
             return Some((RefusalReason::Uninvited, words.to_owned()));
         }
-        (self.members.len() as f64 >= self.rules.max_players).then(|| {
+        if hello.watches {
+            let (watching, most) = (self.watchers.len(), self.rules.watchers);
+            let is_open = self.rules.has_watchers() || self.moderators.holds(hello.token);
+            return if !is_open {
+                let words = "Nobody watches others on this server.".to_owned();
+                Some((RefusalReason::Full, words))
+            } else if watching as f64 >= most.max(1.0) {
+                let words = format!("As many watch already as can ({watching}).");
+                Some((RefusalReason::Full, words))
+            } else {
+                None
+            };
+        }
+        (self.playing() as f64 >= self.rules.max_players).then(|| {
             (
                 RefusalReason::Full,
-                format!("The session is full ({} players).", self.members.len()),
+                format!("The session is full ({} players).", self.playing()),
             )
         })
     }
@@ -259,6 +292,23 @@ impl<'a> Door<'a> {
                 };
                 self.log(Severity::Info, &words);
             }
+            AdminRequest::Reports => {
+                for line in self.open_reports() {
+                    self.log(Severity::Info, &line);
+                }
+            }
+            AdminRequest::Settle(number) => {
+                let words = self.settle(&number);
+                self.log(Severity::Info, &words);
+            }
+            AdminRequest::MakeSafe(line) => {
+                let words = self.make_safe(&line);
+                self.log(Severity::Info, &words);
+            }
+            AdminRequest::MakeUnsafe(name) => {
+                let words = self.make_unsafe(&name);
+                self.log(Severity::Info, &words);
+            }
             AdminRequest::Say(text) => {
                 if let Some(text) = clean_chat(&text) {
                     self.say_to_all(text);
@@ -311,6 +361,7 @@ impl Lobby {
                 NetEvent::Message { from, bytes, .. } => self.hear(&mut door, *from, bytes),
             }
         }
+        self.step_watchers(&mut door);
         self.tell_unheard(door.world);
         let mut asked = door
             .world
@@ -337,6 +388,11 @@ impl Lobby {
         if member.token != 0 {
             self.went.insert(member.token, door.seconds);
         }
+        door.watchers.0.remove(&peer);
+        let eyes = door.world.resource::<Eyes>();
+        let at = eyes.and_then(|eyes| eyes.of(peer));
+        self.reports
+            .left(peer, &member.name, member.token, at, door.seconds);
         let until_s = door.seconds + door.rules.rejoin_seconds;
         door.groups.exit(peer, member.token, Some(until_s));
         let words = format!(
@@ -360,7 +416,7 @@ impl Lobby {
                 let about = About {
                     play_version: PLAY_FORMAT_VERSION,
                     name: door.server_name.clone(),
-                    players: door.members.len() as u32,
+                    players: door.playing() as u32,
                     max_players: door.rules.max_players.max(0.0) as u32,
                     by_invitation: door.is_by_invitation(),
                 };
@@ -452,6 +508,9 @@ impl Lobby {
                 handed: hello.handed,
             },
         );
+        if hello.watches {
+            door.watchers.0.insert(from, None);
+        }
         door.groups
             .enter(from, hello.token, invited, &mut door.secrets, seconds);
         let greeting = door
@@ -489,7 +548,11 @@ impl Lobby {
         send(door.net, door.telemetry, from, welcome.encode());
         door.say_to_all(format!(
             "{name} {}.",
-            if back { "is back" } else { "joined" }
+            match (hello.watches, back) {
+                (true, _) => "is here to watch",
+                (false, true) => "is back",
+                (false, false) => "joined",
+            }
         ));
     }
 
@@ -518,7 +581,7 @@ impl Lobby {
         let Some(member) = door.members.members.get(&from) else {
             return;
         };
-        let name = member.name.clone();
+        let (name, token) = (member.name.clone(), member.token);
         let seconds = door.seconds;
         let spoke = self.spoke.entry(from).or_default();
         while spoke.front().is_some_and(|at| seconds - at > CHAT_WINDOW_S) {
@@ -560,6 +623,8 @@ impl Lobby {
             }
             return;
         }
+        self.reports
+            .said(&said.from, token, &said.text, said.to_group);
         self.pass_on(
             &door.members,
             door.net,
@@ -572,6 +637,16 @@ impl Lobby {
 
     /// Answers a line that asks something of the server.
     fn hear_command(&mut self, door: &mut Door<'_>, from: PeerId, name: &str, line: &str) {
+        let answer = self
+            .hear_of_reports(door, from, line)
+            .or_else(|| self.hear_of_watching(door, from, line))
+            .or_else(|| self.hear_of_safe_places(door, from, line));
+        if let Some(text) = answer {
+            if !text.is_empty() {
+                door.say(from, text);
+            }
+            return;
+        }
         let before = door.by_moderators.len();
         let text = self.command(
             &door.members,

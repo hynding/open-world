@@ -1348,7 +1348,11 @@ impl Hud {
     }
 
     /// The widgets of an open list: a heading, what was said, and the choices.
+    /// The wheel of what can be held is none: `Ring` lays that out.
     pub fn list_widgets(&self, lines: &[String]) -> Vec<PlacedWidget> {
+        if super::is_wheel(lines) {
+            return Vec::new();
+        }
         let top_px = panel_top_px(self.crowded, lines.len());
         // What somebody says may go on for more than a line, up to what can be chosen.
         let is_choice = |line: &String| {
@@ -1498,7 +1502,11 @@ impl Hud {
         }
 
         // Money, top right.
-        if status.activity != PlayerActivity::Waiting {
+        if !status.watches.is_empty() {
+            let mut line = Self::told(format!("You watch {}", status.watches));
+            line.offset_px[1] = MARGIN_PX;
+            widgets.push(line);
+        } else if status.activity != PlayerActivity::Waiting {
             widgets.push(text(
                 Anchor::TopRight,
                 [-MARGIN_PX, MARGIN_PX],
@@ -1512,14 +1520,24 @@ impl Hud {
             widgets.push(text(
                 Anchor::Center,
                 [0.0, 60.0],
-                "Loading the ground around you...".to_owned(),
+                if status.prompt.is_empty() {
+                    "Loading the ground around you...".to_owned()
+                } else {
+                    status.prompt.clone()
+                },
                 TEXT_PX + 2.0,
                 WHITE,
             ));
         }
         // What the player is told or offered, in the middle above the
         // bars: a sentence to a line when it is long, the last lowest.
-        let mut lines = prompt_lines(&status.prompt);
+        // The wheel is drawn there while it is open.
+        let prompt = if super::is_wheel(&status.panel) {
+            ""
+        } else {
+            &status.prompt
+        };
+        let mut lines = prompt_lines(prompt);
         if self.crowded {
             lines = packed(lines);
         }

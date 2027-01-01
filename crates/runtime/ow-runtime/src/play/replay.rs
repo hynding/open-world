@@ -101,6 +101,26 @@ impl Digest {
     }
 }
 
+/// An angle in degrees that gives this one, in radians, bit for bit when it is turned back.
+/// Plain conversion there and back is off by the last bit for about one angle in twenty, and a
+/// session that starts so little aside comes out otherwise.
+fn degrees_that_come_back(angle_rad: f64) -> f64 {
+    /// How many numbers to either side are tried.
+    const NEIGHBOURS: usize = 4;
+    let plain_deg = angle_rad.to_degrees();
+    let (mut above_deg, mut below_deg) = (plain_deg, plain_deg);
+    for _ in 0..NEIGHBOURS {
+        for degrees in [above_deg, below_deg] {
+            if degrees.to_radians().to_bits() == angle_rad.to_bits() {
+                return degrees;
+            }
+        }
+        above_deg = above_deg.next_up();
+        below_deg = below_deg.next_down();
+    }
+    plain_deg
+}
+
 /// The controls of the players present on one tick, by player.
 pub type TickInputs = Vec<(PeerId, Option<PlayerInput>)>;
 
@@ -186,8 +206,8 @@ impl Recording {
         Self {
             tick_rate_hz,
             start_deg: (
-                config.start.latitude_rad.to_degrees(),
-                config.start.longitude_rad.to_degrees(),
+                degrees_that_come_back(config.start.latitude_rad),
+                degrees_that_come_back(config.start.longitude_rad),
             ),
             heading_rad: config.heading_rad,
             state: config.state.clone(),
@@ -253,6 +273,7 @@ impl Recording {
             cab_stops: Vec::new(),
             hospitals: Vec::new(),
             police_stations: Vec::new(),
+            halls: Vec::new(),
             lifeguard_posts: Vec::new(),
             bus_lines: Vec::new(),
             tram_stations: Vec::new(),
@@ -679,6 +700,21 @@ mod tests {
             Recording::decode(&newer),
             Err(WireError::UnsupportedVersion(99))
         );
+    }
+
+    #[test]
+    fn a_start_comes_back_from_degrees_bit_for_bit() {
+        // The first of these did not, by plain conversion.
+        for hundred_thousandths in (3_401_070..3_402_070).chain(-11_850_000..-11_849_000) {
+            let start_rad = (f64::from(hundred_thousandths) / 100_000.0).to_radians();
+            let back_rad = degrees_that_come_back(start_rad).to_radians();
+            assert_eq!(
+                start_rad.to_bits(),
+                back_rad.to_bits(),
+                "{hundred_thousandths}"
+            );
+        }
+        assert_eq!(degrees_that_come_back(0.0).to_bits(), 0.0_f64.to_bits());
     }
 
     #[test]

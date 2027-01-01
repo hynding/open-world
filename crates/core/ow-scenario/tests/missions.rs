@@ -233,14 +233,14 @@ fn mistakes_in_a_mission_are_told() {
     let reason = |from: &str, to: &str| but(from, to).1;
     assert!(reason("then paid", "then returned").contains("nothing leads to \"paid\""));
     assert!(reason("way late wait 60\n", "").contains("\"late\""));
-    assert!(reason("step talk rosa", "step wait 1").contains("first step"));
+    assert!(reason("90 | Rosa", "90 later | Rosa").contains("from the start"));
     assert!(reason("hail", "limit 30\nhail").contains("no limit"));
     assert!(reason("stage found\n", "stage search\n").contains("two stages"));
     let never = reason("need no greedy", "need mark nothing");
     assert!(never.contains("\"returned\""), "{never}");
     let plain = "scenario a\ncast rosa 34 -118 90 | Rosa\nstep wait 1 | Wait.";
     assert!(Scenario::parse(plain).unwrap_err().reason.contains("`end`"));
-    assert!(Scenario::from_player(RING).unwrap_err().contains("mission"));
+    assert!(Scenario::from_player(RING).unwrap_err().contains("begins"));
     assert_eq!(ring().steps[1].goal, Goal::Take(0));
 }
 
@@ -268,4 +268,108 @@ fn a_thing_may_look_like_an_item() {
     assert!(scenario.items_named().contains("first-aid-kit"));
     assert_eq!(Scenario::parse(&scenario.to_text()).unwrap(), scenario);
     assert!(Scenario::parse(&RING.replace("34.002 -118 |", "34.002 -118 like |")).is_err());
+}
+
+/// The ring with a sky of its own: clouds at once, a storm and a shock after half a minute, and
+/// the police if anybody hurts Rosa.
+fn stormy() -> Scenario {
+    let whens = "start 34 -118 90\nwhen wait 1\ndo weather overcast\ndo hour 18.5\n\
+                 when wait 30\nneed mark kind\ndo weather a storm\ndo event quake 6.5\n\
+                 do tell The ground is shaking!\ndo mark shaken\n\
+                 when harm rosa\nthen caught\nhail";
+    let text = RING.replacen("hail", whens, 1);
+    let text = text.replacen("fail late", "fail caught | They saw you.\nfail late", 1);
+    Scenario::parse(&text).unwrap()
+}
+
+#[test]
+fn what_goes_on_meanwhile_reads_back_as_it_was_written() {
+    let stormy = stormy();
+    assert_eq!(stormy.plot.whens.len(), 3);
+    assert_eq!(Scenario::parse(&stormy.to_text()).unwrap(), stormy);
+    for (from, to) in [
+        ("do weather a storm", "do weather frogs"),
+        ("do event quake 6.5", "do event quake 11"),
+        ("do hour 18.5", "do hour 24"),
+        ("do event quake 6.5", "do event circus"),
+        ("when wait 30", "when talk rosa"),
+        ("need mark kind", "need money 5"),
+        ("do weather overcast\ndo hour 18.5\n", ""),
+    ] {
+        let text = stormy.to_text();
+        assert!(text.contains(from), "{from}");
+        assert!(
+            Scenario::parse(&text.replacen(from, to, 1)).is_err(),
+            "{to}"
+        );
+    }
+}
+
+#[test]
+fn things_come_about_by_the_clock_and_once() {
+    let mut runner = Runner::new(stormy());
+    runner.know(known(None));
+    let does = |events: &[ScenarioEvent]| -> usize {
+        let does = events.iter();
+        does.filter(|event| matches!(event, ScenarioEvent::Does(_)))
+            .count()
+    };
+    assert_eq!(does(&runner.observe(&tick(34.0))), 0);
+    assert_eq!(does(&runner.observe(&tick(34.0))), 2);
+    assert_eq!(does(&runner.observe(&tick(34.0))), 0);
+    // Whoever is kind is come to by the storm, and what it notes goes for later answers.
+    runner.answer(0);
+    let kept = runner.checkpoint().clone();
+    assert!((kept.on_for_s - 1.5).abs() < 1e-9 && kept.come_about.len() == 1);
+    let words = kept.kept_words();
+    assert_eq!(words, ["kind", "when:0", "for:1.5"]);
+    assert_eq!(
+        Checkpoint::from_kept(kept.step, words, kept.taken.clone()),
+        kept
+    );
+    let count: usize = (0..58).map(|_| does(&runner.observe(&tick(34.0)))).sum();
+    assert_eq!(count, 4);
+    assert!(runner.now().marks.contains("shaken"));
+    // What went wrong turns the clock back, and the storm comes again.
+    let mut harmed = known(None);
+    harmed.cast[0].harmed = true;
+    runner.know(harmed);
+    let events = runner.observe(&tick(34.0));
+    assert_eq!(
+        events.last(),
+        Some(&ScenarioEvent::Failed("They saw you.".to_owned()))
+    );
+    assert!((runner.clock_s() - 1.5).abs() < 1e-9);
+    runner.know(known(None));
+    let count: usize = (0..58).map(|_| does(&runner.observe(&tick(34.0)))).sum();
+    assert_eq!(count, 4);
+}
+
+#[test]
+fn a_mission_is_taken_up_at_a_later_stage() {
+    let text = ring()
+        .to_text()
+        .replacen("hail", "start 34 -118 90\nfrom found\nhail", 1);
+    let mut runner = Runner::new(Scenario::parse(&text).unwrap());
+    assert_eq!(runner.current_step(), Some(2));
+    // The shortest way there is the kind one, and the ring was found on it.
+    assert!(runner.now().marks.contains("kind") && runner.thing(0).0);
+    assert!(runner.caught_up().contains(&Effect::Come(1)));
+    runner.know(known(None));
+    assert_eq!(runner.answer(0).last(), Some(&ScenarioEvent::Ended(0)));
+}
+
+#[test]
+fn a_server_leaves_out_what_is_everybodys() {
+    let mut mission = stormy();
+    assert_eq!(mission.clone().leave_out(true, true), (false, false));
+    assert_eq!(mission.leave_out(false, false), (true, true));
+    assert_eq!(
+        mission.plot.whens.len(),
+        2,
+        "the clouds are gone altogether"
+    );
+    let text = mission.to_text();
+    assert!(!text.contains("do pay") && !text.contains("do event") && text.contains("do tell"));
+    Scenario::from_player(&text).unwrap();
 }

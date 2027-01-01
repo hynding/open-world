@@ -4,6 +4,7 @@ use super::craft::{Craft, CraftUnit};
 use super::{CarUnit, PlayServer};
 use crate::ServerContext;
 use crate::paving::{Flat, is_by_a_wall, is_road_at};
+use ow_built::{BuiltTile, Nearby};
 use ow_geo::Geodetic;
 use ow_terrain::Ground;
 
@@ -11,6 +12,9 @@ use ow_terrain::Ground;
 const LOOK_EVERY_TICKS: u64 = 6;
 /// What stands this far above the ground is a deck or a roof, in metres.
 const DECK_FROM_M: f64 = 0.5;
+/// The middle of a road whose pavement, or the wall of a building whose paved edge, is under
+/// something is nearer than this, in metres.
+const LOOKS_WITHIN_M: f64 = 60.0;
 
 impl Craft {
     /// Whether it goes over the ground on tyres, small wheels or hooves.
@@ -78,7 +82,8 @@ impl PlayServer {
         if self.slides.is_mud(place) {
             return Ground::Earth;
         }
-        let roads = || self.ground.built_tiles().flat_map(|tile| &tile.roads);
+        let has_roads = |tile: &BuiltTile| !tile.roads.is_empty();
+        let tiles = || self.ground.built_tiles_near(place, LOOKS_WITHIN_M);
         let Some(ground_m) =
             self.ground
                 .floor_m(place.latitude_rad, place.longitude_rad, place.height_m)
@@ -90,16 +95,19 @@ impl PlayServer {
             .surface_m(place.latitude_rad, place.longitude_rad, place.height_m);
         let flat = Flat::around(place);
         if deck_m.is_some_and(|deck_m| deck_m - ground_m > DECK_FROM_M)
-            || roads().next().is_none()
-            || is_road_at(roads(), &flat)
+            || !self.ground.built_tiles().any(has_roads)
+            || is_road_at(tiles().flat_map(|tile| &tile.roads), &flat)
         {
             return Ground::Paved;
         }
         let at = Geodetic::new(place.latitude_rad, place.longitude_rad, ground_m);
+        let nearby = Nearby::new(place, LOOKS_WITHIN_M);
         if self.is_sand(at) {
             Ground::Sand
         } else if is_by_a_wall(
-            self.ground.built_tiles().flat_map(|tile| &tile.buildings),
+            tiles()
+                .flat_map(|tile| &tile.buildings)
+                .filter(|building| nearby.may_meet(&building.footprint)),
             &flat,
         ) {
             Ground::Paved

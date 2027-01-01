@@ -11,7 +11,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 23;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 24;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -28,7 +28,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 23;
 /// do not say which railways trains run on, nor where they stop and cross streets, and versions before 20
 /// not how streets fall from their middle to their gutters, nor which go round a roundabout, and versions
 /// before 21 nothing that stands in yards, in parks and on building sites, and versions before 23
-/// nothing of what stands on beaches and quays, nor more than a few statues and no carts.
+/// nothing of what stands on beaches and quays, nor more than a few statues and no carts, and versions before 24
+/// no more kinds of things than one byte can number.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -602,7 +603,7 @@ pub enum BuiltTileError {
     /// The tile's own address is not a valid tile.
     BadAddress,
     /// A code for a roof, road, tree or label kind is not one this version knows.
-    UnknownKind(u8),
+    UnknownKind(u16),
     /// A footprint, road or label is longer than the format allows.
     TooLong,
     /// A place names a building or a wall the tile does not have.
@@ -680,13 +681,13 @@ macro_rules! coded {
         $($variant:ident = $code:literal),+ $(,)?
     }) => {
         impl $kind {
-            fn code(self) -> u8 {
+            fn code(self) -> u16 {
                 match self {
                     $(Self::$variant => $code,)+
                     Self::$more(other) => $first + other.code(),
                 }
             }
-            fn from_code(code: u8) -> Result<Self, BuiltTileError> {
+            fn from_code(code: u16) -> Result<Self, BuiltTileError> {
                 match code {
                     $($code => Ok(Self::$variant),)+
                     other => other
@@ -706,7 +707,7 @@ macro_rules! coded {
             fn from_code(code: u8) -> Result<Self, BuiltTileError> {
                 match code {
                     $($code => Ok(Self::$variant),)+
-                    other => Err(BuiltTileError::UnknownKind(other)),
+                    other => Err(BuiltTileError::UnknownKind(other.into())),
                 }
             }
         }
@@ -819,7 +820,7 @@ coded!(FittingKind, more: Outdoor(OutdoorKind) from FIRST_CODE, {
 impl FittingKind {
     /// Every kind there is.
     pub fn all() -> impl Iterator<Item = Self> {
-        (0..=u8::MAX).map_while(|code| Self::from_code(code).ok())
+        (0..=u16::MAX).map_while(|code| Self::from_code(code).ok())
     }
 }
 
@@ -1228,7 +1229,7 @@ impl BuiltTile {
         for thing in &self.standing {
             coder.write(&mut w, thing.point);
             write_height(&mut w, thing.base_m);
-            w.u8(thing.kind.code());
+            w.varint(thing.kind.code().into());
             if matches!(thing.kind, FittingKind::Outdoor(_)) {
                 let turns = thing.heading_rad.unwrap_or(0.0) / std::f64::consts::TAU;
                 // What rounds to a whole turn is none.
@@ -1487,7 +1488,13 @@ impl BuiltTile {
             coder.restart();
             for _ in 0..r.count(4)? {
                 let (point, base_m) = (coder.read(&mut r)?, read_height(&mut r)?);
-                let kind = FittingKind::from_code(r.u8()?)?;
+                // Before version 24 it was one byte, which held no more than 255 kinds.
+                let code = if version >= 24 {
+                    u16::try_from(r.varint()?).unwrap_or(u16::MAX)
+                } else {
+                    r.u8()?.into()
+                };
+                let kind = FittingKind::from_code(code)?;
                 let heading_rad = match kind {
                     FittingKind::Outdoor(_) => {
                         Some(f64::from(r.u8()?) / STEPS_TO_A_TURN * std::f64::consts::TAU)
@@ -1816,17 +1823,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 23 says 23.
-        assert_eq!(bytes[4], 23);
+        // poles and wires, and says 1 where version 24 says 24.
+        assert_eq!(bytes[4], 24);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 24;
+        bytes[4] = 30;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(24)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(30)))
         ));
     }
 
@@ -1952,10 +1959,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 24;
+        wrong_version[4] = 30;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(24)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(30)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

@@ -229,9 +229,8 @@ impl Town {
             return;
         }
         for (index, unit) in self.shops.iter_mut().enumerate() {
-            let is_near = index != shop
-                && !unit.entities.is_empty()
-                && apart(from, unit.door).0 <= supply.spreads_m;
+            let is_near =
+                index != shop && unit.is_set_up() && apart(from, unit.door).0 <= supply.spreads_m;
             if is_near {
                 unit.shop.hears_of(item, supply.spreads, &self.economy);
             }
@@ -266,7 +265,7 @@ impl Town {
         if let Some(short) = shortages.find(|it| it.short >= NOTICED_FROM) {
             return Some(short.words().to_owned());
         }
-        let near = self.shops.iter().filter(|unit| !unit.entities.is_empty());
+        let near = self.shops.iter().filter(|unit| unit.is_set_up());
         let told = near.filter_map(|unit| {
             let words = match unit.stage {
                 Stage::JustOpened => format!("There is a new shop: {}.", unit.shop.name),

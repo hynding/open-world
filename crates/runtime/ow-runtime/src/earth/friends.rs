@@ -67,7 +67,22 @@ enum Deed {
     Way(String),
     /// Asks the server for something, and what the list says then.
     Ask(GroupAsk, String),
+    /// Shows whom the player can report to whoever keeps order.
+    Reporting,
+    /// Shows what somebody can be reported for.
+    ReportFor(String),
+    /// Types a line that asks something of the server, and what the list says then.
+    Say(String, String),
 }
+
+/// What somebody can be reported for from the list. In the chat it can be said in other words.
+const REASONS: [&str; 5] = [
+    "insults or threatens others",
+    "harms others over and over",
+    "spoils the game on purpose",
+    "cheats",
+    "has an offensive name",
+];
 
 /// Which list is open.
 #[derive(Debug, Clone, PartialEq)]
@@ -76,6 +91,8 @@ enum Page {
     Asking,
     Own,
     Friend(String),
+    Reporting,
+    Reasons(String),
 }
 
 /// What the lists are made of.
@@ -85,6 +102,8 @@ struct Known<'a> {
     others: Vec<&'a str>,
     /// Where the player is, once they are anywhere.
     here: Option<Geodetic>,
+    /// Whether the player only watches somebody now.
+    watches: bool,
 }
 
 /// The player's friends, as the viewer shows them.
@@ -517,6 +536,17 @@ impl FriendLayer {
                     self.hint = words;
                 }
             }
+            Some(Deed::Reporting) => self.turn_to(Page::Reporting),
+            Some(Deed::ReportFor(name)) => self.turn_to(Page::Reasons(name)),
+            Some(Deed::Say(line, words)) => {
+                context.say(&line);
+                if words.is_empty() {
+                    self.page = None;
+                } else {
+                    self.turn_to(Page::Main);
+                    self.hint = words;
+                }
+            }
             None => {}
         }
     }
@@ -563,6 +593,12 @@ impl FriendLayer {
                 }
                 offers.push(("Copy the invitation for a friend".to_owned(), Deed::Copy));
                 offers.push(("Hide, leave or renew the invitation".to_owned(), Deed::Own));
+                if known.watches {
+                    offers.push((
+                        "Play yourself again".to_owned(),
+                        Deed::Say("/play".to_owned(), String::new()),
+                    ));
+                }
                 offers
             }
             Page::Asking => {
@@ -605,6 +641,9 @@ impl FriendLayer {
                     ),
                 ));
                 offers.push(("Mark the place you look at".to_owned(), Deed::Mark));
+                if !known.others.is_empty() || !group.members.is_empty() {
+                    offers.push(("Report a player".to_owned(), Deed::Reporting));
+                }
                 if !group.members.is_empty() {
                     offers.push((
                         "Leave the group".to_owned(),
@@ -623,7 +662,33 @@ impl FriendLayer {
                         "Take a cab there".to_owned(),
                         Deed::Ask(GroupAsk::GoTo(name.clone()), String::new()),
                     ));
+                    offers.push((
+                        "Watch them instead of playing".to_owned(),
+                        Deed::Say(format!("/watch {name}"), String::new()),
+                    ));
                 }
+                offers.push(("Back to your friends".to_owned(), Deed::Back));
+                offers
+            }
+            Page::Reporting => {
+                let friends = group.members.iter().map(|member| member.name.as_str());
+                let names = known.others.iter().copied().chain(friends);
+                let names = names.map(|name| (name.to_owned(), Deed::ReportFor(name.to_owned())));
+                let mut offers = self.few(names.collect());
+                offers.push(("Back to your friends".to_owned(), Deed::Back));
+                offers
+            }
+            Page::Reasons(name) => {
+                let reasons = REASONS.iter().map(|reason| {
+                    (
+                        (*reason).to_owned(),
+                        Deed::Say(
+                            format!("/report {name} {reason}"),
+                            format!("{name} is reported"),
+                        ),
+                    )
+                });
+                let mut offers: Vec<_> = reasons.collect();
                 offers.push(("Back to your friends".to_owned(), Deed::Back));
                 offers
             }
@@ -638,6 +703,8 @@ impl FriendLayer {
             Page::Asking => "Who shall join your group?".to_owned(),
             Page::Own => "You and your group".to_owned(),
             Page::Friend(name) => name.clone(),
+            Page::Reporting => "Whom do you report?".to_owned(),
+            Page::Reasons(name) => format!("What did {name} do?"),
         };
         let hint = if !self.hint.is_empty() {
             self.hint.clone()
@@ -681,6 +748,7 @@ fn known<'a>(context: &'a ClientContext<'_>) -> Known<'a> {
             .filter(|name| *name != own && group.members.iter().all(|member| member.name != *name))
             .collect(),
         here: here(context),
+        watches: (context.status).is_some_and(|status| !status.watches.is_empty()),
     }
 }
 
@@ -746,6 +814,7 @@ mod tests {
             group,
             others: others.to_vec(),
             here: Some(Geodetic::from_degrees(34.0, -118.5, 0.0)),
+            watches: false,
         })
     }
 

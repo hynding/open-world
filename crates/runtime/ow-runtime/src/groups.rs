@@ -236,6 +236,11 @@ impl Groups {
         }
     }
 
+    /// Whether a member does not say where they are.
+    pub(crate) fn hides(&self, peer: PeerId) -> bool {
+        self.of.get(&peer).is_some_and(|own| own.hides)
+    }
+
     /// The others in a member's group.
     pub fn with(&self, peer: PeerId) -> impl Iterator<Item = PeerId> + '_ {
         let group = self.of.get(&peer).map(|own| own.group);

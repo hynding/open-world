@@ -442,6 +442,18 @@ pub enum Recipe {
     Framing,
     /// A cement mixer at work.
     CementMixer,
+    /// The hard heel of a leather shoe, with what it treads on left out.
+    LeatherHeel,
+    /// The thin heel of a high shoe on something hard.
+    HeelClick,
+    /// The thick sole of a boot coming down.
+    BootThud,
+    /// A sandal that slaps the foot in it, a moment after the step.
+    SandalSlap,
+    /// A bare foot on something hard.
+    BarePat,
+    /// A rubber sole that turns on a smooth floor.
+    SoleSqueak,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -475,7 +487,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 212] = [
+        const PLAIN: [Recipe; 218] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -684,6 +696,12 @@ impl Recipe {
             TearingDown,
             Framing,
             CementMixer,
+            LeatherHeel,
+            HeelClick,
+            BootThud,
+            SandalSlap,
+            BarePat,
+            SoleSqueak,
             Tick,
             Open,
             Coins,
@@ -1016,6 +1034,12 @@ impl Recipe {
             TearingDown => 82.0,
             Framing => 88.0,
             CementMixer => 80.0,
+            LeatherHeel => 57.0,
+            HeelClick => 62.0,
+            BootThud => 58.0,
+            SandalSlap => 55.0,
+            BarePat => 46.0,
+            SoleSqueak => 58.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1097,6 +1121,17 @@ impl Recipe {
             )
         };
         match self {
+            LeatherHeel => like((0.04, 0.3), (700.0, 3_000.0), (0.0, 0.6)),
+            HeelClick => like((0.03, 0.3), (1_500.0, 5_000.0), (0.0, 0.6)),
+            BootThud => like((0.08, 0.4), (80.0, 500.0), (0.0, 0.5)),
+            SandalSlap => like((0.1, 0.4), (600.0, 3_000.0), (0.0, 0.8)),
+            BarePat => like((0.05, 0.3), (120.0, 900.0), (0.0, 0.6)),
+            SoleSqueak => pitched(
+                (0.06, 0.3),
+                (1_400.0, 5_000.0),
+                (1_400.0, 4_500.0),
+                (0.0, 0.4),
+            ),
             StepPaving => like((0.08, 0.4), (300.0, 2_500.0), (0.0, 0.6)),
             StepSand => like((0.1, 0.5), (900.0, 5_000.0), (0.1, 1.0)),
             StepGrass => like((0.1, 0.5), (400.0, 4_500.0), (0.05, 1.0)),
@@ -1617,6 +1652,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 206 + 28);
+        assert_eq!(Recipe::all().count(), 212 + 28);
     }
 }

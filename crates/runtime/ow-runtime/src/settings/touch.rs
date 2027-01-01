@@ -42,6 +42,9 @@ impl Tilting {
 pub struct TouchProfile {
     /// The buttons are under the left thumb and the stick is under the right.
     pub left_handed: bool,
+    /// One thumb does everything: the stick is wherever it lands beside the buttons, and it
+    /// turns as well.
+    pub one_thumb: bool,
     /// How fast the view turns with a finger, as percent of the usual.
     pub look_percent: u32,
     /// Looking up is down, as in an aeroplane.
@@ -58,6 +61,7 @@ impl Default for TouchProfile {
     fn default() -> Self {
         Self {
             left_handed: false,
+            one_thumb: false,
             look_percent: 100,
             inverted: false,
             tilting: Tilting::Off,
@@ -71,6 +75,7 @@ impl TouchProfile {
     pub(super) fn write(&self, text: &mut String) {
         for (name, value) in [
             ("left_handed", u32::from(self.left_handed)),
+            ("one_thumb", u32::from(self.one_thumb)),
             ("touch_look_percent", self.look_percent),
             ("touch_look_inverted", u32::from(self.inverted)),
             ("tilting", self.tilting as u32),
@@ -85,6 +90,7 @@ impl TouchProfile {
     pub(super) fn read(&mut self, name: &str, number: u32) {
         match name {
             "left_handed" => self.left_handed = number != 0,
+            "one_thumb" => self.one_thumb = number != 0,
             "touch_look_percent" => self.look_percent = number.clamp(10, 400),
             "touch_look_inverted" => self.inverted = number != 0,
             "tilting" => self.tilting = Tilting::numbered(number).unwrap_or(self.tilting),

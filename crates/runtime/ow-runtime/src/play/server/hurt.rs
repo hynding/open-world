@@ -6,7 +6,9 @@
 //! they are on their feet again, for a bill that never takes more than they have. Where no
 //! road leads they are found and brought there all the same after a while. Whoever does not
 //! want to wait goes there at once with the use key, and another player beside them can
-//! have them on their feet where they are, for nothing. Nobody dies.
+//! have them on their feet where they are, for nothing. Nobody dies, unless the rules of the
+//! world say so: then whoever nobody has helped in time, or who gives up, goes on as somebody
+//! else who was near, or their life is over and all that is left is to begin another.
 
 use super::PlayServer;
 use super::medics::Patient;
@@ -50,6 +52,12 @@ pub struct HurtWatch {
     pub by_player: u32,
     /// How many times one came round where they were, with no hospital to go to.
     pub came_round: u32,
+    /// How many times one went on as somebody else.
+    pub as_somebody: u32,
+    /// How many lives have ended for good, and how many were begun after that.
+    pub ended: u32,
+    /// See `ended`.
+    pub begun_anew: u32,
     /// What hospitals have charged, in cents.
     pub bills_cents: i64,
 }
@@ -62,10 +70,44 @@ pub(super) struct Hurt {
 }
 
 /// What a player who lies there is told they can do.
-pub(super) fn prompt(player: &super::Player) -> Option<String> {
-    player
-        .hurt
-        .map(|_| "You are badly hurt. Wait for help, or press E to wake in a hospital".to_owned())
+pub(super) fn prompt(player: &super::Player, death: Death) -> Option<String> {
+    if player.is_over {
+        return Some("Your life has ended. Press E to begin another from the start".to_owned());
+    }
+    player.hurt.map(|_| {
+        match death {
+            Death::Nobody => "You are badly hurt. Wait for help, or press E to wake in a hospital",
+            Death::Somebody => {
+                "You are badly hurt. Wait for help, or press E to go on as somebody else"
+            }
+            Death::ForGood => "You are badly hurt. Wait for help, or press E to let go of life",
+        }
+        .to_owned()
+    })
+}
+
+/// What becomes of a player whom nobody has helped in time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Death {
+    /// Nobody dies: they wake in a hospital.
+    Nobody,
+    /// They go on as somebody else who is near.
+    Somebody,
+    /// Their life is over.
+    ForGood,
+}
+
+impl Death {
+    /// What the number in the rules stands for.
+    pub(super) fn of(rule: f64) -> Self {
+        if rule >= 1.5 {
+            Self::ForGood
+        } else if rule >= 0.5 {
+            Self::Somebody
+        } else {
+            Self::Nobody
+        }
+    }
 }
 
 /// The nearest of some places to go to that is in reach.
@@ -90,7 +132,8 @@ impl PlayServer {
     /// Has whoever lies there badly hurt, or is in the hands of the police, move nothing, whatever they press.
     pub(super) fn still_the_hurt(&mut self, inputs: &mut super::PlayerInputs) {
         let still = self.players.iter();
-        let still = still.filter(|(peer, it)| it.hurt.is_some() || self.is_held_by_police(**peer));
+        let still = still
+            .filter(|(peer, it)| it.hurt.is_some() || it.is_over || self.is_held_by_police(**peer));
         let still: Vec<PeerId> = still.map(|(peer, _)| *peer).collect();
         for peer in still {
             if let Some(mut input) = inputs.of(peer).copied() {
@@ -111,6 +154,15 @@ impl PlayServer {
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };
+            if player.is_over {
+                // They lie there until they begin another life.
+                player.hurt = None;
+                player.character.health = 0.0;
+                player.composure = Composure::Down {
+                    left_s: KEPT_DOWN_S,
+                };
+                continue;
+            }
             if player.character.is_alive() {
                 player.hurt = None;
                 continue;
@@ -134,7 +186,7 @@ impl PlayServer {
                 };
             }
             if is_over {
-                self.wakes_in_hospital(peer, context);
+                self.gives_up(peer, context);
             }
         }
         context.world.insert_resource(self.hurt_watch);
@@ -185,6 +237,139 @@ impl PlayServer {
             "is badly hurt. Stand beside them to help.",
             context.clock.simulated_seconds(),
         );
+    }
+
+    /// What becomes of a player who lies there and has nobody come for them, or does not want to
+    /// wait.
+    pub(super) fn gives_up(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        if self.players.get(&peer).is_some_and(|player| player.is_over) {
+            self.begins_anew(peer, context);
+            return;
+        }
+        match Death::of(self.medics.rules.death) {
+            Death::Nobody => self.wakes_in_hospital(peer, context),
+            Death::Somebody => self.goes_on_as_somebody(peer, context),
+            Death::ForGood => self.life_ends(peer, context),
+        }
+    }
+
+    /// Ends the life of a player for good. They lie where they are until they begin another.
+    fn life_ends(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.is_over = true;
+            player.hurt = None;
+            player.character.health = 0.0;
+            player.said = Some(("This was your life.".to_owned(), until_s));
+        }
+        self.hurt_watch.ended += 1;
+        self.tell_friends(peer, "has died.", context.clock.simulated_seconds());
+        self.keeps_now(context);
+        let line = "the life of a player has ended for good";
+        context.ports.telemetry.log(Severity::Info, "play", line);
+    }
+
+    /// Has the game as it is from here on be what is saved, without waiting for it to be looked
+    /// at again.
+    fn keeps_now(&self, context: &mut ServerContext<'_>) {
+        if let Some(save) = self.game_as_kept(context) {
+            context.world.insert_resource(save);
+        }
+    }
+
+    /// Takes from a player all that was theirs: what they carried, their homes, shops and
+    /// animals, whom they had hired and what was thought of them.
+    fn leaves_all_behind(&mut self, peer: PeerId, cents: i64, context: &mut ServerContext<'_>) {
+        self.leave_mission(peer, context);
+        self.let_go_of(peer, context);
+        self.pets_go(peer, context);
+        self.town.lets_all_go(peer);
+        let full = self.character_rules.health;
+        let capacity_kg = self.starting_inventory().capacity_kg;
+        let law = self.town.law;
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        player.hurt = None;
+        player.is_over = false;
+        player.character.health = full;
+        player.composure = Composure::Calm;
+        player.fall = None;
+        player.fighter.injuries = Injuries::default();
+        player.inventory = ow_inventory::Inventory::new(cents, capacity_kg);
+        player.attention = super::lasting::attention_of(0.0, &law);
+        player.jobs = super::town::Jobs::kept(&[]);
+        player.work = super::town::Work::default();
+        player.regard = ow_agents::Regard::default();
+        player.homes.clear();
+        player.brings.clear();
+        player.errand = None;
+        player.shift = None;
+        player.lifts = None;
+        player.holds = None;
+        player.phone = super::phone::Phone::default();
+        player.warmth = ow_character::Warmth::default();
+        player.deck_m = None;
+        player.aloft_m = None;
+    }
+
+    /// Has a player who has died go on as the person in the street who is nearest, where they
+    /// walk, with what is in that person's pocket. With nobody about it is somebody who has
+    /// just come to where the game begins.
+    fn goes_on_as_somebody(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let Some(from) = self.players.get(&peer).map(|player| player.place) else {
+            return;
+        };
+        let physics = context.ports.physics.as_mut();
+        let found = self.town.takes_out_nearest(from, physics, context.world);
+        let (id, name, place, heading_rad) = found.unwrap_or_else(|| {
+            // Somebody else each time.
+            let id = (context.clock.tick().0 << 8 | peer.0 & 0xff).max(1);
+            let name = ow_agents::identity(id).name;
+            (id, name, self.config.start, self.config.heading_rad)
+        });
+        let cents = (self.medics.rules.somebody_dollars.max(0.0) * 100.0).round() as i64;
+        self.leaves_all_behind(peer, cents, context);
+        self.looks_like_somebody(peer, id, context);
+        if let Some(player) = self.players.get_mut(&peer) {
+            let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+            player.said = Some((format!("You died. You go on as {name}."), until_s));
+        }
+        self.put_at(peer, place, heading_rad);
+        self.keeps_now(context);
+        self.hurt_watch.as_somebody += 1;
+        let line = format!(
+            "a player died and goes on as somebody else, {:.0} m away",
+            apart(from, place).0
+        );
+        context.ports.telemetry.log(Severity::Info, "play", &line);
+    }
+
+    /// Has a player whose life has ended begin another where the game begins, with what
+    /// everybody begins with.
+    fn begins_anew(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let fresh = self.starting_inventory();
+        self.leaves_all_behind(peer, 0, context);
+        self.looks_like_somebody(peer, 0, context);
+        let (start, heading_rad) = (self.config.start, self.config.heading_rad);
+        let deck_m = self.config.deck_m;
+        let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.inventory = fresh;
+            player.deck_m = deck_m;
+            // On the ground, even where the first life began in the air.
+            player.aloft_m = None;
+            player.said = Some(("Another life begins.".to_owned(), until_s));
+        }
+        if self.host == Some(peer) {
+            // It is numbered when it is first saved.
+            self.life_number = 0;
+        }
+        self.put_at(peer, start, heading_rad);
+        self.hurt_watch.begun_anew += 1;
+        self.keeps_now(context);
+        let line = "a player whose life had ended begins another";
+        context.ports.telemetry.log(Severity::Info, "play", line);
     }
 
     /// Has another player, who gave first aid, have a player on their feet where they are.

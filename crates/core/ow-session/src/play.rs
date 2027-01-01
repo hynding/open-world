@@ -1,6 +1,6 @@
 //! What a player sends to the server and what the server tells that player.
 
-use crate::{AttemptStatus, NetId, read_horizon, write_horizon};
+use crate::{AttemptStatus, NetId, Offered, read_horizon, write_horizon};
 use ow_assembly::{PartyChange, WheelParties, WheelState};
 use ow_ecology::Growth;
 use ow_math::{Quat, Vec3};
@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 119;
+pub const PLAY_FORMAT_VERSION: u32 = 121;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -268,6 +268,9 @@ pub struct PlayerInput {
     /// How many times the belongings control has been pressed: it opens
     /// and closes the list of what the player carries.
     pub bag_presses: u32,
+    /// How many times the wheel of what can be held has been opened or put away since the
+    /// session began.
+    pub wheel_presses: u32,
     /// How many times the push control has been pressed: on foot, it
     /// pushes whoever stands just in front.
     pub push_presses: u32,
@@ -322,6 +325,7 @@ impl PlayerInput {
         w.u8(self.choice);
         w.varint(u64::from(self.choice_presses));
         w.varint(u64::from(self.bag_presses));
+        w.varint(u64::from(self.wheel_presses));
         w.varint(u64::from(self.push_presses));
         w.varint(u64::from(self.phone_presses));
         w.varint(u64::from(self.strike_presses));
@@ -360,6 +364,7 @@ impl PlayerInput {
             || -> Result<u32, WireError> { Ok(r.varint()?.min(u64::from(u32::MAX)) as u32) };
         let choice_presses = presses()?;
         let bag_presses = presses()?;
+        let wheel_presses = presses()?;
         let push_presses = presses()?;
         let phone_presses = presses()?;
         let strike_presses = presses()?;
@@ -379,6 +384,7 @@ impl PlayerInput {
             choice,
             choice_presses,
             bag_presses,
+            wheel_presses,
             push_presses,
             phone_presses,
             strike_presses,
@@ -798,6 +804,14 @@ pub struct PlayerStatus {
     pub close_up: Option<CloseUp>,
     /// How the aeroplane they fly is rigged, while they fly one.
     pub rigging: Option<FlownRigging>,
+    /// The name of the player this is of, for somebody who only watches them. Empty for the
+    /// player themselves.
+    pub watches: String,
+    /// What the use control would do something with, if the prompt is about one thing.
+    pub offered: Option<Offered>,
+    /// The number of the person whom the player goes on as since they died, or 0 for
+    /// themselves.
+    pub somebody: u64,
 }
 
 /// How the aeroplane a player flies is rigged. Shares travel in steps of a 255th.
@@ -1035,6 +1049,9 @@ impl PlayerStatus {
             Some(rigging) => rigging.write(&mut w),
             None => w.u8(0),
         }
+        w.string(&self.watches);
+        Offered::write(self.offered, &mut w);
+        w.varint(self.somebody);
         w.into_bytes()
     }
 
@@ -1114,6 +1131,9 @@ impl PlayerStatus {
             attempt: None,
             close_up: None,
             rigging: None,
+            watches: String::new(),
+            offered: None,
+            somebody: 0,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -1291,6 +1311,9 @@ impl PlayerStatus {
             });
         }
         status.rigging = FlownRigging::read(&mut r)?;
+        status.watches = r.string()?.to_owned();
+        status.offered = Offered::read(&mut r)?;
+        status.somebody = r.varint()?;
         Ok(status)
     }
 }
@@ -1319,6 +1342,7 @@ mod tests {
             choice: 4,
             choice_presses: 6,
             bag_presses: 1,
+            wheel_presses: 3,
             push_presses: 5,
             phone_presses: 3,
             strike_presses: 7,
@@ -1462,6 +1486,9 @@ mod tests {
                 wheels_out: 1.0,
                 runs: 0.2,
             }),
+            watches: "Ada".to_owned(),
+            offered: Some(Offered::Thing(NetId(77))),
+            somebody: 90_001,
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

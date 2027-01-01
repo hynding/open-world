@@ -1,10 +1,12 @@
 //! A touch screen: a stick under the left thumb, buttons under the right,
 //! and everywhere else to look around with.
 
+use super::ring::{HELD_S, Ring, from_middle};
 use super::words::letters_in;
 use super::{Moment, Steering, Way};
 use crate::DoorStands;
 use crate::play::{panel_line_at_px, text_width_px};
+use crate::settings::TouchProfile;
 use ow_port_platform::{Key, TouchPhase, Viewport};
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_session::PlayerActivity;
@@ -28,6 +30,9 @@ const LOOK_RAD_PER_PX: f64 = 0.006;
 /// How little a finger may have moved for it to have tapped what is on the screen, in
 /// logical pixels.
 const POKE_PX: f32 = 6.0;
+/// How far a finger slides from the button that opens the wheel before it points at anything,
+/// in logical pixels.
+const SLID_PX: f32 = 24.0;
 /// How far beyond a button's rim a finger still presses it, in logical
 /// pixels.
 const NEAR_PX: f32 = 8.0;
@@ -243,6 +248,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
             ("Names", Key::L),
             ("Find", Key::T),
             ("Style", Key::B),
+            ("Time", Key::Y),
+            ("Pins", Key::P),
         ];
         if moment.door == DoorStands::Outside {
             labels.push(("Go in", Key::Enter));
@@ -355,7 +362,13 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
 
 /// What the button for a key says just now.
 pub(super) fn name_of(key: Key, moment: &Moment<'_>) -> Option<String> {
-    let button = buttons(moment).into_iter().find(|button| button.key == key);
+    let named = if key == Key::Tab { Key::I } else { key };
+    let button = buttons(moment)
+        .into_iter()
+        .find(|button| button.key == named);
+    if let Some(button) = button.as_ref().filter(|_| key == Key::Tab) {
+        return Some(format!("{}, held", button.label));
+    }
     if let Some(button) = button {
         return Some(button.label);
     }
@@ -375,6 +388,9 @@ enum Role {
     Look,
     /// Holding down a button. False until a frame has seen it.
     Press(Key, bool),
+    /// Holding down the one that shows the belongings when it is tapped and the wheel of what
+    /// can be held when it is held: for how long, in seconds.
+    Bag(f64),
     /// Nothing: it has done what it came for.
     Done,
 }
@@ -404,6 +420,13 @@ pub(super) struct Touches {
     pokes: Vec<(f32, f32)>,
     /// How far fingers that looked around and are gone went after they were last read.
     left: (f32, f32),
+    /// Whether the finger that opened the wheel was let go since last read.
+    leaves_wheel: bool,
+    /// Whether one thumb does everything.
+    one_thumb: bool,
+    /// How far forward somebody goes on who let the stick of one thumb go past its rim: the
+    /// thumb is free for a button then.
+    goes_on: Option<f32>,
     discs: Vec<Disc>,
 }
 
@@ -432,17 +455,22 @@ impl Touches {
         phase: TouchPhase,
         at: (f32, f32),
         moment: &Moment<'_>,
-        left_handed: bool,
+        held: &TouchProfile,
     ) {
+        self.one_thumb = held.one_thumb;
         match phase {
             TouchPhase::Started => {
                 self.fingers.retain(|finger| finger.id != id);
-                let on = if left_handed {
+                let on = if held.left_handed {
                     (size(moment.viewport).0 - at.0, at.1)
                 } else {
                     at
                 };
-                let role = self.role_at(on, moment);
+                // The wheel is the same way round for either hand.
+                let role = match Ring::key_at(at, moment) {
+                    Some(key) => Role::Press(key, false),
+                    None => self.role_at(on, moment),
+                };
                 self.fingers.push(Finger {
                     id,
                     from: at,
@@ -457,11 +485,25 @@ impl Touches {
                 }
             }
             TouchPhase::Ended => {
+                let stick = self.fingers.iter().find(|finger| finger.id == id);
+                if let Some(stick) = stick.filter(|it| it.role == Role::Stick && self.one_thumb) {
+                    let up_px = stick.from.1 - stick.at.1;
+                    self.goes_on = (up_px > STICK_PX * RUN_FROM).then_some(1.0);
+                }
                 self.fingers.retain(|finger| {
                     if finger.id == id
                         && let Role::Press(key, false) = finger.role
                     {
                         self.taps.push(key);
+                    }
+                    if finger.id == id
+                        && let Role::Bag(held_s) = finger.role
+                    {
+                        if held_s < HELD_S {
+                            self.taps.push(Key::I);
+                        } else {
+                            self.leaves_wheel = true;
+                        }
                     }
                     let moved = (finger.at.0 - finger.from.0).hypot(finger.at.1 - finger.from.1);
                     if finger.id == id
@@ -493,9 +535,14 @@ impl Touches {
             .filter(|(far, _)| *far <= NEAR_PX)
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, key)) = button {
-            return Role::Press(key, false);
+            return if key == Key::I && moment.plays() {
+                Role::Bag(0.0)
+            } else {
+                Role::Press(key, false)
+            };
         }
-        if !moment.panel.is_empty() && at.0 < width * LIST_WIDTH {
+        let list_width = if self.one_thumb { 1.0 } else { LIST_WIDTH };
+        if !moment.panel.is_empty() && at.0 < width * list_width {
             let line = panel_line_at_px(at.1 / moment.text_scale, true, moment.panel.len());
             if let Some((_, key)) = moment
                 .choices()
@@ -509,7 +556,8 @@ impl Touches {
             .activity
             .is_some_and(|activity| Way::of(activity) != Way::Aboard);
         let taken = self.has_stick();
-        if steered && !taken && at.0 < width * STICK_WIDTH && at.1 > height * STICK_TOP {
+        let wide = if self.one_thumb { 1.0 } else { STICK_WIDTH };
+        if steered && !taken && at.0 < width * wide && at.1 > height * STICK_TOP {
             Role::Stick
         } else {
             Role::Look
@@ -528,11 +576,24 @@ impl Touches {
 
     /// The keys that are down, what the stick and drags ask for, and how
     /// much farther apart two fingers are than they were.
-    pub(super) fn read(&mut self, moment: &Moment<'_>) -> (Vec<Key>, Steering, Option<f32>) {
+    pub(super) fn read(
+        &mut self,
+        moment: &Moment<'_>,
+        seconds: f64,
+        ring: &mut Ring,
+    ) -> (Vec<Key>, Steering, Option<f32>) {
+        if std::mem::take(&mut self.leaves_wheel) {
+            self.taps.extend(ring.release(moment));
+        }
         let mut keys = Vec::new();
         let mut steering = Steering::default();
         let (_, height) = size(moment.viewport);
         let way = moment.activity.map(Way::of);
+        let is_steered = matches!(way, Some(Way::OnFoot | Way::Wheels | Way::Hover));
+        if self.has_stick() || !is_steered || !moment.panel.is_empty() {
+            self.goes_on = None;
+        }
+        steering.forward = self.goes_on.unwrap_or(0.0);
         for finger in &mut self.fingers {
             match &mut finger.role {
                 Role::Press(key, seen) => {
@@ -545,6 +606,20 @@ impl Touches {
                         finger.role = Role::Done;
                     }
                 }
+                Role::Bag(held_s) => {
+                    let was_s = *held_s;
+                    *held_s += seconds;
+                    if *held_s >= HELD_S {
+                        keys.push(Key::Tab);
+                    }
+                    if was_s < HELD_S && *held_s >= HELD_S {
+                        ring.hold();
+                    }
+                    let moved = (finger.at.0 - finger.from.0).hypot(finger.at.1 - finger.from.1);
+                    if moved > SLID_PX {
+                        ring.point(from_middle(finger.at, moment), moment);
+                    }
+                }
                 Role::Stick => {
                     let (x, y) = (finger.at.0 - finger.from.0, finger.from.1 - finger.at.1);
                     let far = x.hypot(y);
@@ -555,6 +630,7 @@ impl Touches {
                     steering.right = x * share;
                     let ahead = y * share;
                     match way {
+                        Some(Way::Wheels) if self.one_thumb => steering.forward = ahead,
                         Some(Way::Wheels) => {}
                         Some(Way::Plane) => {
                             if ahead < -0.4 {
@@ -661,10 +737,11 @@ impl Touches {
             if left_handed {
                 button.at.0 = width - button.at.0;
             }
-            let held = self
-                .fingers
-                .iter()
-                .any(|finger| matches!(finger.role, Role::Press(key, _) if key == button.key));
+            let held = self.fingers.iter().any(|finger| match finger.role {
+                Role::Press(key, _) => key == button.key,
+                Role::Bag(_) => button.key == Key::I,
+                _ => false,
+            });
             widgets.push(self.disc(button.radius_px, held, button.at));
             widgets.push(PlacedWidget {
                 anchor: Anchor::TopLeft,

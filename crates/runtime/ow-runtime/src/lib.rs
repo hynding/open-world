@@ -51,6 +51,7 @@ mod jet_ski_mesh;
 mod kayak_mesh;
 mod landmarks;
 mod laws;
+mod light_player;
 mod lobby;
 mod loft;
 mod mail_truck_mesh;
@@ -122,10 +123,12 @@ pub use fairground::PlacedWheel;
 pub use groups::{Groups, HouseInvitation, KnownDevices, SECRETS_KEPT, Secrets};
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use laws::LawAsks;
+pub use light_player::{LightMeasures, LightPlayer};
 pub(crate) use lobby::UnheardHere;
 pub use lobby::{
     AdminRequest, AdminRequests, Bans, Greeting, Handovers, LobbyRules, Member, Members,
-    Moderators, OutgoingHandover, SeenAcross, ServerKey, ServerName,
+    Moderators, OutgoingHandover, Reports, SafeHere, SeenAcross, ServerKey, ServerName, WallClock,
+    Watchers,
 };
 pub use mod_files::FilesHere;
 pub use origin::OriginTracker;
@@ -148,8 +151,9 @@ pub use server::{
 };
 pub use server_board::{MAX_SERVERS, Reach, Reached, ServerBoard};
 pub use settings::{
-    ACTIONS, ButtonMap, Curve, Hands, KeyMap, Language, Menu, OwnWorld, PadProfile, Pads,
-    Phrasebooks, Pressed, SETTINGS_NAME, Settings, Tilting, TouchProfile,
+    ACTIONS, ButtonMap, Curve, Fate, Framing, Hands, KeyMap, Language, Menu, OwnWorld, PadHand,
+    PadProfile, Pads, Phrasebooks, Pressed, SETTINGS_NAME, Settings, Steadiness, Tilting,
+    TouchProfile,
 };
 pub use simulation::{Simulation, WorldMaker};
 pub use voice_relay::VoiceRules;

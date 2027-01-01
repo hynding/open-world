@@ -5,7 +5,8 @@
 //! over.
 
 use super::damage::StandingKey;
-use super::town::Panel;
+use super::offered::{BENCH_M, CHAIR_M, Sight};
+use super::town::{Panel, apart_within};
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext};
 use ow_built::CHAIR_OUT_M;
@@ -177,10 +178,14 @@ impl PlayServer {
                 || self.town.has_seat(bench.key, end)
                 || self.town.has_hall_seat(bench.key)
         };
+        let here = player.place.to_ecef();
+        // Whoever is far off over the ground is farther still in a straight line, or all but.
+        let by_m = self.rest_rules.reach_m + 1.0;
+        let is_by = |seat: &Bench| apart_within(seat.foot, player.place, by_m).is_some();
         self.damage
-            .benches()
-            .chain(self.town.hall_seats())
-            .map(|bench| (bench, bench.foot.to_ecef().distance(player.place.to_ecef())))
+            .benches_near(player.place, self.rest_rules.reach_m)
+            .chain(self.town.hall_seats().filter(is_by))
+            .map(|bench| (bench, bench.foot.to_ecef().distance(here)))
             .filter(|(_, far)| *far <= self.rest_rules.reach_m)
             .filter_map(|(bench, far)| {
                 let end = (0..bench.seats()).find(|end| !taken(&bench, *end))?;
@@ -204,6 +209,16 @@ impl PlayServer {
         }
         self.bench_near(player)
             .map(|_| "Press E to sit down".to_owned())
+    }
+
+    /// The seat those words are about.
+    pub(super) fn bench_sight(&self, player: &Player) -> Option<Sight> {
+        let (bench, _) = self.bench_near(player)?;
+        let size_m = match bench.seats() {
+            1 => CHAIR_M,
+            _ => BENCH_M,
+        };
+        Some(Sight::spot(bench.foot, bench.heading_rad, size_m))
     }
 
     /// The use control by a bench. Returns whether the press was used up.

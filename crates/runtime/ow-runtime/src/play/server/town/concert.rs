@@ -7,7 +7,7 @@
 use super::buskers::{Music, Stage, StageKind, is_in_building, is_on_road};
 use super::film::SET_M;
 use super::market::{LEVEL_WITHIN_M, is_by_tree, solid_of};
-use super::turns::Turns;
+use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, VANISH_BEYOND_M, apart, guises, identity,
     is_by_a_car, offset, on_the_street,
@@ -83,7 +83,7 @@ impl Town {
     /// put up and how many came, if one was.
     pub(super) fn set_concerts_up(
         &mut self,
-        turns: &Turns,
+        turns: &StreetTurns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,

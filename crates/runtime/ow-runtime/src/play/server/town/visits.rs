@@ -4,15 +4,15 @@
 
 use super::buskers::{Music, is_in_building, is_on_road, number_of};
 use super::doings::{HIDES, SHOPS};
+use super::streets::StreetMap;
 use super::treats::Bought;
-use super::{KEEPER_DEPTHS_M, Person, ShopUnit, Stretch, Town, apart, offset};
+use super::{KEEPER_DEPTHS_M, Person, ShopUnit, Town, apart, offset};
 use crate::play::GroundTiles;
 use ow_agents::{Composure, meal_appeal};
 use ow_economy::ShopKind;
 use ow_entity::World;
-use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, hypot};
-use std::collections::BTreeMap;
 
 /// How far before a shop's door people turn to go in, and how far inside it they are when
 /// they are through, in metres.
@@ -125,7 +125,7 @@ pub(super) fn has_counter(unit: &ShopUnit) -> bool {
 /// Whether the way between two places near each other crosses no road for cars and no
 /// building.
 pub(super) fn is_clear_way(
-    stretches: &BTreeMap<TileId, Vec<Stretch>>,
+    stretches: &StreetMap,
     ground: &GroundTiles,
     from: Geodetic,
     to: Geodetic,
@@ -298,7 +298,7 @@ impl Town {
         let mut open: Vec<(usize, u64, DVec3)> = Vec::new();
         for (index, unit) in self.shops.iter().enumerate() {
             if unit.is_indoors()
-                && !unit.entities.is_empty()
+                && unit.is_set_up()
                 && unit.shop.is_open(hour, &self.economy)
                 && unit.shop.kind != ShopKind::Fuel
             {

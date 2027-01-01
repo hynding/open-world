@@ -6,7 +6,7 @@
 
 use super::buskers::{Stage, StageKind, is_in_building, is_on_road, number_of};
 use super::market::{before, is_by_tree, solid_of};
-use super::turns::Turns;
+use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, Premises, ShopUnit, Town,
     VANISH_BEYOND_M, offset,
@@ -230,6 +230,10 @@ impl Town {
             door: before((under, sells_to(place.heading_rad))),
             counter: under,
             keeper: identity(seed ^ KEEPER_SALT),
+            inward_rad: 0.0,
+            has_room: false,
+            at_work: None,
+            stands: false,
             entities: Vec::new(),
             busked: None,
             premises: Premises::Truck,
@@ -271,7 +275,7 @@ impl Town {
     /// if any did.
     pub(super) fn set_trucks_out(
         &mut self,
-        turns: &Turns,
+        turns: &StreetTurns,
         players: &[DVec3],
         physics: &mut dyn PhysicsPort,
         world: &mut World,
@@ -286,7 +290,7 @@ impl Town {
                 .map(|player| player.distance(truck.at))
                 .fold(f64::MAX, f64::min);
             let are_out = turns.at(truck.at).has_trucks;
-            let is_there = !unit.entities.is_empty();
+            let is_there = unit.is_set_up();
             let first_seen = !truck.seen;
             truck.seen = near_m < APPEAR_WITHIN_M;
             let is_taken = self

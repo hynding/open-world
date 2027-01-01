@@ -1,8 +1,10 @@
 //! Reading a mod from text.
 
+use crate::change::{Borrow, Change, MOST_CHANGES};
+use crate::event::{Event, MOST_EVENTS, MOST_PANELS, Panel};
 use crate::files::{Files, check};
 use crate::permission::Permission;
-use crate::things::{MOST_THINGS_BYTES, Things, ThingsReader};
+use crate::things::{MOST_MODELS, MOST_THINGS_BYTES, Things, ThingsReader};
 use crate::words::{ends, id, shown};
 use ow_inventory::Catalogue;
 use ow_rules::{RuleError, RuleSet};
@@ -20,7 +22,7 @@ pub const LONGEST_SCRIPT: usize = 64 * 1024;
 
 /// The most rules one mod sets.
 const MOST_RULES: usize = 256;
-/// The most mods one mod needs.
+/// The most mods one mod needs, comes after or does not go with, each.
 const MOST_NEEDS: usize = 16;
 /// The longest title or name of an author, in characters.
 pub const LONGEST_TITLE: usize = 48;
@@ -106,6 +108,18 @@ pub struct Mod {
     pub about: String,
     /// The mods that have to be there too.
     pub needs: Vec<Need>,
+    /// The mods it is laid down after where they are there.
+    pub after: Vec<String>,
+    /// The mods it cannot be together with.
+    pub not_with: Vec<String>,
+    /// The models it takes from mods it needs.
+    pub borrows: Vec<Borrow>,
+    /// What it changes of mods it needs or comes after.
+    pub changes: Vec<Change>,
+    /// The happenings it defines.
+    pub events: Vec<Event>,
+    /// The panels its script shows.
+    pub panels: Vec<Panel>,
     /// What its script may change.
     pub may: BTreeSet<Permission>,
     /// The rules it asks for. [`crate::allowed_rules`] says which of them it
@@ -124,11 +138,16 @@ pub struct Mod {
     /// The contents of the files it brings. A mod read from text has none
     /// until [`Mod::bring`] gives it them.
     pub files: Files,
+    /// Whether other mods have had a part in `things`, `items`, `rules` or `files` since it
+    /// was read.
+    pub(crate) is_laid: bool,
 }
 
 /// The lines between a word and its `end` line.
 struct Block<'a> {
     name: &'static str,
+    /// What follows the word.
+    of: &'a str,
     /// The line it begins on, counted from 1.
     line: usize,
     lines: Vec<&'a str>,
@@ -166,6 +185,10 @@ impl Mod {
         let (mut name, mut title, mut version, mut made_for) = (None, None, None, None);
         let (mut by, mut about, mut script) = (None, None, None);
         let (mut rules, mut items) = (None, None);
+        // The line of each event, and the mods that have to be told of, with the line that says
+        // so and whether they have to be there.
+        let mut event_lines = Vec::new();
+        let mut relies_on: Vec<(usize, String, bool)> = Vec::new();
         let mut open: Option<Block<'_>> = None;
         for (index, raw) in text.lines().enumerate() {
             let number = index + 1;
@@ -215,6 +238,47 @@ impl Mod {
                         crate::items::check(&read).map_err(|why| within(0, why))?;
                         once(&mut items, read, "items").map_err(at)?;
                     }
+                    "change" => {
+                        if read.changes.len() >= MOST_CHANGES {
+                            let why = format!("a mod changes at most {MOST_CHANGES} others");
+                            return Err(within(0, why));
+                        }
+                        let change = Change::parse(block.of, block_line, &block.lines)
+                            .map_err(|(line, why)| within(line, why))?;
+                        if read.changes.iter().any(|had| had.of == change.of) {
+                            let why = format!("there are two changes of {}", change.of);
+                            return Err(within(0, why));
+                        }
+                        relies_on.push((block_line, change.of.clone(), false));
+                        read.changes.push(change);
+                    }
+                    "event" => {
+                        let event = Event::parse(block.of, &block.lines)
+                            .map_err(|(line, why)| within(line, why))?;
+                        if read.events.iter().any(|had| had.name == event.name) {
+                            let why = format!("there are two events called {:?}", event.name);
+                            return Err(within(0, why));
+                        }
+                        if read.events.len() >= MOST_EVENTS {
+                            let why = format!("a mod has at most {MOST_EVENTS} events");
+                            return Err(within(0, why));
+                        }
+                        event_lines.push(block_line);
+                        read.events.push(event);
+                    }
+                    "panel" => {
+                        let panel = Panel::parse(block.of, &block.lines)
+                            .map_err(|(line, why)| within(line, why))?;
+                        if read.panels.iter().any(|had| had.name == panel.name) {
+                            let why = format!("there are two panels called {:?}", panel.name);
+                            return Err(within(0, why));
+                        }
+                        if read.panels.len() >= MOST_PANELS {
+                            let why = format!("a mod has at most {MOST_PANELS} panels");
+                            return Err(within(0, why));
+                        }
+                        read.panels.push(panel);
+                    }
                     _ => {
                         if inside.len() > LONGEST_SCRIPT {
                             return Err(within(
@@ -245,6 +309,7 @@ impl Mod {
             let rest = rest.trim();
             let block = |name| Block {
                 name,
+                of: rest,
                 line: number,
                 lines: Vec::new(),
             };
@@ -296,6 +361,33 @@ impl Mod {
                     }
                     read.needs.push(Need { id, least });
                 }
+                "after" | "not-with" => {
+                    let id = id(Some(rest), "the name of the other mod").map_err(at)?;
+                    let others = if word == "after" {
+                        &mut read.after
+                    } else {
+                        &mut read.not_with
+                    };
+                    if others.len() >= MOST_NEEDS {
+                        return Err(at(format!("a mod has at most {MOST_NEEDS} {word} lines")));
+                    }
+                    others.push(id);
+                }
+                "borrow" => {
+                    let mut words = rest.split_whitespace();
+                    let of = id(words.next(), "the mod it is from").map_err(at)?;
+                    let model = id(words.next(), "the model's name").map_err(at)?;
+                    ends(words).map_err(at)?;
+                    if read.borrows.iter().any(|had| had.model == model) {
+                        return Err(at(format!("two models called {model:?} are borrowed")));
+                    }
+                    if read.borrows.len() >= MOST_MODELS {
+                        return Err(at(format!("a mod borrows at most {MOST_MODELS} models")));
+                    }
+                    relies_on.push((number, of.clone(), true));
+                    things.borrows(&model);
+                    read.borrows.push(Borrow { of, model });
+                }
                 "may" => {
                     for word in rest.split_whitespace() {
                         let permission = Permission::from_word(word).ok_or_else(|| {
@@ -308,6 +400,9 @@ impl Mod {
                 "rules" if rest.is_empty() => open = Some(block("rules")),
                 "items" if rest.is_empty() => open = Some(block("items")),
                 "script" if rest.is_empty() => open = Some(block("script")),
+                "change" => open = Some(block("change")),
+                "event" => open = Some(block("event")),
+                "panel" => open = Some(block("panel")),
                 _ => return Err(at(format!("unknown line {line:?}"))),
             }
         }
@@ -328,6 +423,34 @@ impl Mod {
         read.items = items.unwrap_or_default();
         read.script = script.unwrap_or_default();
         read.things = things.finish()?;
+        for (line, of, has_to_be) in relies_on {
+            let is_needed = read.needs.iter().any(|need| need.id == of);
+            if is_needed || (!has_to_be && read.after.contains(&of)) {
+                continue;
+            }
+            let or_after = if has_to_be {
+                String::new()
+            } else {
+                format!(", or \"after {of}\" to go without where it is not there")
+            };
+            return Err(ModError {
+                line,
+                reason: format!("for this it has to say \"needs {of}\"{or_after}"),
+            });
+        }
+        for (event, line) in read.events.iter().zip(event_lines) {
+            let place = event.near.as_ref().map(|(place, _)| place);
+            let places = &read.things.places;
+            if let Some(place) = place.filter(|name| places.iter().all(|it| it.name != **name)) {
+                return Err(ModError {
+                    line,
+                    reason: format!(
+                        "the event {:?} is near {place:?}, and no place is called that",
+                        event.name
+                    ),
+                });
+            }
+        }
         Ok(read)
     }
 
@@ -338,6 +461,11 @@ impl Mod {
         check(&self.things, &files).map_err(ModError::whole)?;
         self.files = files;
         Ok(())
+    }
+
+    /// How much its files take together, in bytes.
+    pub fn file_bytes(&self) -> usize {
+        self.files.values().map(|bytes| bytes.len()).sum()
     }
 
     /// Whether the files it names have been given to it.

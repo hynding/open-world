@@ -16,6 +16,9 @@ const LOOKS_M: f64 = 12.0;
 /// How far the camera keeps from the walls and the ceiling, so that it does not see through
 /// them, in metres.
 const KEEPS_OFF_M: f32 = 0.24;
+/// How fast the camera goes over to the middle of a drain: the share of the way in a second, as
+/// the rate of a decay.
+const MIDDLE_PER_S: f64 = 6.0;
 /// How far a drain reaches into its chambers, so that there is no gap between, in metres.
 const INTO_CHAMBER_M: f32 = 0.5;
 
@@ -86,6 +89,16 @@ impl Piece {
         is_clear && own.y > floor_m + 0.1 && own.y < floor_m + up_m - KEEPS_OFF_M
     }
 
+    /// The way from a place in it to its middle, level.
+    fn to_middle(self, at: DVec3) -> DVec3 {
+        let own = self.own(at);
+        let aside = match self {
+            Self::Chamber(..) => Vec3::new(own.x, 0.0, own.z),
+            Self::Drain(..) => Vec3::new(own.x, 0.0, 0.0),
+        };
+        self.placed().rotation.rotate(-aside).as_dvec3()
+    }
+
     fn holds(&self, at: DVec3) -> bool {
         let own = self.own(at);
         self.room_at(own)
@@ -97,6 +110,8 @@ impl Piece {
 #[derive(Debug, Default)]
 pub(crate) struct DrainLayer {
     pieces: Vec<Piece>,
+    /// How far from the player's head the camera looks, toward the middle.
+    aside_m: DVec3,
 }
 
 impl DrainLayer {
@@ -124,6 +139,25 @@ impl DrainLayer {
     /// Whether a place in Earth-centred metres is in one of them.
     pub(crate) fn holds(&self, at: DVec3) -> bool {
         self.pieces.iter().any(|piece| piece.holds(at))
+    }
+
+    /// The place the camera follows `dt` seconds later for somebody at a place in them: it goes
+    /// over to the middle and back, and does not jump where a drain ends.
+    pub(crate) fn followed(&mut self, at: DVec3, dt: f64) -> DVec3 {
+        let wanted = self.to_middle(at).unwrap_or(DVec3::ZERO);
+        let share = 1.0 - (-dt.max(0.0) * MIDDLE_PER_S).exp();
+        self.aside_m += (wanted - self.aside_m) * share;
+        at + self.aside_m
+    }
+
+    /// The level way from a place in them to the middle of the drain it is in, or of the chamber
+    /// where there is none, in Earth-centred metres: the camera follows along there, for by a
+    /// wall it has no room.
+    fn to_middle(&self, at: DVec3) -> Option<DVec3> {
+        let inside = || self.pieces.iter().filter(|piece| piece.holds(at));
+        let drain = inside().find(|piece| matches!(piece, Piece::Drain(..)));
+        let piece = drain.or_else(|| inside().next())?;
+        Some(piece.to_middle(at))
     }
 
     /// How high the floor is under a place in one of them, in metres above the ellipsoid.
@@ -258,6 +292,13 @@ mod tests {
         assert_eq!(drains.wall_between(head, at(0.0, 1.7, -16.0)), None);
         let aside_m = drains.wall_between(head, at(4.0, 1.5, -20.0)).unwrap();
         assert!((0.4..0.7).contains(&aside_m), "{aside_m}");
+        // By a wall it follows from the middle.
+        let to_middle = drains.to_middle(at(0.6, 1.0, -20.0).to_ecef()).unwrap();
+        let middle = frame.direction_to_local(to_middle);
+        assert!(
+            (middle.x + 0.6).abs() < 0.01 && middle.z.abs() < 0.01,
+            "{middle:?}"
+        );
         let floor_m = drains.floor_m(head).unwrap();
         assert!((floor_m - 25.8).abs() < 0.01, "{floor_m}");
         // On the street over it nothing of this is there.

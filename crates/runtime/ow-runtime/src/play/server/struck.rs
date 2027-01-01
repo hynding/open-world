@@ -121,8 +121,15 @@ impl Oncoming {
     /// Whether it strikes someone whose feet are at a place now or in the
     /// next `dt` seconds.
     pub(super) fn strikes(&self, feet: DVec3, dt: f64) -> bool {
+        let way = (feet - self.middle).as_vec3();
+        let goes_m = self.velocity.length() * dt as f32;
+        let farthest_m = self.half_m.0 + self.half_m.1 + FEET_WITHIN_M + goes_m;
+        // Nearly everyone is nowhere near.
+        if way.length_squared() > farthest_m * farthest_m {
+            return false;
+        }
         let to_vehicle = self.rotation.inverse();
-        let offset = to_vehicle * (feet - self.middle).as_vec3();
+        let offset = to_vehicle * way;
         let ahead = to_vehicle * self.velocity * dt as f32;
         offset.y.abs() < FEET_WITHIN_M
             && [offset, offset - ahead]
@@ -221,13 +228,27 @@ impl PlayServer {
     /// Everything that moves fast enough to knock someone down.
     pub(super) fn oncoming(&self, physics: &dyn PhysicsPort) -> Vec<Oncoming> {
         let least_m_s = self.town.conflict.knock_least_m_s;
+        self.every_vehicle(physics)
+            .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
+            .filter(|vehicle| {
+                let is_safe = |middle| self.safety.covers(Geodetic::from_ecef(middle));
+                self.safety.is_nowhere() || !is_safe(vehicle.middle)
+            })
+            .collect()
+    }
+
+    /// Everything that drives, rides, flies or floats, moving or not.
+    pub(super) fn every_vehicle<'a>(
+        &'a self,
+        physics: &'a dyn PhysicsPort,
+    ) -> impl Iterator<Item = Oncoming> + 'a {
         let half =
             |width: f32, length: f32, reach: f32| (width * 0.5 + reach, length * 0.5 + reach);
         let cars = self
             .cars
             .iter()
             .filter(|unit| !unit.gone)
-            .filter_map(|unit| {
+            .filter_map(move |unit| {
                 let state = physics.body_state(unit.body).ok()?;
                 Some(Oncoming {
                     by: unit.driver,
@@ -243,7 +264,7 @@ impl PlayServer {
                     ),
                 })
             });
-        let crafts = self.crafts.iter().filter_map(|unit| {
+        let crafts = self.crafts.iter().filter_map(move |unit| {
             let velocity = unit.craft.velocity();
             // Under way they face the way they go.
             let heading_rad = velocity.x.atan2(-velocity.z);
@@ -292,8 +313,6 @@ impl PlayServer {
             .chain(self.railway.oncoming(TRAFFIC_REACH_M))
             .chain(self.slides.oncoming(TRAFFIC_REACH_M))
             .chain(self.astray().map(|astray| astray.oncoming(TRAFFIC_REACH_M)))
-            .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
-            .collect()
     }
 
     /// Knocks down the players on foot whom a vehicle has reached.

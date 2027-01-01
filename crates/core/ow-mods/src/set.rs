@@ -1,6 +1,7 @@
 //! Several mods together.
 
-use crate::{MOST_STANDING, MOST_WORLD_FILE_BYTES, Mod};
+use crate::change::lend;
+use crate::{MOST_MOD_FILE_BYTES, MOST_STANDING, MOST_WORLD_FILE_BYTES, Mod, ModError};
 use std::collections::BTreeMap;
 
 /// The most mods in one world. What they have to draw then fits in one
@@ -8,12 +9,13 @@ use std::collections::BTreeMap;
 pub const MOST_MODS: usize = 12;
 
 /// Puts mods in the order they are laid over the world: each after those it
-/// needs, and otherwise as they were given. One that cannot be used is left
+/// needs or says it comes after, and otherwise as they were given. Each has then what it
+/// borrows, and has made its changes to the others. One that cannot be used is left
 /// out, and the second list says why.
 pub fn arrange(mods: Vec<Mod>) -> (Vec<Mod>, Vec<String>) {
     let mut problems = Vec::new();
     let mut waiting: Vec<Mod> = Vec::new();
-    for it in mods {
+    for it in mods.into_iter().map(as_written) {
         if !it.has_files() {
             problems.push(format!("{} is left out: its files are not here", it.id));
         } else if waiting.iter().any(|other| other.id == it.id) {
@@ -31,35 +33,91 @@ pub fn arrange(mods: Vec<Mod>) -> (Vec<Mod>, Vec<String>) {
         }
     }
     let mut placed: Vec<Mod> = Vec::new();
-    let mut standing = 0;
-    let mut file_bytes = 0;
-    while let Some(next) = waiting.iter().position(|it| unmet(it, &placed).is_none()) {
+    while let Some(next) = next_of(&waiting, &placed) {
         let it = waiting.remove(next);
-        if standing + it.things.standing() > MOST_STANDING {
-            problems.push(format!(
-                "{} is left out: with it more than {MOST_STANDING} pieces would stand in the world",
-                it.id
-            ));
-            continue;
+        let id = it.id.clone();
+        match with(&placed, it) {
+            Ok(mods) => placed = mods,
+            Err(why) => problems.push(format!("{id} is left out: {why}")),
         }
-        let its_bytes: usize = it.files.values().map(|bytes| bytes.len()).sum();
-        if file_bytes + its_bytes > MOST_WORLD_FILE_BYTES {
-            problems.push(format!(
-                "{} is left out: with it the files of the mods take more than \
-                 {MOST_WORLD_FILE_BYTES} bytes",
-                it.id
-            ));
-            continue;
-        }
-        file_bytes += its_bytes;
-        standing += it.things.standing();
-        placed.push(it);
     }
     for it in waiting {
         let why = unmet(&it, &placed).unwrap_or_default();
         problems.push(format!("{} is left out: it needs {why}", it.id));
     }
     (placed, problems)
+}
+
+/// A mod as it was before others had a part in it.
+fn as_written(it: Mod) -> Mod {
+    if !it.is_laid {
+        return it;
+    }
+    // It was read from this text before.
+    let Ok(mut again) = Mod::parse(&it.text) else {
+        return it;
+    };
+    again.files = it.files;
+    let notes = &again.things.files;
+    again
+        .files
+        .retain(|name, _| notes.iter().any(|note| note.name == *name));
+    again
+}
+
+/// Which of those that wait comes next: the first that has all it needs. One that comes after
+/// another waits for that, unless they wait for each other.
+fn next_of(waiting: &[Mod], placed: &[Mod]) -> Option<usize> {
+    let can = |it: &Mod| unmet(it, placed).is_none();
+    let waits = |it: &Mod| {
+        let mut others = waiting.iter().filter(|other| other.id != it.id);
+        others.any(|other| it.after.contains(&other.id) && can_come(other, waiting, placed))
+    };
+    let first = waiting.iter().position(|it| can(it) && !waits(it));
+    first.or_else(|| waiting.iter().position(can))
+}
+
+/// Whether all that a mod needs is there or waits.
+fn can_come(it: &Mod, waiting: &[Mod], placed: &[Mod]) -> bool {
+    it.needs.iter().all(|need| {
+        let mut all = waiting.iter().chain(placed);
+        all.any(|other| other.id == need.id && other.version >= need.least)
+    })
+}
+
+/// The mods that are there with one more, and with what it changes of them.
+fn with(placed: &[Mod], mut it: Mod) -> Result<Vec<Mod>, String> {
+    let is_against = |one: &Mod, other: &Mod| one.not_with.contains(&other.id);
+    let other = (placed.iter()).find(|other| is_against(&it, other) || is_against(other, &it));
+    if let Some(other) = other {
+        return Err(format!("it does not go with {}", other.id));
+    }
+    let why = |error: ModError| error.to_string();
+    lend(&mut it, placed).map_err(why)?;
+    let mut mods = placed.to_vec();
+    for change in &it.changes {
+        // One that it only comes after need not be there.
+        if let Some(other) = mods.iter_mut().find(|other| other.id == change.of) {
+            change.make(other, &it).map_err(why)?;
+        }
+    }
+    mods.push(it);
+    if mods.iter().map(|it| it.things.standing()).sum::<usize>() > MOST_STANDING {
+        return Err(format!(
+            "with it more than {MOST_STANDING} pieces would stand in the world"
+        ));
+    }
+    if mods.iter().map(Mod::file_bytes).sum::<usize>() > MOST_WORLD_FILE_BYTES {
+        return Err(format!(
+            "with it the files of the mods take more than {MOST_WORLD_FILE_BYTES} bytes"
+        ));
+    }
+    if mods.iter().any(|it| it.file_bytes() > MOST_MOD_FILE_BYTES) {
+        return Err(format!(
+            "the files of one mod would take more than {MOST_MOD_FILE_BYTES} bytes"
+        ));
+    }
+    Ok(mods)
 }
 
 /// The first thing a mod needs that is not there yet.
@@ -77,22 +135,37 @@ fn unmet(it: &Mod, placed: &[Mod]) -> Option<String> {
     })
 }
 
-/// What more than one of these mods sets, in words. The later of them has
-/// its way, so whoever chose the mods can put them in another order.
+/// What more than one of these mods sets or changes, in words. The later of them has
+/// its way, so whoever chose the mods can put them in another order. Nothing is said where
+/// the last is made to come after the others: it means to have its way.
 pub fn conflicts(mods: &[Mod]) -> Vec<String> {
-    let mut by: BTreeMap<String, Vec<&str>> = BTreeMap::new();
+    let mut by: BTreeMap<String, Vec<&Mod>> = BTreeMap::new();
     for it in mods {
         let rules = it.rules.iter().map(|(name, _)| format!("the rule {name}"));
         let items = it.items.items().map(|item| format!("the item {}", item.id));
-        for what in rules.chain(items) {
-            by.entry(what).or_default().push(&it.id);
+        let changed = it.changes.iter().flat_map(|change| {
+            let touched = change.touches().into_iter();
+            touched.map(|(named, name)| format!("the {named} {name} of {}", change.of))
+        });
+        for what in rules.chain(items).chain(changed) {
+            by.entry(what).or_default().push(it);
         }
     }
     by.into_iter()
         .filter_map(|(what, who)| {
-            let last = who.last()?;
-            (who.len() > 1)
-                .then(|| format!("{} all set {what}; {last} has its way", who.join(", ")))
+            let (last, others) = who.split_last()?;
+            let knows = |other: &&Mod| {
+                last.after.contains(&other.id) || last.needs.iter().any(|need| need.id == other.id)
+            };
+            if others.iter().all(knows) {
+                return None;
+            }
+            let all: Vec<&str> = who.iter().map(|it| it.id.as_str()).collect();
+            Some(format!(
+                "{} all set {what}; {} has its way",
+                all.join(", "),
+                last.id
+            ))
         })
         .collect()
 }
@@ -137,6 +210,35 @@ mod tests {
         let many = (0..MOST_MODS + 3).map(|number| a_mod(&format!("m{number}"), ""));
         let (placed, problems) = arrange(many.collect());
         assert_eq!((placed.len(), problems.len()), (MOST_MODS, 3));
+    }
+
+    #[test]
+    fn a_mod_comes_after_others_where_they_are_there() {
+        let (placed, problems) = arrange(vec![
+            a_mod("a", "after c\nafter nobody"),
+            a_mod("b", "after a"),
+            a_mod("c", ""),
+        ]);
+        assert_eq!(ids(&placed), ["c", "a", "b"]);
+        assert!(problems.is_empty());
+        // Two that wait for each other stay as they were given, and one that cannot come is
+        // not waited for.
+        let (placed, problems) = arrange(vec![
+            a_mod("a", "after b\nafter d"),
+            a_mod("b", "after a"),
+            a_mod("d", "needs e"),
+        ]);
+        assert_eq!(ids(&placed), ["a", "b"]);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+    }
+
+    #[test]
+    fn mods_that_do_not_go_together_are_not_put_together() {
+        for (a, b) in [("not-with b", ""), ("", "not-with a")] {
+            let (placed, problems) = arrange(vec![a_mod("a", a), a_mod("b", b)]);
+            assert_eq!(ids(&placed), ["a"]);
+            assert_eq!(problems, ["b is left out: it does not go with a"]);
+        }
     }
 
     #[test]

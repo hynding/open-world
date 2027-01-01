@@ -9,16 +9,16 @@
 use crate::approach::{PavedWay, WayKind};
 use crate::grounds::laid_on;
 use crate::lights::{Clear, within_of_stretch};
-use crate::mesh::piles_under;
 use crate::paint::{Footing, PAINT_FROM_LEVEL, Plan};
 use crate::parking::ParkingPlace;
+use crate::sun_roof::piles_of;
 use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadKind, Roof};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::signed_area_m2;
 use ow_math::{DVec3, SeededRng, hypot, shorter_2d};
 
 /// How wide a bay is, how long, and how wide the aisle between two rows of them, in metres.
-const BAY_M: (f64, f64) = (2.6, 4.9);
+pub(crate) const BAY_M: (f64, f64) = (2.6, 4.9);
 const AISLE_M: f64 = 6.6;
 /// From one aisle to the next, in metres.
 const PERIOD_M: f64 = AISLE_M + 2.0 * BAY_M.1;
@@ -108,11 +108,11 @@ pub struct AircraftStand {
 
 /// A bay, by the middle of it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Bay {
+pub(crate) struct Bay {
     number: u32,
-    at: Plan,
+    pub(crate) at: Plan,
     /// The way from its aisle into it, one metre long.
-    inward: Plan,
+    pub(crate) inward: Plan,
     /// Whether the bay to its right, seen from the aisle, is there too.
     has_right: bool,
 }
@@ -274,7 +274,7 @@ impl<'a> Laid<'a> {
 
     /// Its bays, but for those that `is_clear` does not have there. `first` is the number of
     /// the first.
-    fn bays(&self, first: u32, is_clear: &dyn Fn(Plan) -> bool) -> Vec<Bay> {
+    pub(crate) fn bays(&self, first: u32, is_clear: &dyn Fn(Plan) -> bool) -> Vec<Bay> {
         let (from_m, to_m) = self.reach(self.along);
         let in_row = (((to_m - from_m) / BAY_M.0).floor() as i32).min(MOST_BAYS);
         let start_m = (from_m + to_m - f64::from(in_row) * BAY_M.0) * 0.5;
@@ -633,7 +633,7 @@ fn piles_in(tile: &BuiltTile, laid: &Laid<'_>, frame: &LocalFrame) -> Vec<Plan> 
         if signed_area_m2(&corners) < 0.0 {
             corners.reverse();
         }
-        let piles = piles_under(&corners, f64::from(deck.roof_height_m));
+        let piles = piles_of(deck, &corners);
         let piles = piles.into_iter().flat_map(|piles| piles.at);
         found.extend(piles.filter(|at| laid.outline.holds(*at)));
     }
@@ -727,7 +727,7 @@ pub fn aircraft_stands(tile: &BuiltTile) -> Vec<AircraftStand> {
 }
 
 /// What a tile leaves clear, in the plan of its frame.
-fn clear_of(tile: &BuiltTile, frame: &LocalFrame) -> Clear {
+pub(crate) fn clear_of(tile: &BuiltTile, frame: &LocalFrame) -> Clear {
     Clear::new(tile, &|point: GeoPoint| {
         let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
         let at = frame.to_local(at.to_ecef());
@@ -850,14 +850,15 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::lights::tests::street;
+    use crate::mesh::piles_under;
     use crate::tile::RoadPoint;
 
     /// The street of the tests with a car park 60 m by 40 m north of it, on ground that
     /// rises a metre in fifty to the north.
-    fn with_car_park(kind: PavedKind) -> BuiltTile {
+    pub(crate) fn with_car_park(kind: PavedKind) -> BuiltTile {
         let mut tile = street();
         let corner = |(east_m, north_m): Plan| RoadPoint {
             point: GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086 + north_m / 110_900.0),
@@ -877,7 +878,7 @@ mod tests {
         paved
     }
 
-    fn metres(point: GeoPoint) -> Plan {
+    pub(crate) fn metres(point: GeoPoint) -> Plan {
         (
             (point.longitude_deg + 118.4986) * 92_300.0,
             (point.latitude_deg - 34.0086) * 110_900.0,

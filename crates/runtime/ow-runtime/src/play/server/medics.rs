@@ -10,6 +10,7 @@
 //! no health left: see [`super::hurt`]. A few calls can go on at once.
 
 use super::PlayServer;
+use super::offered::{LYING_M, Sight};
 use super::town::{apart, on_foot};
 use super::traffic::{BESIDE_ROAD_M, Service};
 use crate::play::GroundTiles;
@@ -606,6 +607,12 @@ impl PlayServer {
     pub(super) fn aid_prompt(&self, player: &super::Player) -> Option<String> {
         self.may_give_aid(player)
             .map(|_| "Press E to give first aid".to_owned())
+    }
+
+    /// Whoever those words are about.
+    pub(super) fn aid_sight(&self, player: &super::Player) -> Option<Sight> {
+        let call = self.medics.calls.get(self.may_give_aid(player)?)?;
+        Some(Sight::spot(call.place, 0.0, LYING_M))
     }
 
     /// The use key beside someone taken ill. Returns whether it was for that.

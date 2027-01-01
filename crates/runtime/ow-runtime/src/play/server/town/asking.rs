@@ -13,6 +13,7 @@ use super::onlook::seen_from;
 use super::{MAX_SPEECH, PANEL_REACH_M, Panel, Premises, Town, apart, given};
 use crate::ServerContext;
 use crate::dates::clock_text;
+use crate::play::server::offered::{SITTING_M, Sight};
 use crate::play::server::{PlayServer, Player};
 use ow_agents::{
     Answer, Goal, Happening, Identity, Impression, Outlook, Question, Seen, Stance, Standing,
@@ -348,7 +349,7 @@ impl Town {
                 .sitter(hall, seat)
                 .is_some_and(|(_, at)| apart(player.place, at).0 <= PANEL_REACH_M),
             Whom::Keeper(shop) => self.shops.get(shop).is_some_and(|unit| {
-                !unit.entities.is_empty() && apart(player.place, unit.counter).0 <= PANEL_REACH_M
+                unit.is_set_up() && apart(player.place, unit.counter).0 <= PANEL_REACH_M
             }),
         }
     }
@@ -404,9 +405,7 @@ impl PlayServer {
         let mut found: Vec<Place> = Vec::new();
         let kinds = sold_at(goal);
         let shops = self.town.shops.iter().filter(|unit| {
-            unit.premises == Premises::Room
-                && !unit.entities.is_empty()
-                && kinds.contains(&unit.shop.kind)
+            unit.premises == Premises::Room && unit.is_set_up() && kinds.contains(&unit.shop.kind)
         });
         found.extend(shops.map(|unit| (unit.shop.name.clone(), unit.door)));
         if let Some(hall) = hall_for(goal) {
@@ -508,7 +507,7 @@ impl PlayServer {
             .town
             .shops
             .iter()
-            .filter(|unit| unit.premises == Premises::Stall && !unit.entities.is_empty());
+            .filter(|unit| unit.premises == Premises::Stall && unit.is_set_up());
         found.extend(stalls.map(|unit| (Happening::Market, Some(way(from, unit.door)))));
         let plays = self.town.people.iter().filter(|person| person.plays());
         found.extend(plays.map(|person| (Happening::Guitar, Some(way(from, person.place)))));
@@ -820,6 +819,13 @@ impl PlayServer {
     pub(super) fn sitter_prompt(&self, player: &Player) -> Option<String> {
         let (_, who) = self.sitter_before(player)?;
         Some(format!("Press E to talk to {}", given(&who)))
+    }
+
+    /// Whoever sits there.
+    pub(in crate::play::server) fn sitter_sight(&self, player: &Player) -> Option<Sight> {
+        let (whom, _) = self.sitter_before(player)?;
+        let at = self.town.whereabouts_of(whom)?;
+        Some(Sight::spot(at, 0.0, SITTING_M))
     }
 
     /// Who sits next to a player who sits: at the same table, on the same bench or beside them.

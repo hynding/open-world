@@ -6,6 +6,7 @@
 //! crate holds that shared vocabulary and its wire format.
 
 mod about;
+mod agreement;
 mod appearance;
 mod arrivals;
 mod attempt;
@@ -29,10 +30,13 @@ mod look;
 mod mission;
 mod modded;
 mod moderators;
+mod offered;
 mod opinion;
 mod places;
 mod play;
 mod replication;
+mod reports;
+mod safe_places;
 mod save;
 mod snapshot;
 mod structure;
@@ -42,6 +46,7 @@ mod view;
 mod voice;
 
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
+pub use agreement::{Agreement, CHECKS_TOLD, Check, Checks, PartSum};
 pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, Rigged, SCREEN_BYTES, StandIn};
 pub use arrivals::Arrivals;
 pub use attempt::{AttemptStatus, Finish};
@@ -59,8 +64,8 @@ pub use group::{
     INVITATION_LETTERS, MAX_GROUP, clean_invitation, invitation_of,
 };
 pub use guise::{
-    Age, Bag, Beard, Bottom, Feature, Frame, GUISE_ASK_MAGIC, Glasses, Guise, GuiseAsk, Hair, Hat,
-    Print, Top,
+    Age, Bag, Beard, Bottom, Feature, Footwear, Frame, GUISE_ASK_MAGIC, Glasses, Guise, GuiseAsk,
+    Hair, Hat, Print, Top,
 };
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,
@@ -89,6 +94,7 @@ pub use modded::{
     MODDED_MAGIC, MOST_WORLD_FILES, ModAsk, ModShown, Modded, ModdedError, PutUp,
 };
 pub use moderators::{ModeratorError, ModeratorList};
+pub use offered::{Offered, OfferedPlace};
 pub use places::{
     MOST_PUT_BYTES, MOST_PUT_UP, PLACE_ASK_MAGIC, PlaceAsk, PlaceList, PlaceListError,
     StandingPlace, place_from,
@@ -99,6 +105,8 @@ pub use play::{
     PlayerStatus, Police, Signal, Throws, message_kind,
 };
 pub use replication::{NetId, NetIdAllocator, Replicated, build_snapshot};
+pub use reports::{Named, Report, ReportError, ReportList, WORDS_KEPT};
+pub use safe_places::{SAFE_WITHIN_M, SafePlace, SafePlaceError, SafePlaces};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
 pub use structure::KeptStructure;

@@ -9,14 +9,14 @@ use crate::play::server::PlayServer;
 use ow_math::DVec3;
 
 /// What goes on round everyone things are put out for.
-pub(super) struct Turns {
+pub(super) struct StreetTurns {
     /// Where each is, in Earth-centred metres, and what goes on there.
     each: Vec<(DVec3, Turn)>,
     /// What goes on where nobody is.
     otherwise: Turn,
 }
 
-impl Turns {
+impl StreetTurns {
     /// What goes on at a place, in Earth-centred metres.
     pub(super) fn at(&self, place: DVec3) -> &Turn {
         // Mostly it is the same for all.
@@ -45,13 +45,13 @@ impl Turns {
 
 impl PlayServer {
     /// What goes on round each player after so many seconds of play.
-    pub(super) fn street_turns(&self, simulated_seconds: f64) -> Turns {
+    pub(super) fn street_turns(&self, simulated_seconds: f64) -> StreetTurns {
         let outdoors = |at: DVec3| self.weather_near(at).outdoor_share();
         let each = self.watchers().into_iter().map(|at| {
             let turn = self.street_turn(simulated_seconds, outdoors(at));
             (at, turn)
         });
-        Turns {
+        StreetTurns {
             each: each.collect(),
             otherwise: self.street_turn(simulated_seconds, self.weather.outdoor_share()),
         }
@@ -70,7 +70,7 @@ mod tests {
             ..Turn::default()
         };
         let east = DVec3::new(4_000.0, 0.0, 0.0);
-        let turns = Turns {
+        let turns = StreetTurns {
             each: vec![(DVec3::ZERO, wet), (east, fair)],
             otherwise: wet,
         };

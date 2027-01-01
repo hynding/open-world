@@ -660,7 +660,7 @@ impl PlayServer {
         if from_m >= to_m {
             return None;
         }
-        let tile = self.ground.built_tiles().find(|tile| tile.id == here.0)?;
+        let tile = self.ground.built_tile(here.0)?;
         let along = if lane.forward {
             (from_m, to_m)
         } else {

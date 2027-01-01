@@ -15,6 +15,7 @@ mod signals;
 mod sinkhole;
 mod windfall;
 
+use super::offered::Sight;
 use super::{PlayServer, Player};
 use crate::ServerContext;
 use ow_agents::{GetawayRules, LostHikerRules, WrongWayRules};
@@ -172,6 +173,11 @@ impl Surprises {
         }
     }
 
+    /// Has one happen near the first player who is where it can.
+    pub(super) fn want(&mut self, surprise: Surprise) {
+        self.wanted = Some((surprise, 0));
+    }
+
     /// Whether there is one of a kind.
     fn has_one(&self, surprise: Surprise) -> bool {
         match surprise {
@@ -315,6 +321,18 @@ impl PlayServer {
             }
             .to_owned(),
         )
+    }
+
+    /// Whom those words are about.
+    pub(super) fn surprise_sight(&self, player: &Player) -> Option<Sight> {
+        let now = &self.surprises;
+        let entity = match self.surprise_offer(player)? {
+            Offer::AskFriend => now.search.now.as_ref()?.friend.entity,
+            Offer::HelpHiker => now.search.now.as_ref()?.hiker.entity,
+            Offer::AskPilot => now.landing.now.as_ref()?.pilot.as_ref()?.entity,
+            Offer::CallKeeper => return None,
+        };
+        Some(Sight::Entity(entity))
     }
 
     /// The use control about one of these. Returns whether the press was used up.

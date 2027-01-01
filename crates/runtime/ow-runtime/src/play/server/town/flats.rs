@@ -14,6 +14,7 @@ use super::shelves::{NEXT_PAGE, PER_PAGE, page_after, page_of};
 use super::{Panel, apart, offset};
 use crate::play::server::breach::BuildingKey;
 use crate::play::server::noise::is_said_anew;
+use crate::play::server::offered::Sight;
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_assembly::lift_share;
@@ -590,8 +591,7 @@ impl PlayServer {
             }
         }
         for (key, (record, house)) in stand {
-            let mut tiles = self.ground.built_tiles();
-            let Some(tile) = tiles.find(|tile| tile.id == key.0) else {
+            let Some(tile) = self.ground.built_tile(key.0) else {
                 continue;
             };
             let flats = ow_built::open_flats(record);
@@ -879,7 +879,12 @@ impl PlayServer {
             let waits = lift.at == storey
                 && !lift.called.is_empty()
                 && (self.players.values()).any(|other| block.is_in_way(other.place));
-            return Some(if waits { IN_WAY } else { CHOOSE }.to_owned());
+            return Some(if waits {
+                IN_WAY.to_owned()
+            } else {
+                // In the lift there is nothing to see of where it has come to.
+                format!("{}. {CHOOSE}", name_of(Stop::Storey(storey)))
+            });
         }
         if is_there && lift.open > 0.5 {
             return None;
@@ -894,6 +899,15 @@ impl PlayServer {
             CALL
         };
         Some(words.to_owned())
+    }
+
+    /// The doors of the lift those words are about.
+    pub(in crate::play::server) fn block_lift_sight(&self, player: &Player) -> Option<Sight> {
+        let (_, block, storey, is_in) = self.lift_by(player)?;
+        let [leaf, _] = block.lift.doors.get(storey).filter(|_| !is_in)?;
+        let door = Geodetic::from_ecef(Block::lift_door(block.inside.storeys.get(storey)?));
+        let size_m = (leaf.part.size_m.0 * 2.0, leaf.part.size_m.1, DOOR_THICK_M);
+        Some(Sight::spot(door, leaf.part.shut.heading_rad, size_m))
     }
 
     /// The use control in the lift of a building of flats, or before its doors. Returns whether

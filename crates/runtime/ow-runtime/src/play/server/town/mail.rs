@@ -5,7 +5,7 @@
 //! meets the carrier where they would be by then.
 
 use super::buskers::Music;
-use super::turns::Turns;
+use super::street_turns::StreetTurns;
 use super::{APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, is_by_a_car};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
@@ -140,7 +140,7 @@ impl Town {
     /// Nobody sees them appear. Returns where somebody came out, if anybody did.
     pub(super) fn set_carriers_out(
         &mut self,
-        turns: &Turns,
+        turns: &StreetTurns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,

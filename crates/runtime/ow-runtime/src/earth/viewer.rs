@@ -35,6 +35,7 @@ use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::garlands::GarlandLights;
 use crate::earth::glow::GlowLayer;
+use crate::earth::grills;
 use crate::earth::grunion::GrunionLayer;
 use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
@@ -54,6 +55,7 @@ use crate::earth::litter::LitterLayer;
 use crate::earth::low_deck::LowDeck;
 use crate::earth::maker_layer::MakerLayer;
 use crate::earth::marks::MarkLayer;
+use crate::earth::outlines::Outlines;
 use crate::earth::perchers::{self, Perchers, Posts, way_to_sea};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pigeons::{self, Pigeons};
@@ -79,6 +81,7 @@ use crate::earth::squirrels::{self, Squirrels};
 use crate::earth::standing::StandsOn;
 use crate::earth::studio::{Ask, Studio};
 use crate::earth::surprises::SurpriseLayer;
+use crate::earth::survey::{self, Survey, Surveyed};
 use crate::earth::swash::SwashLayer;
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
@@ -102,8 +105,8 @@ use crate::play::lamps::shown_by;
 use crate::play::runs::RunsAsk;
 use crate::play::sound::{FixedSound, FromMods, Hearing, Ride, SoundScene, Underfoot};
 use crate::play::{
-    CameraRoom, Hud, MapShape, MapSign, PlayControls, TOP_LINES_PX, VoiceChat, VoiceMode,
-    WorldSound,
+    CameraRoom, Hud, MapShape, MapSign, PlayControls, Ring, TOP_LINES_PX, VoiceChat, VoiceMode,
+    WorldSound, horizon, is_wheel,
 };
 use crate::play::{is_marker, round_of_tile};
 use crate::sea::swell_trains;
@@ -111,14 +114,14 @@ use crate::telescope_mesh::LOOKS_FROM_M;
 use crate::voyages::SeaRoute;
 use crate::{
     ClientContext, ClientModule, Device, DoorRequest, DoorStands, Entry, Menu, PlacedLandmark,
-    PlacedWheel, Pressed, Settings, Spelling, Steering, StoredGame,
+    PlacedWheel, Pressed, Settings, Spelling, Steadiness, Steering, StoredGame,
 };
 use ow_agents::Holiday;
 use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, Label, LabelKind, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
-use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope, white_share};
+use ow_ocean::{SeaRules, SwellTrain, TideBefore, TideRules, mean_square_slope, white_share};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
     Focus, InstanceDesc, InstanceHandle, MAX_PLUMES, MaterialDesc, MaterialHandle, MeshHandle,
@@ -133,7 +136,7 @@ use ow_sky::{WorldTime, sun_direction};
 use ow_sound::NoiseKind;
 use ow_terrain::{Ground, TerrainTile};
 use ow_traffic::Lamp;
-use ow_viewer::MapStyle;
+use ow_viewer::{MapStyle, ground_at};
 use ow_weather::{Climate, Weather};
 use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualitySettings, QualityTier, Resolution};
@@ -167,6 +170,9 @@ const FAR_FOCUS_M: f64 = 300.0;
 const NAMED_WITHIN_M: f64 = 120.0;
 /// Something no farther than this over or under the land, in metres, stands on it.
 const ON_LAND_WITHIN_M: f64 = 0.9;
+/// How far across the window the lines of a list reach while the globe is looked at, in logical
+/// pixels. No name of a place is written there meanwhile.
+const LIST_WIDE_PX: f32 = 460.0;
 /// The weather is clear for whoever looks from space with less of the sky in cloud than this.
 const CLEAR_COVER: f64 = 0.1;
 /// Once detail is this many times coarser than the tier's own, because the
@@ -255,6 +261,8 @@ const ARRIVED_WITHIN_M: f64 = 12.0;
 const SET_DOWN_BEYOND_M: f64 = 60.0;
 /// How little they go from one frame to the next once they are there, in metres.
 const SET_DOWN_WITHIN_M: f64 = 1.0;
+/// How far over the ground heights are looked for from, in metres: over every roof.
+const TALLEST_M: f64 = 400.0;
 /// How long something the player is told stays up, in seconds.
 const NOTICE_S: f64 = 6.0;
 /// How a list tells players to choose, and what those with only a screen are told instead.
@@ -399,6 +407,10 @@ pub struct EarthViewer {
     play: Option<Play>,
     /// The player's own runs of a challenge.
     runs: RunLayer,
+    /// The wheel of what can be held, as it is drawn.
+    ring: Ring,
+    /// The heights between the pins in the map.
+    survey: Survey,
     /// Their pictures, and the films they make of what happened.
     studio: Studio,
     /// The player's challenges, and the one they are making.
@@ -452,6 +464,8 @@ pub struct EarthViewer {
     sea_seconds: f64,
     /// Where the tide has the sea, in metres above the ellipsoid.
     sea_level_m: f64,
+    /// What the tide did in the day before.
+    tide_before: RefCell<TideBefore>,
     /// How wet the land is, 0 to 1, for the water in the creeks.
     wet: f64,
     flora: FloraLayer,
@@ -689,6 +703,7 @@ struct Play {
     climb_help: ClimbHelp,
     aim: Aim,
     plans: Plans,
+    outlines: Outlines,
     /// Frames since the way was last worked out.
     guide_age: u32,
     /// The line drawn along the way.
@@ -738,6 +753,7 @@ impl Play {
             climb_help: ClimbHelp::default(),
             aim: Aim::default(),
             plans: Plans::default(),
+            outlines: Outlines::default(),
             guide_age: 0,
             guide_drawn: None,
             guide_materials: [None; 2],
@@ -929,6 +945,8 @@ impl EarthViewer {
                 .play
                 .then(|| Play::new(&config, config.start.heading_rad)),
             runs: RunLayer::default(),
+            ring: Ring::default(),
+            survey: Survey::default(),
             studio: Studio::default(),
             maker: MakerLayer::default(),
             builder: BuilderLayer::default(),
@@ -961,6 +979,7 @@ impl EarthViewer {
             sky: SkyLayer::new(config.start_time, config.time_rate),
             sea_seconds: 0.0,
             sea_level_m: 0.0,
+            tide_before: RefCell::default(),
             wet: 0.0,
             flora: FloraLayer::new(config.climate.clone())
                 .keeping_clear(config.beach_kept_clear.clone()),
@@ -1243,6 +1262,36 @@ impl EarthViewer {
             .log(Severity::Info, "earth_viewer", words);
     }
 
+    /// What is drawn about the middle of the screen whatever is written round it: the wheel of
+    /// what can be held, or the horizon for somebody who is carried and wants it.
+    fn over_the_middle(
+        &mut self,
+        status: Option<&PlayerStatus>,
+        steady: Steadiness,
+        view: &ow_world::View,
+        (high_px, text_scale): (f32, f32),
+    ) -> Vec<PlacedWidget> {
+        let Some(status) = status.filter(|_| self.play.is_some() && self.menu.is_none()) else {
+            return Vec::new();
+        };
+        if is_wheel(&status.panel) {
+            return self.ring.widgets(&status.panel, high_px, text_scale);
+        }
+        if !steady.has_horizon() || self.map_on || !status.panel.is_empty() {
+            return Vec::new();
+        }
+        let over_horizon = view
+            .forward
+            .dot(view.position.normalize_or(DVec3::Y))
+            .clamp(-1.0, 1.0);
+        horizon(
+            status.activity,
+            over_horizon.asin(),
+            view.fov_y_rad,
+            high_px,
+        )
+    }
+
     /// The names and the data credit to draw over the scene.
     fn interface(
         &self,
@@ -1412,16 +1461,31 @@ impl EarthViewer {
             put_before(&mut placed, signs);
         }
         if self.play.is_none() {
-            // While someone plays it is among what they are told.
-            let words = if self.pins_said.1 > 0.0 {
-                self.pins_said.0.clone()
+            let scale = viewport.scale_factor.max(0.1);
+            let wide_px = viewport.width_px as f32 / scale;
+            let high_px = viewport.height_px as f32 / scale;
+            // While someone plays it is among what they are told, and the list has it as well.
+            let words = if self.survey.is_open() {
+                String::new()
+            } else if self.pins_said.1 > 0.0 {
+                survey::fitting(&self.pins_said.0, wide_px).to_owned()
             } else if self.map_on {
-                self.pins.measure()
+                survey::fitting(&self.pins.measure(), wide_px).to_owned()
             } else {
                 String::new()
             };
             widgets.extend((!words.is_empty()).then(|| Hud::told(words)));
-            widgets.extend(self.roam.widgets(self.menu.is_some()));
+            let is_listing = self.survey.is_open() || self.roam.is_busy() || self.menu.is_some();
+            let heights = if is_listing {
+                Vec::new()
+            } else {
+                self.survey.widgets(high_px)
+            };
+            let is_over = survey::is_low(high_px) && !heights.is_empty();
+            let has_bottom = self.survey.is_open() || is_over;
+            widgets.extend(heights);
+            let said = self.roam.widgets(self.menu.is_some()).into_iter();
+            widgets.extend(said.filter(|it| !has_bottom || it.anchor != Anchor::BottomCenter));
         }
         placed.extend(self.credits(viewport));
         if let (Some(play), Some(status)) = (&self.play, status) {
@@ -1432,6 +1496,9 @@ impl EarthViewer {
             };
             // What is being typed to say stands where the way does.
             let guidance = match (play.controls.saying(), play.controls.naming()) {
+                (None, None) if play.controls.writing().is_some() => {
+                    format!("Words: {}_", play.controls.writing().unwrap_or_default())
+                }
                 (Some(_), _) => String::new(),
                 (None, Some(name)) => format!("Name: {name}_"),
                 (None, None) => match (play.controls.telling(), play.controls.seeking()) {
@@ -1737,6 +1804,9 @@ impl EarthViewer {
         };
         let place = Geodetic::from_ecef(followed.transform.translation);
         self.drains.look(&context.snapshot.entities);
+        // In a storm drain the camera follows along its middle.
+        let mut seen_at = followed.transform;
+        seen_at.translation = (self.drains).followed(seen_at.translation, context.elapsed_seconds);
         let terrain = self.terrain.as_ref();
         let drains = &self.drains;
         let is_below = status.activity == PlayerActivity::InDrain;
@@ -1877,6 +1947,10 @@ impl EarthViewer {
             low_m: low_m(&followed.appearance),
             towed_m: crate::client::towed_m(things, followed.id),
             leans: leans_out(followed).dot(heads_right(place, play.controls.rig().heading_rad)),
+            is_beneath: place.height_m < self.sea_level_m
+                && built.is_some_and(|built| {
+                    built.has_dock_over(place.latitude_rad, place.longitude_rad)
+                }),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,
@@ -1906,9 +1980,9 @@ impl EarthViewer {
         );
         let feet = followed.transform.translation;
         play.plans.draw(context.ports, feet, status.planned);
+        play.controls.keep_level(context.settings.steady.is_level());
         let (mut eye, mut heading_rad, mut pitch_rad) =
-            play.controls
-                .view(&followed.transform, status.activity, &room);
+            play.controls.view(&seen_at, status.activity, &room);
         if status.looks_through && !self.scope.1 {
             play.controls.look_level();
         }
@@ -1943,7 +2017,7 @@ impl EarthViewer {
             context.leave_out(followed.id);
         }
         self.cross.1 = status.close_up.map(|near| near.aims);
-        if status.shaking_m_s > 0.0 && !context.settings.steady {
+        if status.shaking_m_s > 0.0 && !context.settings.steady.ignores_shaking() {
             // The view moves with the ground: up and down by about what
             // ground moving this fast travels, and a little from side
             // to side.
@@ -2340,7 +2414,9 @@ impl EarthViewer {
         around.go_by_a_cave(cave);
         around.rip = self.rips.heard(ear.translation);
         around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
-        around.harbor = self.docks.heard(ear.translation, HARBOR_HEARD_M);
+        if let Some(built) = &self.built {
+            around.harbor = self.docks.heard(ear.translation, HARBOR_HEARD_M, built);
+        }
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });
@@ -2427,6 +2503,7 @@ impl EarthViewer {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         };
         if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
             self.camera.set_pose(CameraPose {
@@ -2509,6 +2586,7 @@ impl EarthViewer {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         };
         if let Some(sight) = self.studio.sight(&room) {
             self.camera.set_pose(CameraPose {
@@ -3135,7 +3213,8 @@ impl EarthViewer {
     /// when it has drawn back.
     fn flood_m(&self) -> f64 {
         let day = self.sky.time().julian_day();
-        TideRules::default().beyond_m(self.sea_level_m, day)
+        let mut before = self.tide_before.borrow_mut();
+        before.beyond_m(&TideRules::default(), self.sea_level_m, day)
     }
 
     /// Has the scene drawn with as many of the screen's dots as the device can.
@@ -3243,6 +3322,11 @@ impl EarthViewer {
                         if self.maker.is_making() || !self.runs.open(self.maker.can_begin_again()) {
                             self.maker.open();
                         }
+                        break;
+                    }
+                    Pressed::Pins => {
+                        self.menu = None;
+                        self.survey.open();
                         break;
                     }
                     Pressed::Places => {
@@ -3512,11 +3596,12 @@ impl EarthViewer {
         let looks_rad = play.controls.rig().heading_rad;
         let lens_rad = self.camera.view(context.viewport).fov_y_rad;
         let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let sea_m = self.sea_level_m;
         let site = Site {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
-            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, (far_m, sea_m)),
             stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         let (told, spelling) =
@@ -3587,6 +3672,58 @@ impl EarthViewer {
         }
     }
 
+    /// The list of the pins, and the heights between them. Returns whether the keys are for it.
+    fn step_survey(&mut self, context: &mut ClientContext<'_>, busy: bool) -> bool {
+        let was_open = self.survey.is_open();
+        if was_open {
+            let keys = context.input.iter().filter_map(|event| match event {
+                InputEvent::Key { key, pressed: true } => Some(*key),
+                _ => None,
+            });
+            for key in keys {
+                match self.survey.press(key) {
+                    Some(Surveyed::Put) => {
+                        let view = self.camera.view(context.viewport);
+                        let terrain = self.terrain.as_ref();
+                        let ground_m =
+                            |latitude, longitude| terrain?.ground_height_m(latitude, longitude);
+                        let at = ground_at(view.position, view.forward, &ground_m);
+                        let came = at.map(|at| self.pins.add(at).words());
+                        let words = came.as_deref().unwrap_or("There is no ground there");
+                        self.survey.say(words);
+                    }
+                    Some(Surveyed::TakeLast) => {
+                        if let Some(came) = self.pins.take_last() {
+                            self.survey.say(&came.words());
+                        }
+                    }
+                    Some(Surveyed::TakeAll) => self.pins.clear(),
+                    _ => {}
+                }
+            }
+        } else if self.play.is_none() && !busy && Self::pressed(context.input, Key::P) {
+            self.survey.open();
+        }
+        if self.survey.is_open() {
+            context.show_list(&self.survey.lines(&self.pins));
+        }
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let ground_m = |at: Geodetic| terrain?.ground_height_m(at.latitude_rad, at.longitude_rad);
+        // What is met on the way down from over everything that stands there.
+        let top_m = |at: Geodetic| {
+            let under_m = ground_m(at)?;
+            let over = Geodetic::new(at.latitude_rad, at.longitude_rad, under_m + TALLEST_M);
+            let under = Geodetic::new(at.latitude_rad, at.longitude_rad, under_m);
+            let down_m = built?.wall_between(over, under)?;
+            Some(over.height_m - down_m)
+        };
+        if self.play.is_none() || self.map_on || self.survey.is_open() {
+            let elapsed_s = context.real_seconds;
+            self.survey.follow(&self.pins, elapsed_s, &ground_m, &top_m);
+        }
+        was_open || self.survey.is_open()
+    }
+
     /// Puts pins in the map and takes them out.
     fn step_pins(&mut self, context: &mut ClientContext<'_>, busy: bool) {
         self.pins_said.1 = (self.pins_said.1 - context.real_seconds.max(0.0)).max(0.0);
@@ -3604,17 +3741,20 @@ impl EarthViewer {
             &ground_m,
         );
         let here = (Self::pressed(context.input, Key::K) && !busy).then(|| {
-            let under = self
-                .play
-                .as_ref()
-                .and_then(|play| play.followed)
-                .unwrap_or(self.camera.pose().position);
-            let (latitude, longitude) = (under.latitude_rad, under.longitude_rad);
-            self.pins.add(Geodetic::new(
-                latitude,
-                longitude,
-                ground_m(latitude, longitude).unwrap_or(0.0),
-            ))
+            // In the map and from outside it is put where one looks.
+            let seen = (self.play.is_none() || self.map_on)
+                .then(|| self.camera.view(context.viewport))
+                .and_then(|view| ground_at(view.position, view.forward, &ground_m));
+            self.pins.add(seen.unwrap_or_else(|| {
+                let under = self
+                    .play
+                    .as_ref()
+                    .and_then(|play| play.followed)
+                    .unwrap_or(self.camera.pose().position);
+                let (latitude, longitude) = (under.latitude_rad, under.longitude_rad);
+                let height_m = ground_m(latitude, longitude).unwrap_or(0.0);
+                Geodetic::new(latitude, longitude, height_m)
+            }))
         });
         let Some(came) = clicked.or(here) else {
             return;
@@ -3919,7 +4059,8 @@ impl ClientModule for EarthViewer {
             || self.maker.is_up()
             || self.builder.is_up()
             || self.friends.is_up()
-            || self.studio.is_up();
+            || self.studio.is_up()
+            || self.survey.is_open();
         let typing = self.step_menu(context, is_busy) || typing;
         if self.play.is_some() {
             let others = self.runs.is_up()
@@ -3961,7 +4102,10 @@ impl ClientModule for EarthViewer {
             && context
                 .status
                 .is_some_and(|status| !status.panel.is_empty());
-        if Self::pressed(context.input, Key::Tab) && self.config.tour.is_some() {
+        if Self::pressed(context.input, Key::Tab)
+            && self.config.tour.is_some()
+            && self.play.is_none()
+        {
             self.touring = !self.touring;
         }
         if Self::pressed(context.input, Key::M) && !typing {
@@ -3970,6 +4114,7 @@ impl ClientModule for EarthViewer {
         if Self::pressed(context.input, Key::L) && !typing {
             self.labels_on = !self.labels_on;
         }
+        let typing = self.step_survey(context, typing) || typing;
         self.step_pins(context, typing);
         if Self::pressed(context.input, Key::Z) && !typing && !list_open {
             self.leave_world(context);
@@ -4333,7 +4478,9 @@ impl ClientModule for EarthViewer {
                     .or_else(|| self.maker.list(context))
                     .or_else(|| self.builder.list(context))
                     .or_else(|| self.studio.list(context))
-                    .or_else(|| self.friends.list(context)),
+                    .or_else(|| self.friends.list(context))
+                    .or_else(|| self.survey.is_open().then(|| self.survey.lines(&self.pins)))
+                    .or_else(|| self.roam.almanac().filter(|_| self.play.is_none())),
             };
             let settings = list.map(|mut lines| {
                 if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
@@ -4377,6 +4524,12 @@ impl ClientModule for EarthViewer {
                 context.session,
                 context.snapshot,
             );
+            let is_listing = self.survey.is_open() || self.roam.is_busy() || self.menu.is_some();
+            if self.play.is_none() && is_listing {
+                // Names would stand among the lines of a list.
+                let clear_px = LIST_WIDE_PX * text_scale;
+                widgets.retain(|name| covers(name).is_none_or(|[left, ..]| left > clear_px));
+            }
             if self.play.is_none()
                 && let Some(lines) = settings.or_else(|| self.roam_list())
             {
@@ -4425,6 +4578,12 @@ impl ClientModule for EarthViewer {
                 super::pins::clear_of_told(&mut widgets, told, (wide_px, high_px));
             }
             widgets.append(&mut own);
+            widgets.extend(self.over_the_middle(
+                context.status,
+                context.settings.steady,
+                &view,
+                (high_px, text_scale),
+            ));
             let mut interface = UiFrame {
                 widgets,
                 enlarged: text_scale - 1.0,
@@ -4507,11 +4666,12 @@ impl ClientModule for EarthViewer {
         let glow = context.status.map_or(0.0, |status| status.sea_glow);
         self.runs.draw(context, eye, elapsed);
         let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let sea_m = self.sea_level_m;
         let site = Site {
             ground_m: &|latitude, longitude| terrain?.ground_height_m(latitude, longitude),
             wall_m: &|from, to| built?.wall_between(from, to),
             top_m: &|at| built?.flat_top_under(at.latitude_rad, at.longitude_rad, at.height_m),
-            own: &|eye, along, far_m| built?.own_along(eye, along, far_m),
+            own: &|eye, along, far_m| built?.own_along(eye, along, (far_m, sea_m)),
             stands: &|added| built.is_some_and(|built| built.has_added(added)),
         };
         self.builder.draw(context, eye, elapsed, &site);
@@ -4578,7 +4738,8 @@ impl ClientModule for EarthViewer {
                 .update(context.ports, context.snapshot, eye, now, &drawn_m);
             if let Some(waves) = self.swash.at_sea() {
                 let day = self.sky.time().julian_day();
-                let high_m = TideRules::default().highest_before_m(day);
+                let mut before = self.tide_before.borrow_mut();
+                let high_m = before.highest_m(&TideRules::default(), day);
                 let now = (sea.seconds, high_m.max(self.sea_level_m));
                 self.wrack.update(context.ports, eye, now, &waves, &drawn_m);
             }
@@ -4677,6 +4838,15 @@ impl ClientModule for EarthViewer {
                 radius_m: size.y / 3.0,
             })
         }));
+        if let (Some(status), Some(built)) = (context.status, &self.built) {
+            let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+            let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
+            let rain_mm_h = weather.map_or(0.0, |weather| weather.rain_mm_h);
+            let hot = (built.grills_near(eye, grills::COOKING_WITHIN_M).into_iter())
+                .filter(|at| grills::is_hot(*at, local_hours, rain_mm_h));
+            fires.extend(hot.map(grills::over_grill));
+            fires.extend(grills::over_trucks(context.snapshot, eye));
+        }
         for noise in context.noises {
             if noise.kind == NoiseKind::Blast {
                 self.flames
@@ -4756,6 +4926,10 @@ impl ClientModule for EarthViewer {
                     self.built.as_ref().is_some_and(|built| built.is_paved(at))
                 }),
             );
+            self.lawn
+                .trodden
+                .update(context.snapshot, eye, elapsed, &ground_m);
+            self.lawn.show_trodden(context.ports.render.as_mut());
             self.puddles.update(
                 context.ports,
                 eye,
@@ -4902,6 +5076,23 @@ impl ClientModule for EarthViewer {
         if let Some(play) = &mut self.play {
             play.aim
                 .draw(context.ports, eye, is_hidden || play.photo.is_some());
+            let is_framed = context
+                .settings
+                .framing
+                .is_on(context.settings.first_steps.is_on());
+            let offered = context
+                .status
+                .filter(|status| is_framed && status.panel.is_empty())
+                .filter(|_| !is_hidden && play.photo.is_none() && !self.map_on)
+                .and_then(|status| status.offered);
+            let things = &context.snapshot.entities;
+            play.outlines.draw(
+                context.ports,
+                eye,
+                context.settings.contrast,
+                offered,
+                things,
+            );
         }
         if let Some(built) = self.built.as_mut() {
             built.let_fall(context.ports.render.as_mut(), elapsed);

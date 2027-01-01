@@ -536,13 +536,11 @@ impl PlayServer {
             && player.air.is_none()
             && player.along.is_none()
             && !player.composure.is_down();
-        if !on_foot {
+        let (place, facing_rad) = (player.place, player.character.facing_rad);
+        if !on_foot || self.is_kept_from_harming(peer, context.clock.simulated_seconds()) {
             return;
         }
-        let Some((at, id)) = self
-            .town
-            .push(player.place, player.character.facing_rad, seen_tick)
-        else {
+        let Some((at, id)) = self.town.push(place, facing_rad, seen_tick) else {
             return;
         };
         self.note_deed(peer, id, Deed::Harmed);
@@ -1151,6 +1149,13 @@ impl PlayServer {
         grip.left_s -= dt;
         if has_broken || (grip.left_s <= 0.0 && !officer.takes_in) {
             officer.grip = None;
+            // Or the word that they are held would stay when they no longer are.
+            if let Some(player) = self.players.get_mut(&officer.peer)
+                && let Some((told, _)) = player.said.as_mut()
+                && !has_broken
+            {
+                "The officer lets you go.".clone_into(told);
+            }
             return has_broken;
         }
         // An arm's length off, face to face.

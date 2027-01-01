@@ -82,7 +82,7 @@ enum Stage {
     Sinks(f64),
 }
 
-struct Landing {
+pub(super) struct Landing {
     entity: Entity,
     /// Where it touches down and which way it goes.
     touches: Geodetic,
@@ -94,13 +94,13 @@ struct Landing {
     place: Geodetic,
     speed_m_s: f64,
     body: Option<BodyId>,
-    pilot: Option<Figure>,
+    pub(super) pilot: Option<Figure>,
 }
 
 /// The aeroplane in trouble there is, if any.
 #[derive(Default)]
 pub(super) struct Landings {
-    now: Option<Landing>,
+    pub(super) now: Option<Landing>,
     due: Due,
 }
 

@@ -3,6 +3,7 @@
 
 use super::chase::Chase;
 use super::film::Film;
+use super::level::Level;
 use crate::{Spelling, Steering};
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, LEANS_OUT_M, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
@@ -67,7 +68,15 @@ const BACK_OUT_PER_S: f64 = 1.5;
 /// Nearer than this behind somebody who climbs the camera has no room, in metres, and how fast
 /// it goes round to the other side of them then, in radians per second.
 const CRAMPED_M: f64 = 1.6;
+/// In a storm drain the camera follows from this much lower, in metres, and looks down from
+/// behind no more steeply than this, in radians: the vault is a hand over their head.
+const DRAIN_LOWER_M: f64 = 0.35;
+const DRAIN_STEEPEST_RAD: f64 = 0.04;
 const ROUND_RAD_S: f64 = 3.0;
+/// Under a floating dock it follows from this much lower, in metres, and looks down no more
+/// steeply than this, in radians, or it would be over the planks that hide them.
+const DOCK_LOWER_M: f64 = 0.5;
+const DOCK_STEEPEST_RAD: f64 = 0.0;
 /// How far right of the player the camera looks past them while they talk to somebody or have
 /// something to throw in the hand, in metres, how quickly it goes there and back, in metres
 /// per second, and which share of its distance it keeps.
@@ -268,6 +277,9 @@ pub struct PlayControls {
     carried_rad: Option<f64>,
     /// What keeps the view behind the vehicle they are in.
     chase: Chase,
+    /// The height the view is kept at for somebody who wants it level.
+    level: Level,
+    is_level: bool,
     held: Held,
     /// Whether the mouse may look around with no button held, in this frame.
     pointer_free: bool,
@@ -279,6 +291,7 @@ pub struct PlayControls {
     choice: u8,
     choice_presses: u32,
     bag_presses: u32,
+    wheel_presses: u32,
     push_presses: u32,
     phone_presses: u32,
     strike_presses: u32,
@@ -324,6 +337,8 @@ pub struct CameraRoom<'a> {
     /// How they lean out from behind something: more than 0 to the right of the view, less to
     /// its left and 0 while they do not.
     pub leans: f64,
+    /// Whether a floating dock is right over their head, in the water.
+    pub is_beneath: bool,
 }
 
 impl PlayControls {
@@ -336,6 +351,8 @@ impl PlayControls {
             drawn_out: 1.0,
             low_m: 0.0,
             towed_m: 0.0,
+            level: Level::default(),
+            is_level: false,
             aside_m: 0.0,
             is_close: false,
             shows_self: false,
@@ -351,6 +368,7 @@ impl PlayControls {
             choice: 0,
             choice_presses: 0,
             bag_presses: 0,
+            wheel_presses: 0,
             push_presses: 0,
             phone_presses: 0,
             strike_presses: 0,
@@ -391,6 +409,11 @@ impl PlayControls {
     /// What is being typed to find a thing to put down, while it is.
     pub fn seeking(&self) -> Option<&str> {
         self.typed_for(Spelling::Seeking)
+    }
+
+    /// The line being typed for something of the player's own, while one is.
+    pub fn writing(&self) -> Option<&str> {
+        self.typed_for(Spelling::Writing)
     }
 
     fn typed_for(&self, spelling: Spelling) -> Option<&str> {
@@ -485,7 +508,10 @@ impl PlayControls {
                 match self.spells {
                     Spelling::Finding => self.asked = text,
                     Spelling::Saying => self.said = text.filter(|text| !text.trim().is_empty()),
-                    Spelling::Naming | Spelling::Telling | Spelling::Seeking => self.named = text,
+                    Spelling::Naming
+                    | Spelling::Telling
+                    | Spelling::Seeking
+                    | Spelling::Writing => self.named = text,
                 }
             }
             Key::Escape => {
@@ -502,7 +528,7 @@ impl PlayControls {
                     self.spells = Spelling::Finding;
                     *text = text.chars().take(MAX_SEARCH_CHARS).collect();
                 }
-                Spelling::Naming | Spelling::Telling | Spelling::Seeking => {}
+                Spelling::Naming | Spelling::Telling | Spelling::Seeking | Spelling::Writing => {}
             },
             Key::Backspace => {
                 text.pop();
@@ -516,6 +542,7 @@ impl PlayControls {
                     Spelling::Saying => ow_session::MAX_CHAT_CHARS,
                     Spelling::Naming => ow_scenario::MAX_TITLE_CHARS,
                     Spelling::Telling => ow_mods::LONGEST_LINE,
+                    Spelling::Writing => ow_scenario::MAX_TALK_CHARS,
                 };
                 // The names of the map and of the player's own things are in Latin letters.
                 let arabic = (self.in_arabic && self.spells.is_in_own_language())
@@ -567,6 +594,11 @@ impl PlayControls {
     /// for whoever looks through a telescope.
     pub fn set_turning(&mut self, turns: f64) {
         self.turns = turns.clamp(0.01, 1.0);
+    }
+
+    /// Whether the view is kept from rising and falling with what carries the player.
+    pub fn keep_level(&mut self, is_level: bool) {
+        self.is_level = is_level;
     }
 
     /// Has the player look at the horizon.
@@ -673,6 +705,9 @@ impl PlayControls {
                         Key::F9 if pressed => self.save_asked = true,
                         Key::V if pressed => self.rig.toggle(self.in_vehicle),
                         Key::I if pressed => self.bag_presses = self.bag_presses.wrapping_add(1),
+                        Key::Tab if pressed => {
+                            self.wheel_presses = self.wheel_presses.wrapping_add(1);
+                        }
                         Key::N if pressed => {
                             self.phone_presses = self.phone_presses.wrapping_add(1);
                         }
@@ -765,6 +800,7 @@ impl PlayControls {
             choice: self.choice,
             choice_presses: self.choice_presses,
             bag_presses: self.bag_presses,
+            wheel_presses: self.wheel_presses,
             push_presses: self.push_presses,
             phone_presses: self.phone_presses,
             strike_presses: self.strike_presses,
@@ -808,6 +844,11 @@ impl PlayControls {
         } else {
             PERSON_FOCUS_M
         };
+        if self.is_level {
+            at.height_m = self.level.follow(at.height_m, activity, room.elapsed_s);
+        } else {
+            self.level.stop();
+        }
         let share = 1.0 - (-LOWERS_PER_S * room.elapsed_s.max(0.0)).exp();
         self.low_m += (room.low_m - self.low_m) * share;
         at.height_m -= self.low_m;
@@ -844,6 +885,14 @@ impl PlayControls {
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,
         };
+        if activity == PlayerActivity::InDrain && rig.kind == CameraKind::ThirdPerson {
+            at.height_m -= DRAIN_LOWER_M;
+            rig.pitch_rad = rig.pitch_rad.max(-DRAIN_STEEPEST_RAD);
+        }
+        if room.is_beneath && !driving && rig.kind == CameraKind::ThirdPerson {
+            at.height_m -= DOCK_LOWER_M;
+            rig.pitch_rad = rig.pitch_rad.max(-DOCK_STEEPEST_RAD);
+        }
         // Far enough back to see where it goes, above all when it is backed.
         let step_m = TOW_M_S * room.elapsed_s.max(0.0);
         self.towed_m += (room.towed_m - self.towed_m).clamp(-step_m, step_m);
@@ -934,7 +983,8 @@ impl PlayControls {
         } else {
             CLOSE_M
         };
-        self.is_close = !free && activity == PlayerActivity::OnFoot && near_m < limit_m;
+        let on_foot = matches!(activity, PlayerActivity::OnFoot | PlayerActivity::InDrain);
+        self.is_close = !free && on_foot && near_m < limit_m;
         if !free {
             rig.distance_m *= self.drawn_out;
         }
@@ -987,6 +1037,7 @@ mod tests {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         }
     }
 
@@ -1032,6 +1083,7 @@ mod tests {
                 low_m: 0.0,
                 towed_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
             };
             let (eye, _, _) = controls.view(&followed, activity, &room);
             (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
@@ -1068,11 +1120,38 @@ mod tests {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         };
         let followed = Transform::from_translation(place.to_ecef());
         let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
         let over_m = eye.height_m - place.height_m;
         assert!((1.5..2.15).contains(&over_m), "{over_m} m over the floor");
+    }
+
+    #[test]
+    fn whoever_walks_in_a_storm_drain_is_seen_from_behind() {
+        let mut controls = PlayControls::new(0.0);
+        controls.rig.pitch_rad = -0.5;
+        let feet = Geodetic::from_degrees(34.0, -118.5, 20.0);
+        let followed = Transform::from_translation(feet.to_ecef());
+        // A vault 2.15 m over the floor, which the camera keeps clear of by 0.24 m.
+        let vault = |from: Geodetic, to: Geodetic| {
+            let room_m = 21.91 - from.height_m;
+            let rises_m = to.height_m - from.height_m;
+            (rises_m > room_m)
+                .then(|| from.to_ecef().distance(to.to_ecef()) * (room_m / rises_m).max(0.0))
+        };
+        let room = CameraRoom {
+            wall_m: &vault,
+            ..open(&|_, _| Some(20.0))
+        };
+        let mut away_m = 0.0;
+        for _ in 0..40 {
+            let (eye, ..) = controls.view(&followed, PlayerActivity::InDrain, &room);
+            away_m = eye.to_ecef().distance(feet.to_ecef());
+            assert!(eye.height_m < 21.91);
+        }
+        assert!(away_m > 3.0, "{away_m}");
     }
 
     #[test]
@@ -1089,6 +1168,7 @@ mod tests {
                 looks_past: false,
                 low_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
                 towed_m,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &room);
@@ -1123,6 +1203,7 @@ mod tests {
                 low_m: 0.0,
                 towed_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
             frame.to_local(eye.to_ecef()).x
@@ -1363,11 +1444,19 @@ mod tests {
             low_m: 0.6,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
             ..open(&ground)
         };
         let (crouched, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &low);
         let (upright, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &open(&ground));
         assert!((upright.height_m - crouched.height_m - 0.6).abs() < 0.01);
+        // Under a dock the camera stays in the water with them, below their head.
+        let beneath = CameraRoom {
+            is_beneath: true,
+            ..open(&ground)
+        };
+        let (under, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &beneath);
+        assert!(under.height_m < 30.0 + PERSON_FOCUS_M, "{}", under.height_m);
         let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &open(&ground));
         assert!(behind(eye) > on_foot * 1.5);
 

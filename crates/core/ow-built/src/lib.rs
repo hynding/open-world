@@ -19,6 +19,7 @@ mod billboard;
 mod bridge;
 mod burials;
 mod car_park;
+mod car_park_gate;
 mod changes;
 mod cladding;
 mod collection;
@@ -84,6 +85,7 @@ mod stock;
 mod street_room;
 mod street_sign;
 mod style;
+mod sun_roof;
 mod tall_walls;
 mod terrace;
 mod tile;
@@ -109,6 +111,7 @@ pub use billboard::lit_billboards;
 pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
+pub use car_park_gate::{CarParkGate, car_park_gates};
 pub use changes::{
     Added, BadChanges, Changed, Changes, Inside, Listed, MOST_CORNERS, MOST_INSIDE, MapThing,
     OUTLINE_REACHES_M, Shell, Taken, TakenKind,
@@ -121,7 +124,7 @@ pub use display::{Goods, Sells, add_displays};
 pub use dock_things::{DockThing, dock_things, floats};
 pub use docks::{
     BerthedBoat, BoatPiece, OpenBoat, berthed_boats, boat_under_way, dock_piles, docks_mesh,
-    docks_solid, has_docks, is_a_boat, moored_masts, open_boat, open_boat_in_pieces,
+    docks_solid, has_docks, is_a_boat, is_under_dock, moored_masts, open_boat, open_boat_in_pieces,
 };
 pub use drains::{
     CHAMBER_HIGH_M, CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, Leg, Shaft, WALKS_OFF_WALL_M,
@@ -210,8 +213,9 @@ pub use stock::add_stock;
 pub use street_room::StreetRoom;
 pub use street_sign::{StreetSign, add_street_signs, street_signs, street_signs_in};
 pub use style::Style;
+pub use sun_roof::add_sun_roofs;
 pub use tall_walls::{TallWall, tall_walls};
-pub use terrace::{CHAIR_OUT_M, street_tables, street_tables_in};
+pub use terrace::{CHAIR_OUT_M, parasols, street_tables, street_tables_in};
 pub use tile::{
     BUILT_TILE_FORMAT_VERSION, Barrier, BarrierKind, Building, BuiltTile, BuiltTileError,
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,

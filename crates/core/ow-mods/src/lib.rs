@@ -10,6 +10,8 @@
 //!   they stand at, and what is heard there;
 //! - people who stand about, and what they say;
 //! - characters that players can choose to look like;
+//! - happenings of its own, and panels to choose from;
+//! - models it borrows from another mod, and what it changes of one;
 //! - a script, which is called as things happen and may do no more than the
 //!   file says it does.
 //!
@@ -43,11 +45,15 @@
 //! Mods come from strangers. Everything in one is held to limits as it is
 //! read, and a mod that breaks any is refused whole, with the line it is on.
 
+mod bundle;
+mod change;
 mod digest;
+mod event;
 mod files;
 mod items;
 mod kit;
 mod layout;
+mod lines;
 mod map;
 mod parse;
 mod permission;
@@ -56,7 +62,12 @@ mod set;
 mod things;
 mod words;
 
+pub use bundle::{Bundle, BundleError, MOST_BUNDLE_BYTES};
+pub use change::{Borrow, Change, Named};
 pub use digest::FileDigest;
+pub use event::{
+    Event, LONGEST_PANEL_LINE, MOST_BUTTONS, MOST_EVENTS, MOST_PANEL_TEXTS, MOST_PANELS, Panel,
+};
 pub use files::{
     FileKind, FileNote, Files, MOST_FILE_BYTES, MOST_FILES, MOST_MOD_FILE_BYTES,
     MOST_WORLD_FILE_BYTES,
@@ -64,13 +75,14 @@ pub use files::{
 pub use items::MOST_ITEMS;
 pub use kit::{KitGroup, KitModel, KitTheme, kit, kit_model};
 pub use layout::{Content, Layout, LayoutError, Put, rounded_deg};
+pub use lines::{LINES, LineForm, LineGroup, OTHER_BLOCKS};
 pub use map::{MOST_ADDED, MOST_TAKEN};
 pub use parse::{
     INTERFACE_VERSION, LONGEST_SCRIPT, LONGEST_TITLE, MOST_BYTES, Mod, ModError, Need, Version,
     fit_to_show,
 };
 pub use permission::Permission;
-pub use rules::{MOST_TIMES, allowed_rules};
+pub use rules::{MOST_TIMES, allowed_rules, may_be};
 pub use set::{MOST_MODS, arrange, conflicts};
 pub use things::{
     Character, Does, HEARD_M, LONGEST_LINE, MOST_CHARACTERS, MOST_LINES, MOST_MODELS, MOST_PEOPLE,

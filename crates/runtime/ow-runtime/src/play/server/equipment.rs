@@ -9,6 +9,7 @@
 
 use super::craft::GRIP_HEIGHT_M;
 use super::damage::{PaneKey, StandingKey};
+use super::offered::Sight;
 use super::town::{Arrival, ICE_CREAM_M, Target, ice_cream_color};
 use super::{CAR_REACH_M, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
@@ -1162,6 +1163,12 @@ impl PlayServer {
         } else {
             format!("Press E to pick up the {name}")
         })
+    }
+
+    /// What those words are about.
+    pub(super) fn lying_sight(&self, player: &Player) -> Option<Sight> {
+        let lying = self.equipment.lying.get(self.equipment.at_hand(player)?)?;
+        Some(Sight::Entity(lying.entity))
     }
 
     /// Picks up what lies nearest, or as much of it as can be carried.

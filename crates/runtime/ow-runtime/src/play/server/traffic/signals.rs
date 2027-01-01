@@ -4,7 +4,7 @@
 //! corner, and before they back into a place at the kerb and pull out of one. One whose
 //! car has broken down signals to both sides at once. Clients near enough are told which cars do.
 
-use super::super::town::apart;
+use super::super::town::apart_within;
 use super::{Traffic, TrafficCar, Way};
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
@@ -63,10 +63,9 @@ impl Traffic {
             .cars
             .iter()
             .flat_map(|car| {
-                let away_m = apart(place, car.place).0;
-                if away_m > TOLD_WITHIN_M {
+                let Some((away_m, _)) = apart_within(place, car.place, TOLD_WITHIN_M) else {
                     return [None, None];
-                }
+                };
                 let Some(shown) = world.get::<Replicated>(car.entity) else {
                     return [None, None];
                 };

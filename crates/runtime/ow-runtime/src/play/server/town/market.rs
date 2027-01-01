@@ -6,7 +6,7 @@
 
 use super::booths::Booths;
 use super::buskers::{Music, Stage, StageKind, is_in_one, is_looked_at, number_of};
-use super::turns::Turns;
+use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, POPULATE_EVERY_TICKS, Person,
     Premises, ShopUnit, Stretch, Town, VANISH_BEYOND_M, apart, offset,
@@ -182,7 +182,7 @@ impl Town {
     /// its crowd is. At a festival they sell its food, and some places are left to booths.
     pub(super) fn set_markets_out(
         &mut self,
-        turns: &Turns,
+        turns: &StreetTurns,
         stages: &[Stage],
         players: &[DVec3],
         physics: &mut dyn PhysicsPort,
@@ -210,7 +210,7 @@ impl Town {
             let is_out = self
                 .shops
                 .get(stalls.clone())
-                .is_some_and(|units| units.iter().any(|unit| !unit.entities.is_empty()));
+                .is_some_and(|units| units.iter().any(|unit| unit.is_set_up()));
             let is_there = self.stretches.contains_key(&market.tile);
             let first_seen = market.seen.is_none();
             // For a festival they are set out anew.
@@ -395,6 +395,10 @@ impl Town {
                     door: before((*at, *faces_rad)),
                     counter: *at,
                     keeper: identity(seed ^ KEEPER_SALT),
+                    inward_rad: 0.0,
+                    has_room: false,
+                    at_work: None,
+                    stands: false,
                     entities: Vec::new(),
                     busked: None,
                     premises: Premises::Stall,
@@ -631,7 +635,7 @@ impl Town {
     pub(super) fn stalls_out(&self) -> impl Iterator<Item = Stage> {
         self.shops
             .iter()
-            .filter(|unit| !unit.is_indoors() && !unit.entities.is_empty())
+            .filter(|unit| !unit.is_indoors() && unit.is_set_up())
             .map(|unit| {
                 let ahead = LocalFrame::at(unit.counter).to_local(unit.door.to_ecef());
                 Stage {

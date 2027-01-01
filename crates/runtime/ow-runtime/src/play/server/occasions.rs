@@ -10,6 +10,7 @@ mod finds;
 pub(super) mod parade;
 mod treats;
 
+use super::offered::Sight;
 use super::town::festive::beside;
 use super::{PlayServer, Player};
 use crate::play::GroundTiles;
@@ -303,6 +304,18 @@ impl PlayServer {
             Offer::TakeDog => "Press E to read the tag on the dog's collar".to_owned(),
             Offer::AskMarch(_) => "Press E to ask what the march is about".to_owned(),
         })
+    }
+
+    /// What or whom those words are about.
+    pub(super) fn occasion_sight(&self, peer: PeerId, player: &Player) -> Option<Sight> {
+        match self.occasion_offer(peer, player)? {
+            Offer::PickUp(at) => self.litter_sight(at),
+            Offer::Wish(cell) => self.couple_sight(cell),
+            offer @ (Offer::TakeWallet | Offer::GiveWallet | Offer::TakeDog) => {
+                self.find_sight(peer, &offer)
+            }
+            Offer::HandIn(_) | Offer::Treat(_) | Offer::AskMarch(_) => None,
+        }
     }
 
     /// The use control about one of these. Returns whether the press was used up.

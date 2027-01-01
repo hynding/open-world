@@ -20,6 +20,7 @@ pub(super) use cab::{
 
 use super::PlayServer;
 use super::struck::Oncoming;
+use super::town::apart_within;
 use super::traffic::{Cab, Carrier, OpenBus, car_body};
 use super::trams::{doors_shut_at_s, moved, off_line, rest_on, stops_within_m_s};
 use crate::play::GroundTiles;
@@ -1773,6 +1774,10 @@ fn straights(line: &TrackLine) -> impl Iterator<Item = (DVec3, DVec3)> + '_ {
     })
 }
 
+/// How far from the nose of a train or tram somebody is at most whom it may have to brake for, in
+/// metres: more than the fastest takes to stop.
+const BRAKES_FOR_WITHIN_M: f64 = 1_500.0;
+
 /// Whether anyone is in the way of a train at a place on its track.
 fn is_on_the_way(people: &[DVec3], at: DVec3, way: DVec3) -> bool {
     let up = at.normalize_or(DVec3::Y);
@@ -1800,7 +1805,10 @@ impl PlayServer {
             }
             self.railway.crossings.close(|_| None);
         } else {
-            let people = self.on_the_tracks();
+            let noses = self.railway.trains.iter();
+            let noses = noses.filter_map(|train| train.cars.first());
+            let noses: Vec<Geodetic> = noses.map(|car| car.place).collect();
+            let people = self.on_the_tracks(&noses);
             let aboard: BTreeSet<u64> = self
                 .players
                 .values()
@@ -1858,25 +1866,31 @@ impl PlayServer {
         context.world.insert_resource(self.railway.watch);
     }
 
-    /// Where whoever and whatever trams and trains brake for is.
-    pub(super) fn on_the_tracks(&self) -> Vec<DVec3> {
-        let mut people: Vec<DVec3> = self
+    /// Where whoever and whatever trams and trains brake for is, in Earth-centred metres, as far
+    /// as it is near one of these places of theirs.
+    pub(super) fn on_the_tracks(&self, noses: &[Geodetic]) -> Vec<DVec3> {
+        let is_near = |place: &Geodetic| {
+            let mut noses = noses.iter();
+            noses.any(|nose| apart_within(*place, *nose, BRAKES_FOR_WITHIN_M).is_some())
+        };
+        let players = self
             .players
             .values()
             .filter(|player| player.world_known && !player.is_carried())
-            .map(|player| player.place.to_ecef())
+            .map(|player| player.place);
+        let cars = self.cars.iter().filter(|unit| !unit.gone);
+        let places = players
+            .chain(cars.map(|unit| unit.place))
+            .chain(self.crafts.iter().map(|unit| unit.place));
+        let mut people: Vec<DVec3> = places
+            .filter(is_near)
+            .map(|place| place.to_ecef())
             .collect();
-        people.extend(
-            self.cars
-                .iter()
-                .filter(|unit| !unit.gone)
-                .map(|unit| unit.place.to_ecef()),
-        );
-        people.extend(self.crafts.iter().map(|unit| unit.place.to_ecef()));
         // And for cars that stand on the track, by their middles and ends.
         people.extend(
             self.traffic
                 .places()
+                .filter(|(_, place, ..)| is_near(place))
                 .flat_map(|(_, place, heading_rad, half_m)| {
                     [-half_m, 0.0, half_m]
                         .map(|ahead_m| moved(place, heading_rad, ahead_m, 0.0).to_ecef())
