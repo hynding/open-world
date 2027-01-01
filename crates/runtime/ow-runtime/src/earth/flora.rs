@@ -29,6 +29,9 @@ use ow_weather::{Climate, WeatherModel, WeatherRules};
 use ow_world::QualityTier;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// How much of its full size each of some trees has, by their numbers.
+type Shares = BTreeMap<u32, f64>;
+
 /// How far from the camera plants are drawn at each detail, in metres, at
 /// the high tier.
 const NEAR_M: f64 = 60.0;
@@ -538,7 +541,7 @@ fn make(
     survey: &LandSurvey,
     (id, detail): (TileId, Detail),
     (season, look): (&Season, u64),
-    (density, felled, young): (f64, Option<&BTreeSet<u32>>, Option<&BTreeMap<u32, f64>>),
+    (density, felled, young): (f64, Option<&BTreeSet<u32>>, Option<&Shares>),
     fineness: KnownFineness,
 ) -> Drawn {
     let mut plants = survey.plants(id, detail, density);

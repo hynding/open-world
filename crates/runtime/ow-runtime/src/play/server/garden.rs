@@ -55,6 +55,8 @@ const HIDDEN_BEYOND_M: f64 = 170.0;
 const LOOK_EVERY_TICKS: u64 = 60;
 /// In how many steps what grows in a bed gets larger.
 const STEPS: f32 = 12.0;
+/// From which share of ripe on it takes its colour.
+const TURNS_FROM: f32 = 0.7;
 /// From which step of moisture on the soil is called moist.
 const MOIST_FROM: f32 = 0.15;
 /// How long one works at it before the next, and how long word of it is shown, in seconds.
@@ -151,6 +153,24 @@ fn prop_of(crop: Crop) -> Prop {
         Crop::Pumpkins => Prop::PumpkinPatch,
         Crop::Sunflowers => Prop::Sunflowers,
     }
+}
+
+/// The colour of what is picked from a crop, which is green until it is nearly ripe.
+fn color_of(crop: Crop, share: f32) -> [f32; 4] {
+    let ripe = match crop {
+        Crop::Tomatoes => [0.7, 0.05, 0.03],
+        Crop::Lettuce => [0.2, 0.45, 0.08],
+        Crop::Beans => [0.08, 0.3, 0.05],
+        Crop::Corn => [0.85, 0.55, 0.08],
+        Crop::Pumpkins => [0.85, 0.25, 0.02],
+        Crop::Sunflowers => [0.9, 0.5, 0.02],
+    };
+    let turned = ((share - TURNS_FROM) / (1.0 - TURNS_FROM)).clamp(0.0, 1.0);
+    std::array::from_fn(|at| {
+        let green = GREEN.get(at).copied().unwrap_or(1.0);
+        let ripe = ripe.get(at).copied().unwrap_or(1.0);
+        green + (ripe - green) * turned
+    })
 }
 
 /// What a young tree grows up to be.
@@ -656,7 +676,7 @@ impl PlayServer {
             let plants = Appearance::Primitive {
                 shape: PrimitiveShape::Prop(prop),
                 size,
-                color: if is_dead { DEAD } else { GREEN },
+                color: if is_dead { DEAD } else { color_of(crop, share) },
             };
             entities.push(spawn_replicated(context.world, stands, plants).0);
         }

@@ -28,9 +28,6 @@ const LEAN: f64 = 0.03;
 /// as shares of the crown's radius, and how far up the crown and how high, as shares of half its
 /// height.
 type Clump = (f64, (f64, f64), (f64, f64));
-/// A clump where it has been put: its middle, its angle round the trunk, and how wide and high it
-/// is.
-type Placed = ((f64, f64, f64), f64, (f64, f64));
 /// The clumps of a crown that is rounded, a closed dome, wide and flat, upright, and a pencil.
 const ROUND: &[Clump] = &[
     (0.0, (0.0, 0.72), (1.28, 0.72)),
@@ -136,17 +133,23 @@ const LEAF_LIFT: f64 = 1.75;
 /// The dead fronds that hang under a palm's crown.
 const SKIRT_COLOR: [u8; 3] = [128, 104, 70];
 
-/// How many fruits hang from a tree in full fruit, how large each is, in metres, and
-/// how far out from the middle of a clump they hang, of its size: among the outermost leaves.
-/// How far to a side of where the clump is from the trunk they hang at most, in radians.
-/// Few, for a tree may weigh no more than any other.
-const FRUITS: usize = 8;
+/// How many fruits hang from a tree in full fruit. Few, for a tree may weigh no more than any
+/// other.
+const FRUITS: usize = 9;
 /// Its outline, as so many corners on a circle.
-const FRUIT_SIDES: usize = 6;
+const FRUIT_SIDES: usize = 5;
 /// Smaller ones than this, in metres, are not drawn: nobody would see them.
 const FRUIT_SEEN_M: f64 = 0.03;
-const FRUIT_OUT: (f64, f64) = (1.0, 1.2);
-const FRUIT_ASIDE_RAD: f64 = 0.9;
+/// Where on the spray of leaves it grows from one hangs, of half the spray, to a side at most
+/// and up from its middle: in its lower half, as the weight pulls it.
+const FRUIT_ASIDE: f64 = 0.45;
+const FRUIT_UP: (f64, f64) = (-0.5, 0.2);
+/// How far before the leaves it hangs, of its radius.
+const FRUIT_BEFORE: f64 = 0.8;
+/// Above this share of the crown none hangs, for nobody under the tree sees it there.
+const FRUIT_BELOW: f64 = 0.7;
+/// How much larger than it is one is drawn, for leaves cover half of each.
+const FRUIT_LARGER: f64 = 1.3;
 
 /// A tree in the making.
 struct Growing<'a> {
@@ -164,6 +167,8 @@ struct Growing<'a> {
     torn: u8,
     /// Whether it is old enough to bear.
     is_of_age: bool,
+    /// Where the corners of each spray of leaves are so far, for fruit to hang on.
+    twigs: Vec<[DVec3; 4]>,
 }
 
 /// How many limbs of a tree can be torn off one by one.
@@ -287,6 +292,7 @@ pub(crate) fn add_near_tree(
         burning,
         torn,
         is_of_age: tree.is_of_age(),
+        twigs: Vec::new(),
     };
     match tree.species.habit() {
         Habit::Boughs(from, hang) => growing.conifer(from, hang),
@@ -505,9 +511,9 @@ impl Growing<'_> {
         }
     }
 
-    /// The fruit of a tree that bears some, as many as are ripe today, on clumps given by where
-    /// they are, their angle from the trunk and their size.
-    fn fruits(&mut self, clumps: &[Placed]) {
+    /// The fruit of a tree that bears some, as many as are ripe today, on the outermost
+    /// of its leaves. Its crown starts at `foot_m`.
+    fn fruits(&mut self, foot_m: f64) {
         let Some(fruit) = self.species.fruit() else {
             return;
         };
@@ -515,33 +521,41 @@ impl Growing<'_> {
             return;
         }
         let ripe = self.dress.fruiting;
-        for &(at, angle, (wide, high)) in clumps.iter().cycle().take(FRUITS) {
-            if self.rng.next_f64() >= ripe {
+        // The outermost sprays, one fruit to each: others would hang inside the crown.
+        let half_up_m = (foot_m + self.height) * 0.5;
+        let most_m = foot_m + (self.height - foot_m) * FRUIT_BELOW;
+        let mut twigs: Vec<(f64, [DVec3; 4], DVec3)> = std::mem::take(&mut self.twigs)
+            .into_iter()
+            .filter_map(|corners| {
+                let [a, b, c, d] = corners;
+                let middle = (a + b + c + d) * 0.25;
+                let away = middle - DVec3::new(0.0, 0.0, half_up_m);
+                let faces = (b - a).cross(d - a).normalize_or(DVec3::Z);
+                let faces = if faces.dot(away) < 0.0 { -faces } else { faces };
+                (middle.z < most_m).then(|| (faces.dot(away), corners, faces))
+            })
+            .collect();
+        twigs.sort_by(|one, other| other.0.total_cmp(&one.0));
+        for (number, (_, [a, b, c, d], faces)) in twigs.into_iter().take(FRUITS).enumerate() {
+            // Each has its own draws, so that one stays where it is while others ripen.
+            let mut own = self.rng.fork(number as u64);
+            if own.next_f64() >= ripe {
                 continue;
             }
-            let up = self.rng.range(-0.5, 0.6);
-            let level = (1.0 - up * up).max(0.0).sqrt();
-            let aside = self.rng.range(-FRUIT_ASIDE_RAD, FRUIT_ASIDE_RAD);
-            let (sin, cos) = (angle + aside).sin_cos();
-            let out = self.rng.range(FRUIT_OUT.0, FRUIT_OUT.1);
-            let radius_m = self.rng.range(fruit.radius_m.0, fruit.radius_m.1);
-            let (east, north) = (
-                at.0 + cos * level * wide * out,
-                at.1 + sin * level * wide * out,
-            );
-            let far = (hypot(east, north) / self.radius).max(1.0);
+            let aside = own.range(-FRUIT_ASIDE, FRUIT_ASIDE);
+            let up = own.range(FRUIT_UP.0, FRUIT_UP.1);
+            let radius_m = own.range(fruit.radius_m.0, fruit.radius_m.1) * FRUIT_LARGER;
+            let on_leaf = (a + b + c + d) * 0.25 + (b - a) * 0.5 * aside + (d - a) * 0.5 * up;
+            let hangs = on_leaf + faces * radius_m * FRUIT_BEFORE;
             let middle = (
-                east / far,
-                north / far,
-                (at.2 + up * high * out)
-                    .min(self.height - radius_m)
-                    .max(radius_m),
+                hangs.x,
+                hangs.y,
+                hangs.z.min(self.height - radius_m).max(radius_m),
             );
-            // A round face, turned as its clump is there and darker toward its foot.
-            let faces = DVec3::new(cos * level, sin * level, up * 0.5).normalize_or(DVec3::X);
+            // A round face, turned as its leaves are and darker toward its foot.
             let right = faces.cross(DVec3::Z).normalize_or(DVec3::X);
             let rise = right.cross(faces);
-            let tone = self.rng.range(0.85, 1.1);
+            let tone = own.range(0.85, 1.1);
             let mut corners = [None; FRUIT_SIDES];
             for (side, corner) in corners.iter_mut().enumerate() {
                 let (sin, cos) = (TAU * (side as f64 + 0.5) / FRUIT_SIDES as f64).sin_cos();
@@ -598,6 +612,8 @@ impl Growing<'_> {
             at.2 + out.z * high * kind.out,
         );
         let picture = self.rng.index(SPRAYS);
+        let mut ends = [DVec3::ZERO; 4];
+        let mut end = ends.iter_mut();
         let corners = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(across, high)| {
             let corner = middle + (right * across + rise * high) * half;
             let far = hypot(corner.x, corner.y) / (self.radius * TWIGS_WITHIN);
@@ -605,6 +621,9 @@ impl Growing<'_> {
             let height = corner.z.min(self.height);
             let lit = ((height - crown_m.0) / (crown_m.1 - crown_m.0).max(0.1)).clamp(0.0, 1.0);
             let color = self.leaf(color, tone * (SHADED + (1.2 - SHADED) * lit));
+            if let Some(end) = end.next() {
+                *end = DVec3::new(corner.x / far, corner.y / far, height);
+            }
             self.vertex(
                 (corner.x / far, corner.y / far, height),
                 (out.x, out.y, out.z),
@@ -612,6 +631,7 @@ impl Growing<'_> {
                 spray_uv(picture, 0.5 + across * 0.5, 0.5 - high * 0.5),
             )
         });
+        self.twigs.push(ends);
         let [a, b, c, d] = corners;
         self.outward([a, b, c]);
         self.outward([a, c, d]);
@@ -646,7 +666,6 @@ impl Growing<'_> {
         let thick = (span.1 - span.0) * 0.5;
         let turn = self.rng.next_f64();
         let is_bare = self.dress.fullness() < THIN;
-        let mut clumps = Vec::with_capacity(crown.clumps.len());
         for (number, (way, across, along)) in crown.clumps.iter().enumerate() {
             let angle = TAU * (turn + way + self.rng.range(-ASTRAY.0, ASTRAY.0));
             let up = span.0 + thick * (along.0 + self.rng.range(-ASTRAY.1, ASTRAY.1));
@@ -657,6 +676,7 @@ impl Growing<'_> {
             );
             let torn = number > 0 && self.is_torn(number - 1);
             let before = (self.mesh.positions.len(), self.mesh.indices.len());
+            let twigs = self.twigs.len();
             let from = (top.0, top.1, top_m * 0.97);
             let thick_m = self.trunk_m * taper * LIMB_THICK;
             if (crown.is_open || is_bare) && !self.burning {
@@ -671,16 +691,12 @@ impl Growing<'_> {
                 self.mesh.colors.truncate(before.0);
                 self.mesh.uvs.truncate(before.0);
                 self.mesh.indices.truncate(before.1);
+                self.twigs.truncate(twigs);
                 self.stub(from, at, thick_m);
-                continue;
-            }
-            // The first is the top of the crown.
-            if number > 0 {
-                clumps.push((at, angle, size));
             }
         }
-        if !self.burning && !clumps.is_empty() {
-            self.fruits(&clumps);
+        if !self.burning {
+            self.fruits(span.0);
         }
     }
 
