@@ -1201,9 +1201,12 @@ impl WallWindows {
     }
 
     /// The same where the ground is so high at the wall's left end and at its right end, in
-    /// metres above its foot.
+    /// metres above its foot. What is under its foot is in the ground too.
     pub(crate) fn on_ground(self, (left_m, right_m): (f64, f64), length_m: f64) -> Self {
-        let is_high = left_m.max(right_m) > TO_SILL_M && length_m > 0.0;
+        // The storey under the lowest whole one goes on below the foot of the wall.
+        let storeys = (self.height_m * self.per_m.1 - SEAM_CELLS).ceil();
+        let foot_m = (self.height_m - storeys / self.per_m.1).min(0.0);
+        let is_high = left_m.max(right_m).max(0.0) > foot_m + TO_SILL_M && length_m > 0.0;
         Self {
             ground: is_high.then(|| (left_m, (right_m - left_m) / length_m)),
             ..self
@@ -1225,7 +1228,7 @@ impl WallWindows {
         self.ground.is_some_and(|(from_m, slope)| {
             let foot_m = self.height_m - (storey + 1.0 - self.from.1) / self.per_m.1;
             let at = |cell: f64| from_m + slope * (cell - self.from.0) / self.per_m.0;
-            at(bay + 0.2).max(at(bay + 0.8)) > foot_m + TO_SILL_M
+            at(bay + 0.2).max(at(bay + 0.8)).max(0.0) > foot_m + TO_SILL_M
         })
     }
 
@@ -1542,6 +1545,28 @@ mod tests {
                 assert!(to - from <= 0.125 && (from * 8.0).floor() == (to * 8.0 - 1e-3).floor());
             }
         }
+    }
+
+    #[test]
+    fn a_storey_cut_off_by_the_foot_of_the_wall_has_no_windows() {
+        // The storeys are counted from 1.2 m up, over a wall on level ground.
+        let on = WallWindows::on(Front::Arched, 20.0, (1.2, 7.8), 0.37, 1).unwrap();
+        let whole = (0.0, 20.0, 0.0, 7.8);
+        let bare = cell_uv(0.0, f64::from(BARE_ROW))[1];
+        // How low the picture with its windows goes.
+        let windows_to = |on: WallWindows| -> f64 {
+            let pieces = on.pieces(whole).into_iter();
+            let open = pieces.filter(|(_, uvs)| uvs[0][1] <= bare);
+            open.map(|((_, _, low, _), _)| low).fold(f64::MAX, f64::min)
+        };
+        assert!(windows_to(on).abs() < 1e-9);
+        assert!((windows_to(on.on_ground((0.0, 0.0), 20.0)) - 1.2).abs() < 1e-9);
+        // Where nothing is cut off, nothing changes.
+        let level = WallWindows::on(Front::Arched, 20.0, (0.0, 7.8), 0.37, 1).unwrap();
+        assert_eq!(
+            level.on_ground((0.0, 0.3), 20.0).pieces(whole),
+            level.pieces(whole)
+        );
     }
 
     #[test]

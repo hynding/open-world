@@ -304,6 +304,12 @@ impl Traffic {
         Some((one.spot.lane, one.bay.is_some()))
     }
 
+    /// Where crews have driven out of their stations since this was last asked, in
+    /// Earth-centred metres.
+    pub(in crate::play::server) fn take_called_out(&mut self) -> Vec<DVec3> {
+        std::mem::take(&mut self.called_out)
+    }
+
     /// Whether one who comes onto a lane there gets to `goal` by a way that is long enough and
     /// not too long. `ways` are how far it is from the start of each lane, in metres. Who comes
     /// out of a bay is seen to do so, and may be wanted just beyond.
@@ -368,6 +374,9 @@ impl Traffic {
             physics,
         );
         self.watch.drove_out += 1;
+        // The loudspeakers hang outside over the doors, between where it stood and the road.
+        let (stood, road) = (one.spot.place.to_ecef(), at.to_ecef());
+        self.called_out.push((stood + road) * 0.5);
         if let Some(key) = one.bay {
             self.begins_from_bay(&mut car, key);
             return Some(car);

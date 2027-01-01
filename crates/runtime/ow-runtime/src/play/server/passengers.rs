@@ -167,7 +167,7 @@ impl PlayServer {
             return None;
         }
         let here = player.place.to_ecef();
-        let free_m = self.free_car_m(here);
+        let free_m = self.free_car_m(player);
         self.friends.of(peer).iter().find_map(|(friend, _)| {
             let id = self.driven_by(self.players.get(friend)?)?;
             let vehicle = self.vehicle(id)?;

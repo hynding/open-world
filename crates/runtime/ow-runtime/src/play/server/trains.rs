@@ -125,6 +125,13 @@ impl Trains {
         }
     }
 
+    /// Where whoever sits in a berth gets off once the ride stands.
+    pub(super) fn platform_of(&self, berth: Berth) -> Option<Geodetic> {
+        let running = self.running.get(berth.ride)?;
+        let (_, door) = running.doors().find(|(car, _)| *car == berth.car)?;
+        Some(Geodetic::from_ecef(door))
+    }
+
     /// Whether a place is on a carousel.
     pub(super) fn is_carousel(&self, berth: Berth) -> bool {
         matches!(

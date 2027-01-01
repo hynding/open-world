@@ -6,13 +6,15 @@
 //! columns, as many as are up so far, a crane over the taller ones and a
 //! hoarding around it all.
 
+use crate::fittings::FittingKind;
 use crate::lights::STREET_LIGHTS_FROM_LEVEL;
+use crate::outdoors::OutdoorKind;
 use crate::tile::{
     Barrier, BarrierKind, Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, RoadKind, RoadPoint,
-    Roof,
+    Roof, Standing,
 };
-use ow_math::hypot;
 use ow_math::polygon::{holds_point, signed_area_m2};
+use ow_math::{SeededRng, hypot};
 
 /// One in this many of the buildings that could be is a building site.
 const ONE_IN: u64 = 12;
@@ -53,6 +55,38 @@ const CRANE_ARM_M: f32 = 1.3;
 /// Fresh concrete and a crane's paint, as sRGB red, green and blue.
 const CONCRETE: [u8; 3] = [168, 166, 160];
 const CRANE: [u8; 3] = [222, 176, 40];
+
+/// What may lie on the lowest floor, and how many there are of it all, from and to.
+const ON_THE_FLOOR: [OutdoorKind; 7] = [
+    OutdoorKind::CementBags,
+    OutdoorKind::BrickStack,
+    OutdoorKind::TimberStack,
+    OutdoorKind::CementMixer,
+    OutdoorKind::PipeStack,
+    OutdoorKind::SandHeap,
+    OutdoorKind::MiniDigger,
+];
+const ON_THE_FLOOR_COUNT: (f64, f64) = (4.0, 8.0);
+/// What stands outside the hoarding, where there is room.
+const OUTSIDE: [OutdoorKind; 5] = [
+    OutdoorKind::SiteSign,
+    OutdoorKind::PortableToilet,
+    OutdoorKind::SiteCabin,
+    OutdoorKind::WasteSkip,
+    OutdoorKind::LightTower,
+];
+/// How many places are tried for each thing.
+const TRIES: usize = 24;
+/// How far things are from one another, from the edge of the floor and from the hoarding, in
+/// metres, and how long the way in through the gate is that is kept free.
+const APART_M: f64 = 0.4;
+const IN_FROM_EDGE_M: f64 = 0.5;
+const FROM_HOARDING_M: f64 = 0.5;
+const WAY_IN_M: f64 = 7.0;
+/// How many scaffolds stand side by side along a wall at most, and how far their middle is from
+/// it, in metres: between it and the hoarding.
+const SCAFFOLDS_AT_MOST: usize = 5;
+const SCAFFOLD_OUT_M: f64 = HOARDING_OUT_M * 0.5;
 
 /// Metres east and north of a corner of the building, on ground taken as
 /// flat.
@@ -161,6 +195,8 @@ struct Chosen {
     ring: Vec<(f64, f64)>,
     middle: (f64, f64),
     drawn: u64,
+    /// The outline of the building, counter-clockwise.
+    corners: Vec<(f64, f64)>,
 }
 
 /// Whether a building of a tile is to be a site.
@@ -268,7 +304,218 @@ fn choose(tile: &BuiltTile, index: usize, one_in: u64) -> Option<Chosen> {
         ring,
         middle,
         drawn,
+        corners,
     })
+}
+
+/// The ground something takes up: its middle, the compass direction it faces, and half its
+/// length and depth, in metres.
+#[derive(Clone, Copy)]
+struct Stood {
+    kind: OutdoorKind,
+    at: (f64, f64),
+    heading_rad: f64,
+    half_m: (f64, f64),
+}
+
+impl Stood {
+    fn new(kind: OutdoorKind, at: (f64, f64), heading_rad: f64) -> Self {
+        let (long, deep, _) = kind.size_m();
+        Self {
+            kind,
+            at,
+            heading_rad,
+            half_m: (long * 0.5, deep * 0.5),
+        }
+    }
+
+    /// The corners and the middles of the sides of its ground, and so many metres round it.
+    fn places(&self, more_m: f64) -> [(f64, f64); 8] {
+        let (sin, cos) = self.heading_rad.sin_cos();
+        let around = [
+            (-1.0, -1.0),
+            (0.0, -1.0),
+            (1.0, -1.0),
+            (1.0, 0.0),
+            (1.0, 1.0),
+            (0.0, 1.0),
+            (-1.0, 1.0),
+            (-1.0, 0.0),
+        ];
+        around.map(|(right, ahead)| {
+            let right_m = right * (self.half_m.0 + more_m);
+            let ahead_m = ahead * (self.half_m.1 + more_m);
+            (
+                self.at.0 + cos * right_m + sin * ahead_m,
+                self.at.1 - sin * right_m + cos * ahead_m,
+            )
+        })
+    }
+
+    fn is_apart(&self, other: &Self) -> bool {
+        let reach = |stood: &Self| hypot(stood.half_m.0, stood.half_m.1);
+        hypot(self.at.0 - other.at.0, self.at.1 - other.at.1) > reach(self) + reach(other) + APART_M
+    }
+}
+
+/// One side of an outline: where it begins, one metre along it and one out from it, and how
+/// long it is, in metres.
+type Side = ((f64, f64), (f64, f64), (f64, f64), f64);
+
+/// The sides of an outline that runs counter-clockwise.
+fn sides(ring: &[(f64, f64)]) -> impl Iterator<Item = Side> + '_ {
+    let ends = ring.iter().zip(ring.iter().cycle().skip(1));
+    ends.map(|(a, b)| {
+        let long_m = hypot(b.0 - a.0, b.1 - a.1);
+        let along = (
+            (b.0 - a.0) / long_m.max(1e-6),
+            (b.1 - a.1) / long_m.max(1e-6),
+        );
+        (*a, along, (along.1, -along.0), long_m)
+    })
+}
+
+/// What lies and stands about a site: on its lowest floor, between the walls and the hoarding,
+/// and outside that by the gate. The height is over the foot of the building, in metres.
+fn stood_about(tile: &BuiltTile, site: &Chosen) -> Vec<(Stood, f32)> {
+    let mut rng = SeededRng::new(site.drawn);
+    let mut found: Vec<(Stood, f32)> = Vec::new();
+    let longest = |sides: &mut dyn Iterator<Item = Side>| sides.max_by(|a, b| a.3.total_cmp(&b.3));
+    let Some((from, along, out, long_m)) = longest(&mut sides(&site.ring)) else {
+        return found;
+    };
+    let gate = (
+        from.0 + along.0 * long_m * 0.5,
+        from.1 + along.1 * long_m * 0.5,
+    );
+    let heading = |way: (f64, f64)| way.0.atan2(way.1);
+    // Whether a place is on the way through the gate.
+    let in_the_way = |at: (f64, f64)| {
+        let off = (at.0 - gate.0, at.1 - gate.1);
+        (off.0 * along.0 + off.1 * along.1).abs() < GATE_M * 0.5
+            && (off.0 * out.0 + off.1 * out.1).abs() < WAY_IN_M
+    };
+
+    // Scaffolds side by side along another wall than that with the gate.
+    let others = &mut sides(&site.corners).filter(|side| side.2.0 * out.0 + side.2.1 * out.1 < 0.9);
+    if let Some((from, along, out, long_m)) = longest(others) {
+        let wide_m = OutdoorKind::Scaffold.size_m().0;
+        let count = ((long_m / wide_m) as usize).min(SCAFFOLDS_AT_MOST);
+        let begins_m = (long_m - count as f64 * wide_m) * rng.next_f64();
+        for number in 0..count {
+            let along_m = begins_m + (number as f64 + 0.5) * wide_m;
+            let at = (
+                from.0 + along.0 * along_m + out.0 * SCAFFOLD_OUT_M,
+                from.1 + along.1 * along_m + out.1 * SCAFFOLD_OUT_M,
+            );
+            found.push((Stood::new(OutdoorKind::Scaffold, at, heading(out)), 0.0));
+        }
+    }
+
+    let begins = found.len();
+    let (least, most) = ON_THE_FLOOR_COUNT;
+    for _ in 0..rng.range(least, most) as usize {
+        let kind = ON_THE_FLOOR[rng.index(ON_THE_FLOOR.len())];
+        for _ in 0..TRIES {
+            let (to, share) = (
+                site.corners[rng.index(site.corners.len())],
+                rng.next_f64().sqrt(),
+            );
+            let at = (
+                site.middle.0 + (to.0 - site.middle.0) * share,
+                site.middle.1 + (to.1 - site.middle.1) * share,
+            );
+            // In line with the walls one way or the other.
+            let turned = rng.index(4) as f64 * std::f64::consts::FRAC_PI_2;
+            let stood = Stood::new(kind, at, heading(out) + turned);
+            let has_room = stood
+                .places(IN_FROM_EDGE_M)
+                .iter()
+                .all(|at| holds_point(&site.corners, *at) && !in_the_way(*at))
+                && found
+                    .iter()
+                    .skip(begins)
+                    .all(|(other, _)| stood.is_apart(other));
+            if has_room {
+                found.push((stood, SLAB_M));
+                break;
+            }
+        }
+    }
+
+    let begins = found.len();
+    for kind in OUTSIDE {
+        for _ in 0..TRIES {
+            let all = sides(&site.ring).count();
+            let Some((from, along, out, long_m)) = sides(&site.ring).nth(rng.index(all.max(1)))
+            else {
+                continue;
+            };
+            let along_m = rng.range(0.0, long_m);
+            let out_m = FROM_HOARDING_M + kind.size_m().1 * 0.5;
+            let at = (
+                from.0 + along.0 * along_m + out.0 * out_m,
+                from.1 + along.1 * along_m + out.1 * out_m,
+            );
+            let stood = Stood::new(kind, at, heading(out));
+            let has_room = !stood.places(0.0).iter().any(|at| in_the_way(*at))
+                && found
+                    .iter()
+                    .skip(begins)
+                    .all(|(other, _)| stood.is_apart(other))
+                && is_open_ground(tile, site, &stood);
+            if has_room {
+                found.push((stood, 0.0));
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// Whether nothing is where something would stand outside a hoarding: no street with its
+/// pavement, no other building, no tree and nothing the map knows of.
+fn is_open_ground(tile: &BuiltTile, site: &Chosen, stood: &Stood) -> bool {
+    let places = stood.places(APART_M);
+    let reach_m = hypot(stood.half_m.0, stood.half_m.1);
+    let clear_of = |point: GeoPoint, room_m: f64| {
+        let at = site.plan.metres(point);
+        hypot(at.0 - stood.at.0, at.1 - stood.at.1) > reach_m + room_m
+    };
+    places.iter().all(|at| !holds_point(&site.ring, *at))
+        && tile.trees.iter().all(|tree| clear_of(tree.point, APART_M))
+        && (tile.standing.iter()).all(|thing| {
+            let (long, deep, _) = thing.kind.size_m();
+            clear_of(thing.point, long.max(deep) * 0.5)
+        })
+        && tile.buildings.iter().enumerate().all(|(index, near)| {
+            let is_far = (near.footprint.first()).is_none_or(|first| clear_of(*first, 300.0));
+            index == site.index || is_far || {
+                let outline: Vec<(f64, f64)> = near
+                    .footprint
+                    .iter()
+                    .map(|p| site.plan.metres(*p))
+                    .collect();
+                !places.iter().any(|at| holds_point(&outline, *at))
+            }
+        })
+        && tile.roads.iter().all(|road| {
+            let keeps_m = f64::from(road.width_m) * 0.5
+                + if matches!(road.kind, RoadKind::Path | RoadKind::Service) {
+                    0.3
+                } else {
+                    PAVEMENT_M
+                };
+            road.points.windows(2).all(|pair| {
+                let [a, b] = pair else { return true };
+                let (from, to) = (site.plan.metres(a.point), site.plan.metres(b.point));
+                let near_m = distance_to_line(stood.at, from, to);
+                near_m > keeps_m + reach_m
+                    || places
+                        .iter()
+                        .all(|at| distance_to_line(*at, from, to) > keeps_m)
+            })
+        })
 }
 
 /// A box with nothing drawn on it: `wide` metres about a line from one place
@@ -320,11 +567,19 @@ fn begin_sites_of(tile: &mut BuiltTile, one_in: u64) -> usize {
     let chosen: Vec<Chosen> = (0..tile.buildings.len())
         .filter_map(|index| choose(tile, index, one_in))
         .collect();
-    for site in &chosen {
+    let about: Vec<Vec<(Stood, f32)>> = chosen.iter().map(|site| stood_about(tile, site)).collect();
+    for (site, about) in chosen.iter().zip(about) {
         let Some(building) = tile.buildings.get_mut(site.index) else {
             continue;
         };
         let (base_m, height_m) = (building.base_m, building.height_m);
+        tile.standing
+            .extend(about.into_iter().map(|(stood, up_m)| Standing {
+                kind: FittingKind::Outdoor(stood.kind),
+                point: site.plan.point(stood.at),
+                base_m: base_m + up_m,
+                heading_rad: Some(stood.heading_rad),
+            }));
         let storeys = (height_m / STOREY_M).round().max(2.0) as u64;
         // Two floors at least, and never quite all.
         let up = 2 + (site.drawn >> 20) % (storeys - 1).max(1);
@@ -437,6 +692,37 @@ mod tests {
     }
 
     #[test]
+    fn a_site_has_scaffolds_at_its_wall_and_things_on_its_floor_and_outside() {
+        let mut tile = town();
+        begin_sites_of(&mut tile, 1);
+        let plan = Plan::at(GeoPoint::new(-118.49, 34.01));
+        let (mut at_wall, mut on_floor, mut outside) = (0, 0, 0);
+        for thing in &tile.standing {
+            let FittingKind::Outdoor(kind) = thing.kind else {
+                unreachable!("{thing:?}");
+            };
+            let (east, north) = plan.metres(thing.point);
+            let in_m = east.min(20.0 - east).min(north).min(30.0 - north);
+            if kind == OutdoorKind::Scaffold {
+                at_wall += 1;
+                assert!((in_m + SCAFFOLD_OUT_M).abs() < 0.01, "{thing:?}");
+            } else if in_m > 0.0 {
+                on_floor += 1;
+                assert!(in_m > kind.size_m().1 * 0.5, "{thing:?}");
+                assert!((thing.base_m - 20.0 - SLAB_M).abs() < 1e-4);
+            } else {
+                outside += 1;
+                assert!(in_m < -HOARDING_OUT_M, "{thing:?}");
+                assert!(north > -4.5, "on the pavement: {thing:?}");
+            }
+        }
+        assert!(
+            at_wall >= 3 && on_floor >= 3 && outside >= 3,
+            "{at_wall} {on_floor} {outside}"
+        );
+    }
+
+    #[test]
     fn what_is_in_use_or_in_the_way_is_left_alone() {
         let left = |change: &dyn Fn(&mut BuiltTile)| {
             let mut tile = town();
@@ -454,6 +740,7 @@ mod tests {
             floor_m: 20.0,
             kind: 0,
             seed: 1,
+            letting: Default::default(),
         })));
         // The street comes too near, the ground falls away, or there is no
         // street at all.

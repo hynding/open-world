@@ -10,6 +10,8 @@ rule_struct! {
         /// How often that happens near a player who is by the sea in daylight, in
         /// times an hour.
         calls_an_hour: 3.0,
+        /// How many of them a rip current has caught, as a share, where there is one.
+        in_rip_share: 0.7,
         /// How far from a player that is at most, in metres.
         within_m: 160.0,
         /// How long after that a lifeguard sets out, in seconds.

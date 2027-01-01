@@ -25,7 +25,7 @@ use super::open_ground::Room;
 use super::parts::{Wear, in_words, show_parts};
 use super::scooters::OnHire;
 use super::weather::wind_of;
-use super::{Around, PlayServer, Player, is_on_a_level};
+use super::{Around, CAR_REACH_M, PlayServer, Player, is_on_a_level};
 use crate::play::lead::{
     canopy_controls, freefall_controls, freefall_pitch_rad, jetpack_controls, stand_on_jets,
     wingsuit_controls,
@@ -502,6 +502,7 @@ impl PlayServer {
             .iter()
             .enumerate()
             .filter(|(_, unit)| unit.rider.is_none() && !unit.craft.is_from_a_bag())
+            .filter(|(_, unit)| !player.behind_walls.has(unit.net_id))
             .map(|(index, unit)| (index, unit, unit.place.to_ecef()))
             // One climbs down to a boat from a dock, and to nothing else.
             .filter(|(_, unit, at)| unit.craft.is_of_water() || is_on_a_level(here, *at))
@@ -514,6 +515,17 @@ impl PlayServer {
                 *distance <= reach
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|(_, distance)| *distance <= CAR_REACH_M || !self.is_at_something(player))
+    }
+
+    /// Whether a player holds on to something, or stands right at a tree to climb, a flower or something to play on. An
+    /// aircraft is got into from several metres away, and what is at hand comes before one that
+    /// is no nearer than a car would have to be.
+    fn is_at_something(&self, player: &Player) -> bool {
+        player.character.mode == Mode::Climbing
+            || self.stands_at_a_tree(player)
+            || self.stands_at_a_flower(player)
+            || self.stands_at_a_plaything(player)
     }
 
     /// Puts out the aeroplane, the motorcycle, the bicycle, the boat and

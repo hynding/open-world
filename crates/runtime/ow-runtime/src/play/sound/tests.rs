@@ -4,11 +4,13 @@ use crate::earth::TileInbox;
 use crate::{ClientPorts, ModSound, ModsHere};
 use ow_geo::Geodetic;
 use ow_geo::LocalFrame;
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_null::NullAudio;
 use ow_port_task::{Job, TaskCapabilities, TaskId, TaskOutput, TaskPort};
 use ow_props::Prop;
-use ow_session::{Appearance, NetId, PlayerStatus, ReplicatedEntity, Snapshot, StandIn};
+use ow_session::{
+    Appearance, NetId, PlayerStatus, PrimitiveShape, ReplicatedEntity, Snapshot, StandIn,
+};
 use ow_sound::{Noise, Recipe};
 use std::collections::BTreeSet;
 
@@ -1572,4 +1574,167 @@ fn a_lit_arcade_machine_plays_its_tune_at_times_and_a_dark_one_does_not() {
         let played = listener.times(Recipe::ArcadeTune);
         assert!((least..=least + 1).contains(&played), "{played}");
     }
+}
+
+/// Has something that leans about its own right lie so, in radians, with its front up.
+fn lean(listener: &mut Listener, id: u64, prop: Prop, rad: f64) {
+    listener.alter(id, |entity| {
+        entity.appearance = Appearance::Primitive {
+            shape: PrimitiveShape::Prop(prop),
+            size: Vec3::ONE,
+            color: [0.5, 0.5, 0.5, 1.0],
+        };
+        let level = LocalFrame::at(Geodetic::from_ecef(here())).orientation();
+        entity.transform.rotation = (level * DQuat::from_rotation_x(rad)).as_quat();
+    });
+}
+
+#[test]
+fn a_swing_creaks_as_it_turns_and_a_seesaw_bumps_as_an_end_comes_down() {
+    for (most_rad, creaks) in [(0.6, 7..=9), (0.05, 0..=0)] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.put(12, StandIn::Bird, Vec3::ONE, aside(4.0));
+        // Four times to and fro, each in two and a half seconds.
+        for frame in 0..300 {
+            let turn = f64::from(frame) * FRAME_S / 2.5 * std::f64::consts::TAU;
+            lean(&mut listener, 12, Prop::SwingSeat, most_rad * turn.sin());
+            listener.frame();
+        }
+        let heard = listener.times(Recipe::SwingCreak);
+        assert!(creaks.contains(&heard), "{heard} at {most_rad}");
+    }
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.put(12, StandIn::Bird, Vec3::ONE, aside(4.0));
+    lean(&mut listener, 12, Prop::SeesawPlank, 0.21);
+    listener.run(1.0);
+    assert_eq!(listener.times(Recipe::Seesaw), 0, "it only lies there");
+    for share in [0.5, 0.0, -0.5, -1.0, -1.0, 0.0, 1.0] {
+        lean(&mut listener, 12, Prop::SeesawPlank, 0.21 * share);
+        listener.run(0.2);
+    }
+    assert_eq!(listener.times(Recipe::Seesaw), 2);
+}
+
+#[test]
+fn a_slide_a_tree_and_a_bed_are_heard_by_who_is_on_them() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.run(0.2);
+    listener.status.activity = PlayerActivity::OnSlide;
+    listener.status.speed_m_s = 3.0;
+    listener.run(0.2);
+    assert!(listener.goes_on(Recipe::Chute));
+    listener.status.activity = PlayerActivity::InTree;
+    listener.status.speed_m_s = 0.0;
+    listener.run(1.0);
+    assert!(!listener.goes_on(Recipe::Chute));
+    assert_eq!(listener.times(Recipe::Boughs), 1);
+    listener.status.activity = PlayerActivity::Sleeping;
+    listener.run(21.0);
+    assert_eq!(listener.times(Recipe::Boughs), 2);
+    assert!((3..=5).contains(&listener.times(Recipe::Snore)));
+}
+
+#[test]
+fn somebody_else_climbs_a_tree_goes_down_a_slide_swims_and_sleeps() {
+    let size = Vec3::new(0.5, 1.8, 0.3);
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.trees = vec![aside(6.0)];
+    for kind in [StandIn::Person, StandIn::Climbing] {
+        listener.put(12, kind, size, aside(5.0));
+        listener.run(0.3);
+    }
+    assert_eq!(listener.times(Recipe::Boughs), 1);
+    for (id, kind, slides, strokes) in [
+        (13, StandIn::GoingDown, true, 0),
+        (14, StandIn::Swimming, false, 3),
+    ] {
+        for frame in 0..90 {
+            let gone_m = f64::from(frame) * FRAME_S * 1.5;
+            listener.put(id, kind, size, aside(4.0 + gone_m));
+            listener.frame();
+        }
+        assert_eq!(listener.goes_on(Recipe::Chute), slides);
+        assert_eq!(listener.times(Recipe::Stroke), strokes);
+    }
+    // One of three snores, and only in a bed under a roof.
+    listener.around.shut = Shut::House;
+    listener.put(15, StandIn::Person, size, aside(4.0));
+    listener.run(10.0);
+    assert_eq!(listener.times(Recipe::Snore), 0);
+    listener.alter(15, |entity| {
+        let level = LocalFrame::at(Geodetic::from_ecef(here())).orientation();
+        let back = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2);
+        entity.transform.rotation = (level * back).as_quat();
+    });
+    listener.run(10.0);
+    assert!((2..=3).contains(&listener.times(Recipe::Snore)));
+}
+
+#[test]
+fn a_festival_has_its_own_music_until_a_band_plays() {
+    let festivals = [
+        (ow_agents::Festival::Lanterns, Recipe::LanternTune),
+        (ow_agents::Festival::Harvest, Recipe::HarvestTune),
+    ];
+    for (festival, tune) in festivals {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.status.weather.wind_east_m_s = 4.0;
+        let size = crate::garland_mesh::GATE_M;
+        listener.put(12, StandIn::FestivalGate, size, aside(20.0));
+        listener.put(14, StandIn::Garland, size, aside(5.0));
+        listener.alter(12, |entity| {
+            if let Appearance::Figure { color, .. } = &mut entity.appearance {
+                *color = crate::garland_mesh::color_of(festival);
+            }
+        });
+        listener.run(0.5);
+        assert!(listener.goes_on(tune), "{tune:?}");
+        assert!(listener.goes_on(Recipe::Paper));
+        listener.put(13, StandIn::Stage, Vec3::ONE, aside(60.0));
+        listener.run(0.5);
+        assert!(!listener.goes_on(tune), "{tune:?}");
+        listener.snapshot.entities.retain(|it| it.id.0 != 13);
+        for (away_m, gives_way) in [(50.0, false), (10.0, true)] {
+            listener.put(13, StandIn::Strumming, Vec3::ONE, aside(away_m));
+            listener.run(0.5);
+            assert_eq!(!listener.goes_on(tune), gives_way, "{tune:?} {away_m}");
+        }
+        listener.snapshot.entities.retain(|it| it.id.0 != 13);
+        listener.status.power_on = false;
+        listener.run(0.5);
+        assert!(!listener.goes_on(tune), "{tune:?} without power");
+    }
+}
+
+#[test]
+fn a_shop_that_opens_soon_is_worked_in_by_day_and_a_rip_is_heard() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.fitted_out = vec![aside(6.0)];
+    let mut worked = 0;
+    for _ in 0..10 {
+        listener.run(25.0);
+        worked += usize::from(listener.goes_on(Recipe::FittingOut));
+    }
+    assert!((4..=9).contains(&worked), "{worked}");
+    listener.hour = 20.0;
+    listener.run(1.0);
+    assert!(!listener.goes_on(Recipe::FittingOut));
+    listener.around.rip = Some((aside(10.0), 1.0));
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::RipCurrent));
+}
+
+#[test]
+fn an_ambulance_that_backs_beeps() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    let size = Vec3::new(2.1, 2.7, 6.4);
+    let level = LocalFrame::at(Geodetic::from_ecef(here())).orientation();
+    for frame in 0..60 {
+        let back_m = f64::from(frame) * FRAME_S * 1.5;
+        let back = (level * DVec3::Z) * back_m;
+        listener.put(12, StandIn::Ambulance, size, aside(8.0) + back);
+        listener.alter(12, |entity| entity.transform.rotation = level.as_quat());
+        listener.frame();
+    }
+    assert!(listener.goes_on(Recipe::Backing));
 }

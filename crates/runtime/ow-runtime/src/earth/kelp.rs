@@ -5,13 +5,13 @@
 use crate::ClientPorts;
 use crate::sea::{sea_map, swell_trains, waves};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DVec3, SeededRng, Transform, Vec3, hypot};
 use ow_ocean::{Ocean, SwellTrain};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
     SeaDesc,
 };
-use std::f64::consts::TAU;
+use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// How deep the sea is where kelp grows, in metres.
 const DEPTH_M: (f64, f64) = (6.0, 19.0);
@@ -59,6 +59,14 @@ const FLOATING_WITHIN_M: f64 = 45.0;
 const FAR_WIDER: f64 = 2.6;
 /// How much nearer the eye than it is a mat is taken to be, as a share.
 const DEPTH_BIAS_FRACTION: f32 = 0.003;
+/// How the sea runs, in metres per second east and south.
+type Stream = (f64, f64);
+/// How fast it runs when kelp trails with it all it does, in metres per second, how far that
+/// bends the top of a stem, in metres, and by what share of it it has to change for the stems
+/// to be drawn anew.
+const TRAILS_M_S: f64 = 0.08;
+const STREAM_BENDS_M: f64 = 2.6;
+const BENT_ANEW: f64 = 0.12;
 /// The colours of a stem, a blade and a mat, as linear red, green and blue.
 const STEM: [f32; 3] = [0.16, 0.13, 0.03];
 const BLADE: [f32; 3] = [0.24, 0.18, 0.04];
@@ -88,6 +96,8 @@ pub(crate) struct KelpLayer {
     /// From where it was last looked what grows about, and when.
     looked: Option<(DVec3, f64)>,
     stems: Option<Drawn>,
+    /// How far and which way the sea bent the stems when they were drawn.
+    bent: Stream,
     mats: Option<Drawn>,
     materials: Option<(MaterialHandle, MaterialHandle)>,
 }
@@ -164,6 +174,25 @@ fn growing(eye: Geodetic, level_m: f64, ground_m: GroundM<'_>) -> Vec<Plant> {
     plants
 }
 
+/// How far and which way the sea has kelp trail, 1 for all it does, and the direction the mats
+/// lie in, in radians from east to south. As the tide turns they swing round.
+fn trails((east_m_s, south_m_s): Stream) -> (Stream, f64) {
+    let runs_m_s = hypot(east_m_s, south_m_s);
+    if runs_m_s < 1e-9 {
+        return ((0.0, 0.0), 0.0);
+    }
+    let much = (runs_m_s / TRAILS_M_S).min(1.0);
+    let (east, south) = (east_m_s / runs_m_s * much, south_m_s / runs_m_s * much);
+    // One of the two ways the sea runs here counts as forward and the other as back, and at
+    // slack water the mats lie across both.
+    let (forward_rad, much) = if south_m_s <= 0.0 {
+        (south_m_s.atan2(east_m_s), much)
+    } else {
+        ((-south_m_s).atan2(-east_m_s), -much)
+    };
+    ((east, south), forward_rad + FRAC_PI_2 * (1.0 - much))
+}
+
 /// Adds a flat four-sided piece, seen from both sides, that faces `normal`.
 pub(super) fn push_piece(
     mesh: &mut MeshData,
@@ -182,8 +211,8 @@ pub(super) fn push_piece(
 }
 
 /// Adds a plant's stems and blades, `tall_m` high from `foot`, with Y up. A colour's
-/// alpha says how much the water moves it: more the further up.
-fn push_stems(mesh: &mut MeshData, foot: Vec3, tall_m: f64, seed: u64) {
+/// alpha says how much the water moves it: more the further up. The `stream` bends all of it.
+fn push_stems(mesh: &mut MeshData, foot: Vec3, tall_m: f64, seed: u64, stream: Stream) {
     for stem in 0..STEMS {
         let mut rng = SeededRng::new(seed).fork(stem as u64);
         let (sin, cos) = rng.range(0.0, TAU).sin_cos();
@@ -191,7 +220,9 @@ fn push_stems(mesh: &mut MeshData, foot: Vec3, tall_m: f64, seed: u64) {
         let bows = rng.range(0.0, TAU);
         let at = |up: f64| {
             let out = leans_m * up * up + 0.2 * (up * 5.0 + bows).sin() * up;
-            foot + DVec3::new(cos * out, up * tall_m, sin * out).as_vec3()
+            let bent = STREAM_BENDS_M * up * up;
+            let (east, south) = (cos * out + stream.0 * bent, sin * out + stream.1 * bent);
+            foot + DVec3::new(east, up * tall_m, south).as_vec3()
         };
         let joints = (tall_m / BLADES_APART_M).ceil().max(2.0) as usize;
         for joint in 0..joints {
@@ -242,7 +273,7 @@ fn push_mat(
     mesh: &mut MeshData,
     top: Vec3,
     seed: u64,
-    is_near: bool,
+    (is_near, toward_rad): (bool, f64),
     lift_m: &dyn Fn(f64, f64) -> f64,
 ) {
     let on_water = |(east, south): (f64, f64)| {
@@ -255,7 +286,7 @@ fn push_mat(
     };
     let plant = SeededRng::new(seed).fork(77);
     // All go with the current, more or less.
-    let drawn = plant.fork(0).range(-0.5, 0.5);
+    let drawn = toward_rad + plant.fork(0).range(-0.5, 0.5);
     for strand in 0..STRANDS {
         let mut rng = plant.fork(strand as u64 + 1);
         let (sin, cos) = (drawn + rng.range(-0.7, 0.7)).sin_cos();
@@ -368,9 +399,12 @@ impl KelpLayer {
         ports: &mut ClientPorts,
         eye: DVec3,
         (sea, level_m): (&SeaDesc, f64),
+        stream: Stream,
         ground_m: GroundM<'_>,
     ) {
         let render = ports.render.as_mut();
+        let (stream, toward_rad) = trails(stream);
+        let has_turned = hypot(stream.0 - self.bent.0, stream.1 - self.bent.1) > BENT_ANEW;
         let place = Geodetic::from_ecef(eye);
         let looks = self.looked.is_none_or(|(from, at_s)| {
             from.distance(eye) > LOOKED_AFTER_M
@@ -387,7 +421,7 @@ impl KelpLayer {
             };
         }
         erase(render, &mut self.mats);
-        if looks || !through {
+        if looks || !through || has_turned {
             erase(render, &mut self.stems);
         }
         if self.plants.is_empty() {
@@ -402,12 +436,13 @@ impl KelpLayer {
         };
         let frame = LocalFrame::at(level);
         if through && self.stems.is_none() {
+            self.bent = stream;
             let mut mesh = MeshData::default();
             for plant in &self.plants {
                 let foot = frame.to_local(plant.foot.to_ecef());
                 if foot.x.hypot(foot.z) < STEMS_WITHIN_M {
                     let tall_m = level_m - plant.foot.height_m;
-                    push_stems(&mut mesh, foot.as_vec3(), tall_m, plant.seed);
+                    push_stems(&mut mesh, foot.as_vec3(), tall_m, plant.seed, stream);
                 }
             }
             self.stems = show(render, mesh, stem, &frame);
@@ -428,7 +463,7 @@ impl KelpLayer {
                 |east: f64, south: f64| ocean.height_m(east_m + east, north_m - south, sea.seconds);
             let at = frame.to_local(top.to_ecef()).as_vec3();
             let is_near = f64::from(at.x.hypot(at.z)) < FLOATING_WITHIN_M;
-            push_mat(&mut mesh, at, plant.seed, is_near, &lift_m);
+            push_mat(&mut mesh, at, plant.seed, (is_near, toward_rad), &lift_m);
         }
         self.mats = show(render, mesh, mat, &frame);
     }
@@ -518,11 +553,28 @@ mod tests {
         let mut look = |height_m: f64| {
             let at = Geodetic { height_m, ..at };
             layer.looked = None;
-            layer.update(&mut ports, at.to_ecef(), (&sea, 0.0), &floor);
+            layer.update(&mut ports, at.to_ecef(), (&sea, 0.0), (0.05, -0.05), &floor);
             (layer.stems.is_some(), layer.mats.is_some())
         };
         assert_eq!(look(-3.0), (true, true));
         assert_eq!(look(50.0), (false, true));
         assert_eq!(look(400.0), (false, false));
+    }
+
+    #[test]
+    fn mats_swing_round_as_the_tide_turns() {
+        // Up the coast and down it, by way of slack water.
+        let lies = |runs_m_s: f64| trails((-0.7 * runs_m_s, -0.7 * runs_m_s)).1;
+        let mut last = lies(0.2);
+        let turned = last - lies(-0.2);
+        assert!((turned.abs() - std::f64::consts::PI).abs() < 1e-9);
+        for step in 1..=400 {
+            let now = lies(0.2 - f64::from(step) * 0.001);
+            if (0.2 - f64::from(step) * 0.001).abs() > 1e-6 {
+                assert!((now - last).abs() < 0.1, "a jump at {step}");
+                last = now;
+            }
+        }
+        assert_eq!(trails((0.0, 0.0)).0, (0.0, 0.0));
     }
 }

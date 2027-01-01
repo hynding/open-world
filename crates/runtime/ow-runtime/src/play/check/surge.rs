@@ -10,9 +10,10 @@
 
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
-use crate::play::{Flood, PlayConfig, SurgeWatch, TsunamiWave};
+use crate::play::{Flood, PlayConfig, Refuge, SurgeWatch, TsunamiWave};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
+use ow_sound::NoiseKind;
 
 /// Where the player waits: metres east and north of the start, where
 /// the made-up beach is 2 m above the sea.
@@ -80,7 +81,14 @@ const WAVE_S: f64 = 12.0;
 
 /// Has a tsunami come in and returns how far it drew the sea back, in metres.
 fn check_tsunami(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
-    let mut session = Session::start(physics, Coast::new()?, |config| {
+    let coast = Coast::new()?;
+    let post = Refuge {
+        name: "a made-up tower".to_owned(),
+        place: coast.place(60.0, -60.0),
+        heading_rad: std::f64::consts::PI,
+    };
+    let mut session = Session::start(physics, coast, |config| {
+        config.lifeguard_posts = vec![post];
         let _ = config.rules.set("tsunami.warns_s", WARNS_S);
         let _ = config.rules.set("tsunami.wave_s", WAVE_S);
         let _ = config.rules.set("tsunami.waves", 2.0);
@@ -100,6 +108,10 @@ fn check_tsunami(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
     expect(warned.tsunamis == 1 && warned.rise_m == 0.0, || {
         format!("the sea should be at its level yet: {warned:?}")
     })?;
+    let wails = |session: &Session| super::sound::said(session, NoiseKind::CoastSiren);
+    expect(wails(&session) == 1, || {
+        format!("the siren wailed {} times at once", wails(&session))
+    })?;
     let before_m = session.status().sea_level_m;
     let mut shown_m = before_m;
     let (mut least_m, mut most_m) = (0.0_f64, 0.0_f64);
@@ -113,6 +125,9 @@ fn check_tsunami(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
         (least_m, most_m) = (least_m.min(rise_m), most_m.max(rise_m));
         shown_m = shown_m.min(session.status().sea_level_m);
     }
+    expect((3..=8).contains(&wails(&session)), || {
+        format!("the siren wailed {} times", wails(&session))
+    })?;
     expect(least_m < -0.8 && (1.8..2.01).contains(&most_m), || {
         format!("the sea went from {least_m:.2} m to {most_m:.2} m")
     })?;

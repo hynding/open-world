@@ -413,6 +413,7 @@ fn hangs(prop: Prop) -> bool {
             | Prop::ThreePictures
             | Prop::Tapestry
             | Prop::Calendar
+            | Prop::ButterflyCase
     )
 }
 
@@ -651,6 +652,13 @@ impl Room<'_> {
                     (Prop::ProjectorScreen, &DARK),
                 ];
                 self.one_each(&machines, 1.0);
+                let more: [(Prop, &[[u8; 3]]); 4] = [
+                    (Prop::PhonePod, &CLOTH),
+                    (Prop::StandingDesk, &PALE_WOOD),
+                    (Prop::FlipChart, &METAL),
+                    (Prop::OfficeCubicle, &CLOTH),
+                ];
+                self.one_each(&more, 1.0);
             }
             Hall::Bank => {
                 let color = self.pick(&WOOD);
@@ -703,6 +711,8 @@ impl Room<'_> {
                     (Prop::LabBench, &CLEAN),
                 ];
                 self.one_each(&more, 1.0);
+                let more: [(Prop, &[[u8; 3]]); 1] = [(Prop::DentistChair, &CLOTH)];
+                self.one_each(&more, 2.4);
             }
             Hall::Church => {
                 let color = self.pick(&WOOD);
@@ -719,6 +729,8 @@ impl Room<'_> {
                     (Prop::HymnBoard, &WOOD),
                     (Prop::Statue, &STONE),
                 ];
+                self.one_each(&more, 1.0);
+                let more: [(Prop, &[[u8; 3]]); 1] = [(Prop::Harp, &BRONZE)];
                 self.one_each(&more, 1.0);
             }
             Hall::Library => {
@@ -757,6 +769,9 @@ impl Room<'_> {
                     (Prop::SnakePlant, &CLEAN),
                 ];
                 self.one_each(&more, 0.6);
+                let more: [(Prop, &[[u8; 3]]); 2] =
+                    [(Prop::ReadingNook, &CLOTH), (Prop::ButterflyCase, &WOOD)];
+                self.one_each(&more, 0.6);
             }
             Hall::Gallery => {
                 if has_door {
@@ -775,6 +790,21 @@ impl Room<'_> {
                     };
                     self.put(made, color, (right_m, deep_m * in_m + 0.9), false);
                 }
+                let more: [(Prop, &[[u8; 3]]); 6] = [
+                    (Prop::DinosaurSkull, &BRONZE),
+                    (Prop::SuitOfArmor, &METAL),
+                    (Prop::SpaceSuit, &CLEAN),
+                    (Prop::Sarcophagus, &BRONZE),
+                    (Prop::Meteorite, &DARK),
+                    (Prop::ButterflyCase, &WOOD),
+                ];
+                self.one_each(&more, 1.0);
+                // A rocket, where the room is large enough to walk round it.
+                let _ = [(1.4, 0.3), (-1.4, 0.3), (4.0, 0.3), (-4.0, 0.3)]
+                    .into_iter()
+                    .any(|(right_m, in_m)| {
+                        self.put(Prop::ModelRocket, CLEAN[0], (right_m, deep_m * in_m), false)
+                    });
                 self.line_walls(Prop::Bust, &BRONZE, (1.8, 1.0), 4);
                 self.line_walls(Prop::UrnOnPillar, &PAPER, (2.0, 1.0), 2);
                 self.line_walls(Prop::Statue, &STONE, (2.4, 1.0), 2);
@@ -824,6 +854,12 @@ impl Room<'_> {
                     (Prop::SnackMachine, &CLOTH),
                 ];
                 self.one_each(&more, 0.5);
+                let more: [(Prop, &[[u8; 3]]); 3] = [
+                    (Prop::SpinBike, &RED),
+                    (Prop::StairClimber, &DARK),
+                    (Prop::ClimbingWall, &PALE_WOOD),
+                ];
+                self.one_each(&more, 0.5);
             }
             Hall::Hotel => {
                 self.desk();
@@ -844,6 +880,12 @@ impl Room<'_> {
                     }
                     in_m += 3.6;
                 }
+                // A grand piano, where there is room for one between the sofas.
+                let _ = [(0.0, 0.8), (1.6, 0.7), (-1.6, 0.7)]
+                    .into_iter()
+                    .any(|(right_m, in_m)| {
+                        self.put(Prop::GrandPiano, DARK[0], (right_m, deep_m * in_m), false)
+                    });
                 self.line_walls(Prop::Painting, &CLOTH, (3.2, 1.0), 6);
                 self.line_walls(Prop::PottedPlant, &[PLANT], (2.6, 0.3), 5);
                 let sofas: Vec<Piece> = self.pieces.clone();
@@ -899,6 +941,13 @@ impl Room<'_> {
                     (Prop::BookTrolley, &CLOTH),
                     (Prop::Calendar, &PAPER),
                     (Prop::Defibrillator, &RED),
+                ];
+                self.one_each(&more, 0.5);
+                let more: [(Prop, &[[u8; 3]]); 4] = [
+                    (Prop::MusicStand, &DARK),
+                    (Prop::ButterflyCase, &WOOD),
+                    (Prop::FlipChart, &METAL),
+                    (Prop::Cello, &WOOD),
                 ];
                 self.one_each(&more, 0.5);
             }

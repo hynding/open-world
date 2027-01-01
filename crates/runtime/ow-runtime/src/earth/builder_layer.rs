@@ -361,7 +361,8 @@ impl BuilderLayer {
     /// Takes what the player typed.
     pub(super) fn typed(&mut self, words: &str, context: &mut ClientContext<'_>) {
         let mut store = context.take_runs_store();
-        self.builder.typed(words, store.as_deref_mut());
+        let language = context.settings.language;
+        self.builder.typed(words, language, store.as_deref_mut());
         context.give_back_runs_store(store);
     }
 
@@ -538,6 +539,7 @@ impl BuilderLayer {
                     tell = Some(words.unwrap_or_else(|problem| problem)).filter(|w| !w.is_empty());
                 }
                 Deed::Type(Typing::Name) => spelling = Some(Spelling::Naming),
+                Deed::Type(Typing::Thing) => spelling = Some(Spelling::Seeking),
                 Deed::Type(Typing::Line) => spelling = Some(Spelling::Telling),
                 Deed::Tell(words) => tell = Some(words),
             }

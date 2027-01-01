@@ -15,6 +15,7 @@ use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
 use crate::fire_engine_mesh::push_fire_engine;
 use crate::garbage_truck_mesh::{Arm, push_garbage_truck};
+use crate::garland_mesh::{push_festival_gate, push_garland};
 use crate::helicopter_mesh::{hub, push_helicopter, rotor_mesh};
 use crate::horse_mesh::push_horse;
 use crate::ice_cream_truck_mesh::push_ice_cream_truck;
@@ -1330,6 +1331,8 @@ pub(crate) fn figure_mesh_of(
         StandIn::Stage => push_stage(&mut mesh, size, floor, color),
         StandIn::FilmSet => push_film_set(&mut mesh, size, floor, color),
         StandIn::RaceArch => push_race_arch(&mut mesh, size, floor, color),
+        StandIn::Garland => push_garland(&mut mesh, size, floor, color),
+        StandIn::FestivalGate => push_festival_gate(&mut mesh, size, floor, color),
         StandIn::Stone => push_stone(&mut mesh, size, floor, color),
         StandIn::Cone => push_cone(&mut mesh, size, floor, color),
         StandIn::Barrier => push_barrier(&mut mesh, size, floor, color),
@@ -1697,6 +1700,13 @@ mod figure_tests {
             (StandIn::FoodTruck, crate::truck_mesh::TRUCK_M, 0.0, 1.0),
             (StandIn::Stage, Vec3::new(7.0, 5.2, 4.5), 0.0, 1.0),
             (StandIn::RaceArch, Vec3::new(7.2, 4.4, 1.0), 0.0, 1.0),
+            (StandIn::Garland, crate::garland_mesh::GARLAND_M, 0.0, 1.025),
+            (
+                StandIn::FestivalGate,
+                crate::garland_mesh::GATE_M,
+                0.0,
+                1.075,
+            ),
             (StandIn::Bike, Vec3::new(0.46, 1.15, 1.15), 0.0, 1.0),
             (StandIn::Dancing, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Filming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),

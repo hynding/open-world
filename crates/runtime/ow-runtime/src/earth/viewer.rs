@@ -31,6 +31,7 @@ use crate::earth::flames::{Burns, Fire, FlameLayer, lit, plumes_over};
 use crate::earth::flora::{KnownFineness, Land};
 use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
+use crate::earth::garlands::GarlandLights;
 use crate::earth::glow::GlowLayer;
 use crate::earth::grunion::GrunionLayer;
 use crate::earth::guide::ShopSign;
@@ -58,6 +59,7 @@ use crate::earth::pins::covers;
 use crate::earth::plans::Plans;
 use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
+use crate::earth::rips::{RipLayer, SeaNow, shown};
 use crate::earth::roam::{Roam, World};
 use crate::earth::run_layer::RunLayer;
 use crate::earth::runoff::{self, RunoffLayer};
@@ -468,6 +470,7 @@ pub struct EarthViewer {
     puddles: PuddleLayer,
     runoff: RunoffLayer,
     kelp: KelpLayer,
+    rips: RipLayer,
     seabed: SeabedLife,
     bay: BayLife,
     bathers: Bathers,
@@ -515,6 +518,7 @@ pub struct EarthViewer {
     squirrels: Squirrels,
     kerb_bins: BinLayer,
     holidays: HolidayLayer,
+    garlands: GarlandLights,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
     glow: GlowLayer,
@@ -970,6 +974,7 @@ impl EarthViewer {
             puddles: PuddleLayer::default(),
             runoff: RunoffLayer::default(),
             kelp: KelpLayer::default(),
+            rips: RipLayer::default(),
             seabed: SeabedLife::default(),
             bay: BayLife::default(),
             sparks: SparkLayer::default(),
@@ -1006,6 +1011,7 @@ impl EarthViewer {
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             holidays: HolidayLayer::default(),
+            garlands: GarlandLights::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
             glow: GlowLayer::default(),
@@ -1415,9 +1421,11 @@ impl EarthViewer {
             let guidance = match (play.controls.saying(), play.controls.naming()) {
                 (Some(_), _) => String::new(),
                 (None, Some(name)) => format!("Name: {name}_"),
-                (None, None) => {
-                    (play.controls.telling()).map_or(guidance, |line| format!("They say: {line}_"))
-                }
+                (None, None) => match (play.controls.telling(), play.controls.seeking()) {
+                    (Some(line), _) => format!("They say: {line}_"),
+                    (None, Some(thing)) => format!("Look for: {thing}_"),
+                    (None, None) => guidance,
+                },
             };
             let guidance = guidance.as_str();
             widgets.extend(play.hud.widgets(status, play.controls.typing(), guidance));
@@ -2306,6 +2314,7 @@ impl EarthViewer {
         );
         let cave = (self.terrain.as_ref()).and_then(|terrain| terrain.cave_near(place));
         around.go_by_a_cave(cave);
+        around.rip = self.rips.heard(ear.translation);
         around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
@@ -3052,6 +3061,18 @@ impl EarthViewer {
             white: white_share(wind_m_s) as f32,
             tide_m: (self.sea_level_m - MEAN_TIDE_M) as f32,
             dapples: self.dapples,
+            rips: {
+                let laws = &context.session.sea;
+                let tide = laws.tide.at_julian_day(self.sky.time().julian_day());
+                let runs_m_s = laws.rips.strongest_m_s(f64::from(swell_m), &tide);
+                // The surface has them where they usually are, and nowhere else.
+                let is_usual = laws.rips.are_where(&ow_ocean::RipRules::default());
+                if is_usual {
+                    shown(runs_m_s) as f32
+                } else {
+                    0.0
+                }
+            },
             wind: (here.east * east_m_s + here.north * north_m_s).as_vec3(),
         }
     }
@@ -4336,6 +4357,7 @@ impl ClientModule for EarthViewer {
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
             Hud::fit_lines(&mut own, wide_px);
+            Hud::clear_bars(&mut own, wide_px, text_scale);
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
             } else {
@@ -4456,6 +4478,7 @@ impl ClientModule for EarthViewer {
         self.glow.update(context.ports, context.snapshot, eye, glow);
         self.signals.update(context.ports, context.snapshot, eye);
         let run = context.status.map_or(0.0, |status| status.grunion);
+        let laws = context.session.sea;
         if let Some(terrain) = &self.terrain {
             let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
             self.grunion.update(
@@ -4465,8 +4488,27 @@ impl ClientModule for EarthViewer {
                 sea.seconds,
                 &ground_m,
             );
-            self.kelp
-                .update(context.ports, eye, (&sea, self.sea_level_m), &ground_m);
+            let tide = laws.tide.at_julian_day(self.sky.time().julian_day());
+            self.kelp.update(
+                context.ports,
+                eye,
+                (&sea, self.sea_level_m),
+                laws.stream.runs(&tide),
+                &ground_m,
+            );
+            let now_at_sea = SeaNow {
+                laws: &laws,
+                sea: &sea,
+                level_m: self.sea_level_m,
+                tide,
+                sun_rad: self.sun_rad,
+            };
+            self.rips
+                .update(context.ports, eye, &now_at_sea, elapsed, &ground_m);
+            let (rips, signs) = self.rips.count();
+            let telemetry = &mut context.ports.telemetry;
+            telemetry.gauge("sea.rips", rips as f64);
+            telemetry.gauge("sea.rip_signs", signs as f64);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
             let season = self.flora.day_of_year();
@@ -4780,7 +4822,13 @@ impl ClientModule for EarthViewer {
         context.also_show(riders);
         let air = Air {
             wind_m_s: self.wind_m_s(),
-            waves_m: context.status.map_or(0.0, |status| status.wave_height_m),
+            waves_m: context.status.map_or(0.0, |status| {
+                // Waves that make strong rips count as the higher ones they are as bad as.
+                let laws = &context.session.sea;
+                let tide = laws.tide.at_julian_day(self.sky.time().julian_day());
+                let waves_m = f64::from(status.wave_height_m);
+                (waves_m * laws.rips.times(&tide).max(1.0)) as f32
+            }),
             is_sea_unsafe: bathers::is_sea_unsafe(self.flood_m()),
             sun_rad: by_light_rad as f32,
             seconds: self.viewed_seconds,
@@ -4833,6 +4881,13 @@ impl ClientModule for EarthViewer {
             })
             .map(|entity| entity.transform)
             .collect();
+        let is_lit = (light.sun_by_light_rad(), power);
+        let garlands = self
+            .garlands
+            .update(context.ports, context.snapshot, eye, is_lit);
+        let shining = self.garlands.count() as f64;
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("street.garlands", shining);
         self.lamps.update(
             context.ports,
             Lit {
@@ -4840,6 +4895,7 @@ impl ClientModule for EarthViewer {
                 landmarks: &self.landmarks,
                 tunnels: self.terrain.as_ref(),
                 stages: &stages,
+                garlands,
             },
             eye,
             &light,

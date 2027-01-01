@@ -12,6 +12,7 @@ mod brought;
 mod filmed;
 mod mixer;
 mod others;
+mod outings;
 mod own;
 mod radio;
 mod scene;
@@ -37,12 +38,13 @@ use ow_sound::{EarRules, NoiseKind, Recipe};
 const OWN_WITHIN_M: f64 = 2.5;
 
 /// What goes on longer than its sound is long: it is said anew before that ends.
-const GO_ON: [NoiseKind; 5] = [
+const GO_ON: [NoiseKind; 6] = [
     NoiseKind::Winch,
     NoiseKind::Pump,
     NoiseKind::Pours,
     NoiseKind::Charges,
     NoiseKind::LiftRuns,
+    NoiseKind::CoastSiren,
 ];
 
 /// How much louder it is to put down a building than something small, in decibels, and how fast
@@ -100,6 +102,7 @@ pub struct WorldSound {
     mixer: Mixer,
     own: own::Own,
     others: others::Others,
+    outings: outings::Outings,
     air: air::Air,
     radios: radio::Radios,
     /// Whether the port has been told the volumes.
@@ -116,6 +119,7 @@ impl WorldSound {
             mixer: Mixer::new(hearing.ear, hearing.mono),
             own: own::Own::default(),
             others: others::Others::default(),
+            outings: outings::Outings::default(),
             air: air::Air::default(),
             radios: radio::Radios::default(),
             is_set_up: false,
@@ -136,6 +140,7 @@ impl WorldSound {
     pub(crate) fn cut(&mut self) {
         self.own = own::Own::default();
         self.others = others::Others::default();
+        self.outings = outings::Outings::default();
         self.air = air::Air::default();
         self.mixer.cut();
     }
@@ -218,6 +223,8 @@ impl WorldSound {
             if scene.film.is_none_or(|film| film.pace == 1.0) {
                 self.radios.sound(scene, &passing, &mut self.mixer);
             }
+            let has_music = self.radios.has_the_street();
+            self.outings.sound(scene, has_music, &mut self.mixer);
             self.air.sound(scene, &mut self.mixer);
             self.hear_noises(scene);
             self.mixer.brought.sound(scene, audio);

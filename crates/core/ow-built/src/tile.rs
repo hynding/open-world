@@ -2,6 +2,8 @@
 
 use crate::changes::Changed;
 use crate::fittings::FittingKind;
+use crate::letting::Letting;
+use crate::outdoors::{FIRST_CODE, OutdoorKind};
 use crate::species::TreeSpecies;
 use crate::style::Style;
 use ow_geo::TileId;
@@ -9,7 +11,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 20;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 21;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -24,7 +26,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 20;
 /// before 16 do not say in which style buildings are, and versions before 17 only the general
 /// shape of trees, and versions before 18 no public building that can be walked into, and versions before 19
 /// do not say which railways trains run on, nor where they stop and cross streets, and versions before 20
-/// not how streets fall from their middle to their gutters, nor which go round a roundabout.
+/// not how streets fall from their middle to their gutters, nor which go round a roundabout, and versions
+/// before 21 nothing that stands in yards, in parks and on building sites.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -422,6 +425,8 @@ pub struct Place {
     /// A number that is this place's alone, from which its name and
     /// contents are made.
     pub seed: u32,
+    /// What has become of it since the map was made. Files do not hold it.
+    pub letting: Letting,
 }
 
 /// Something small that the map says stands somewhere: a bench, a bus stop.
@@ -433,7 +438,15 @@ pub struct Standing {
     pub point: GeoPoint,
     /// The height of the ground there, in metres above the ellipsoid.
     pub base_m: f32,
+    /// The compass direction it faces, in radians clockwise from north, if it has been put just
+    /// so. What has none looks at the street or the path it is beside, and is moved onto the
+    /// pavement. Files keep it to the 256th part of a turn, and for
+    /// [`FittingKind::Outdoor`] only.
+    pub heading_rad: Option<f64>,
 }
+
+/// How many steps of a byte there are to a turn.
+const STEPS_TO_A_TURN: f64 = 256.0;
 
 /// A kind of barrier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -661,6 +674,29 @@ pub struct BuiltTile {
 }
 
 macro_rules! coded {
+    // The kinds of another list follow those of this one.
+    ($kind:ty, more: $more:ident($others:ty) from $first:ident, {
+        $($variant:ident = $code:literal),+ $(,)?
+    }) => {
+        impl $kind {
+            fn code(self) -> u8 {
+                match self {
+                    $(Self::$variant => $code,)+
+                    Self::$more(other) => $first + other.code(),
+                }
+            }
+            fn from_code(code: u8) -> Result<Self, BuiltTileError> {
+                match code {
+                    $($code => Ok(Self::$variant),)+
+                    other => other
+                        .checked_sub($first)
+                        .and_then(<$others>::from_code)
+                        .map(Self::$more)
+                        .ok_or(BuiltTileError::UnknownKind(other)),
+                }
+            }
+        }
+    };
     ($kind:ty { $($variant:ident = $code:literal),+ $(,)? }) => {
         impl $kind {
             fn code(self) -> u8 {
@@ -759,7 +795,7 @@ coded!(RoadKind {
     Motorway = 0, Major = 1, Minor = 2, Residential = 3, Service = 4, Path = 5, Rail = 6,
     Runway = 7,
 });
-coded!(FittingKind {
+coded!(FittingKind, more: Outdoor(OutdoorKind) from FIRST_CODE, {
     Bench = 0, Bin = 1, Hydrant = 2, LetterBox = 3, Meter = 4, BusShelter = 5, StopSign = 6,
     BusStop = 7, Fountain = 8, BicycleStand = 9, TramStop = 10,
     Helipad = 11, Pump = 12, FlagPole = 13, Bollard = 14, VendingMachine = 15, InformationBoard = 16,
@@ -1192,6 +1228,11 @@ impl BuiltTile {
             coder.write(&mut w, thing.point);
             write_height(&mut w, thing.base_m);
             w.u8(thing.kind.code());
+            if matches!(thing.kind, FittingKind::Outdoor(_)) {
+                let turns = thing.heading_rad.unwrap_or(0.0) / std::f64::consts::TAU;
+                // What rounds to a whole turn is none.
+                w.u8(((turns.rem_euclid(1.0) * STEPS_TO_A_TURN).round() % STEPS_TO_A_TURN) as u8);
+            }
         }
 
         w.varint(self.barriers.len() as u64);
@@ -1394,6 +1435,7 @@ impl BuiltTile {
                     floor_m,
                     kind,
                     seed,
+                    letting: Letting::default(),
                 });
             }
         }
@@ -1443,10 +1485,19 @@ impl BuiltTile {
         if version >= 4 {
             coder.restart();
             for _ in 0..r.count(4)? {
+                let (point, base_m) = (coder.read(&mut r)?, read_height(&mut r)?);
+                let kind = FittingKind::from_code(r.u8()?)?;
+                let heading_rad = match kind {
+                    FittingKind::Outdoor(_) => {
+                        Some(f64::from(r.u8()?) / STEPS_TO_A_TURN * std::f64::consts::TAU)
+                    }
+                    _ => None,
+                };
                 standing.push(Standing {
-                    point: coder.read(&mut r)?,
-                    base_m: read_height(&mut r)?,
-                    kind: FittingKind::from_code(r.u8()?)?,
+                    kind,
+                    point,
+                    base_m,
+                    heading_rad,
                 });
             }
         }
@@ -1622,11 +1673,13 @@ pub(crate) mod tests {
                 floor_m: 12.5,
                 kind: 4,
                 seed: 77,
+                letting: Letting::default(),
             }],
             standing: vec![Standing {
                 kind: FittingKind::Bench,
                 point: at(-10.0, -14.0),
                 base_m: 12.2,
+                heading_rad: None,
             }],
             barriers: vec![Barrier {
                 kind: BarrierKind::Hedge,
@@ -1762,17 +1815,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 20 says 20.
-        assert_eq!(bytes[4], 20);
+        // poles and wires, and says 1 where version 21 says 21.
+        assert_eq!(bytes[4], 21);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 21;
+        bytes[4] = 22;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(21)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(22)))
         ));
     }
 
@@ -1898,10 +1951,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 21;
+        wrong_version[4] = 22;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(21)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(22)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();

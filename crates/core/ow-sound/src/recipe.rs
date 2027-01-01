@@ -362,6 +362,43 @@ pub enum Recipe {
     BallRolls,
     /// The bell of a school, that rings lessons in and out.
     SchoolBell,
+    /// The chains of a swing as it turns at the end of its way.
+    SwingCreak,
+    /// Somebody who slides down a chute of sheet steel, at [`Recipe::made_at`]
+    /// metres a second.
+    Chute,
+    /// The end of a seesaw that comes down.
+    Seesaw,
+    /// Somebody among the leaves and twigs of a tree.
+    Boughs,
+    /// A stalk that is cut.
+    Snip,
+    /// Paper lanterns and ribbons that hang in the wind.
+    Paper,
+    /// The tones that send a crew out of its fire station.
+    StationTones,
+    /// The door of a bay that an engine stands in, rolling up or down.
+    BayDoor,
+    /// A wheel that goes through the water in a hole.
+    Puddle,
+    /// One wail of the sirens that warn of the sea.
+    CoastSiren,
+    /// A car whose alarm was turned off.
+    Chirp,
+    /// Somebody at work in a shop that is to open.
+    FittingOut,
+    /// One breath of somebody who is fast asleep.
+    Snore,
+    /// A current that runs out to sea through the breakers.
+    RipCurrent,
+    /// The tune of the festival of lanterns.
+    LanternTune,
+    /// The tune of the festival in spring.
+    BlossomTune,
+    /// The tune of the festival in summer.
+    SeasideTune,
+    /// The tune of the festival in autumn.
+    HarvestTune,
 
     /// A choice made.
     Tick,
@@ -396,7 +433,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 173] = [
+        const PLAIN: [Recipe; 191] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -566,6 +603,24 @@ impl Recipe {
             ArcadeTune,
             BallRolls,
             SchoolBell,
+            SwingCreak,
+            Chute,
+            Seesaw,
+            Boughs,
+            Snip,
+            Paper,
+            StationTones,
+            BayDoor,
+            Puddle,
+            CoastSiren,
+            Chirp,
+            FittingOut,
+            Snore,
+            RipCurrent,
+            LanternTune,
+            BlossomTune,
+            SeasideTune,
+            HarvestTune,
             Tick,
             Open,
             Coins,
@@ -652,6 +707,14 @@ impl Recipe {
                 | BrakeSqueal
                 | Washer
                 | Bees
+                | Chute
+                | Paper
+                | FittingOut
+                | RipCurrent
+                | LanternTune
+                | BlossomTune
+                | SeasideTune
+                | HarvestTune
         )
     }
 
@@ -840,6 +903,24 @@ impl Recipe {
             ArcadeTune => 60.0,
             BallRolls => 66.0,
             SchoolBell => 98.0,
+            SwingCreak => 64.0,
+            Chute => 70.0,
+            Seesaw => 72.0,
+            Boughs => 62.0,
+            Snip => 54.0,
+            Paper => 56.0,
+            StationTones => 98.0,
+            BayDoor => 86.0,
+            Puddle => 84.0,
+            CoastSiren => 124.0,
+            Chirp => 84.0,
+            FittingOut => 75.0,
+            Snore => 56.0,
+            RipCurrent => 79.0,
+            LanternTune => 86.0,
+            BlossomTune => 86.0,
+            SeasideTune => 87.0,
+            HarvestTune => 87.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -872,6 +953,7 @@ impl Recipe {
             TrainWheels => 15.0,
             Swash => 1.5,
             FlatTyre => 8.0,
+            Chute => 3.0,
             _ => 1.0,
         }
     }
@@ -1163,6 +1245,24 @@ impl Recipe {
             ArcadeTune => like((1.0, 3.0), (500.0, 2_500.0), (0.0, 0.4)),
             BallRolls => like((0.8, 1.6), (120.0, 900.0), (0.0, 0.6)),
             SchoolBell => like((2.0, 4.0), (1_000.0, 4_500.0), (0.0, 0.4)),
+            SwingCreak => like((0.3, 1.0), (600.0, 2_600.0), (0.0, 0.5)),
+            Chute => like((1.0, 4.0), (250.0, 1_700.0), (0.0, 0.8)),
+            Seesaw => like((0.3, 1.0), (110.0, 700.0), (0.0, 0.4)),
+            Boughs => like((0.6, 1.5), (1_500.0, 6_000.0), (0.05, 1.0)),
+            Snip => like((0.1, 0.4), (900.0, 6_500.0), (0.0, 0.7)),
+            Paper => like((3.0, 8.0), (700.0, 3_500.0), (0.05, 1.0)),
+            StationTones => like((2.5, 3.2), (500.0, 1_000.0), (0.0, 0.1)),
+            BayDoor => like((2.5, 4.0), (150.0, 1_000.0), (0.0, 0.5)),
+            Puddle => like((0.4, 1.2), (600.0, 4_000.0), (0.05, 1.0)),
+            CoastSiren => like((6.0, 7.5), (300.0, 1_100.0), (0.0, 0.1)),
+            Chirp => like((0.1, 0.4), (1_700.0, 3_000.0), (0.0, 0.1)),
+            FittingOut => like((8.0, 16.0), (300.0, 2_500.0), (0.0, 0.6)),
+            Snore => like((2.0, 3.2), (150.0, 900.0), (0.0, 0.4)),
+            RipCurrent => like((4.0, 10.0), (350.0, 1_600.0), (0.02, 1.0)),
+            LanternTune => like((10.0, 18.0), (200.0, 1_200.0), (0.0, 0.2)),
+            BlossomTune => like((10.0, 18.0), (200.0, 1_400.0), (0.0, 0.2)),
+            SeasideTune => like((6.0, 18.0), (250.0, 1_600.0), (0.0, 0.3)),
+            HarvestTune => like((6.0, 18.0), (250.0, 2_200.0), (0.0, 0.2)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
             Coins => like((0.2, 1.2), (2_500.0, 9_000.0), (0.0, 0.4)),
@@ -1247,6 +1347,16 @@ impl Recipe {
             Bees => "bees humming",
             ArcadeTune => "an arcade machine's tune",
             SchoolBell => "a school bell",
+            SwingCreak => "a swing creaking",
+            Seesaw => "a seesaw",
+            Boughs => "leaves rustling",
+            Snip => "a snip",
+            StationTones => "a fire station's alarm",
+            BayDoor => "a large door rolling",
+            Puddle => "a splash from a wheel",
+            CoastSiren => "the sirens of the coast",
+            Chirp => "a car chirping",
+            Snore => "somebody snoring",
             PoliceRadio => "a police radio",
             DoorBell => "a doorbell",
             Buzz => "a phone buzzing",
@@ -1381,6 +1491,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 167 + 28);
+        assert_eq!(Recipe::all().count(), 185 + 28);
     }
 }

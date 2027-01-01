@@ -66,6 +66,15 @@ struct Running {
     legs_tried: bool,
 }
 
+impl Running {
+    /// Where somebody getting off is put, to the side on the ground there, in Earth-centred
+    /// metres.
+    fn lets_out_at(&self) -> DVec3 {
+        let aside = Vec3::Z * OFF_ASIDE_M;
+        self.placed.place(aside, Quat::IDENTITY).translation
+    }
+}
+
 /// The big wheels of a session.
 pub(super) struct Rides {
     pub(super) rules: WheelRules,
@@ -115,6 +124,12 @@ impl Rides {
                 state
             })
             .collect()
+    }
+
+    /// Where whoever sits in a car is let out.
+    pub(super) fn foot_of(&self, seat: Seat) -> Option<Geodetic> {
+        let running = self.wheels.get(seat.wheel)?;
+        Some(Geodetic::from_ecef(running.lets_out_at()))
     }
 
     /// The wheel whose foot is within reach of a place, if there is one.
@@ -340,11 +355,7 @@ impl PlayServer {
                 });
             let at_bottom = running.wheel.held_car() == Some(seat.car);
             if (seat.leaving && at_bottom) || !player.character.is_alive() {
-                // Out to the side, on the ground there.
-                let off = running
-                    .placed
-                    .place(Vec3::Z * OFF_ASIDE_M, Quat::IDENTITY)
-                    .translation;
+                let off = running.lets_out_at();
                 let (health, stamina_s) = (player.character.health, player.character.stamina_s);
                 player.character = Character::new(DVec3::ZERO, facing, &self.character_rules);
                 player.character.health = health;

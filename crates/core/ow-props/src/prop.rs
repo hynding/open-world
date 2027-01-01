@@ -1,9 +1,12 @@
 //! The names of the models.
 
 use crate::models::{
-    attire, balls, civic, decor, dress, dwelling, fixtures, food, gadgets, gear, home, house, kerb,
-    larder, leisure, living, outdoors, pantry, pastimes, pavement, pier, play, public, rooms, sand,
-    serving, shed, shelf, street, tools, trade, wear, workshop, worktop, yard,
+    attire, backyard, balls, building_site, burrows, children, civic, decor, dress, dwelling,
+    feast, fixtures, food, gadgets, gates, gear, harbor, home, house, kerb, larder, leisure,
+    living, machines, monuments, music, outdoors, pantry, parkland, pastimes, patio, pavement,
+    pier, play, porch, public, rooms, rooms_bath, rooms_play, rooms_show, rooms_work, sand,
+    serving, shed, shelf, sidewalk, site_kit, strand, street, sweets_and_drinks, tools, trade,
+    wear, wilds, workshop, workshop_kit, worktop, world_food, yard,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -1292,6 +1295,521 @@ props! {
     TreeLimb "tree-limb" (0.75, 0.43, 2.4) outdoors::tree_limb;
     /// A flower with its stem.
     CutFlower "cut-flower" (0.09, 0.31, 0.09) outdoors::cut_flower;
+    // The fourth library.
+    /// A lifeguard's high chair.
+    LifeguardChair "lifeguard-chair" (1.65, 3.66, 1.6) strand::lifeguard_chair;
+    /// A lifeguard's float.
+    RescueCan "rescue-can" (0.349, 0.179, 0.887) strand::rescue_can;
+    /// A life ring on its post.
+    LifeRing "life-ring" (0.686, 1.8, 0.239) strand::life_ring;
+    /// A striped beach hut.
+    BeachHut "beach-hut" (2.14, 2.83, 2.2) strand::beach_hut;
+    /// A shower for sandy feet.
+    BeachShower "beach-shower" (1.2, 2.32, 1.2) strand::beach_shower;
+    /// A small tent against the sun.
+    BeachTent "beach-tent" (2.1, 1.14, 1.3) strand::beach_tent;
+    /// A cloth against the wind.
+    Windbreak "windbreak" (3.03, 1.25, 0.355) strand::windbreak;
+    /// A spade, a rake and molds.
+    SandToys "sand-toys" (0.474, 0.057, 0.406) strand::sand_toys;
+    /// A paddleboard and its paddle.
+    Paddleboard "paddleboard" (0.8, 0.161, 3.1) strand::paddleboard;
+    /// Driftwood.
+    Driftwood "driftwood" (1.98, 0.526, 0.88) strand::driftwood;
+    /// A heap of kelp.
+    KelpHeap "kelp-heap" (1.32, 0.161, 1.39) strand::kelp_heap;
+    /// Three shells.
+    SeaShells "sea-shells" (0.213, 0.025, 0.157) strand::sea_shells;
+    /// A large twisted shell.
+    Conch "conch" (0.174, 0.17, 0.29) strand::conch;
+    /// A starfish.
+    SeaStar "sea-star" (0.219, 0.054, 0.209) strand::sea_star;
+    /// A message in a bottle.
+    BottleMessage "bottle-message" (0.126, 0.078, 0.275) strand::bottle_message;
+    /// Ribs of a whale.
+    WhaleBones "whale-bones" (2.12, 1.55, 2.57) strand::whale_bones;
+    /// Glass floats in a net.
+    GlassFloats "glass-floats" (0.551, 0.241, 0.413) strand::glass_floats;
+    /// A turtle made of sand.
+    SandTurtle "sand-turtle" (1.34, 0.575, 1.47) strand::sand_turtle;
+    /// A rowing boat.
+    RowingBoat "rowing-boat" (1.32, 0.6, 3.42) harbor::rowing_boat;
+    /// A rubber dinghy.
+    InflatableDinghy "inflatable-dinghy" (1.63, 0.67, 3.06) harbor::inflatable_dinghy;
+    /// A canoe with its paddles.
+    Canoe "canoe" (0.91, 0.535, 4.41) harbor::canoe;
+    /// A small boat with two hulls.
+    SmallCatamaran "small-catamaran" (2.26, 5.05, 3.98) harbor::small_catamaran;
+    /// A pair of oars.
+    BoatOars "boat-oars" (0.527, 0.104, 2.37) harbor::boat_oars;
+    /// An outboard motor on its stand.
+    OutboardMotor "outboard-motor" (0.635, 1.23, 0.876) harbor::outboard_motor;
+    /// A water scooter.
+    WaterScooter "water-scooter" (1.12, 1.03, 2.92) harbor::water_scooter;
+    /// A ship's wheel on its stand.
+    ShipWheel "ship-wheel" (0.94, 1.42, 0.5) harbor::ship_wheel;
+    /// An old diving helmet.
+    DivingHelmet "diving-helmet" (0.44, 0.469, 0.44) harbor::diving_helmet;
+    /// A bollard with a rope.
+    ShipBollard "ship-bollard" (0.811, 0.53, 0.703) harbor::ship_bollard;
+    /// A cleat with a line.
+    DockCleat "dock-cleat" (0.411, 0.118, 0.404) harbor::dock_cleat;
+    /// A buoy with a light.
+    HarborBuoy "harbor-buoy" (1.62, 2.37, 1.6) harbor::harbor_buoy;
+    /// A pot for crabs.
+    CrabPot "crab-pot" (0.83, 0.546, 0.631) harbor::crab_pot;
+    /// An anchor.
+    ShipAnchor "ship-anchor" (1.34, 1.54, 0.36) harbor::ship_anchor;
+    /// A locker for a boat's things.
+    DockBox "dock-box" (1.28, 0.74, 0.727) harbor::dock_box;
+    /// A post with power for boats.
+    ShorePowerPost "shore-power-post" (0.574, 1.15, 0.438) harbor::shore_power_post;
+    /// Crates of fish on ice.
+    FishCrates "fish-crates" (0.826, 0.57, 0.517) harbor::fish_crates;
+    /// A heap of fishing net.
+    NetHeap "net-heap" (1.43, 0.53, 1.06) harbor::net_heap;
+    /// A large rock.
+    FieldStone "field-stone" (1.81, 1.07, 1.27) wilds::field_stone;
+    /// A group of rocks.
+    RockGroup "rock-group" (1.67, 0.701, 1.1) wilds::rock_group;
+    /// A mossy rock.
+    MossyRock "mossy-rock" (1.0, 0.699, 0.83) wilds::mossy_rock;
+    /// A pile of flat stones.
+    Cairn "cairn" (0.5, 0.599, 0.42) wilds::cairn;
+    /// A fallen log.
+    FallenLog "fallen-log" (2.22, 0.762, 0.654) wilds::fallen_log;
+    /// A tree stump with an axe cut.
+    TreeStump "tree-stump" (0.947, 0.47, 0.9) wilds::tree_stump;
+    /// A heap of branches.
+    BranchHeap "branch-heap" (1.46, 0.487, 1.34) wilds::branch_heap;
+    /// Firewood in a neat stack.
+    Firewood "firewood" (1.37, 0.64, 0.462) wilds::firewood;
+    /// A round bale of hay.
+    HayBale "hay-bale" (1.23, 1.31, 1.31) wilds::hay_bale;
+    /// An agave.
+    Agave "agave" (1.22, 0.63, 1.2) wilds::agave;
+    /// A prickly pear.
+    PricklyPear "prickly-pear" (0.918, 0.952, 0.423) wilds::prickly_pear;
+    /// Two round cacti.
+    BarrelCactus "barrel-cactus" (0.823, 0.468, 0.533) wilds::barrel_cactus;
+    /// A tall cactus with arms.
+    TallCactus "tall-cactus" (1.2, 2.6, 0.358) wilds::tall_cactus;
+    /// Pampas grass.
+    PampasGrass "pampas-grass" (1.37, 2.56, 1.31) wilds::pampas_grass;
+    /// Reeds with brown heads.
+    Reeds "reeds" (0.717, 1.82, 0.738) wilds::reeds;
+    /// Water lilies.
+    WaterLilies "water-lilies" (1.08, 0.139, 0.929) wilds::water_lilies;
+    /// Red toadstools.
+    Toadstools "toadstools" (0.304, 0.182, 0.224) wilds::toadstools;
+    /// A tumbleweed.
+    Tumbleweed "tumbleweed" (0.725, 0.673, 0.662) wilds::tumbleweed;
+    /// Sunflowers.
+    Sunflowers "sunflowers" (1.17, 1.92, 0.302) wilds::sunflowers;
+    /// Tulips.
+    Tulips "tulips" (0.7, 0.502, 0.344) wilds::tulips;
+    /// Lavender.
+    Lavender "lavender" (0.575, 0.637, 0.535) wilds::lavender;
+    /// A hydrangea.
+    Hydrangea "hydrangea" (1.01, 0.787, 1.01) wilds::hydrangea;
+    /// A rose bush.
+    RoseBush "rose-bush" (0.758, 0.96, 0.582) wilds::rose_bush;
+    /// Golden poppies.
+    Poppies "poppies" (0.642, 0.306, 0.597) wilds::poppies;
+    /// Daisies.
+    Daisies "daisies" (0.62, 0.307, 0.573) wilds::daisies;
+    /// Calla lilies.
+    CallaLilies "calla-lilies" (0.689, 0.786, 0.764) wilds::calla_lilies;
+    /// Cabbages in a row.
+    Cabbages "cabbages" (1.2, 0.3, 0.42) wilds::cabbages;
+    /// Two bee hives.
+    BeeHives "bee-hives" (1.22, 1.04, 0.648) burrows::bee_hives;
+    /// A nest with blue eggs.
+    BirdNest "bird-nest" (0.2, 0.098, 0.16) burrows::bird_nest;
+    /// A house for doves on a post.
+    DoveHouse "dove-house" (1.04, 3.46, 1.04) burrows::dove_house;
+    /// A table to feed birds.
+    BirdFeeder "bird-feeder" (0.612, 1.86, 0.562) burrows::bird_feeder;
+    /// A dog's house.
+    DogHouse "dog-house" (1.19, 1.07, 1.14) burrows::dog_house;
+    /// A house for hens with a run.
+    HenHouse "hen-house" (2.11, 1.55, 1.05) burrows::hen_house;
+    /// A rabbit hutch.
+    RabbitHutch "rabbit-hutch" (1.34, 1.02, 0.678) burrows::rabbit_hutch;
+    /// A house for ducks on a float.
+    DuckHouse "duck-house" (1.2, 0.922, 0.95) burrows::duck_house;
+    /// An ant hill.
+    AntHill "ant-hill" (0.612, 0.19, 0.615) burrows::ant_hill;
+    /// A wide wooden garden chair.
+    LawnChair "lawn-chair" (0.8, 1.03, 1.02) patio::lawn_chair;
+    /// A garden table with four chairs.
+    PatioSet "patio-set" (2.27, 1.0, 2.27) patio::patio_set;
+    /// A hammock on its frame.
+    Hammock "hammock" (3.06, 1.16, 1.0) patio::hammock;
+    /// A heater for a terrace.
+    PatioHeater "patio-heater" (0.86, 2.3, 0.86) patio::patio_heater;
+    /// A large parasol on an arm.
+    TiltedParasol "tilted-parasol" (3.4, 2.75, 2.71) patio::tilted_parasol;
+    /// A hanging chair like an egg.
+    RattanEggChair "rattan-egg-chair" (1.06, 1.98, 1.1) patio::rattan_egg_chair;
+    /// A woven garden sofa and table.
+    GardenSofa "garden-sofa" (1.9, 0.79, 1.63) patio::garden_sofa;
+    /// A bench made of half a log.
+    LogBench "log-bench" (1.7, 0.455, 0.44) patio::log_bench;
+    /// A curved seat of stone.
+    StoneSeat "stone-seat" (1.87, 0.97, 0.712) patio::stone_seat;
+    /// A garden shed.
+    GardenShed "garden-shed" (2.41, 2.62, 1.95) patio::garden_shed;
+    /// A small greenhouse.
+    Greenhouse "greenhouse" (1.9, 2.25, 2.5) patio::greenhouse;
+    /// An arch with roses.
+    GardenArch "garden-arch" (1.52, 2.42, 0.614) patio::garden_arch;
+    /// A pergola with a vine.
+    GardenPergola "garden-pergola" (3.0, 2.7, 2.6) patio::garden_pergola;
+    /// A fountain with three bowls.
+    StoneFountain "stone-fountain" (1.6, 1.53, 1.6) patio::stone_fountain;
+    /// A wishing well.
+    WishingWell "wishing-well" (1.6, 2.26, 1.25) patio::wishing_well;
+    /// A sundial.
+    Sundial "sundial" (0.5, 1.08, 0.5) patio::sundial;
+    /// A trellis with a climbing plant.
+    Trellis "trellis" (1.3, 1.9, 0.36) patio::trellis;
+    /// A store for firewood.
+    LogStore "log-store" (1.7, 1.57, 0.739) patio::log_store;
+    /// Three bins on wheels.
+    WheeledBins "wheeled-bins" (1.92, 1.08, 0.744) porch::wheeled_bins;
+    /// Three plastic flamingos.
+    Flamingos "flamingos" (1.34, 1.16, 0.861) porch::flamingos;
+    /// A swing seat on a frame.
+    PorchSwing "porch-swing" (2.08, 1.96, 1.17) porch::porch_swing;
+    /// A sign that a house is for sale.
+    HouseForSaleSign "house-for-sale-sign" (0.98, 1.7, 0.09) porch::house_for_sale_sign;
+    /// A stone urn with flowers.
+    GardenUrn "garden-urn" (0.749, 1.02, 0.737) porch::garden_urn;
+    /// A lion of stone.
+    StoneLion "stone-lion" (0.572, 1.12, 0.9) porch::stone_lion;
+    /// A bush cut in three balls.
+    Topiary "topiary" (0.531, 1.82, 0.535) porch::topiary;
+    /// A scarecrow.
+    Scarecrow "scarecrow" (1.5, 1.85, 0.526) porch::scarecrow;
+    /// A door mat.
+    DoorMat "door-mat" (0.75, 0.027, 0.45) porch::door_mat;
+    /// A basketball hoop on wheels.
+    BasketballHoop "basketball-hoop" (1.2, 3.6, 1.73) children::basketball_hoop;
+    /// A trampoline with a net.
+    Trampoline "trampoline" (2.92, 2.54, 2.95) children::trampoline;
+    /// A play tower with a slide.
+    PlayTower "play-tower" (1.32, 2.87, 3.13) children::play_tower;
+    /// A paddling pool.
+    PaddlingPool "paddling-pool" (1.8, 0.454, 1.79) children::paddling_pool;
+    /// A sandpit.
+    Sandpit "sandpit" (1.64, 0.639, 1.64) children::sandpit;
+    /// A child's tricycle.
+    Tricycle "tricycle" (0.49, 0.594, 0.86) children::tricycle;
+    /// A child's bicycle on its stand.
+    ChildBike "child-bike" (0.521, 0.737, 1.3) children::child_bike;
+    /// A small wagon to pull.
+    PullWagon "pull-wagon" (0.5, 0.804, 1.29) children::pull_wagon;
+    /// A small ramp to jump from.
+    SkateRamp "skate-ramp" (1.16, 0.6, 1.5) children::skate_ramp;
+    /// A hot tub.
+    HotTub "hot-tub" (2.04, 0.988, 2.54) backyard::hot_tub;
+    /// A clothes line with washing.
+    ClothesLine "clothes-line" (2.21, 1.95, 2.21) backyard::clothes_line;
+    /// A barrel for rain water.
+    RainBarrel "rain-barrel" (0.648, 1.75, 0.755) backyard::rain_barrel;
+    /// A round grill on legs.
+    KettleGrill "kettle-grill" (0.965, 1.1, 0.65) backyard::kettle_grill;
+    /// An oven of brick for a garden.
+    BrickOven "brick-oven" (1.14, 1.79, 1.12) backyard::brick_oven;
+    /// A raised bed with vegetables.
+    RaisedBed "raised-bed" (1.71, 1.12, 0.95) backyard::raised_bed;
+    /// A lawn sprinkler.
+    LawnSprinkler "lawn-sprinkler" (0.459, 0.102, 0.571) backyard::lawn_sprinkler;
+    /// A basket of washing with pegs.
+    PegBasket "peg-basket" (0.635, 0.407, 0.56) backyard::peg_basket;
+    /// A tent to sleep in.
+    SleepingTent "sleeping-tent" (2.56, 1.23, 2.69) backyard::sleeping_tent;
+    /// Long pipes, stacked.
+    PipeStack "pipe-stack" (3.01, 0.955, 1.5) building_site::pipe_stack;
+    /// A stack of timber.
+    TimberStack "timber-stack" (2.92, 0.7, 1.1) building_site::timber_stack;
+    /// Steel beams on blocks.
+    SteelBeams "steel-beams" (3.65, 0.77, 1.3) building_site::steel_beams;
+    /// A bundle of steel rods.
+    RebarBundle "rebar-bundle" (3.3, 0.256, 0.7) building_site::rebar_bundle;
+    /// Rings of concrete for a drain.
+    ConcreteRings "concrete-rings" (2.5, 1.2, 2.2) building_site::concrete_rings;
+    /// Bags of cement on a pallet.
+    CementBags "cement-bags" (1.1, 0.738, 0.95) building_site::cement_bags;
+    /// Boards for walls, stacked.
+    PlasterBoards "plaster-boards" (2.34, 0.525, 1.24) building_site::plaster_boards;
+    /// A pallet of roof tiles.
+    RoofTiles "roof-tiles" (1.0, 0.886, 0.85) building_site::roof_tiles;
+    /// A heap of sand with a shovel.
+    SandHeap "sand-heap" (2.2, 1.53, 2.17) building_site::sand_heap;
+    /// A scaffold tower.
+    Scaffold "scaffold" (2.16, 3.6, 1.16) site_kit::scaffold;
+    /// A shipping container.
+    ShippingContainer "shipping-container" (2.47, 2.52, 6.12) site_kit::shipping_container;
+    /// A cabin for the builders.
+    SiteCabin "site-cabin" (4.95, 2.77, 2.98) site_kit::site_cabin;
+    /// An open container for rubble.
+    WasteSkip "waste-skip" (3.3, 1.53, 1.88) site_kit::waste_skip;
+    /// A board with an arrow of lights.
+    ArrowBoard "arrow-board" (2.0, 2.35, 1.95) site_kit::arrow_board;
+    /// Three orange posts for a road.
+    Delineators "delineators" (1.26, 1.14, 0.54) site_kit::delineators;
+    /// A sign with the rules of a site.
+    SiteSign "site-sign" (1.25, 2.0, 0.107) site_kit::site_sign;
+    /// A panel of site fence.
+    SiteFence "site-fence" (2.44, 2.0, 0.62) site_kit::site_fence;
+    /// A small digger.
+    MiniDigger "mini-digger" (1.4, 2.16, 2.98) machines::mini_digger;
+    /// A small dumper.
+    SiteDumper "site-dumper" (1.51, 2.13, 2.62) machines::site_dumper;
+    /// A forklift.
+    Forklift "forklift" (1.17, 2.19, 3.12) machines::forklift;
+    /// A lift on crossed arms.
+    ScissorLift "scissor-lift" (0.886, 2.91, 1.94) machines::scissor_lift;
+    /// A road roller.
+    RoadRoller "road-roller" (1.34, 2.43, 2.6) machines::road_roller;
+    /// A plate that beats the ground.
+    PlateCompactor "plate-compactor" (0.48, 1.03, 1.12) machines::plate_compactor;
+    /// A jackhammer.
+    Jackhammer "jackhammer" (0.503, 1.05, 0.398) machines::jackhammer;
+    /// An air compressor.
+    AirCompressor "air-compressor" (1.13, 0.89, 0.64) machines::air_compressor;
+    /// A drill on a stand.
+    ColumnDrill "column-drill" (0.393, 1.64, 0.635) machines::column_drill;
+    /// A stack of tyres.
+    TyreStack "tyre-stack" (0.887, 1.02, 0.987) workshop_kit::tyre_stack;
+    /// A hoist for engines.
+    EngineHoist "engine-hoist" (0.92, 1.91, 1.68) workshop_kit::engine_hoist;
+    /// A jack on wheels.
+    TrolleyJack "trolley-jack" (0.345, 0.931, 1.08) workshop_kit::trolley_jack;
+    /// A pressure washer.
+    PressureWasher "pressure-washer" (0.614, 0.947, 0.57) workshop_kit::pressure_washer;
+    /// A leaf blower.
+    LeafBlower "leaf-blower" (0.13, 0.385, 1.04) workshop_kit::leaf_blower;
+    /// A chainsaw.
+    Chainsaw "chainsaw" (0.224, 0.285, 0.855) workshop_kit::chainsaw;
+    /// A vise.
+    BenchVise "bench-vise" (0.217, 0.205, 0.365) workshop_kit::bench_vise;
+    /// A table saw.
+    TableSaw "table-saw" (0.86, 1.04, 0.74) workshop_kit::table_saw;
+    /// A water heater.
+    WaterHeater "water-heater" (0.578, 1.84, 0.614) workshop_kit::water_heater;
+    /// A bath tub on feet.
+    ClawfootTub "clawfoot-tub" (0.79, 0.855, 1.7) rooms_bath::clawfoot_tub;
+    /// A toilet.
+    Toilet "toilet" (0.42, 0.842, 0.665) rooms_bath::toilet;
+    /// A shower cabin.
+    ShowerCabin "shower-cabin" (0.95, 2.04, 0.975) rooms_bath::shower_cabin;
+    /// A wash basin with a cupboard and a mirror.
+    VanityUnit "vanity-unit" (0.96, 1.95, 0.501) rooms_bath::vanity_unit;
+    /// A kitchen island with stools.
+    KitchenIsland "kitchen-island" (1.9, 1.06, 1.29) rooms_bath::kitchen_island;
+    /// A hood over a cooker.
+    RangeHood "range-hood" (0.9, 0.958, 0.611) rooms_bath::range_hood;
+    /// A fridge for wine.
+    WineFridge "wine-fridge" (0.6, 1.2, 0.62) rooms_bath::wine_fridge;
+    /// A chest freezer for a garage.
+    ChestFreezer "chest-freezer" (1.22, 0.9, 0.675) rooms_bath::chest_freezer;
+    /// A table to change a baby on.
+    ChangingTable "changing-table" (0.885, 1.0, 0.525) rooms_play::changing_table;
+    /// A playpen with toys.
+    Playpen "playpen" (1.19, 0.708, 1.19) rooms_play::playpen;
+    /// A toy kitchen.
+    ToyKitchen "toy-kitchen" (0.74, 1.05, 0.357) rooms_play::toy_kitchen;
+    /// A tipi to play in.
+    PlayTipi "play-tipi" (1.23, 1.77, 1.23) rooms_play::play_tipi;
+    /// A bed up a ladder with a desk below.
+    LoftBed "loft-bed" (2.04, 1.9, 1.26) rooms_play::loft_bed;
+    /// A mobile over a cradle.
+    BabyMobile "baby-mobile" (0.618, 1.2, 0.894) rooms_play::baby_mobile;
+    /// A heap of cushions with books.
+    ReadingNook "reading-nook" (1.24, 0.484, 1.24) rooms_play::reading_nook;
+    /// A chair for a player.
+    GamingChair "gaming-chair" (0.714, 1.36, 0.733) rooms_work::gaming_chair;
+    /// A corner sofa.
+    CornerSofa "corner-sofa" (2.62, 0.851, 2.01) rooms_work::corner_sofa;
+    /// Three tables that fit together.
+    NestedTables "nested-tables" (1.14, 0.642, 0.76) rooms_work::nested_tables;
+    /// A folding screen.
+    RoomDivider "room-divider" (1.76, 1.76, 0.202) rooms_work::room_divider;
+    /// A desk to stand at.
+    StandingDesk "standing-desk" (1.4, 1.53, 0.702) rooms_work::standing_desk;
+    /// A desk between screens.
+    OfficeCubicle "office-cubicle" (1.86, 1.43, 1.54) rooms_work::office_cubicle;
+    /// A flip chart.
+    FlipChart "flip-chart" (0.787, 1.91, 0.777) rooms_work::flip_chart;
+    /// A small room to telephone in.
+    PhonePod "phone-pod" (1.06, 2.25, 1.04) rooms_work::phone_pod;
+    /// A grand piano.
+    GrandPiano "grand-piano" (1.47, 1.92, 2.52) music::grand_piano;
+    /// A cello on its stand.
+    Cello "cello" (0.504, 1.51, 0.474) music::cello;
+    /// A harp.
+    Harp "harp" (0.36, 1.65, 0.945) music::harp;
+    /// An accordion.
+    Accordion "accordion" (0.478, 0.38, 0.31) music::accordion;
+    /// A banjo.
+    Banjo "banjo" (0.33, 0.975, 0.095) music::banjo;
+    /// Two record decks and a mixer.
+    DjDecks "dj-decks" (1.7, 1.01, 0.6) music::dj_decks;
+    /// Loudspeakers for a stage.
+    LoudspeakerTower "loudspeaker-tower" (0.634, 1.86, 0.58) music::loudspeaker_tower;
+    /// A music stand.
+    MusicStand "music-stand" (0.5, 1.35, 0.389) music::music_stand;
+    /// A gong.
+    Gong "gong" (1.34, 1.46, 0.5) music::gong;
+    /// The skull of a dinosaur.
+    DinosaurSkull "dinosaur-skull" (0.7, 1.23, 1.1) rooms_show::dinosaur_skull;
+    /// A suit of armor.
+    SuitOfArmor "suit-of-armor" (0.847, 2.25, 0.55) rooms_show::suit_of_armor;
+    /// The coffin of a pharaoh.
+    Sarcophagus "sarcophagus" (0.85, 2.02, 0.6) rooms_show::sarcophagus;
+    /// A tall model of a rocket.
+    ModelRocket "model-rocket" (1.0, 2.62, 1.0) rooms_show::model_rocket;
+    /// The suit of an astronaut.
+    SpaceSuit "space-suit" (1.11, 1.93, 0.84) rooms_show::space_suit;
+    /// A meteorite on a stand.
+    Meteorite "meteorite" (0.56, 1.26, 0.56) rooms_show::meteorite;
+    /// Butterflies behind glass.
+    ButterflyCase "butterfly-case" (0.806, 0.6, 0.061) rooms_show::butterfly_case;
+    /// The chair of a dentist.
+    DentistChair "dentist-chair" (0.94, 2.04, 1.94) rooms_show::dentist_chair;
+    /// A wall to climb.
+    ClimbingWall "climbing-wall" (2.7, 2.71, 2.08) rooms_show::climbing_wall;
+    /// A spinning bike.
+    SpinBike "spin-bike" (0.534, 1.15, 1.04) rooms_show::spin_bike;
+    /// A machine to climb stairs on.
+    StairClimber "stair-climber" (0.84, 1.96, 1.35) rooms_show::stair_climber;
+    /// A lobster on a dish.
+    Lobster "lobster" (0.34, 0.072, 0.34) feast::lobster;
+    /// Oysters on ice.
+    Oysters "oysters" (0.34, 0.05, 0.34) feast::oysters;
+    /// Paella in its pan.
+    Paella "paella" (0.5, 0.06, 0.43) feast::paella;
+    /// Shrimps in a glass.
+    ShrimpCocktail "shrimp-cocktail" (0.144, 0.18, 0.164) feast::shrimp_cocktail;
+    /// A roast turkey.
+    Turkey "turkey" (0.5, 0.23, 0.5) feast::turkey;
+    /// A ham with cloves.
+    GlazedHam "glazed-ham" (0.42, 0.19, 0.26) feast::glazed_ham;
+    /// Ribs on a board.
+    Ribs "ribs" (0.42, 0.078, 0.26) feast::ribs;
+    /// Cheese and grapes on a board.
+    CheeseBoard "cheese-board" (0.42, 0.087, 0.28) feast::cheese_board;
+    /// Lasagna in its dish.
+    Lasagna "lasagna" (0.41, 0.074, 0.202) feast::lasagna;
+    /// A burrito in foil.
+    Burrito "burrito" (0.2, 0.076, 0.076) world_food::burrito;
+    /// A kebab in bread.
+    Kebab "kebab" (0.17, 0.109, 0.054) world_food::kebab;
+    /// Dumplings in a steamer.
+    DimSum "dim-sum" (0.218, 0.125, 0.218) world_food::dim_sum;
+    /// A bowl of rice and fish.
+    PokeBowl "poke-bowl" (0.225, 0.088, 0.22) world_food::poke_bowl;
+    /// Falafel with a dip.
+    Falafel "falafel" (0.26, 0.058, 0.26) world_food::falafel;
+    /// Curry with rice.
+    Curry "curry" (0.3, 0.083, 0.3) world_food::curry;
+    /// Spring rolls.
+    SpringRolls "spring-rolls" (0.26, 0.071, 0.16) world_food::spring_rolls;
+    /// A bowl of ramen.
+    Ramen "ramen" (0.22, 0.115, 0.217) world_food::ramen;
+    /// Filled pasties on a board.
+    Empanadas "empanadas" (0.28, 0.047, 0.201) world_food::empanadas;
+    /// Waffles with fruit.
+    Waffles "waffles" (0.28, 0.098, 0.28) sweets_and_drinks::waffles;
+    /// A bagel with cream cheese.
+    Bagel "bagel" (0.2, 0.073, 0.2) sweets_and_drinks::bagel;
+    /// A birthday cake with candles.
+    BirthdayCake "birthday-cake" (0.38, 0.244, 0.38) sweets_and_drinks::birthday_cake;
+    /// A gingerbread house.
+    GingerbreadHouse "gingerbread-house" (0.3, 0.215, 0.28) sweets_and_drinks::gingerbread_house;
+    /// An ice-cream sundae.
+    Sundae "sundae" (0.113, 0.257, 0.1) sweets_and_drinks::sundae;
+    /// A smoothie with a straw.
+    Smoothie "smoothie" (0.111, 0.217, 0.086) sweets_and_drinks::smoothie;
+    /// A bubble tea.
+    BubbleTea "bubble-tea" (0.091, 0.216, 0.091) sweets_and_drinks::bubble_tea;
+    /// A drink in a coconut.
+    CoconutDrink "coconut-drink" (0.151, 0.216, 0.139) sweets_and_drinks::coconut_drink;
+    /// A basket of pastries.
+    PastryBasket "pastry-basket" (0.31, 0.237, 0.304) sweets_and_drinks::pastry_basket;
+    /// A seahorse on a spring to rock on.
+    SpringRider "spring-rider" (0.48, 1.03, 0.94) parkland::spring_rider;
+    /// A chess table with seats.
+    StoneChessTable "stone-chess-table" (2.04, 0.841, 2.03) parkland::stone_chess_table;
+    /// A round bed of flowers.
+    FlowerBed "flower-bed" (2.02, 0.78, 2.0) parkland::flower_bed;
+    /// An arched bridge over a pond.
+    ArchedBridge "arched-bridge" (1.1, 1.45, 3.05) parkland::arched_bridge;
+    /// A signpost for walkers.
+    TrailSigns "trail-signs" (1.23, 2.19, 0.365) parkland::trail_signs;
+    /// A campfire in a ring of stones.
+    CampfireRing "campfire-ring" (1.14, 0.707, 1.09) parkland::campfire_ring;
+    /// A bandstand.
+    Bandstand "bandstand" (4.5, 4.37, 4.8) parkland::bandstand;
+    /// A round seat under a small roof.
+    ShelterSeat "shelter-seat" (3.04, 3.0, 3.04) parkland::shelter_seat;
+    /// A stone with a map of a park.
+    ParkMapStone "park-map-stone" (1.23, 0.91, 0.856) parkland::park_map_stone;
+    /// A hot dog cart.
+    HotDogCart "hot-dog-cart" (2.1, 2.35, 2.1) sidewalk::hot_dog_cart;
+    /// A cart of flowers.
+    FlowerCart "flower-cart" (1.1, 1.97, 1.9) sidewalk::flower_cart;
+    /// A kiosk for newspapers.
+    NewspaperKiosk "newspaper-kiosk" (2.44, 2.92, 2.44) sidewalk::newspaper_kiosk;
+    /// A stand to have shoes shined.
+    ShoeshineStand "shoeshine-stand" (0.8, 1.52, 1.2) sidewalk::shoeshine_stand;
+    /// A bunch of balloons on a stand.
+    BalloonStand "balloon-stand" (1.06, 2.68, 1.06) sidewalk::balloon_stand;
+    /// A popcorn cart on tall wheels.
+    PopcornCart "popcorn-cart" (0.92, 1.79, 1.21) sidewalk::popcorn_cart;
+    /// Two bicycles in a dock to borrow.
+    BikeShare "bike-share" (1.9, 1.5, 1.81) sidewalk::bike_share;
+    /// A charging post for two cars.
+    CarCharger "car-charger" (0.627, 1.73, 0.36) sidewalk::car_charger;
+    /// A tall advertising screen.
+    AdvertTotem "advert-totem" (1.1, 2.6, 0.4) gates::advert_totem;
+    /// An old gas lamp.
+    GasLamp "gas-lamp" (0.642, 3.32, 0.46) gates::gas_lamp;
+    /// A barrier for a car park.
+    BarrierArm "barrier-arm" (3.76, 1.15, 0.52) gates::barrier_arm;
+    /// A booth for a guard.
+    GuardBooth "guard-booth" (2.24, 2.77, 2.24) gates::guard_booth;
+    /// A mast with cameras.
+    CameraMast "camera-mast" (1.21, 4.33, 0.507) gates::camera_mast;
+    /// A sign that forbids parking.
+    NoParkingSign "no-parking-sign" (0.4, 2.3, 0.083) gates::no_parking_sign;
+    /// A post that points to sights.
+    FingerPost "finger-post" (1.59, 3.03, 1.54) gates::finger_post;
+    /// Lockers for bicycles.
+    BikeLocker "bike-locker" (2.85, 1.26, 2.0) gates::bike_locker;
+    /// A hut for lifeguards with a ramp.
+    LifeguardHut "lifeguard-hut" (4.0, 4.21, 2.9) gates::lifeguard_hut;
+    /// An obelisk.
+    Obelisk "obelisk" (2.0, 5.0, 2.0) monuments::obelisk;
+    /// A statue of a horse.
+    HorseStatue "horse-statue" (1.3, 3.85, 2.4) monuments::horse_statue;
+    /// A statue on a column.
+    HeroStatue "hero-statue" (1.7, 5.04, 1.7) monuments::hero_statue;
+    /// A wide fountain for a square.
+    PlazaFountain "plaza-fountain" (4.5, 3.15, 4.5) monuments::plaza_fountain;
+    /// An old cannon.
+    OldCannon "old-cannon" (1.27, 1.09, 2.36) monuments::old_cannon;
+    /// A small clock tower.
+    ClockTower "clock-tower" (1.84, 6.74, 1.84) monuments::clock_tower;
+    /// A sculpture of a whale's tail.
+    WhaleSculpture "whale-sculpture" (2.5, 2.75, 1.9) monuments::whale_sculpture;
+    /// A sculpture of a ball cut open.
+    SphereSculpture "sphere-sculpture" (2.09, 2.5, 2.05) monuments::sphere_sculpture;
+    /// Tall chess pieces on a board.
+    GiantChess "giant-chess" (3.6, 1.28, 3.6) monuments::giant_chess;
 }
 
 impl Prop {

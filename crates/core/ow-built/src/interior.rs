@@ -451,9 +451,21 @@ const CHEST: [Part; 1] = [part((0.0, 0.76), (0.0, 0.48), (0.0, 0.5), [88, 148, 1
 const DOLLS: [Part; 1] = [part((0.0, 0.74), (0.0, 0.36), (0.0, 0.8), [208, 164, 172])];
 const HORSE: [Part; 1] = [part((0.0, 0.3), (0.0, 0.9), (0.0, 0.8), [198, 172, 134])];
 const ON_A_STAND: [Part; 1] = [part((0.0, 0.32), (0.0, 0.31), (0.0, 0.95), [172, 52, 46])];
+const SCREENS: [Part; 1] = [part((0.0, 1.76), (0.0, 0.18), (0.0, 1.76), [196, 176, 146])];
+const SMALL_TABLES: [Part; 1] = [part((0.0, 1.1), (0.0, 0.72), (0.0, 0.6), WALNUT)];
+const BIG_FIDDLE: [Part; 1] = [part((0.0, 0.5), (0.0, 0.45), (0.0, 1.4), [150, 84, 42])];
+const HARP: [Part; 1] = [part((0.0, 0.36), (0.0, 0.9), (0.0, 1.6), [196, 160, 80])];
+const WINES: [Part; 1] = [part((0.0, 0.6), (0.0, 0.6), (0.0, 1.2), [46, 46, 50])];
+const CUSHIONS: [Part; 1] = [part((0.0, 1.1), (0.0, 1.1), (0.0, 0.4), [150, 124, 170])];
+const TOY_COOKER: [Part; 1] = [part((0.0, 0.74), (0.0, 0.34), (0.0, 1.0), [196, 124, 140])];
+const TIPI: [Part; 1] = [part((0.0, 1.0), (0.0, 1.0), (0.0, 1.5), [226, 220, 206])];
+const CHANGING: [Part; 1] = [part((0.0, 0.88), (0.0, 0.5), (0.0, 0.95), [222, 218, 210])];
+const PEN: [Part; 1] = [part((0.0, 1.15), (0.0, 1.15), (0.0, 0.65), PINE)];
+const PLAYER_SEAT: [Part; 1] = [part((0.0, 0.7), (0.0, 0.7), (0.0, 1.3), [192, 48, 48])];
+const HIGH_DESK: [Part; 1] = [part((0.0, 1.4), (0.0, 0.68), (0.0, 1.1), WALNUT)];
 
 /// What only some homes have besides, below and upstairs.
-const RARER_BELOW: [Piece; 14] = [
+const RARER_BELOW: [Piece; 20] = [
     boxed(
         Prop::Sideboard,
         (1.5, 0.44),
@@ -511,8 +523,24 @@ const RARER_BELOW: [Piece; 14] = [
     boxed(Prop::TumbleDryer, (0.6, 0.633), &DRYER, &[]),
     boxed(Prop::HighChair, (0.51, 0.59), &TALL_CHAIR, &[]),
     boxed(Prop::ElectricFan, (0.44, 0.4), &FAN, &[]),
+    boxed(
+        Prop::RoomDivider,
+        (1.76, 0.2),
+        &SCREENS,
+        &[(Prop::RoomDivider, [122, 78, 52])],
+    ),
+    boxed(Prop::NestedTables, (1.14, 0.76), &SMALL_TABLES, &[]),
+    boxed(Prop::Cello, (0.5, 0.47), &BIG_FIDDLE, &[]),
+    boxed(Prop::Harp, (0.36, 0.94), &HARP, &[]),
+    boxed(Prop::WineFridge, (0.6, 0.62), &WINES, &[]),
+    boxed(
+        Prop::ReadingNook,
+        (1.24, 1.24),
+        &CUSHIONS,
+        &[(Prop::ReadingNook, [88, 132, 128])],
+    ),
 ];
-const RARER_ABOVE: [Piece; 10] = [
+const RARER_ABOVE: [Piece; 16] = [
     boxed(
         Prop::DressingTable,
         (1.0, 0.65),
@@ -551,6 +579,22 @@ const RARER_ABOVE: [Piece; 10] = [
         &[(Prop::Beanbag, [142, 108, 152])],
     ),
     boxed(Prop::ElectricFan, (0.44, 0.4), &FAN, &[]),
+    boxed(Prop::ToyKitchen, (0.74, 0.36), &TOY_COOKER, &[]),
+    boxed(
+        Prop::PlayTipi,
+        (1.23, 1.23),
+        &TIPI,
+        &[(Prop::PlayTipi, [206, 150, 120])],
+    ),
+    boxed(Prop::ChangingTable, (0.88, 0.52), &CHANGING, &[]),
+    boxed(Prop::Playpen, (1.19, 1.19), &PEN, &[]),
+    boxed(
+        Prop::GamingChair,
+        (0.71, 0.73),
+        &PLAYER_SEAT,
+        &[(Prop::GamingChair, [52, 92, 168])],
+    ),
+    boxed(Prop::StandingDesk, (1.4, 0.7), &HIGH_DESK, &[]),
 ];
 /// The room between the least circles round one of those and round anything else, in metres:
 /// enough to walk through.
@@ -878,7 +922,7 @@ impl Looks<'_> {
         (stand, holes): (&[Stood], &[(Plan, Plan, Hole)]),
         rng: &mut SeededRng,
     ) {
-        const HUNG: [(Prop, [u8; 3]); 16] = [
+        const HUNG: [(Prop, [u8; 3]); 17] = [
             (Prop::PierPicture, [214, 122, 84]),
             (Prop::Portrait, [92, 108, 84]),
             (Prop::ShapesPicture, [196, 78, 60]),
@@ -895,6 +939,7 @@ impl Looks<'_> {
             (Prop::ThreePictures, WALNUT),
             (Prop::Calendar, [188, 66, 58]),
             (Prop::Dartboard, DARK_WALNUT),
+            (Prop::ButterflyCase, WALNUT),
         ];
         let high = stand
             .iter()

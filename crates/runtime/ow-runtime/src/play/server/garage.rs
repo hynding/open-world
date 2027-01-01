@@ -205,6 +205,11 @@ impl PlayServer {
         unit.fuel * self.garage.fuel.tank()
     }
 
+    /// What fuel costs now that usually costs so many cents: more when it is short.
+    fn fuel_costs(&self, usual_cents: i64) -> i64 {
+        (usual_cents as f64 * self.town.fuel_dearer()).round() as i64
+    }
+
     /// The line that offers to fill or charge a car up, where that can be
     /// done.
     fn pump_line(&self, index: usize, money_cents: i64) -> Option<String> {
@@ -212,7 +217,7 @@ impl PlayServer {
         if unit.electric {
             return Some(self.charging_line(unit));
         }
-        let price = self.garage.fuel.filling_cents(self.litres_in(unit));
+        let price = self.fuel_costs(self.garage.fuel.filling_cents(self.litres_in(unit)));
         let cannot = if money_cents < price {
             " (you cannot pay)"
         } else {
@@ -234,7 +239,7 @@ impl PlayServer {
             self.plug_in_or_out(peer, index, context);
             return;
         }
-        let price = self.garage.fuel.filling_cents(self.litres_in(unit));
+        let price = self.fuel_costs(self.garage.fuel.filling_cents(self.litres_in(unit)));
         let (Some(player), Some(unit)) = (self.players.get_mut(&peer), self.cars.get_mut(index))
         else {
             return;
@@ -279,7 +284,7 @@ impl PlayServer {
     /// cents.
     pub(super) fn craft_filling_cents(&self, unit: &CraftUnit) -> i64 {
         let rules = &self.garage.fuel;
-        rules.price_cents(unit.tank_l(rules).unwrap_or(0.0) * (1.0 - unit.fuel))
+        self.fuel_costs(rules.price_cents(unit.tank_l(rules).unwrap_or(0.0) * (1.0 - unit.fuel)))
     }
 
     /// Acts on a line chosen with no panel open, once what a player sits on stands still and
@@ -335,13 +340,14 @@ impl PlayServer {
             .cars
             .iter()
             .enumerate()
-            .filter(|(_, unit)| !unit.gone)
+            .filter(|(_, unit)| !unit.gone && !player.behind_walls.has(unit.net_id))
             .map(|(index, unit)| (index, unit.away_m(here)))
             .filter(|(_, far)| *far <= CAR_REACH_M)
             .min_by(|a, b| a.1.total_cmp(&b.1));
         let parked = self
             .kerb
             .in_reach(here)
+            .filter(|(key, _)| !player.behind_walls.has_parked(*key))
             .filter(|(_, far)| own.is_none_or(|(_, nearest)| *far < nearest));
         match parked {
             Some((key, _)) => self.wake(key, context),

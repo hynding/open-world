@@ -16,13 +16,14 @@ pub(crate) use own::{Own, added_of, boxes_of, meets, put_of, wall_box, without};
 
 use crate::PlaceUp;
 use crate::play::digit;
+use crate::settings::Language;
 use aim::{Blocks, REACH_M, goes, meet, out_of};
 use ow_built::{Added, GeoPoint, MapThing, Shell, TakenKind};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_mods::{
-    Content, Does, KitTheme, LONGEST_LINE, Layout, MOST_LINES, Mod, Put, RAISED_M, SIZED, Things,
-    kit,
+    Content, Does, KitModel, KitTheme, LONGEST_LINE, Layout, MOST_LINES, Mod, Put, RAISED_M, SIZED,
+    Things, kit,
 };
 use ow_port_platform::Key;
 use ow_session::{PlaceAsk, place_from};
@@ -32,6 +33,8 @@ use std::sync::Arc;
 
 /// What a file with a place in it ends with.
 pub(crate) const FILE_ENDING: &str = ".mod";
+/// How many themes of things are on the first page of them, before the line to the others.
+const FIRST_THEMES: usize = 7;
 /// How many lines of a longer list are shown at once.
 const A_PAGE: usize = 6;
 /// How far a thing turns at a time, in degrees, rises, in metres, and grows, as a multiple.
@@ -93,6 +96,8 @@ pub(crate) enum Typing {
     Name,
     /// Something that somebody says.
     Line,
+    /// What a thing to put down is called.
+    Thing,
 }
 
 /// Something that is done for a choice by others than the list.
@@ -119,8 +124,12 @@ enum Page {
     Building,
     /// What there is to put down: the themes, the groups of one, and what is in a group.
     Themes,
+    /// The themes that the first page of them has no room for, from a number on.
+    MoreThemes(usize),
     Theme(usize),
     Group(usize, usize),
+    /// The things whose names have the words that were looked for, from a number on.
+    Found(Vec<&'static str>, usize),
     /// What came with the place, from a number on.
     Own(usize),
     People,
@@ -155,6 +164,7 @@ enum Act {
     /// Has the map have something again that was taken away, by its number, or all of it.
     PutBack(Option<usize>),
     Finish,
+    Seek,
     Name,
     NamePerson(usize),
     AnotherLook(usize),
@@ -174,6 +184,7 @@ enum Act {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TypedFor {
     Title,
+    Thing,
     Name(usize),
     Line(usize),
 }
@@ -400,6 +411,60 @@ fn does_words(does: Does) -> &'static str {
         Does::Dances => "Somebody who dances",
         Does::Plays => "Somebody who plays the guitar",
     }
+}
+
+/// The words of a text in small letters without accents, as they are compared.
+fn plain_words(text: &str) -> Vec<String> {
+    let plain = |letter: char| match letter {
+        'á' | 'à' | 'â' => 'a',
+        'é' | 'è' | 'ê' => 'e',
+        'í' | 'ï' => 'i',
+        'ó' | 'ô' | 'ö' => 'o',
+        'ú' | 'ü' => 'u',
+        'ñ' => 'n',
+        'أ' | 'إ' | 'آ' => 'ا',
+        'ة' => 'ه',
+        'ى' => 'ي',
+        other => other,
+    };
+    let text: String = text.to_lowercase().chars().map(plain).collect();
+    let words = text.split(|letter: char| !letter.is_alphanumeric());
+    words
+        .filter(|word| !word.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The things of the kit that are called by the words a player typed, in their language or in
+/// English: each word has to begin one of the name, or else to be in one. What is in a group
+/// that is called so counts when nothing else does.
+fn found(words: &str, language: Language) -> Vec<&'static str> {
+    let asked = plain_words(words);
+    if asked.is_empty() {
+        return Vec::new();
+    }
+    let has = |text: &str, fits: fn(&str, &str) -> bool| {
+        [text.to_owned(), language.line(text)].iter().any(|text| {
+            let words = plain_words(text);
+            (asked.iter()).all(|asked| words.iter().any(|word| fits(word, asked)))
+        })
+    };
+    let begins = |word: &str, asked: &str| word.starts_with(asked);
+    let holds = |word: &str, asked: &str| word.contains(asked);
+    for fits in [begins, holds] {
+        let models = kit().iter().flat_map(KitTheme::models);
+        let found: Vec<_> = (models.filter(|model| has(model.about, fits)))
+            .map(|model| model.word)
+            .collect();
+        if !found.is_empty() {
+            return found;
+        }
+    }
+    let groups = kit().iter().flat_map(|theme| &theme.groups);
+    let groups = groups.filter(|group| has(group.title, begins));
+    groups
+        .flat_map(|group| group.models.iter().map(|model| model.word))
+        .collect()
 }
 
 /// The lines of a longer list from a number on, with one to go on from there.
@@ -1177,9 +1242,28 @@ impl Builder {
                 offer("Keep it and stop building".to_owned(), Act::Finish);
             }
             Page::Themes => {
-                for (number, theme) in kit().iter().enumerate() {
+                for (number, theme) in kit().iter().enumerate().take(FIRST_THEMES) {
                     offer(theme.title.to_owned(), Act::Go(Page::Theme(number)));
                 }
+                offer(
+                    "More kinds of things".to_owned(),
+                    Act::Go(Page::MoreThemes(0)),
+                );
+                offer("Look for a thing by its name".to_owned(), Act::Seek);
+            }
+            Page::MoreThemes(from) => {
+                let more: Vec<_> = kit().iter().enumerate().skip(FIRST_THEMES).collect();
+                let line = |(number, theme): &(usize, &KitTheme)| {
+                    (theme.title.to_owned(), Act::Go(Page::Theme(*number)))
+                };
+                offers = paged(&more, *from, line, Page::MoreThemes);
+            }
+            Page::Found(words, from) => {
+                let all = kit().iter().flat_map(KitTheme::models);
+                let found: Vec<_> = all.filter(|model| words.contains(&model.word)).collect();
+                let line = |model: &&KitModel| (model.about.to_owned(), Act::Hold(model.word));
+                let on = |from| Page::Found(words.clone(), from);
+                offers = paged(&found, *from, line, on);
             }
             Page::Theme(number) => {
                 let groups = kit().get(*number).map_or(&[][..], |theme| &theme.groups);
@@ -1354,6 +1438,15 @@ impl Builder {
                 "Only those who use this place are without it".to_owned(),
             ),
             Page::Themes => ("Things to put down".to_owned(), "Choose one".to_owned()),
+            Page::MoreThemes(_) => ("More kinds of things".to_owned(), "Choose one".to_owned()),
+            Page::Found(words, _) => (
+                "What was found".to_owned(),
+                if words.is_empty() {
+                    "Nothing is called that".to_owned()
+                } else {
+                    "Choose one".to_owned()
+                },
+            ),
             Page::Theme(number) => {
                 let words = kit().get(*number).map_or("", |theme| theme.title);
                 (words.to_owned(), "Choose one".to_owned())
@@ -1435,7 +1528,11 @@ impl Builder {
     fn before(&self, page: &Page) -> Option<Page> {
         match page {
             Page::Main | Page::Building | Page::Themes | Page::Person(_) => None,
-            Page::Theme(_) => Some(Page::Themes),
+            Page::Theme(number) if *number >= FIRST_THEMES => {
+                let at = number - FIRST_THEMES;
+                Some(Page::MoreThemes(at - at % A_PAGE))
+            }
+            Page::Theme(_) | Page::MoreThemes(_) | Page::Found(..) => Some(Page::Themes),
             Page::People => Some(Page::Building),
             Page::Own(_) => Some(Page::People),
             Page::Group(theme, _) => Some(Page::Theme(*theme)),
@@ -1554,6 +1651,7 @@ impl Builder {
                 };
                 return vec![Deed::Tell(words)];
             }
+            Act::Seek => return self.have_typed(TypedFor::Thing),
             Act::Name => return self.have_typed(TypedFor::Title),
             Act::NamePerson(number) => return self.have_typed(TypedFor::Name(number)),
             Act::AddLine(number) => return self.have_typed(TypedFor::Line(number)),
@@ -1654,6 +1752,7 @@ impl Builder {
         vec![Deed::Type(match what {
             TypedFor::Title | TypedFor::Name(_) => Typing::Name,
             TypedFor::Line(_) => Typing::Line,
+            TypedFor::Thing => Typing::Thing,
         })]
     }
 
@@ -1663,7 +1762,7 @@ impl Builder {
     }
 
     /// Takes what the player typed.
-    pub(crate) fn typed(&mut self, words: &str, mut store: Store<'_>) {
+    pub(crate) fn typed(&mut self, words: &str, language: Language, mut store: Store<'_>) {
         let Some(what) = self.typed_for.take() else {
             return;
         };
@@ -1671,9 +1770,11 @@ impl Builder {
         self.hint.clear();
         self.page = Some(match what {
             TypedFor::Title => Page::Details,
+            TypedFor::Thing if words.is_empty() => Page::Themes,
+            TypedFor::Thing => Page::Found(found(words, language), 0),
             TypedFor::Name(number) | TypedFor::Line(number) => Page::Person(number),
         });
-        if words.is_empty() {
+        if words.is_empty() || what == TypedFor::Thing {
             return;
         }
         // Whoever has letters without capitals begins with one.
@@ -1698,6 +1799,7 @@ impl Builder {
                     work.layout.title = title;
                 }
             }
+            TypedFor::Thing => {}
             TypedFor::Name(number) => {
                 if let Some(work) = &mut self.work {
                     let given = work.layout.free_name(&words);

@@ -9,7 +9,7 @@
 
 use super::town::CLEAR_OF_CARS_M;
 use super::traffic::{car_body, car_paint, car_transform, plain_paint, shape_of, tile_seed};
-use super::{CAR_REACH_M, Panel, PlayServer};
+use super::{CAR_REACH_M, Panel, PlayServer, Player};
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{ParkingPlace, ParkingRoom, parking_places};
@@ -209,6 +209,11 @@ impl Kerb {
             })
             .filter(|(_, away)| *away <= CAR_REACH_M)
             .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+
+    /// Where the car of a place stands, in Earth-centred metres, if one is out there.
+    pub(super) fn at(&self, key: PlaceKey) -> Option<DVec3> {
+        self.out.get(&key).map(|car| car.at)
     }
 
     /// The place of the parked car whose body this is.
@@ -863,9 +868,10 @@ impl PlayServer {
     }
 
     /// What to say to a player who could take a parked car.
-    pub(super) fn kerb_prompt(&self, here: DVec3) -> Option<String> {
+    pub(super) fn kerb_prompt(&self, player: &Player) -> Option<String> {
         self.kerb
-            .in_reach(here)
+            .in_reach(player.place.to_ecef())
+            .filter(|(key, _)| !player.behind_walls.has_parked(*key))
             .and_then(|(key, _)| self.kerb.out.get(&key))
             .filter(|car| car.kind.is_driven())
             .map(|car| format!("Press E to take {}", car.kind.name()))
@@ -883,6 +889,9 @@ impl PlayServer {
         let Some((key, _)) = self.kerb.in_reach(player.place.to_ecef()) else {
             return false;
         };
+        if player.behind_walls.has_parked(key) {
+            return false;
+        }
         if (self.kerb.out.get(&key)).is_none_or(|car| !car.kind.is_driven()) {
             return false;
         }

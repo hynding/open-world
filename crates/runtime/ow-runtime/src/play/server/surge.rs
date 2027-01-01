@@ -14,17 +14,31 @@ use super::PlayServer;
 use crate::ServerContext;
 use crate::play::ground::GroundTiles;
 use crate::sea::sea_map;
-use ow_geo::{Geodetic, LocalFrame};
+use ow_character::Mode;
+use ow_geo::{Geodetic, LocalFrame, great_circle_distance_m};
 use ow_math::DVec3;
 use ow_ocean::{
-    CurrentRules, Drift, RipRules, SurfRules, Surge, SurgeRules, Tsunami, TsunamiRules,
+    CurrentRules, Drift, RipRules, StreamRules, SurfRules, Surge, SurgeRules, TideNow, Tsunami,
+    TsunamiRules,
 };
 use ow_port_telemetry::Severity;
+use ow_sound::NoiseKind;
 
 /// How long a player is told about a surge, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
+/// How long a rip current has to have let go of a swimmer for them to be told, in seconds,
+/// and how much of it there is at a place that counts as beside it.
+const OUT_OF_IT_S: f64 = 1.5;
+const BESIDE_IT: f64 = 0.2;
 /// How long the townspeople run when the sea begins to rise, in seconds.
 const RUN_SECONDS: f64 = 30.0;
+/// The sirens along the coast wail this often when the sea comes up, each time anew after so
+/// many seconds, which is a little before the sound of one wail ends, and are heard at the
+/// lifeguards' stations.
+const WAILS: u32 = 8;
+const WAILS_EVERY_S: f64 = 6.0;
+/// How high over those who hear it a siren is, in metres.
+const SIREN_UP_M: f64 = 8.0;
 
 /// A request for a storm surge, put in the server's world as a resource
 /// by a tool or a check. It is taken on the next tick.
@@ -81,6 +95,8 @@ pub(super) struct Surges {
     asked: Option<f64>,
     /// The sea's own level, to which it goes back, in metres.
     level_m: f64,
+    /// How often the sirens of the coast still wail, and when they do next, in seconds of play.
+    wails: (u32, f64),
     watch: SurgeWatch,
 }
 
@@ -89,7 +105,7 @@ impl Surges {
         rules: SurgeRules,
         tsunami_rules: TsunamiRules,
         current_rules: CurrentRules,
-        rips: RipRules,
+        (rips, stream): (RipRules, StreamRules),
         surf: SurfRules,
     ) -> Self {
         Self {
@@ -99,6 +115,8 @@ impl Surges {
                 rules: current_rules,
                 rises_m_s: 0.0,
                 rips,
+                stream,
+                tide: TideNow::default(),
                 surf,
                 waves_m: 0.0,
                 seconds: 0.0,
@@ -108,6 +126,7 @@ impl Surges {
             has_begun: false,
             asked: None,
             level_m: 0.0,
+            wails: (0, 0.0),
             watch: SurgeWatch::default(),
         }
     }
@@ -146,14 +165,17 @@ impl Surges {
     }
 }
 
-/// How the water runs by the shore: with a sea that rises or falls, and because of the
-/// waves that break there.
+/// How the water runs: with a sea that rises or falls, along the coast with the tide, and by
+/// the shore because of the waves that break there.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Inflow {
     pub(super) rules: CurrentRules,
     /// How fast the sea rises, in metres per second: less than 0 while it falls.
     rises_m_s: f64,
     pub(super) rips: RipRules,
+    pub(super) stream: StreamRules,
+    /// How the tide is now.
+    pub(super) tide: TideNow,
     /// Which way the breakers run, and with them how the shore lies.
     surf: SurfRules,
     /// How high the waves are, trough to crest, in metres.
@@ -168,13 +190,22 @@ const LOOKS_M: f64 = 40.0;
 /// Ground that climbs less than this lies level: water has no way to run
 /// over it, in metres up for each metre along.
 const LEVEL_BELOW: f64 = 0.002;
+/// How far out to sea there has to be water for the current of the tide to run at a place, in
+/// metres: none does in a harbour.
+const OPEN_FOR_M: [f64; 2] = [150.0, 400.0];
+/// Where the sea is shallower than this the current of the tide follows the shore, in metres.
+const FOLLOWS_SHORE_M: f64 = 12.0;
 
 impl Inflow {
     /// How the water at a place runs, in metres per second east and south, with
     /// the sea at `level_m`.
     pub(super) fn at(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> DVec3 {
-        let drift = self.drift(place, ground, level_m);
-        if self.rises_m_s == 0.0 && drift == Drift::default() {
+        let Some(depth_m) = sea_depth_m(place, ground, level_m) else {
+            return DVec3::ZERO;
+        };
+        let drift = self.drift(place, depth_m);
+        let floods_m_s = self.stream.floods_m_s(&self.tide, depth_m);
+        if self.rises_m_s == 0.0 && drift == Drift::default() && floods_m_s == 0.0 {
             return DVec3::ZERO;
         }
         let frame = LocalFrame::at(place);
@@ -183,51 +214,161 @@ impl Inflow {
             ground.height_m(to.latitude_rad, to.longitude_rad)
         };
         let climb = |from: Option<f64>, to: Option<f64>| Some((to? - from?) / (2.0 * LOOKS_M));
-        let (Some(east), Some(south), Some(floor_m)) = (
+        let (Some(east), Some(south)) = (
             climb(height_m(-LOOKS_M, 0.0), height_m(LOOKS_M, 0.0)),
             climb(height_m(0.0, -LOOKS_M), height_m(0.0, LOOKS_M)),
-            height_m(0.0, 0.0),
         ) else {
             return DVec3::ZERO;
         };
         let uphill = DVec3::new(east, 0.0, south);
         let climb = uphill.length();
-        if climb < LEVEL_BELOW {
-            return DVec3::ZERO;
-        }
-        let runs_m_s = self
-            .rules
-            .inflow_m_s(self.rises_m_s, climb, level_m - floor_m);
-        let ashore = uphill * (1.0 / climb);
+        let ashore = (climb >= LEVEL_BELOW).then(|| uphill * (1.0 / climb));
+        let stream = if floods_m_s == 0.0 {
+            DVec3::ZERO
+        } else {
+            // The open sea is to the left of the way the tide floods.
+            let (east, north) = self.stream.floods_toward();
+            let is_open = OPEN_FOR_M.iter().all(|far_m| {
+                height_m(-north * far_m, -east * far_m).is_none_or(|bed_m| bed_m < level_m)
+            });
+            let along = DVec3::new(east, 0.0, -north) * floods_m_s;
+            match ashore {
+                _ if !is_open => DVec3::ZERO,
+                // Water does not run into a beach.
+                Some(ashore) => {
+                    let near = (1.0 - depth_m / FOLLOWS_SHORE_M).clamp(0.0, 1.0);
+                    along - ashore * (along.dot(ashore) * near)
+                }
+                None => along,
+            }
+        };
+        let Some(ashore) = ashore else {
+            return stream;
+        };
+        let runs_m_s = self.rules.inflow_m_s(self.rises_m_s, climb, depth_m);
         let right = DVec3::new(-ashore.z, 0.0, ashore.x);
-        ashore * (runs_m_s - drift.out_m_s) + right * drift.along_m_s
+        stream + ashore * (runs_m_s - drift.out_m_s) + right * drift.along_m_s
     }
 
-    /// What the breaking waves make of the water at a place, with the sea at `level_m`.
-    fn drift(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> Drift {
+    /// What the breaking waves make of the water at a place where the sea is `depth_m` metres
+    /// deep.
+    fn drift(&self, place: Geodetic, depth_m: f64) -> Drift {
         if self.waves_m <= 0.0 || self.rips.enabled < 0.5 {
             return Drift::default();
         }
-        let (latitude_rad, longitude_rad) = (place.latitude_rad, place.longitude_rad);
-        let floor_m = match ground.height_m(latitude_rad, longitude_rad) {
-            // Nor in a pool or a pond.
-            Some(floor_m) if ground.basin_at(latitude_rad, longitude_rad).is_none() => floor_m,
-            _ => return Drift::default(),
-        };
-        let (east_m, north_m) = sea_map(place);
-        let (_, across_m) = self.surf.along_across_m(east_m, north_m);
+        let (across_m, seconds) = (self.across_m(place), self.seconds);
         self.rips
-            .drift(across_m, level_m - floor_m, self.waves_m, self.seconds)
+            .drift(across_m, depth_m, self.waves_m, seconds, &self.tide)
+    }
+
+    /// How far along the shore a place is, as the rips count it, in metres.
+    fn across_m(&self, place: Geodetic) -> f64 {
+        let (east_m, north_m) = sea_map(place);
+        self.surf.along_across_m(east_m, north_m).1
+    }
+
+    /// How much of the way out to sea of a rip a place lies in, 0 to 1, as strong as it is now
+    /// against one that is told of.
+    pub(super) fn holds_waves(&self, place: Geodetic) -> f64 {
+        let strongest_m_s = self.rips.strongest_m_s(self.waves_m, &self.tide);
+        let strong = (strongest_m_s / self.rips.tells_from_m_s.max(0.05)).min(1.0);
+        self.rips.within(self.across_m(place)) * strong
+    }
+
+    /// How fast the breaking waves carry the water at a place out to sea, in metres per second,
+    /// with the sea at `level_m`.
+    pub(super) fn out_m_s(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> f64 {
+        sea_depth_m(place, ground, level_m).map_or(0.0, |m| self.drift(place, m).out_m_s)
     }
 
     /// Whether a rip current carries a swimmer at a place out fast enough for them to be
     /// told, with the sea at `level_m`.
     pub(super) fn pulls_out(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> bool {
-        self.drift(place, ground, level_m).out_m_s >= self.rips.tells_from_m_s
+        self.out_m_s(place, ground, level_m) >= self.rips.tells_from_m_s
     }
 }
 
+/// How deep the sea is at a place with its surface at `level_m`, in metres, if the ground is
+/// known there and it is not in a pool or a pond.
+fn sea_depth_m(place: Geodetic, ground: &GroundTiles, level_m: f64) -> Option<f64> {
+    let (latitude_rad, longitude_rad) = (place.latitude_rad, place.longitude_rad);
+    let floor_m = ground.height_m(latitude_rad, longitude_rad)?;
+    let is_basin = ground.basin_at(latitude_rad, longitude_rad).is_some();
+    (!is_basin).then_some(level_m - floor_m)
+}
+
 impl PlayServer {
+    /// How the sea runs at a place, in metres per second east and south.
+    pub(super) fn sea_runs_m_s(&self, place: Geodetic) -> DVec3 {
+        let level_m = self.config.ocean.level_m();
+        self.surges.inflow.at(place, &self.ground, level_m)
+    }
+
+    /// How fast a rip current runs out to sea at a place, in metres per second.
+    pub(super) fn rip_m_s(&self, place: Geodetic) -> f64 {
+        let level_m = self.config.ocean.level_m();
+        self.surges.inflow.out_m_s(place, &self.ground, level_m)
+    }
+
+    /// Whether a rip current at a place carries a swimmer out fast enough to be told of.
+    pub(super) fn is_rip_at(&self, place: Geodetic) -> bool {
+        self.rip_m_s(place) >= self.surges.inflow.rips.tells_from_m_s
+    }
+
+    /// Tells whoever a rip current had once it has let go of them, and how to get back from
+    /// there.
+    pub(super) fn step_rips(&mut self, context: &mut ServerContext<'_>) {
+        let seconds = context.clock.simulated_seconds();
+        let level_m = self.config.ocean.level_m();
+        let peers: Vec<_> = self.players.keys().copied().collect();
+        for peer in peers {
+            let Some(player) = self.players.get(&peer) else {
+                continue;
+            };
+            let swims = player.character.mode == Mode::Swimming && player.riding.is_none();
+            let pulled = if !swims {
+                None
+            } else if self.is_pulled_out(player) {
+                let from = player.pulled.map_or(player.place, |(from, _)| from);
+                Some((from, seconds))
+            } else {
+                player.pulled
+            };
+            let is_out = pulled.is_some_and(|(_, at_s)| seconds - at_s > OUT_OF_IT_S);
+            if let Some((from, _)) = pulled
+                && is_out
+            {
+                context.ports.telemetry.log(
+                    Severity::Info,
+                    "play",
+                    &format!(
+                        "a rip current let go of a player {:.0} m from where it took them",
+                        great_circle_distance_m(from, player.place)
+                    ),
+                );
+            }
+            let words = is_out.then(|| {
+                let inflow = &self.surges.inflow;
+                // Beside it, or past its end with it still between them and the beach.
+                if inflow.holds_waves(player.place) < BESIDE_IT {
+                    return "You are out of the rip current. Swim in from here";
+                }
+                match sea_depth_m(player.place, &self.ground, level_m) {
+                    Some(depth_m) if depth_m > inflow.rips.from_depth_m => {
+                        "The rip current ends here. Swim along the shore before you swim in"
+                    }
+                    _ => "You are out of the rip current. Swim in from here",
+                }
+            });
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.pulled = pulled.filter(|_| !is_out);
+                if let Some(words) = words {
+                    player.said = Some((words.to_owned(), seconds + TOLD_FOR_S));
+                }
+            }
+        }
+    }
+
     /// Shows every player some words until a moment, in seconds of play.
     pub(super) fn tell_everyone(&mut self, said: &str, until: f64) {
         for player in self.players.values_mut() {
@@ -252,6 +393,7 @@ impl PlayServer {
             self.surges.level_m = self.config.ocean.mean_level_m;
             self.surges.now = Some(Moved::Surge(surge));
             self.surges.watch.surges += 1;
+            self.surges.wails = (WAILS, seconds);
             self.surges.watch.peak_m = surge.peak_m;
             let (_, ran) = self.town.shaken(false, true, RUN_SECONDS, context.world);
             self.surges.watch.people_ran = ran as u32;
@@ -270,6 +412,7 @@ impl PlayServer {
             );
         }
         self.warn_of_tsunami(seconds, context);
+        self.sound_sirens(seconds);
         let Some(moved) = self.surges.now else {
             return;
         };
@@ -324,6 +467,33 @@ impl PlayServer {
         context.world.insert_resource(self.surges.watch);
     }
 
+    /// The sirens of the coast, each time anew while they wail: every player hears the one
+    /// nearest to them.
+    fn sound_sirens(&mut self, seconds: f64) {
+        let (left, next_s) = self.surges.wails;
+        if left == 0 || seconds < next_s {
+            return;
+        }
+        self.surges.wails = (left - 1, seconds + WAILS_EVERY_S);
+        for player in self.players.values() {
+            let here = player.place;
+            let posts = self.config.lifeguard_posts.iter().map(|post| {
+                // The height of a post does not matter, and is not known.
+                let height_m = here.height_m + SIREN_UP_M;
+                Geodetic {
+                    height_m,
+                    ..post.place
+                }
+                .to_ecef()
+            });
+            let ear = here.to_ecef();
+            let nearest = posts.min_by(|a, b| a.distance(ear).total_cmp(&b.distance(ear)));
+            if let Some(post) = nearest {
+                self.noise.make(NoiseKind::CoastSiren, post, 0.0);
+            }
+        }
+    }
+
     /// Warns everyone of a tsunami that is asked for, once it is time.
     fn warn_of_tsunami(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
         if let Some(TsunamiWave { metres }) = context.world.remove_resource::<TsunamiWave>() {
@@ -343,6 +513,7 @@ impl PlayServer {
         self.surges.now = Some(Moved::Tsunami(tsunami));
         self.surges.has_begun = false;
         self.surges.watch.tsunamis += 1;
+        self.surges.wails = (WAILS, seconds);
         self.surges.watch.peak_m = tsunami.peak_m;
         context.ports.telemetry.log(
             Severity::Info,

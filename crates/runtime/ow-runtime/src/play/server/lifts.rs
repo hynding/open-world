@@ -58,6 +58,19 @@ struct Stuck {
 }
 
 impl LiftRide {
+    /// Where it lets its rider out.
+    pub(super) fn ends_at(&self) -> Geodetic {
+        let (door, _) = if self.is_up {
+            self.lift.roof
+        } else {
+            self.lift.street
+        };
+        Geodetic {
+            height_m: door.height_m + PUT_DOWN_M,
+            ..door
+        }
+    }
+
     /// How it is stuck, if it is now.
     fn stuck_now(&mut self) -> Option<&mut Stuck> {
         let gone_s = self.gone_s;

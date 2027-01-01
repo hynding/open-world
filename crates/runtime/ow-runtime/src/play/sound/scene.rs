@@ -118,6 +118,11 @@ pub struct Around {
     pub fountains: Vec<DVec3>,
     /// The bells of the churches about, in Earth-centred metres.
     pub bells: Vec<DVec3>,
+    /// The shops near by that are being fitted out to open soon, in Earth-centred metres.
+    pub fitted_out: Vec<DVec3>,
+    /// The nearest place of a rip current near by, in Earth-centred metres, and how strong it is,
+    /// 0 to 1.
+    pub rip: Option<(DVec3, f32)>,
     /// Trees near by, in Earth-centred metres.
     pub trees: Vec<DVec3>,
     /// How much of a town this is, from 0 for none to 1 for its middle.
@@ -149,6 +154,8 @@ impl Default for Around {
             run_up: None,
             fountains: Vec::new(),
             bells: Vec::new(),
+            fitted_out: Vec::new(),
+            rip: None,
             trees: Vec::new(),
             town: 0.0,
             fires: Vec::new(),

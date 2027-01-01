@@ -181,6 +181,10 @@ pub struct SeaDesc {
     /// How much brighter and darker the waves make the light on the floor of the sea, 0 for
     /// none to 1 for all that a clear sun high in the sky does: see [`crate::Shallows`].
     pub dapples: f32,
+    /// How strong the rip currents are, 0 for none to 1: where a vertex colour's green of a
+    /// surface with [`crate::MaterialDesc::foam`] is less than 1, one of them runs out to sea
+    /// through the surf. Its water is sandy and breaks less than that beside it.
+    pub rips: f32,
     /// The way the wind blows over the land, along the world's axes, in
     /// metres per second: what [`crate::MaterialDesc::sway_m`] goes by.
     pub wind: Vec3,
@@ -195,6 +199,7 @@ impl Default for SeaDesc {
             white: 0.0,
             tide_m: 0.0,
             dapples: 0.0,
+            rips: 0.0,
             wind: Vec3::ZERO,
         }
     }

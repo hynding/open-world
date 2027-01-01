@@ -111,7 +111,7 @@ pub(super) fn big_wheel() -> Tape {
 }
 
 /// How high a key of a piano is, counted from middle C, in hertz.
-fn key(from_middle_c: i32) -> f32 {
+pub(super) fn key(from_middle_c: i32) -> f32 {
     261.626 * 2.0_f32.powf(from_middle_c as f32 / 12.0)
 }
 

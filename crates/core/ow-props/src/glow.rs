@@ -49,6 +49,18 @@ impl Prop {
                 | Self::ExamLamp
                 | Self::FirePit
                 | Self::LightTower
+                | Self::HarborBuoy
+                | Self::ShorePowerPost
+                | Self::ArrowBoard
+                | Self::DentistChair
+                | Self::CarCharger
+                | Self::AdvertTotem
+                | Self::GasLamp
+                | Self::ClockTower
+                | Self::PatioHeater
+                | Self::BrickOven
+                | Self::CampfireRing
+                | Self::BirthdayCake
         )
     }
 
@@ -60,14 +72,30 @@ impl Prop {
             // Their shades have the main colour, and nothing else of them has.
             Self::FloorLamp | Self::ArcLamp => face == main || face == GLOW,
             Self::Lantern => face == LANTERN_GLASS,
-            Self::Candles => face == CANDLE_FLAME,
+            Self::Candles | Self::BirthdayCake => face == CANDLE_FLAME,
             Self::CandleRack => face == FLAME,
             Self::FairStall | Self::BallLane | Self::ClawCase | Self::GopherGarden => {
                 face == FAIR_BULB
             }
-            Self::WallLamp | Self::DeskLamp | Self::ExamLamp | Self::LightTower => face == GLOW,
+            Self::WallLamp
+            | Self::DeskLamp
+            | Self::ExamLamp
+            | Self::LightTower
+            | Self::HarborBuoy
+            | Self::ShorePowerPost
+            | Self::ArrowBoard
+            | Self::DentistChair
+            | Self::CarCharger
+            | Self::AdvertTotem
+            | Self::GasLamp
+            | Self::ClockTower => face == GLOW,
             Self::LavaLamp => face == LAVA,
-            Self::Fireplace | Self::WoodStove | Self::FirePit => FIRE.contains(&face),
+            Self::Fireplace
+            | Self::WoodStove
+            | Self::FirePit
+            | Self::PatioHeater
+            | Self::BrickOven
+            | Self::CampfireRing => FIRE.contains(&face),
             _ => false,
         }
     }

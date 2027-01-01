@@ -206,6 +206,7 @@ impl Town {
                 entities: Vec::new(),
                 busked: None,
                 premises: Premises::Lawn,
+                stage: Default::default(),
             });
         }
     }

@@ -461,11 +461,17 @@ pub enum StandIn {
     /// A person who sits with their legs straight ahead of them, leaning back, as they go down
     /// a slide, measured in the same way.
     GoingDown,
+    /// A string of lanterns and flags between two poles over a path along Z, in the colours of
+    /// the festival whose colour it has. The size is width, height and depth; the origin is on
+    /// the ground under its middle.
+    Garland,
+    /// A gate over such a path with the name of that festival on it, measured in the same way.
+    FestivalGate,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 156] = [
+    pub const ALL: [Self; 158] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -622,6 +628,8 @@ impl StandIn {
         Self::SwingingOut,
         Self::SwingingBack,
         Self::GoingDown,
+        Self::Garland,
+        Self::FestivalGate,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

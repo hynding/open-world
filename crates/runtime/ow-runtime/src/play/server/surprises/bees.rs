@@ -165,7 +165,6 @@ impl PlayServer {
         let hours = self.local_hours(seconds);
         let month = civil_date((hours / 24.0).floor() as i64).month;
         let when = (month, hours.rem_euclid(24.0));
-        let air = (self.weather.temperature_c, self.weather.rain_mm_h);
         let mut cells = BTreeSet::new();
         for player in &players {
             let (row, column) = cell_of(Geodetic::from_ecef(*player));
@@ -186,6 +185,8 @@ impl PlayServer {
                 spot = aside(Geodetic::from_ecef(*player), sin * 35.0, cos * 35.0);
             }
             let (lot, turned_rad) = (rng.next_f64(), rng.range(0.0, TAU));
+            let weather = self.weather_near(level(spot).origin);
+            let air = (weather.temperature_c, weather.rain_mm_h);
             let is_out = rules.is_out(lot, when, air);
             if (!is_out && !is_asked) || nearest_m(&players, level(spot).origin) > 400.0 {
                 continue;

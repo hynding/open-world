@@ -388,6 +388,11 @@ impl PlayControls {
         self.typed_for(Spelling::Telling)
     }
 
+    /// What is being typed to find a thing to put down, while it is.
+    pub fn seeking(&self) -> Option<&str> {
+        self.typed_for(Spelling::Seeking)
+    }
+
     fn typed_for(&self, spelling: Spelling) -> Option<&str> {
         self.typing.as_deref().filter(|_| self.spells == spelling)
     }
@@ -419,7 +424,7 @@ impl PlayControls {
     /// The letters that the left Alt key changes to while the player types what they say, where
     /// it does.
     pub fn other_letters(&self) -> Option<&'static str> {
-        (self.knows_arabic && self.spells == Spelling::Saying).then_some(if self.in_arabic {
+        (self.knows_arabic && self.spells.is_in_own_language()).then_some(if self.in_arabic {
             "abc"
         } else {
             "أبت"
@@ -480,13 +485,13 @@ impl PlayControls {
                 match self.spells {
                     Spelling::Finding => self.asked = text,
                     Spelling::Saying => self.said = text.filter(|text| !text.trim().is_empty()),
-                    Spelling::Naming | Spelling::Telling => self.named = text,
+                    Spelling::Naming | Spelling::Telling | Spelling::Seeking => self.named = text,
                 }
             }
             Key::Escape => {
                 self.typing = None;
                 // Whoever leaves a name as it was goes on where it is asked for.
-                if matches!(self.spells, Spelling::Naming | Spelling::Telling) {
+                if !matches!(self.spells, Spelling::Finding | Spelling::Saying) {
                     self.named = Some(String::new());
                 }
             }
@@ -497,23 +502,23 @@ impl PlayControls {
                     self.spells = Spelling::Finding;
                     *text = text.chars().take(MAX_SEARCH_CHARS).collect();
                 }
-                Spelling::Naming | Spelling::Telling => {}
+                Spelling::Naming | Spelling::Telling | Spelling::Seeking => {}
             },
             Key::Backspace => {
                 text.pop();
             }
-            Key::AltLeft if self.knows_arabic && self.spells == Spelling::Saying => {
+            Key::AltLeft if self.knows_arabic && self.spells.is_in_own_language() => {
                 self.in_arabic = !self.in_arabic;
             }
             other => {
                 let most = match self.spells {
-                    Spelling::Finding => MAX_SEARCH_CHARS,
+                    Spelling::Finding | Spelling::Seeking => MAX_SEARCH_CHARS,
                     Spelling::Saying => ow_session::MAX_CHAT_CHARS,
                     Spelling::Naming => ow_scenario::MAX_TITLE_CHARS,
                     Spelling::Telling => ow_mods::LONGEST_LINE,
                 };
                 // The names of the map and of the player's own things are in Latin letters.
-                let arabic = (self.in_arabic && self.spells == Spelling::Saying)
+                let arabic = (self.in_arabic && self.spells.is_in_own_language())
                     .then(|| typed_in_arabic(other))
                     .flatten();
                 let room = most.saturating_sub(text.chars().count());

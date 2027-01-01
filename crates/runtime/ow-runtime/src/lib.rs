@@ -37,6 +37,7 @@ mod fire_engine_mesh;
 mod fireworks;
 mod first_steps;
 mod garbage_truck_mesh;
+mod garland_mesh;
 mod golf_cart_mesh;
 mod groups;
 mod guises;
@@ -107,7 +108,7 @@ pub use airliners::{AirRoute, AirSort};
 pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{
     Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModSound,
-    ModsHere, PlaceUp, SessionNews,
+    ModsHere, PlaceUp, SeaLaws, SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;

@@ -17,8 +17,13 @@ use ow_port_voice::{VoiceCodecPort, VoiceDecoder, VoiceEncoder, VoiceError, Voic
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-/// How long one walks and talks on each line, in seconds.
-const WALKS_S: f64 = 8.0;
+/// How long one walks and talks on each line, in seconds. A few lost packets make a tenth of a
+/// short walk uneven, and how many are lost in one hangs on all that was sent before.
+const WALKS_S: f64 = 24.0;
+/// After how long she turns round, so as to stay within sight and hearing, and how long after
+/// that is not looked at, in seconds.
+const TURNS_AFTER_S: f64 = 8.0;
+const TURNING_S: f64 = 1.0;
 /// How long the line carries nothing, in seconds.
 const DROPS_FOR_S: f64 = 5.0;
 
@@ -221,16 +226,24 @@ fn try_line(
     let carried = table.hub.carried_bytes(table.seats[1].peer);
     let frames = (WALKS_S * RATE_HZ) as u32;
     let began = on_server(&table, 0).ok_or("Ann is nowhere")?;
+    let leg = (TURNS_AFTER_S * RATE_HZ) as u32;
+    let mut walked_m = 0.0;
     let (mut steps, mut behind_m, mut own_largest_step_m) = (0_usize, 0.0, 0.0_f64);
     let (mut is_at, mut went) = (began, VecDeque::new());
     let mut uneven = 0_usize;
     let (mut seen_at, mut own_at) = (seen(&table), table.seats[0].own(&table.frame));
-    for _ in 0..frames {
+    for frame in 0..frames {
+        if frame > 0 && frame % leg == 0 {
+            let is_back = (frame / leg) % 2 == 1;
+            let way_rad = if is_back { std::f32::consts::PI } else { 0.0 };
+            go(&table, &voices, true, way_rad);
+        }
         table.step();
         // Bodies that get in each other's way slow whoever walks, so what is seen is held against
         // what happened a moment before, not against an even walk.
         let is = on_server(&table, 0).ok_or("Ann is nowhere")?;
         went.push_back(apart_m(is, is_at));
+        walked_m += apart_m(is, is_at);
         is_at = is;
         if went.len() > LOOKS_BACK_FRAMES {
             went.pop_front();
@@ -240,8 +253,11 @@ fn try_line(
         let (sees, own) = (seen(&table), table.seats[0].own(&table.frame));
         if let (Some(at), Some(was)) = (sees, seen_at) {
             let step_m = apart_m(at, was);
-            steps += 1;
-            if step_m < least_m * 0.2 || step_m > most_m * 2.0 + STILL_M {
+            let is_turning = frame >= leg && frame % leg < (TURNING_S * RATE_HZ) as u32;
+            steps += usize::from(!is_turning);
+            if is_turning {
+                // Whoever turns round stands still for a moment.
+            } else if step_m < least_m * 0.2 || step_m > most_m * 2.0 + STILL_M {
                 uneven += 1;
             }
         }
@@ -253,8 +269,7 @@ fn try_line(
         }
         (seen_at, own_at) = (sees, own);
     }
-    let ended = on_server(&table, 0).ok_or("Ann is nowhere")?;
-    let pace_m = apart_m(ended, began) / f64::from(frames);
+    let pace_m = walked_m / f64::from(frames);
     let bytes = table.hub.carried_bytes(table.seats[1].peer) - carried;
     go(&table, &voices, false, 0.0);
     table.run(3.0);

@@ -691,6 +691,15 @@ impl PlayServer {
         if !is_held {
             call = self.crew_goes_on(call, at, dt, context)?;
         }
+        if let Who::Stranded(someone) = &mut call.who
+            && call.is_sea
+            && someone.held.is_none()
+            && matches!(call.stage, Stage::Rung | Stage::Coming)
+        {
+            // They go where the water does, and whoever fetches them looks for them there.
+            let runs = self.sea_runs_m_s(someone.place) * dt;
+            someone.place = aside(someone.place, runs.x, -runs.z);
+        }
         self.show_stranded(&mut call, context);
         Some(call)
     }
