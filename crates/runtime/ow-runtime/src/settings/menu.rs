@@ -280,6 +280,16 @@ impl Menu {
         }
     }
 
+    /// The way to the pins, or in its place the one to the report of a stop until the player
+    /// has kept it or thrown it away: a page has nine lines, and the map leads to the pins too.
+    fn pins_or_report(reported: bool, pins: (String, Way)) -> (String, Way) {
+        if reported {
+            (STOPPED.to_owned(), Way::Page(Page::Report))
+        } else {
+            pins
+        }
+    }
+
     /// The lines of the way to everything, with what each does.
     fn ways(&self) -> Vec<(String, Way)> {
         let at = &self.whereabouts;
@@ -373,11 +383,11 @@ impl Menu {
                     ways.push(page("Saved games", Page::Saves));
                 }
                 ways.push(press("Season and weather", Key::Y));
-                ways.push(press("Pins and heights", Key::P));
+                ways.push(Self::pins_or_report(
+                    at.reported,
+                    press("Pins and heights", Key::P),
+                ));
                 ways.push(page("Settings", Page::Main));
-                if at.reported {
-                    ways.push(page(STOPPED, Page::Report));
-                }
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
                 }
@@ -394,9 +404,9 @@ impl Menu {
                 if at.plays {
                     ways.push(out("Pictures and films", Pressed::Studio));
                     ways.push(out("Build a place", Pressed::Places));
-                    ways.push(out("Pins and heights", Pressed::Pins));
-                }
-                if at.reported {
+                    let pins = out("Pins and heights", Pressed::Pins);
+                    ways.push(Self::pins_or_report(at.reported, pins));
+                } else if at.reported {
                     ways.push(page(STOPPED, Page::Report));
                 }
                 if !at.in_browser {
