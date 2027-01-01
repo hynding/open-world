@@ -2557,6 +2557,16 @@ Shops on the Promenade = Tiendas del Promenade
 Horses to ride at Will Rogers park = Caballos para montar en el parque Will Rogers
 An aeroplane to fly at the airport = Un avión para volar en el aeropuerto
 Telescopes that look out to sea = Telescopios que miran al mar
+Press {} to get off here = Pulsa {} para bajar aquí
+Press {} to get off at {} = Pulsa {} para bajar en {}
+You get off at {} = Te bajas en {}
+{} to {}. Press {} to get off here = {} a {}. Pulsa {} para bajar aquí
+{} to {}. Press {} to get off at {} = {} a {}. Pulsa {} para bajar en {}
+More things to do = Más cosas que hacer
+A fire station with its engine inside = Una estación de bomberos con su camión dentro
+Trams to ride or drive = Tranvías para viajar o conducir
+Tide pools and a sea cave = Pozas de marea y una cueva marina
+A lift up to flats with somebody in = Un ascensor a pisos con gente dentro
 Go on: {} {}, {}, {} = Seguir: {} {}, {}, {}
 
 ## With friends
@@ -4185,3 +4195,13 @@ A swing of a playground = Un columpio de un parque infantil
 A seesaw = Un balancín
 A flower = Una flor
 A fallen branch = Una rama caída
+
+{}. Trams stop here = {}. Aquí paran tranvías
+{}. A tram is in at the other platform = {}. Hay un tranvía parado en el otro andén
+{}. A tram is in: walk to a door = {}. Hay un tranvía parado: ve a una puerta
+{}. The next tram comes {} at the other platform = {}. El próximo tranvía llega {} al otro andén
+{}. The next tram comes {} = {}. El próximo tranvía llega {}
+{} stop = Parada {}
+Tram stop = Parada de tranvía
+now = ahora mismo
+in {} min = en {} min

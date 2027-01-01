@@ -665,7 +665,7 @@ fn the_first_hour_is_in_every_book() {
                 plays,
                 todo: Todo {
                     steps,
-                    outings: vec!["Rides on the pier: 210 m".to_owned()],
+                    outings: vec!["Rides on the pier: 210 m".to_owned(); 9],
                 },
                 ..Whereabouts::default()
             };

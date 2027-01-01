@@ -43,7 +43,7 @@ const BARE_GROUND_COLOR: [f32; 4] = [0.42, 0.46, 0.38, 1.0];
 const GROUND_ROUGHNESS: f32 = 1.0;
 /// How much of its colour ground keeps when it is as damp as it gets, and in how many
 /// steps it gets there.
-const DAMP_GROUND_SHARE: f32 = 0.68;
+const DAMP_GROUND_SHARE: f32 = 0.78;
 const DAMP_STEPS: f64 = 12.0;
 /// The coarsest level of tiles with a fine pattern on the ground. Coarser
 /// ones are not drawn as near as it is seen.

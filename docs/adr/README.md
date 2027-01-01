@@ -570,3 +570,7 @@ core crate, and any exception to the engineering standards.
 | [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
 | [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |
 | [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |
+| [1260](1260-places-to-go-have-a-height.md) | Places to go have a height, and ways know what is over them |
+| [1261](1261-things-to-do-lists-everything.md) | "Things to do" lists everything there is |
+| [1262](1262-people-leave-a-beach-the-sea-floods.md) | People leave a beach the sea floods |
+| [1263](1263-platforms-tell-when-a-tram-comes.md) | Platforms tell when a tram comes |

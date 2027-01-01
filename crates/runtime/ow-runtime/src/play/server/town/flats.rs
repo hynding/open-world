@@ -470,6 +470,12 @@ impl Blocks {
         })
     }
 
+    /// Whether the building whose lift ends at such a place on its roof stands open.
+    pub(in crate::play::server) fn has_roof(&self, lift_ends: Geodetic) -> bool {
+        let mut blocks = self.known.values();
+        blocks.any(|block| block.roof.is_some_and(|(place, _)| place == lift_ends))
+    }
+
     /// Whether a place is inside one of them.
     pub(in crate::play::server) fn holds(&self, at: Geodetic) -> bool {
         self.known.values().any(|block| block.holds(at))
