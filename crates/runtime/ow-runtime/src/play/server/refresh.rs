@@ -48,7 +48,7 @@ impl PlayServer {
         let here = player.place.to_ecef();
         let near = |kind: FittingKind| {
             self.damage
-                .of_kind(kind)
+                .of_kind_near(kind, player.place, self.refresh_rules.reach_m)
                 .map(|thing: Bench| thing.foot.to_ecef().distance(here))
                 .filter(|far_m| *far_m <= self.refresh_rules.reach_m)
                 .min_by(f64::total_cmp)

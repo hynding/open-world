@@ -167,6 +167,7 @@ pub fn check_session(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Sessi
         token: 13,
         handed: false,
         invitation: String::new(),
+        watches: false,
     };
     let _ = table.seats[2]
         .client

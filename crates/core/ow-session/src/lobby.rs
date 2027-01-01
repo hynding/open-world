@@ -9,7 +9,7 @@ use crate::NetId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The version of these messages' wire format.
-pub const LOBBY_FORMAT_VERSION: u32 = 20;
+pub const LOBBY_FORMAT_VERSION: u32 = 21;
 /// The four bytes a [`Hello`] begins with.
 pub const HELLO_MAGIC: [u8; 4] = *b"OWHI";
 /// The four bytes a [`Welcome`] begins with.
@@ -92,6 +92,8 @@ pub struct Hello {
     pub handed: bool,
     /// The invitation the player comes with, or empty.
     pub invitation: String,
+    /// Whether the player only wants to watch others play.
+    pub watches: bool,
 }
 
 impl Hello {
@@ -103,6 +105,7 @@ impl Hello {
         w.u64(self.token);
         w.bool(self.handed);
         w.string(&self.invitation);
+        w.bool(self.watches);
         w.into_bytes()
     }
 
@@ -115,6 +118,7 @@ impl Hello {
             token: r.u64()?,
             handed: r.bool()?,
             invitation: r.string()?.to_owned(),
+            watches: r.bool()?,
         })
     }
 }
@@ -366,6 +370,7 @@ mod tests {
             token: 0xDEAD_BEEF_0123_4567,
             handed: true,
             invitation: "abcdefghjkmnpqrs".to_owned(),
+            watches: true,
         };
         let welcome = Welcome {
             name: "Ada 2".to_owned(),

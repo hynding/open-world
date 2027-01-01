@@ -731,8 +731,7 @@ impl PlayServer {
         let Some(record) = record.filter(|_| home.is_open && home.inside.is_none()) else {
             return;
         };
-        let mut tiles = self.ground.built_tiles();
-        let tile = tiles.find(|tile| tile.id == id);
+        let tile = self.ground.built_tile(id);
         let Some(inside) = tile.and_then(|tile| home_inside(tile, building, record, flat)) else {
             return;
         };

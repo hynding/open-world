@@ -13,10 +13,11 @@ use super::moving::Moves;
 use super::parties::{Beside, Halt};
 use super::residents::Stay;
 use super::riders::nearest_path;
+use super::streets::StreetMap;
 use super::visits::Visit;
 use super::{
-    APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Premises, REACH_HEIGHT_M, ShopUnit, Stretch, Town,
-    apart, inside, is_by_a_car, offset,
+    APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Premises, REACH_HEIGHT_M, ShopUnit, Town, apart,
+    apart_within, inside, is_by_a_car, offset,
 };
 use super::{mail, onlook};
 use crate::play::GroundTiles;
@@ -25,14 +26,13 @@ use crate::{ServerContext, spawn_replicated};
 use ow_agents::{Composure, Deed, Seen};
 use ow_built::{Building, GeoPoint};
 use ow_entity::{Entity, World};
-use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::money_text;
 use ow_math::{DVec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
-use std::collections::BTreeMap;
 
 /// How far to either side of a shop's door they stand, in metres, the first
 /// choice first, and how far before its wall.
@@ -372,12 +372,11 @@ pub(super) fn number_of(unit: &ShopUnit) -> u64 {
 }
 
 /// Whether a place is on the part of a road that cars use.
-pub(super) fn is_on_road(stretches: &BTreeMap<TileId, Vec<Stretch>>, at: Geodetic) -> bool {
+pub(super) fn is_on_road(stretches: &StreetMap, at: Geodetic) -> bool {
     let place = at.to_ecef();
     stretches
-        .values()
-        .flatten()
-        .any(|stretch| stretch.is_driven_at(place))
+        .by(at)
+        .any(|(_, _, stretch)| stretch.is_driven_at(place))
 }
 
 impl Person {
@@ -792,7 +791,6 @@ impl Town {
                     }
                     let here = person.place;
                     let near = stages.iter().find(|stage| {
-                        let (away_m, up_m) = apart(here, stage.at);
                         let within_m = match stage.kind {
                             StageKind::Guitar => rules.gathers_within_m,
                             StageKind::Stall => SEES_WITHIN_M,
@@ -801,6 +799,9 @@ impl Town {
                             StageKind::Sight(_) => rules.onlooks_within_m,
                             // Those who wait come for it.
                             StageKind::Gate => 0.0,
+                        };
+                        let Some((away_m, up_m)) = apart_within(here, stage.at, within_m) else {
+                            return false;
                         };
                         person.heard != Some(stage.id)
                             && away_m < within_m
@@ -934,7 +935,8 @@ fn midway(from: Geodetic, to: Geodetic) -> Geodetic {
 
 /// Whether a place is within the walls of a building.
 pub(super) fn is_in_building(ground: &GroundTiles, at: Geodetic) -> bool {
-    is_in_one(ground.built_tiles().flat_map(|tile| &tile.buildings), at)
+    let tiles = ground.built_tiles_near(at, 1.0);
+    is_in_one(tiles.flat_map(|tile| &tile.buildings), at)
 }
 
 /// Whether a building is near enough to a place for its walls to be looked

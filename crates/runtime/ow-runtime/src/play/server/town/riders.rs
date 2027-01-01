@@ -10,7 +10,8 @@
 use super::super::traffic::OpenBus;
 use super::buskers::{is_in_building, is_on_road};
 use super::drivers::RoundCar;
-use super::{Person, Stretch, Town, apart, apart_within, offset};
+use super::streets::StreetMap;
+use super::{Person, Town, apart, apart_within, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use ow_agents::{Composure, Walker};
@@ -19,7 +20,6 @@ use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform, hypot};
 use ow_port_physics::PhysicsPort;
 use ow_session::Appearance;
-use std::collections::BTreeMap;
 
 /// One in this many of the people on the streets takes the bus.
 const RIDERS_ONE_IN: u64 = 3;
@@ -173,15 +173,18 @@ impl Person {
     }
 }
 
+/// No path is farther from the middle of its road than this, in metres.
+const WIDEST_SIDE_M: f64 = 60.0;
+
 /// The path beside a road nearest a place and no farther from it than
 /// `within_m` metres: which it is, and how far along it and which way to walk.
 pub(super) fn nearest_path(
-    stretches: &BTreeMap<TileId, Vec<Stretch>>,
+    stretches: &StreetMap,
     at: DVec3,
     within_m: f64,
 ) -> Option<(TileId, usize, f64, bool)> {
     let mut best: Option<(f64, (TileId, usize, f64, bool))> = None;
-    for (tile, list) in stretches {
+    for (tile, list) in stretches.tiles_near(at, within_m + WIDEST_SIDE_M) {
         for (number, stretch) in list.iter().enumerate() {
             let local = stretch.frame.to_local(at);
             let (east, north) = (local.x, -local.z);

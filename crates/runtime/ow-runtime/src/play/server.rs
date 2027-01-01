@@ -24,7 +24,7 @@ use ow_session::{
     ServerArea, StandIn,
 };
 use ow_vehicles::{Car, CarControls, CarKind, CarRules, CarView, WHEELS, WheelContact};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 mod aboard;
 mod adrift;
@@ -122,6 +122,7 @@ mod pads;
 mod parts;
 mod passengers;
 mod railway;
+mod safety;
 mod scooters;
 mod skateboard;
 mod skunks;
@@ -129,6 +130,8 @@ mod slide;
 mod snakes;
 mod trains;
 mod trams;
+mod turns;
+mod watching;
 pub(crate) use stage::is_marker;
 pub(crate) use traffic::{road_marks, round_of_tile};
 mod carpentry;
@@ -1512,6 +1515,10 @@ pub struct PlayServer {
     /// How sitting down does someone good.
     rest_rules: ow_character::RestRules,
     refresh_rules: ow_character::RefreshRules,
+    /// How cars and people take turns when many play.
+    crowd_rules: turns::CrowdRules,
+    /// Where nobody can be harmed.
+    safety: safety::Safety,
     refresh_watch: refresh::RefreshWatch,
     warmth_rules: ow_character::WarmthRules,
     ragdoll_rules: ow_bodies::RagdollRules,
@@ -1778,6 +1785,7 @@ impl PlayServer {
         let mut visit_rules = ow_agents::VisitRules::default();
         let mut rest_rules = ow_character::RestRules::default();
         let mut refresh_rules = ow_character::RefreshRules::default();
+        let mut crowd_rules = turns::CrowdRules::default();
         let mut warmth_rules = ow_character::WarmthRules::default();
         let mut hitch_rules = ow_vehicles::HitchRules::default();
         let mut handling_rules = ow_character::HandlingRules::default();
@@ -1915,6 +1923,7 @@ impl PlayServer {
             .and_then(|()| visit_rules.apply(&rules))
             .and_then(|()| rest_rules.apply(&rules))
             .and_then(|()| refresh_rules.apply(&rules))
+            .and_then(|()| crowd_rules.apply(&rules))
             .and_then(|()| warmth_rules.apply(&rules))
             .and_then(|()| handling_rules.apply(&rules))
             .and_then(|()| line_rules.apply(&rules))
@@ -2141,6 +2150,8 @@ impl PlayServer {
             swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
             rest_rules,
             refresh_rules,
+            crowd_rules,
+            safety: safety::Safety::default(),
             refresh_watch: refresh::RefreshWatch::default(),
             warmth_rules,
             ragdoll_rules,
@@ -2770,7 +2781,10 @@ impl PlayServer {
                     .left()
                     .iter()
                     .find(|(left, _)| *left == peer)
-                    .map(|(_, member)| member.token)
+                    .map(|(_, member)| member)
+                    // Or they only watch from now on.
+                    .or(members.of(peer))
+                    .map(|member| member.token)
             })
             .unwrap_or(0);
         let is_lasting = self.is_lasting();
@@ -4814,7 +4828,17 @@ impl PlayServer {
                     .collect()
             })
             .unwrap_or_default();
+        let watched: BTreeSet<PeerId> = context
+            .world
+            .resource::<crate::Watchers>()
+            .map(|watchers| watchers.iter().filter_map(|(_, whom)| whom).collect())
+            .unwrap_or_default();
+        let mut told = BTreeMap::new();
+        let every = self.view_rules.send_every_ticks(tick_hz).max(1);
         for (peer, player) in &self.players {
+            if !self.is_told_now(*peer, tick / every) {
+                continue;
+            }
             // Whose line is slow is told less often of both.
             if context
                 .world
@@ -4903,6 +4927,7 @@ impl PlayServer {
                 dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
                 close_up: self.close_up(player),
+                watches: String::new(),
                 has_fireworks: fireworks.is_some(),
                 fireworks_of: fireworks.unwrap_or_default(),
                 has_air_show: self.has_air_show(context.clock.simulated_seconds()),
@@ -4936,7 +4961,11 @@ impl PlayServer {
                 .ports
                 .net
                 .send(*peer, Delivery::Unreliable, status.encode());
+            if watched.contains(peer) {
+                told.insert(*peer, status);
+            }
         }
+        Self::tell_watchers(&told, tick, context);
     }
 }
 
@@ -4995,6 +5024,7 @@ impl ServerModule for PlayServer {
     fn tick(&mut self, context: &mut ServerContext<'_>) {
         let dt = context.clock.scaled_step_seconds();
         let (mut inputs, peers, gone) = self.take_inputs(context);
+        let peers = self.let_watch(peers, context);
         self.still_the_hurt(&mut inputs);
         self.still_the_sleepers(&mut inputs);
         for peer in gone {
@@ -5011,6 +5041,7 @@ impl ServerModule for PlayServer {
                 self.join(*peer, context);
             }
         }
+        self.note_safety(context);
         self.step_laws(context);
         self.step_looks(context);
         self.step_challenges(context);
@@ -5296,6 +5327,7 @@ impl ServerModule for PlayServer {
             self.step_blasts(context);
             self.step_hydrants(dt, context);
             self.step_buckets(dt, context);
+            self.undo_harm();
             self.step_hurt(dt, context);
             self.step_medics(dt, context);
             self.step_haulouts(dt, context);
@@ -5351,6 +5383,7 @@ impl ServerModule for PlayServer {
         }
         self.step_stage(context);
         self.step_noise(context);
+        self.undo_harm();
         self.hand_over(context);
         self.show_across(context.clock.tick().0, context);
         self.tell(context.clock.tick().0, context);

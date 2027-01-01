@@ -438,6 +438,7 @@ impl Town {
             on_the_street(id, self.person_size),
         );
         Person {
+            owed_s: 0.0,
             id,
             identity: who,
             tile,

@@ -122,8 +122,7 @@ impl PlayServer {
             if self.fixtures.bays.stations.contains_key(&key) || !is_near(entrance, HUNG_WITHIN_M) {
                 continue;
             }
-            let mut tiles = self.ground.built_tiles();
-            let tile = tiles.find(|tile| tile.id == key.0);
+            let tile = self.ground.built_tile(key.0);
             let Some(bays) = tile.and_then(|tile| station_bays(tile, key.1, &|_| 0)) else {
                 continue;
             };

@@ -196,7 +196,8 @@ impl PlayServer {
     /// Whether no building or pier is within `clear_m` metres of a place.
     pub(super) fn is_clear_of_buildings(&self, at: Geodetic, clear_m: f64) -> bool {
         let nearby = Nearby::new(at, clear_m);
-        let buildings = self.ground.built_tiles().flat_map(|tile| &tile.buildings);
+        let tiles = self.ground.built_tiles_near(at, clear_m);
+        let buildings = tiles.flat_map(|tile| &tile.buildings);
         // Hardly any is near enough to be looked at closely.
         let mut near = buildings
             .filter(|building| nearby.may_meet(&building.footprint))

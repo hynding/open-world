@@ -580,8 +580,7 @@ impl PlayServer {
             if self.fixtures.houses.contains_key(&key) {
                 continue;
             }
-            let mut tiles = self.ground.built_tiles();
-            let tile = tiles.find(|tile| tile.id == key.0.0);
+            let tile = self.ground.built_tile(key.0.0);
             let Some(parts) = tile.and_then(|tile| home_parts(tile, key.0.1, record, key.1)) else {
                 continue;
             };

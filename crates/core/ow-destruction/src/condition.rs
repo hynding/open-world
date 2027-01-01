@@ -122,6 +122,17 @@ pub struct ObjectKey {
 }
 
 impl ObjectKey {
+    /// The first and the last there can be in a tile, in their order.
+    pub const FIRST: Self = Self {
+        kind: ObjectKind::Building,
+        index: 0,
+    };
+    /// See [`Self::FIRST`].
+    pub const LAST: Self = Self {
+        kind: ObjectKind::Window,
+        index: u32::MAX,
+    };
+
     /// The key of the `index`th thing of `kind` in a tile.
     pub fn new(kind: ObjectKind, index: u32) -> Self {
         Self { kind, index }

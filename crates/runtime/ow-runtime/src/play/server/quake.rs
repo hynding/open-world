@@ -478,8 +478,7 @@ impl PlayServer {
             };
             let Some(building) = self
                 .ground
-                .built_tiles()
-                .find(|tile| tile.id == key.0)
+                .built_tile(key.0)
                 .and_then(|tile| tile.buildings.get(key.1 as usize))
                 .cloned()
             else {

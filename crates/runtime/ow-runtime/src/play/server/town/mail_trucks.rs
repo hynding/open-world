@@ -75,10 +75,7 @@ impl Town {
         }) else {
             return;
         };
-        let (Some(mail), Some(tile)) = (
-            mail.get_mut(&id),
-            ground.built_tiles().find(|tile| tile.id == id),
-        ) else {
+        let (Some(mail), Some(tile)) = (mail.get_mut(&id), ground.built_tile(id)) else {
             return;
         };
         mail.has_trucks = true;

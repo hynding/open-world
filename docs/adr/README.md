@@ -616,3 +616,8 @@ core crate, and any exception to the engineering standards.
 | [1410](1410-stunts-come-from-how-a-thing-rides.md) | Stunts come from how a thing rides, and are measured beside it |
 | [1411](1411-trouble-in-the-streets-uses-what-is-there.md) | Trouble in the streets uses the drivers, crews and figures that are there |
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |
+| [1460](1460-what-is-far-from-everybody-takes-turns.md) | Players spread over the map cost what is near them, and the far takes turns |
+| [1461](1461-clients-and-servers-compare-what-they-hold.md) | Clients and servers compare what they hold |
+| [1462](1462-players-tell-of-other-players.md) | Players tell of other players |
+| [1463](1463-watching-instead-of-playing.md) | Players watch instead of playing |
+| [1464](1464-places-where-nobody-can-be-harmed.md) | Places where nobody can be harmed |

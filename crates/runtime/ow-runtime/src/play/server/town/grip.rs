@@ -73,6 +73,9 @@ impl PlayServer {
         else {
             return false;
         };
+        if self.safety.covers(player.place) {
+            return false;
+        }
         let facing_rad = player.character.facing_rad;
         let Some(index) = self
             .town

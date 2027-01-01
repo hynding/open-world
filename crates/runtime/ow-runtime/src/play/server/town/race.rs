@@ -159,8 +159,8 @@ impl Town {
         if is_on && !self.race_is_on && self.has_looked_for_races {
             let slots = self
                 .stretches
-                .values_mut()
-                .flatten()
+                .tiles_mut()
+                .flat_map(|(_, list)| list)
                 .flat_map(|stretch| &mut stretch.slots);
             for slot in slots.filter(|slot| slot.races) {
                 slot.has_left = true;
@@ -219,7 +219,7 @@ impl Town {
     fn look_for_arches(&mut self, ceded: &[ServerArea], ground: &GroundTiles) {
         let turn_m = self.running.race_turn_m;
         let one_in = self.running.race_one_tile_in.max(1.0) as u64;
-        for (tile, stretches) in &self.stretches {
+        for (tile, stretches) in self.stretches.iter() {
             let salted = (u64::from(tile.x) << 32) ^ u64::from(tile.y) ^ ARCH_SALT;
             let id = SeededRng::new(salted).next_u64();
             let is_known = self.arches.iter().any(|arch| arch.tile == *tile);

@@ -5,14 +5,14 @@ use super::buskers::{Music, is_in_building, is_on_road};
 use super::doings::TALK;
 use super::parties::Ahead;
 use super::riders::nearest_path;
+use super::streets::StreetMap;
 use super::visits::is_clear_way;
-use super::{Person, Stretch, Town, apart, is_by_a_car, offset};
+use super::{Person, Town, apart, is_by_a_car, offset};
 use crate::play::GroundTiles;
 use crate::play::server::traffic::PATH_WITHIN_M;
 use ow_entity::World;
-use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, hypot};
-use std::collections::BTreeMap;
 
 /// How far apart two people stand who talk, and how far to the side of their way, in metres.
 const STAND_APART_M: f64 = 1.15;
@@ -103,7 +103,7 @@ impl Person {
     }
 
     /// Finds the path beside a road nearest to where they are, to go on along by themselves.
-    pub(super) fn finds_path(&mut self, stretches: &BTreeMap<TileId, Vec<Stretch>>) {
+    pub(super) fn finds_path(&mut self, stretches: &StreetMap) {
         let near = nearest_path(stretches, self.place.to_ecef(), PATH_WITHIN_M);
         let found = near.and_then(|(tile, number, along_m, forward)| {
             let stretch = stretches.get(&tile)?.get(number)?;

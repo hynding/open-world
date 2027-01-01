@@ -56,6 +56,7 @@ mod shelves;
 mod sites;
 mod sitters;
 mod sleep;
+mod streets;
 mod tables;
 mod tenancy;
 mod thieves;
@@ -156,6 +157,7 @@ use parties::Party;
 use riders::{AtStop, Rider};
 pub(super) use shelves::NEXT_PAGE;
 use std::collections::{BTreeMap, BTreeSet};
+use streets::StreetMap;
 pub(super) use treats::{ICE_CREAM_M, ice_cream_color};
 pub(super) use trucks::CLEAR_OF_CARS_M;
 use trucks::FoodTruck;
@@ -539,6 +541,8 @@ impl Stretch {
 
 struct Person {
     id: u64,
+    /// For how long they have waited for their turn to walk on, in seconds.
+    owed_s: f64,
     identity: Identity,
     tile: TileId,
     /// Which of the tile's stretches they walk, and which place on it is theirs.
@@ -785,7 +789,7 @@ pub(super) struct Town {
     /// Ticks counted for the watch kept for checks.
     watch_ticks: u64,
     /// The roads people walk, by tile.
-    stretches: BTreeMap<TileId, Vec<Stretch>>,
+    stretches: StreetMap,
     /// Ticks since the streets were last looked over.
     since_populated: u64,
     /// The tiles whose shops and roads are out.
@@ -855,6 +859,17 @@ pub(super) fn apart_within(from: Geodetic, to: Geodetic, within_m: f64) -> Optio
         return None;
     }
     Some(apart(from, to)).filter(|(flat_m, _)| *flat_m <= within_m)
+}
+
+/// Whether two places are nearer each other over the ground than this, in metres.
+pub(super) fn is_within(from: Geodetic, to: Geodetic, within_m: f64) -> bool {
+    apart_within(from, to, within_m).is_some_and(|(flat_m, _)| flat_m < within_m)
+}
+
+/// Whether what is at `to` is near enough for whoever walks at `from` to mind it.
+fn is_noticed(from: Geodetic, to: Geodetic) -> bool {
+    apart_within(from, to, NOTICE_M)
+        .is_some_and(|(away_m, up_m)| away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M)
 }
 
 /// Whether a place is in one of the cars that stand at `parked`, or right beside it.
@@ -1074,7 +1089,7 @@ impl Town {
             fines_cents: 0,
             last_thrown_m: 0.0,
             watch_ticks: 0,
-            stretches: BTreeMap::new(),
+            stretches: StreetMap::default(),
             since_populated: POPULATE_EVERY_TICKS,
             settled: BTreeSet::new(),
             fallen: BTreeSet::new(),
@@ -1390,7 +1405,7 @@ impl Town {
             stays
         });
         let mut parties: Vec<(u64, Party)> = Vec::new();
-        for (tile, list) in stretches.iter_mut() {
+        for (tile, list) in stretches.tiles_mut() {
             for (number, stretch) in list.iter_mut().enumerate() {
                 let short_m = stretch.short_m();
                 let on_wide_path = stretch.is_wide_path();
@@ -1466,6 +1481,7 @@ impl Town {
                         parties.push((slot.id, Party::of(group)));
                     }
                     self.people.push(Person {
+                        owed_s: 0.0,
                         id: slot.id,
                         identity: who,
                         tile: *tile,
@@ -1825,15 +1841,16 @@ impl Town {
             {
                 continue;
             }
+            let here = person.place.to_ecef();
+            let Some(dt) = streets.turns.take(person.id, here, dt, &mut person.owed_s) else {
+                continue;
+            };
             // Someone running does not wait for anyone.
             let fleeing = person.composure.is_fleeing();
             let others: Vec<(f64, f64)> = in_the_way
                 .iter()
                 .filter(|_| !fleeing && !person.runs)
-                .filter(|other| {
-                    let (away_m, up_m) = apart(person.place, **other);
-                    away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M
-                })
+                .filter(|other| is_noticed(person.place, **other))
                 .map(|other| {
                     let local = person.frame.to_local(other.to_ecef());
                     (local.x, -local.z)
@@ -1873,11 +1890,12 @@ impl Town {
             } else {
                 let is_shut_off = person.walker.place(&person.line).is_some_and(|at| {
                     self.boarded.iter().any(|board| {
-                        let (away_m, _) = apart(person.place, *board);
+                        if !is_within(person.place, *board, NOTICE_M) {
+                            return false;
+                        }
                         let up_m = board.height_m - person.place.height_m;
                         let local = person.frame.to_local(board.to_ecef());
-                        away_m < NOTICE_M
-                            && (UNDERFOOT_M..OVERHEAD_M).contains(&up_m)
+                        (UNDERFOOT_M..OVERHEAD_M).contains(&up_m)
                             && is_ahead(at, (local.x, -local.z))
                     })
                 });
@@ -1903,7 +1921,7 @@ impl Town {
             };
             let wet: Vec<(f64, f64)> = wet_places
                 .iter()
-                .filter(|at| apart(person.place, **at).0 < NOTICE_M + WET_M)
+                .filter(|at| is_within(person.place, **at, NOTICE_M + WET_M))
                 .map(|at| {
                     let local = person.frame.to_local(at.to_ecef());
                     (local.x, -local.z)
@@ -1915,7 +1933,7 @@ impl Town {
                 // Whoever runs goes round people and does not stop for them.
                 let people: Vec<(f64, f64)> = in_the_way
                     .iter()
-                    .filter(|at| apart(person.place, **at).0 < NOTICE_M + WET_M)
+                    .filter(|at| is_within(person.place, **at, NOTICE_M + WET_M))
                     .map(|at| {
                         let local = person.frame.to_local(at.to_ecef());
                         (local.x, -local.z)
@@ -1929,10 +1947,7 @@ impl Town {
             }
             let stand: Vec<(f64, f64)> = stand
                 .iter()
-                .filter(|at| {
-                    let (away_m, up_m) = apart(person.place, **at);
-                    away_m < NOTICE_M && up_m.abs() < NOTICE_UP_DOWN_M
-                })
+                .filter(|at| is_noticed(person.place, **at))
                 .map(|at| {
                     let local = person.frame.to_local(at.to_ecef());
                     (local.x, -local.z)
@@ -2471,6 +2486,7 @@ impl PlayServer {
             .chain(self.blasts.craters())
             .collect();
         self.town.boarded = self.boards();
+        let turns = self.turns(context.clock.tick().0);
         self.town.walk(
             dt,
             &self.ground,
@@ -2482,6 +2498,7 @@ impl PlayServer {
                 dark,
                 seconds: context.clock.simulated_seconds(),
                 cars: &cars,
+                turns: &turns,
             },
         );
         // With sitting down switched off there is no bench to sit on.

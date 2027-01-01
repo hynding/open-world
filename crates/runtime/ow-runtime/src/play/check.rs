@@ -128,6 +128,8 @@ mod laps;
 mod lasting;
 mod law;
 mod lift;
+#[cfg(test)]
+mod light_player;
 mod lines;
 #[cfg(test)]
 mod looks;
@@ -145,6 +147,7 @@ mod occasions;
 mod off_road;
 mod onlookers;
 mod orchard;
+mod order;
 mod paddleboard;
 mod parking;
 mod parts;
@@ -363,6 +366,7 @@ pub use occasions::{OccasionReport, check_occasions};
 pub use off_road::{Drive, OffRoadReport, check_off_road};
 pub use onlookers::{OnlookersReport, check_onlookers};
 pub use orchard::{OrchardReport, check_orchard};
+pub use order::{OrderReport, check_order};
 pub use paddleboard::{PaddleboardReport, check_paddleboard};
 pub use parking::{ParkingReport, check_parking};
 pub use parts::{PartsReport, check_parts};
