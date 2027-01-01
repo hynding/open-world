@@ -145,8 +145,9 @@ const HIGH_MAP_TOP_PX: f32 = 96.0;
 /// How far over it the speed is there: lower on such a screen it would lie over the bars and
 /// what the player is offered.
 const SPEED_OVER_MAP_PX: f32 = 26.0;
-/// How much farther down both go to clear the bar of a task, in logical pixels.
-const UNDER_BAR_PX: f32 = 24.0;
+/// How much farther down both go to clear the bar of a task and the share over it, in logical
+/// pixels.
+const UNDER_BAR_PX: f32 = 34.0;
 
 /// How long a bar is drawn, in logical pixels.
 const BAR_WIDE_PX: f32 = 140.0;
@@ -2468,7 +2469,7 @@ mod tests {
                 let tall_px = match &placed.widget {
                     Widget::Text { size_px, .. } => size_px * LINE_SHARE,
                     Widget::Image { height_px, .. } => *height_px as f32,
-                    Widget::Progress { .. } => TEXT_PX,
+                    Widget::Progress { .. } => size_of_bar_px(1.0),
                     _ => 0.0,
                 };
                 let top_px = match placed.anchor {

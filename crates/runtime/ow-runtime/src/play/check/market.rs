@@ -173,11 +173,46 @@ pub fn check_market(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Market
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_geo::{Geodetic, LocalFrame};
+    use ow_math::DVec3;
     use ow_null::NullPhysics;
 
     #[test]
     fn a_market_is_held_on_its_day_and_sells() {
         let report = check_market(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.browsing >= 2, "{report:?}");
+    }
+
+    #[test]
+    fn no_aeroplane_stands_where_a_market_is_held() {
+        // How many aeroplanes stand about after a start there, in metres east and north, and
+        // where the stalls are.
+        let start_at = |(east_m, north_m): (f64, f64)| {
+            let mut coast = Coast::with_town().unwrap();
+            coast.footpath_north_m = Some(BACK_PATH_NORTH_M);
+            let mut session = Session::start(Box::new(NullPhysics::new()), coast, |config| {
+                for (rule, value) in [
+                    ("traffic.density", 0.0),
+                    ("street.market_weather", 0.0),
+                    ("street.market_shops_least", 1.0),
+                    ("street.market_days_a_week", 7.0),
+                    ("time.fixed_hour", 10.0),
+                ] {
+                    config.rules.set(rule, value).unwrap();
+                }
+                let off = DVec3::new(east_m, 0.0, -north_m);
+                let start = LocalFrame::at(config.start).to_world(off);
+                config.start = Geodetic::from_ecef(start);
+            })
+            .unwrap();
+            session.run("the stalls being set out", 12.0).unwrap();
+            (session.planes(), session.stalls())
+        };
+        let (planes, stalls) = start_at((0.0, 0.0));
+        assert!(planes == 1 && stalls.len() >= 8, "{planes} {stalls:?}");
+        // The aeroplane has its place 30 m to the right of a start, which looks north.
+        let (east_m, north_m) = stalls[stalls.len() / 2];
+        let (planes, among) = start_at((east_m - 30.0, north_m));
+        assert!(planes == 0 && among.len() >= 8, "{planes} {among:?}");
     }
 }

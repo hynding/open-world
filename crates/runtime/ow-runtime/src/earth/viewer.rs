@@ -4631,10 +4631,8 @@ impl ClientModule for EarthViewer {
             if turned_round {
                 Hud::mirror(&mut own, text_scale - 1.0);
             }
-            if self.play.is_some() {
-                let told = own.iter().chain(context.on_screen);
-                super::pins::clear_of_told(&mut widgets, told, (wide_px, high_px));
-            }
+            let told = own.iter().chain(context.on_screen);
+            super::pins::clear_of_told(&mut widgets, told, (wide_px, high_px));
             widgets.append(&mut own);
             widgets.extend(self.over_the_middle(
                 context.status,

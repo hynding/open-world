@@ -21,6 +21,7 @@ and neither could be read.
 
 - Near a wall of shops fewer names are shown than before, at the edges of the screen only.
 - Each frame compares each name with each text and picture at the sides, a few dozen in all.
-- What is told in the middle, such as prompts, is not looked at: names rarely stand that low.
+- What is told low in the middle, such as prompts, counts too, and so does the view from above,
+  where names of countries and seas stood under the words that say how to move the globe.
 - A new sort of name that a player must not lose gets a colour of its own, and that colour a place
   in the list of those that stay.

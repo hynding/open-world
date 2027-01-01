@@ -283,6 +283,7 @@ pub fn place_labels<'a>(
             color: color(label.kind),
         }),
         covered,
+        viewport,
     )
 }
 
@@ -297,18 +298,22 @@ pub(super) struct Named<'a> {
 
 /// Writes names, the first ones first. One that would overlap another already there is
 /// left out, and so is one over what is `taken` before, as the left, top, right and bottom
-/// edges in logical pixels, and what comes once there are enough.
+/// edges in logical pixels, and what comes once there are enough. One that would run off a side
+/// of the `viewport` is moved in until all of it can be read.
 pub(super) fn fit_names<'a>(
     names: impl Iterator<Item = Named<'a>>,
     mut taken: Vec<[f32; 4]>,
+    viewport: Viewport,
 ) -> Vec<PlacedWidget> {
+    let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
     let mut widgets = Vec::new();
     for name in names {
         if widgets.len() >= MAX_LABELS {
             break;
         }
         let width = name.text.chars().count() as f32 * name.size_px * LETTER_WIDTH;
-        let left = name.screen_px[0] - width / 2.0;
+        let most_left = (wide_px - width - PADDING_PX).max(PADDING_PX);
+        let left = (name.screen_px[0] - width / 2.0).clamp(PADDING_PX, most_left);
         let top = name.screen_px[1] - name.size_px / 2.0;
         let rect = [
             left - PADDING_PX,
@@ -431,6 +436,26 @@ mod tests {
         assert_eq!(size_px.fract(), 0.0, "a size of its own for every distance");
         let width = 3.0 * size_px * LETTER_WIDTH;
         assert!((widgets[0].offset_px[0] + width / 2.0 - 450.0).abs() < 12.0);
+    }
+
+    #[test]
+    fn a_name_at_a_side_of_the_screen_is_moved_in() {
+        let wide_px = viewport().width_px as f32 / viewport().scale_factor;
+        let named = |x| Named {
+            text: "Sea of Cortez",
+            screen_px: [x, 100.0],
+            size_px: 14.0,
+            color: [1.0; 4],
+        };
+        let width = 13.0 * 14.0 * LETTER_WIDTH;
+        for (x, left) in [
+            (2.0, PADDING_PX),
+            (wide_px / 2.0, (wide_px - width) / 2.0),
+            (wide_px - 2.0, wide_px - width - PADDING_PX),
+        ] {
+            let widgets = fit_names([named(x)].into_iter(), Vec::new(), viewport());
+            assert!((widgets[0].offset_px[0] - left).abs() < 0.01, "{widgets:?}");
+        }
     }
 
     #[test]
