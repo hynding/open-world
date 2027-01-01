@@ -561,6 +561,8 @@ pub struct Changed {
     pub had: (u32, u32),
     /// What has become of its houses over the years.
     pub rebuilt: Rebuilt,
+    /// Its trees as the map has them, where some of them are young ([`BuiltTile::grow`]).
+    pub mapped_trees: Option<Vec<Tree>>,
 }
 
 /// Something that is no list of changes, or one of another make.

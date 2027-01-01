@@ -11,8 +11,8 @@ use crate::earth::built::{LEAF_CLEAR_M, LEAF_CUTOFF};
 use crate::earth::small::{Home, bees_at_plant, home_at_plant};
 use crate::earth::tiles::TileInbox;
 use crate::errands::{self, Pictures};
-use crate::wild::{Bars, LandSurvey, around};
-use ow_built::{Building, PavedArea, Road};
+use crate::wild::{Bars, LandSurvey, around, young_in};
+use ow_built::{Building, Grove, PavedArea, Road};
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_ecology::{
     CELL_LEVEL, Detail, EcologyRules, Growth, Plant, PlantForm, Season, YearModel, plants_mesh,
@@ -136,6 +136,10 @@ pub struct FloraLayer {
     /// damage records they were read from.
     felled: BTreeMap<TileId, BTreeSet<u32>>,
     damage_seen: Option<u64>,
+    /// The trees of each cell that are young, each with how much of its height it has, and the
+    /// count of the grove they were read from.
+    young: BTreeMap<TileId, BTreeMap<u32, f64>>,
+    grove_seen: u64,
     /// Where people rake the sand, each with how far round it in metres.
     kept_clear: Vec<(Geodetic, f64)>,
     waiting: usize,
@@ -186,6 +190,8 @@ impl FloraLayer {
             checked: None,
             felled: BTreeMap::new(),
             damage_seen: None,
+            young: BTreeMap::new(),
+            grove_seen: 0,
             kept_clear: Vec::new(),
             waiting: 0,
         }
@@ -265,6 +271,26 @@ impl FloraLayer {
             }
         }
         self.felled = felled;
+    }
+
+    /// Says which trees are young, with a count that goes up with each new record, from 1. Cells
+    /// where that differs are drawn again.
+    pub fn show_grove(&mut self, (grove, count): (&Grove, u64)) {
+        if self.grove_seen == count {
+            return;
+        }
+        self.grove_seen = count;
+        let young: BTreeMap<TileId, BTreeMap<u32, f64>> = (grove.tiles())
+            .filter(|(cell, _)| cell.level == CELL_LEVEL)
+            .map(|(cell, _)| (cell, young_in(grove, cell)))
+            .collect();
+        for (id, drawn) in &mut self.drawn {
+            let cell = id.ancestor_at(CELL_LEVEL).unwrap_or(*id);
+            if young.get(&cell) != self.young.get(&cell) {
+                drawn.look = 0;
+            }
+        }
+        self.young = young;
     }
 
     /// How the land stands in the season drawn, once that has been said.
@@ -455,7 +481,7 @@ impl FloraLayer {
                 survey,
                 (*id, *detail),
                 (&season, look),
-                (self.density, self.felled.get(&cell)),
+                (self.density, self.felled.get(&cell), self.young.get(&cell)),
                 fineness_under(land, &id.bounds()),
             );
             self.waiting -= 1;
@@ -512,13 +538,20 @@ fn make(
     survey: &LandSurvey,
     (id, detail): (TileId, Detail),
     (season, look): (&Season, u64),
-    (density, felled): (f64, Option<&BTreeSet<u32>>),
+    (density, felled, young): (f64, Option<&BTreeSet<u32>>, Option<&BTreeMap<u32, f64>>),
     fineness: KnownFineness,
 ) -> Drawn {
     let mut plants = survey.plants(id, detail, density);
     if let Some(felled) = felled {
         for plant in &mut plants {
             plant.felled = plant.kind.form() == PlantForm::Tree && felled.contains(&plant.number);
+        }
+    }
+    for plant in &mut plants {
+        let share = young.and_then(|young| young.get(&plant.number));
+        if let Some(share) = share.filter(|_| plant.kind.form() == PlantForm::Tree) {
+            plant.height_m *= share;
+            plant.radius_m *= share;
         }
     }
     let homes = if detail == Detail::Near {

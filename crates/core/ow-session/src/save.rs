@@ -4,6 +4,7 @@ use crate::company::{KeptCompanion, read_company, write_company};
 use crate::craft::{KeptCraft, MAX_KEPT_CRAFTS, read_crafts, write_crafts};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::{CarFit, read_parts, write_parts};
+use crate::growing::{read_garden, write_garden};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{
     KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_PLAYERS, read_bearing, read_dog,
@@ -20,7 +21,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 18;
+pub const SAVE_FORMAT_VERSION: u32 = 32;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -152,6 +153,9 @@ pub struct SaveGame {
     pub life: u32,
     /// The lives that have ended for good, of which no save is gone back to.
     pub ended_lives: Vec<u32>,
+    /// What grows that the map does not have, and the gardens of players. Nothing in a save
+    /// from before those were kept.
+    pub garden: crate::KeptGarden,
 }
 
 /// Why a save could not be read.
@@ -274,6 +278,7 @@ impl SaveGame {
         for life in ended {
             to.u32(*life);
         }
+        write_garden(&mut to, &self.garden);
         to.into_bytes()
     }
 
@@ -467,6 +472,11 @@ impl SaveGame {
                 ended_lives.push(from.u32()?);
             }
         }
+        let garden = if version >= 32 {
+            read_garden(&mut from)?.ok_or(SaveError::BadValue("a garden that cannot be"))?
+        } else {
+            crate::KeptGarden::default()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -508,6 +518,7 @@ impl SaveGame {
             work,
             life,
             ended_lives,
+            garden,
             stunts,
         })
     }
@@ -686,6 +697,7 @@ mod tests {
             stunts: crate::KeptStunts::default(),
             life: 0,
             ended_lives: Vec::new(),
+            garden: crate::KeptGarden::default(),
             players: Vec::new(),
             pets: Vec::new(),
             marks: Vec::new(),
@@ -934,7 +946,20 @@ mod tests {
     /// The bytes what has become of one player takes, and the number of a life with none that
     /// ended, which both came with version 18.
     const FATE_BYTES: usize = 9;
-    const LIVES_BYTES: usize = 4 + 1;
+    const LIVES_BYTES: usize = 4 + 1 + GARDEN_BYTES;
+    /// What nothing that grows takes, which came with version 32.
+    const GARDEN_BYTES: usize = 12;
+
+    #[test]
+    fn a_save_from_before_gardens_were_kept_still_reads() {
+        let mut save = sample();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - GARDEN_BYTES);
+        bytes[4..8].copy_from_slice(&18_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        save.garden = crate::growing::tests::sample();
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
+    }
     /// What nothing built leaves, which came with version 12: how many structures there are.
     const BUILT_BYTES: usize = 1;
     /// The bytes no missions take, which came with version 11, and all that has come since.

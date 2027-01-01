@@ -9,6 +9,7 @@ repository.workspace = true
 
 [dependencies]
 ow-geo.workspace = true
+ow-inventory.workspace = true
 ow-props.workspace = true
 ow-math.workspace = true
 ow-terrain.workspace = true

@@ -40,8 +40,9 @@ use ow_built::{
     street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
     trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
+use ow_built::{Grove, TREE_LIMBS, trees_with};
 use ow_built::{InnerWall, Stage};
-use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
+use ow_destruction::{Condition, DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
@@ -271,6 +272,10 @@ pub(crate) struct DrawnBuilt {
     /// The tile's trees, kept so that they can be drawn again when one
     /// comes down or is put back.
     trees: Arc<Vec<Tree>>,
+    /// The same as the map has them, where some of them are young.
+    mapped_trees: Option<Arc<Vec<Tree>>>,
+    /// Which count of the grove they are as.
+    grown: u64,
     /// The trees not drawn as they grew, by their place in the tile's
     /// list, with how each is drawn.
     felled: Vec<(u32, TreeLook)>,
@@ -623,6 +628,19 @@ fn wall_between<'a>(
 /// strength was burnt down, not knocked down.
 const BURNT_DOWN_ABOVE: f32 = 0.5;
 
+/// The limbs that a tree which stands has lost, one bit for each.
+fn limbs_lost(condition: &Condition) -> u8 {
+    let limbs = 0..TREE_LIMBS as u32;
+    limbs.fold(0, |lost, limb| {
+        lost | u8::from(condition.wall_is_lost(limb)) << limb
+    })
+}
+
+/// Whether a tree that is drawn so stands and is green.
+fn is_green(look: TreeLook) -> bool {
+    matches!(look, TreeLook::Standing | TreeLook::Torn(_))
+}
+
 /// The trees of a tile that are not drawn as they grew, in the order of
 /// their places in the tile's list, with how each is drawn: on fire,
 /// burnt to a black trunk, or felled to a stump.
@@ -634,7 +652,8 @@ fn felled_in(damage: &DamageBook, id: TileId) -> Vec<(u32, TreeLook)> {
                 let look = if condition.burning {
                     TreeLook::Burning
                 } else if !condition.is_destroyed() {
-                    return None;
+                    let limbs = limbs_lost(&condition);
+                    return (limbs != 0).then_some((key.index, TreeLook::Torn(limbs)));
                 } else if condition.burnt > BURNT_DOWN_ABOVE {
                     TreeLook::Charred
                 } else {
@@ -2497,8 +2516,7 @@ fn town_input(
     writer.varint(damaged.felled.len() as u64);
     for (tree, look) in &damaged.felled {
         writer.u32(*tree);
-        let look = TREE_LOOKS.iter().position(|one| one == look);
-        writer.u8(look.unwrap_or(0) as u8);
+        writer.u8(tree_look_code(*look));
     }
     writer.varint(damaged.breached.walls.len() as u64);
     for (building, walls) in &damaged.breached.walls {
@@ -2531,6 +2549,14 @@ const TREE_LOOKS: [TreeLook; 4] = [
     TreeLook::Stump,
 ];
 
+/// The number a look is sent as. Those with torn limbs come after all others.
+fn tree_look_code(look: TreeLook) -> u8 {
+    match look {
+        TreeLook::Torn(limbs) => TREE_LOOKS.len() as u8 + limbs,
+        _ => TREE_LOOKS.iter().position(|one| *one == look).unwrap_or(0) as u8,
+    }
+}
+
 /// The parts of a tile that are there from the start, by the number each is
 /// sent as.
 const PARTS_SENT: [Part; 8] = [
@@ -2552,7 +2578,9 @@ fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Changes, Dam
     let mut felled = Vec::new();
     for _ in 0..reader.count(5)? {
         let (tree, look) = (reader.u32()?, usize::from(reader.u8()?));
-        felled.push((tree, TREE_LOOKS.get(look).copied().unwrap_or_default()));
+        let torn = || TreeLook::Torn(look.saturating_sub(TREE_LOOKS.len()) as u8);
+        let look = TREE_LOOKS.get(look).copied().unwrap_or_else(torn);
+        felled.push((tree, look));
     }
     let mut breached = Breached::default();
     for _ in 0..reader.count(12)? {
@@ -2682,6 +2710,8 @@ fn made_of(making: Making) -> MadeBuilt {
             ruins: Ruins::of(&tile.buildings, &breached),
             wanted: None,
             trees: Arc::new(tile.trees),
+            mapped_trees: None,
+            grown: 0,
             felled,
             day,
             day_checked: day,
@@ -3174,6 +3204,41 @@ impl BuiltLayer {
             }
         });
         redrawn
+    }
+
+    /// Has the trees be as large as a grove says, and those stand that were planted. `count` goes
+    /// up with each that is new, from 1. One tile is drawn again at a time. Returns whether one
+    /// was.
+    pub fn show_grove(
+        &mut self,
+        render: &mut dyn RenderPort,
+        (grove, count): (&Grove, u64),
+    ) -> bool {
+        let mut redrawn = None;
+        self.tiles.rework(|content, id, drawn, shown| {
+            if redrawn.is_some() || drawn.grown == count {
+                return;
+            }
+            drawn.grown = count;
+            let has_any = !grove.of(id).is_empty();
+            if !has_any && drawn.mapped_trees.is_none() {
+                return;
+            }
+            let mapped = (drawn.mapped_trees.take()).unwrap_or_else(|| Arc::clone(&drawn.trees));
+            let now = trees_with(&mapped, grove, id);
+            drawn.mapped_trees = has_any.then_some(mapped);
+            if now == *drawn.trees {
+                return;
+            }
+            redrawn = Some(id);
+            drawn.trees = Arc::new(now);
+            let near = (drawn.near, drawn.day);
+            let trees = trees_of(id, (&drawn.trees, &drawn.buildings), &drawn.felled, near);
+            let _ = content.redraw_part(render, Part::Trees, trees, drawn, shown);
+        });
+        // What is being made of it has the trees of before.
+        self.looking.take_if(|(of, _)| redrawn == Some(*of));
+        redrawn.is_some()
     }
 
     /// Has trees and gardens look as they do on a day of the year. One tile is drawn again at a
@@ -3867,9 +3932,7 @@ impl BuiltLayer {
                     f64::from(tree.base_m),
                 )
                 .to_ecef();
-                if foot.distance(eye) < within_m
-                    && look_of(&drawn.felled, index as u32) == TreeLook::Standing
-                {
+                if foot.distance(eye) < within_m && is_green(look_of(&drawn.felled, index as u32)) {
                     near.push(Host { foot, tree: *tree });
                 }
             }
@@ -3898,7 +3961,7 @@ impl BuiltLayer {
                     (tree.point.latitude_deg - place.latitude_deg()) * north_m,
                     f64::from(tree.base_m) - place.height_m,
                 );
-                let stands = !tree.is_gone() && look_of(&drawn.felled, index) == TreeLook::Standing;
+                let stands = !tree.is_gone() && is_green(look_of(&drawn.felled, index));
                 if away.length() < within_m && stands {
                     near.push(((id, index), *tree));
                 }
@@ -3922,7 +3985,7 @@ impl BuiltLayer {
                     f64::from(tree.base_m),
                 );
                 let stands = foot.to_ecef().distance(eye) < within_m
-                    && look_of(&drawn.felled, index as u32) == TreeLook::Standing;
+                    && is_green(look_of(&drawn.felled, index as u32));
                 let trunk = trunk_of(tree).zip(trunk_tapers(tree));
                 if let Some(((trunk_m, _), tapers)) = trunk.filter(|_| stands) {
                     near.push((foot, (trunk_m, tapers)));
@@ -4012,7 +4075,7 @@ impl BuiltLayer {
                 )
                 .to_ecef();
                 match look_of(&drawn.felled, index as u32) {
-                    TreeLook::Standing => standing.trees.push(crown),
+                    TreeLook::Standing | TreeLook::Torn(_) => standing.trees.push(crown),
                     TreeLook::Burning => standing.fires.push(crown),
                     _ => {}
                 }

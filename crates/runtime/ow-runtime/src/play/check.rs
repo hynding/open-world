@@ -100,6 +100,7 @@ mod garage;
 mod gas;
 mod golf;
 mod groups;
+mod growing;
 #[cfg(test)]
 mod habits;
 mod halls;
@@ -329,6 +330,7 @@ pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_s
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
 pub use groups::{GroupReport, check_groups};
+pub use growing::{GrowingReport, check_growing};
 pub use halls::{HallReport, check_halls};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};

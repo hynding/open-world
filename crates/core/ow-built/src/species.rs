@@ -4,7 +4,7 @@
 //! is all there is to know. What a species looks like is a row of one table here: how it grows,
 //! its colours, when it flowers, and when it sheds its leaf. A new species is a new row.
 
-use crate::tile::TreeKind;
+use crate::tile::{Tree, TreeKind};
 use ow_math::lerp;
 use ow_math::season::{during, shedding};
 
@@ -62,6 +62,16 @@ pub enum TreeSpecies {
     Citrus,
     /// Coast live oak: a wide, dark dome, native here.
     LiveOak,
+    /// A lemon tree, in fruit for most of the year.
+    Lemon,
+    /// Avocado: dark and round, in fruit from spring to autumn.
+    Avocado,
+    /// A fig tree: wide, bare in winter, in fruit at the end of summer.
+    Fig,
+    /// A peach tree: pink before its leaves come, in fruit in summer.
+    Peach,
+    /// A pomegranate: a small upright one, in fruit in autumn.
+    Pomegranate,
 }
 
 /// How a crown is built up.
@@ -89,9 +99,40 @@ pub(crate) enum Habit {
 /// down and is back in full.
 type Shed = ([u8; 3], f64, f64, f64);
 
-/// Flower or fruit: its colour, the days the spell begins and ends, how much of the crown it
+/// Flower: its colour, the days the spell begins and ends, how much of the crown it
 /// covers at its height, and how much of it lies about under the tree then, both 0 to 1.
 type Bloom = ([u8; 3], f64, f64, f64, f64);
+
+/// What a species bears that people pick.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fruit {
+    /// The word for one of it, with hyphens: `orange`.
+    pub name: &'static str,
+    /// Its colour when it is ripe, as sRGB.
+    pub color: [u8; 3],
+    /// The first and the last day some is ripe, counted from the turn of the year.
+    pub ripe: (f64, f64),
+    /// How much of the colour of the whole crown it makes at its height, 0 to 1.
+    pub covers: f64,
+    /// How large one is from its middle, the least and the most, in metres.
+    pub radius_m: (f64, f64),
+}
+
+const fn fruit(
+    name: &'static str,
+    color: [u8; 3],
+    ripe: (f64, f64),
+    covers: f64,
+    radius_m: (f64, f64),
+) -> Option<Fruit> {
+    Some(Fruit {
+        name,
+        color,
+        ripe,
+        covers,
+        radius_m,
+    })
+}
 
 /// What a species looks like.
 #[derive(Debug)]
@@ -105,6 +146,11 @@ struct Row {
     stout: f64,
     sheds: Option<Shed>,
     blooms: Option<Bloom>,
+    fruit: Option<Fruit>,
+    /// How many years it takes to be as large as it gets.
+    grows_years: f64,
+    /// Whether its seeds come up by themselves around it.
+    seeds_itself: bool,
     /// The least height and how much higher the highest is, and the same for the radius of the
     /// crown, in metres, of one planted in a town.
     height_m: (f64, f64),
@@ -132,6 +178,9 @@ const PLAIN: Row = Row {
     stout: 1.0,
     sheds: None,
     blooms: None,
+    fruit: None,
+    grows_years: 15.0,
+    seeds_itself: false,
     height_m: (6.5, 3.0),
     crown_m: (2.0, 0.9),
     every_m: 10.5,
@@ -144,6 +193,7 @@ const CONIFER: Row = Row {
     leaves: &[[42, 74, 48], [52, 78, 44]],
     height_m: (9.0, 8.0),
     crown_m: (2.0, 1.2),
+    grows_years: 25.0,
     ..PLAIN
 };
 const SOME_PALM: Row = Row {
@@ -154,6 +204,7 @@ const SOME_PALM: Row = Row {
     height_m: (12.0, 9.0),
     crown_m: (1.8, 0.4),
     every_m: 13.0,
+    grows_years: 22.0,
     ..PLAIN
 };
 const FAN_PALM: Row = Row {
@@ -162,6 +213,8 @@ const FAN_PALM: Row = Row {
     stout: 0.62,
     height_m: (14.0, 10.0),
     crown_m: (1.6, 0.5),
+    grows_years: 20.0,
+    seeds_itself: true,
     ..SOME_PALM
 };
 const DATE_PALM: Row = Row {
@@ -172,6 +225,7 @@ const DATE_PALM: Row = Row {
     height_m: (9.0, 5.0),
     crown_m: (3.5, 1.0),
     every_m: 14.0,
+    grows_years: 32.0,
     ..SOME_PALM
 };
 const QUEEN_PALM: Row = Row {
@@ -194,6 +248,8 @@ const LAUREL_FIG: Row = Row {
     height_m: (8.0, 4.0),
     crown_m: (3.2, 1.2),
     every_m: 11.0,
+    grows_years: 25.0,
+    seeds_itself: true,
     ..PLAIN
 };
 const MAGNOLIA: Row = Row {
@@ -205,6 +261,7 @@ const MAGNOLIA: Row = Row {
     blooms: Some(([246, 240, 222], 125.0, 235.0, 0.16, 0.08)),
     height_m: (7.0, 4.0),
     crown_m: (2.4, 0.9),
+    grows_years: 25.0,
     ..PLAIN
 };
 const JACARANDA: Row = Row {
@@ -218,6 +275,8 @@ const JACARANDA: Row = Row {
     height_m: (7.0, 4.0),
     crown_m: (3.0, 1.1),
     every_m: 11.0,
+    grows_years: 18.0,
+    ..PLAIN
 };
 const CORAL_TREE: Row = Row {
     name: "coral tree",
@@ -230,6 +289,7 @@ const CORAL_TREE: Row = Row {
     height_m: (7.0, 3.0),
     crown_m: (3.8, 1.2),
     every_m: 14.0,
+    ..PLAIN
 };
 const BOTTLEBRUSH: Row = Row {
     name: "lemon bottlebrush",
@@ -238,6 +298,7 @@ const BOTTLEBRUSH: Row = Row {
     height_m: (4.0, 2.0),
     crown_m: (1.5, 0.6),
     every_m: 9.0,
+    grows_years: 10.0,
     ..PLAIN
 };
 const FLOWERING_GUM: Row = Row {
@@ -249,6 +310,7 @@ const FLOWERING_GUM: Row = Row {
     height_m: (6.0, 3.5),
     crown_m: (2.5, 1.0),
     every_m: 11.0,
+    grows_years: 14.0,
     ..PLAIN
 };
 const BLUE_GUM: Row = Row {
@@ -260,6 +322,8 @@ const BLUE_GUM: Row = Row {
     height_m: (16.0, 11.0),
     crown_m: (3.2, 1.5),
     every_m: 14.0,
+    grows_years: 12.0,
+    seeds_itself: true,
     ..PLAIN
 };
 const SWEETGUM: Row = Row {
@@ -282,6 +346,7 @@ const CAMPHOR: Row = Row {
     height_m: (8.0, 3.5),
     crown_m: (3.3, 1.2),
     every_m: 12.0,
+    grows_years: 28.0,
     ..PLAIN
 };
 const SYCAMORE: Row = Row {
@@ -293,6 +358,7 @@ const SYCAMORE: Row = Row {
     height_m: (9.0, 6.0),
     crown_m: (3.0, 1.3),
     every_m: 12.0,
+    seeds_itself: true,
     ..PLAIN
 };
 const CANARY_PINE: Row = Row {
@@ -304,6 +370,7 @@ const CANARY_PINE: Row = Row {
     height_m: (13.0, 8.0),
     crown_m: (1.8, 0.7),
     every_m: 11.0,
+    grows_years: 20.0,
     ..PLAIN
 };
 const DEODAR: Row = Row {
@@ -314,6 +381,7 @@ const DEODAR: Row = Row {
     height_m: (11.0, 6.0),
     crown_m: (2.9, 1.1),
     every_m: 13.0,
+    grows_years: 28.0,
     ..PLAIN
 };
 const YEW_PINE: Row = Row {
@@ -334,6 +402,7 @@ const MORETON_FIG: Row = Row {
     height_m: (12.0, 5.0),
     crown_m: (5.8, 2.0),
     every_m: 20.0,
+    grows_years: 45.0,
     ..PLAIN
 };
 const ORCHID_TREE: Row = Row {
@@ -345,6 +414,7 @@ const ORCHID_TREE: Row = Row {
     height_m: (5.0, 2.5),
     crown_m: (1.9, 0.7),
     every_m: 9.0,
+    grows_years: 12.0,
     ..PLAIN
 };
 const OLIVE: Row = Row {
@@ -355,6 +425,9 @@ const OLIVE: Row = Row {
     height_m: (4.5, 2.5),
     crown_m: (1.9, 0.8),
     every_m: 9.0,
+    grows_years: 25.0,
+    seeds_itself: true,
+    fruit: fruit("olives", [52, 38, 58], (275.0, 345.0), 0.06, (0.022, 0.03)),
     ..PLAIN
 };
 const CYPRESS: Row = Row {
@@ -365,16 +438,19 @@ const CYPRESS: Row = Row {
     height_m: (7.0, 5.0),
     crown_m: (0.6, 0.25),
     every_m: 7.0,
+    grows_years: 12.0,
     ..PLAIN
 };
 const CITRUS: Row = Row {
     name: "orange tree",
     habit: Habit::Dome,
     leaves: &[[60, 96, 40], [68, 104, 44]],
-    blooms: Some(([244, 148, 24], 315.0, 135.0, 0.2, 0.0)),
+    blooms: Some(([244, 242, 228], 70.0, 128.0, 0.12, 0.05)),
+    fruit: fruit("orange", [244, 148, 24], (315.0, 135.0), 0.2, (0.045, 0.06)),
     height_m: (2.8, 1.2),
     crown_m: (1.2, 0.5),
     every_m: 8.0,
+    grows_years: 8.0,
     ..PLAIN
 };
 const LIVE_OAK: Row = Row {
@@ -386,11 +462,79 @@ const LIVE_OAK: Row = Row {
     height_m: (7.0, 4.0),
     crown_m: (3.2, 1.5),
     every_m: 13.0,
+    grows_years: 40.0,
+    seeds_itself: true,
+    fruit: fruit("acorn", [132, 98, 52], (265.0, 345.0), 0.03, (0.022, 0.03)),
+    ..PLAIN
+};
+
+const LEMON: Row = Row {
+    name: "lemon tree",
+    leaves: &[[84, 116, 48], [92, 122, 52]],
+    blooms: Some(([248, 244, 236], 60.0, 120.0, 0.1, 0.04)),
+    fruit: fruit("lemon", [244, 214, 52], (300.0, 225.0), 0.18, (0.038, 0.05)),
+    ..CITRUS
+};
+const AVOCADO: Row = Row {
+    name: "avocado tree",
+    leaves: &[[52, 82, 38], [60, 90, 42]],
+    fruit: fruit("avocado", [44, 62, 30], (70.0, 275.0), 0.1, (0.05, 0.065)),
+    height_m: (5.0, 2.5),
+    crown_m: (2.1, 0.8),
+    every_m: 9.0,
+    grows_years: 10.0,
+    ..PLAIN
+};
+const FIG: Row = Row {
+    name: "fig tree",
+    leaves: &[[88, 118, 58], [80, 110, 54]],
+    bark: [150, 144, 134],
+    sheds: Some(([190, 170, 72], 312.0, 350.0, 105.0)),
+    fruit: fruit("fig", [70, 40, 72], (195.0, 295.0), 0.1, (0.03, 0.042)),
+    height_m: (3.2, 1.5),
+    crown_m: (1.7, 0.6),
+    every_m: 8.0,
+    grows_years: 9.0,
+    ..PLAIN
+};
+const PEACH: Row = Row {
+    name: "peach tree",
+    leaves: &[[100, 130, 62], [92, 122, 58]],
+    sheds: Some(([204, 156, 66], 305.0, 345.0, 92.0)),
+    blooms: Some(([240, 160, 184], 40.0, 90.0, 0.75, 0.5)),
+    fruit: fruit("peach", [236, 138, 82], (150.0, 235.0), 0.14, (0.04, 0.055)),
+    height_m: (2.9, 1.1),
+    crown_m: (1.4, 0.45),
+    every_m: 8.0,
+    grows_years: 6.0,
+    ..PLAIN
+};
+const POMEGRANATE: Row = Row {
+    name: "pomegranate tree",
+    habit: Habit::Upright,
+    leaves: &[[90, 124, 54], [98, 130, 58]],
+    sheds: Some(([214, 184, 62], 325.0, 358.0, 88.0)),
+    blooms: Some(([226, 70, 40], 115.0, 190.0, 0.25, 0.15)),
+    fruit: fruit(
+        "pomegranate",
+        [178, 44, 46],
+        (245.0, 335.0),
+        0.14,
+        (0.045, 0.06),
+    ),
+    height_m: (2.8, 1.1),
+    crown_m: (1.2, 0.4),
+    every_m: 8.0,
+    grows_years: 8.0,
     ..PLAIN
 };
 
 /// By how much less than this, of 1, two looks of a tree may differ and be the same.
 const SEEN: f64 = 0.06;
+/// From which share of all its fruit on there is some to pick.
+const RIPE_FROM: f64 = 0.3;
+/// How high a young tree is when it first bears, as a share of the least height of a grown one.
+const BEARS_FROM: f64 = 0.5;
 
 /// How a tree of a species looks on a day.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -399,8 +543,10 @@ pub struct Dress {
     pub turned: (f64, [u8; 3]),
     /// How much of its leaf hangs, 0 to 1.
     pub leafiness: f64,
-    /// How much of the crown is flower or fruit, 0 to 1, and its colour, as sRGB.
+    /// How much of the crown is flower, 0 to 1, and its colour, as sRGB.
     pub blooming: (f64, [u8; 3]),
+    /// How much of all the fruit it has at its best is ripe, 0 to 1.
+    pub fruiting: f64,
     /// How thickly petals or leaves lie under it, 0 to 1, and their colour, as sRGB.
     pub litter: (f64, [u8; 3]),
 }
@@ -411,20 +557,14 @@ impl Dress {
         mix(green, self.turned.1, self.turned.0)
     }
 
-    /// How much of all the fruit that a tree of a species has at its best is ripe, 0 to 1.
-    pub(crate) fn fruiting(&self, species: TreeSpecies) -> f64 {
-        match species.row().blooms {
-            Some((_, _, _, covers, _)) if species.bears_fruit() && covers > 0.0 => {
-                (self.blooming.0 / covers).clamp(0.0, 1.0)
-            }
-            _ => 0.0,
-        }
-    }
-
     /// The colour of the whole crown from far off, as sRGB.
-    pub(crate) fn crown(&self, green: [u8; 3], bark: [u8; 3]) -> [u8; 3] {
-        let leafy = mix(bark, self.leaf(green), self.leafiness);
-        mix(leafy, self.blooming.1, self.blooming.0)
+    pub(crate) fn crown(&self, tree: &Tree, green: [u8; 3]) -> [u8; 3] {
+        let leafy = mix(tree.species.bark(), self.leaf(green), self.leafiness);
+        let flowering = mix(leafy, self.blooming.1, self.blooming.0);
+        let fruit = tree.species.fruit().filter(|_| tree.is_of_age());
+        fruit.map_or(flowering, |fruit| {
+            mix(flowering, fruit.color, self.fruiting * fruit.covers)
+        })
     }
 
     /// How much of the crown is there at all, of leaf and of flower, 0 to 1.
@@ -444,7 +584,7 @@ fn mix(from: [u8; 3], to: [u8; 3], share: f64) -> [u8; 3] {
 
 impl TreeSpecies {
     /// Every species, those of which only the general shape is known first.
-    pub const ALL: [TreeSpecies; 25] = [
+    pub const ALL: [TreeSpecies; 30] = [
         TreeSpecies::Broadleaf,
         TreeSpecies::Conifer,
         TreeSpecies::Palm,
@@ -470,6 +610,11 @@ impl TreeSpecies {
         TreeSpecies::Cypress,
         TreeSpecies::Citrus,
         TreeSpecies::LiveOak,
+        TreeSpecies::Lemon,
+        TreeSpecies::Avocado,
+        TreeSpecies::Fig,
+        TreeSpecies::Peach,
+        TreeSpecies::Pomegranate,
     ];
 
     fn row(self) -> &'static Row {
@@ -499,6 +644,11 @@ impl TreeSpecies {
             Self::Cypress => &CYPRESS,
             Self::Citrus => &CITRUS,
             Self::LiveOak => &LIVE_OAK,
+            Self::Lemon => &LEMON,
+            Self::Avocado => &AVOCADO,
+            Self::Fig => &FIG,
+            Self::Peach => &PEACH,
+            Self::Pomegranate => &POMEGRANATE,
         }
     }
 
@@ -574,7 +724,12 @@ impl TreeSpecies {
     pub fn looks_alike(self, a: f64, b: f64) -> bool {
         let shares = |day: f64| {
             let dress = self.dress(day);
-            [dress.turned.0, dress.leafiness, dress.blooming.0]
+            [
+                dress.turned.0,
+                dress.leafiness,
+                dress.blooming.0,
+                dress.fruiting * 0.4,
+            ]
         };
         let pairs = shares(a).into_iter().zip(shares(b));
         pairs.into_iter().all(|(a, b)| (a - b).abs() < SEEN)
@@ -582,12 +737,27 @@ impl TreeSpecies {
 
     /// Whether it bears fruit that is ripe on a day, counted from the turn of the year.
     pub fn is_ripe(self, day_of_year: f64) -> bool {
-        self.bears_fruit() && self.dress(day_of_year).blooming.0 > SEEN
+        self.dress(day_of_year).fruiting > RIPE_FROM
     }
 
-    /// Whether what its table calls its flowers is fruit, which hangs among the leaves.
-    pub(crate) fn bears_fruit(self) -> bool {
-        self == Self::Citrus
+    /// What people pick from it, if anything.
+    pub fn fruit(self) -> Option<Fruit> {
+        self.row().fruit
+    }
+
+    /// How high one is that bears for the first time, in metres.
+    pub fn bears_from_m(self) -> f64 {
+        self.row().height_m.0 * BEARS_FROM
+    }
+
+    /// How many years it takes to be as large as it gets.
+    pub fn grows_years(self) -> f64 {
+        self.row().grows_years
+    }
+
+    /// Whether its seeds come up by themselves around it.
+    pub fn seeds_itself(self) -> bool {
+        self.row().seeds_itself
     }
 
     /// How it looks on a day, counted from the turn of the year.
@@ -604,6 +774,7 @@ impl TreeSpecies {
             turned: (turned, color),
             leafiness,
             blooming: (0.0, color),
+            fruiting: (row.fruit).map_or(0.0, |it| during(day_of_year, it.ripe.0, it.ripe.1)),
             // What is down lies there while the rest still falls.
             litter: (turned * (1.0 - leafiness), color),
         };
@@ -627,6 +798,21 @@ mod tests {
         assert!(TreeSpecies::Citrus.is_ripe(10.0) && TreeSpecies::Citrus.is_ripe(80.0));
         assert!(!TreeSpecies::Citrus.is_ripe(220.0));
         assert!(!TreeSpecies::Jacaranda.is_ripe(150.0));
+    }
+
+    #[test]
+    fn what_bears_is_ripe_in_its_own_season_and_each_has_its_own_fruit() {
+        let bear = TreeSpecies::ALL
+            .into_iter()
+            .filter(|it| it.fruit().is_some());
+        let mut names: Vec<&str> = bear.map(|it| it.fruit().unwrap().name).collect();
+        assert_eq!(names.len(), 8);
+        names.sort_unstable();
+        names.dedup();
+        assert_eq!(names.len(), 8);
+        assert!(TreeSpecies::Peach.is_ripe(195.0) && !TreeSpecies::Peach.is_ripe(20.0));
+        assert!(TreeSpecies::LiveOak.is_ripe(300.0) && !TreeSpecies::LiveOak.is_ripe(150.0));
+        assert!(TreeSpecies::Peach.dress(65.0).blooming.0 > 0.5);
     }
 
     #[test]

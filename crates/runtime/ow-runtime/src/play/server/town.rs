@@ -3065,7 +3065,10 @@ impl PlayServer {
                 | Effect::Tune(_)
                 | Effect::Pet(_)
                 | Effect::Treat
-                | Effect::Whistle,
+                | Effect::Whistle
+                | Effect::Sow(_)
+                | Effect::Plant(_)
+                | Effect::Water,
             ) => {
                 if self.mods.answers_for(&id) {
                     format!("{name}: used.")

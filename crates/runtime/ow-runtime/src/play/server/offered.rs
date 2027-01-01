@@ -237,8 +237,11 @@ impl PlayServer {
         if is(self.bench_prompt(player)) {
             return self.bench_sight(player);
         }
-        if is(self.orange_prompt(player, seconds)) {
-            return self.orange_sight(player, seconds);
+        if is(self.fruit_prompt(player, seconds)) {
+            return self.fruit_sight(player, seconds);
+        }
+        if is(self.bed_prompt(peer, player)) {
+            return self.bed_sight(peer, player);
         }
         if is(self.flower_prompt(peer, player)) {
             return self.flower_sight(peer);

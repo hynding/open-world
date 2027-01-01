@@ -9,7 +9,7 @@ use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::{SettingsKeeper, Tilting};
 use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, SaveWish, Settings, StoredGame};
 use ow_built::Escalator;
-use ow_built::{Changes, Lets};
+use ow_built::{Changes, Grove, Lets};
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
@@ -21,10 +21,10 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
-    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Guise, GuiseAsk, Hello,
-    LineReport, MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity,
-    PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S, Refusal, ReplicatedEntity, Roster, ShopLets,
-    Snapshot, Speech, StandIn, Update, Wanted, Welcome, WorldLaws, message_kind,
+    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Growing, Guise, GuiseAsk,
+    Hello, LineReport, MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION,
+    PlayerActivity, PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S, Refusal, ReplicatedEntity,
+    Roster, ShopLets, Snapshot, Speech, StandIn, Update, Wanted, Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_speed::{Measured, Recent};
@@ -75,6 +75,10 @@ pub struct SessionNews {
     pub chat: Vec<Chat>,
     /// How many things have been said in all: it goes up with each.
     pub chat_count: u64,
+    /// The trees that are not as the map has them, and how often that has changed.
+    pub grove: Arc<Grove>,
+    /// See `grove`.
+    pub grove_count: u64,
     /// Another server of the same map that has this player now. The
     /// host connects to it and calls [`Client::move_to_server`].
     pub move_to: Option<MoveTo>,
@@ -1423,6 +1427,12 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Modded) => Modded::decode(&bytes)
                     .map(|modded| self.take_mods(modded))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Growing) => Growing::decode(&bytes)
+                    .map(|told| {
+                        Arc::make_mut(&mut self.session.grove).take_over(told.0);
+                        self.session.grove_count += 1;
+                    })
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Lets) => ShopLets::decode(&bytes)
                     .map(|told| self.session.mods.let_shops(told))

@@ -305,6 +305,7 @@ impl PlayServer {
             players,
             pets: self.kept_pets(),
             marks: self.mending.marks(),
+            garden: self.garden_as_kept(),
             life: self.life_number,
             ended_lives: Vec::new(),
         })

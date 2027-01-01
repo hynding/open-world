@@ -1227,6 +1227,18 @@ impl PlayServer {
                 "{name}: {left} left. R puts up {kind} or takes it down. Q changes it"
             ));
         }
+        if matches!(
+            held.effect,
+            Effect::Sow(_) | Effect::Plant(_) | Effect::Water
+        ) {
+            return Some(match (held.effect, self.bed_state(peer, player)) {
+                // What grows there is told of first.
+                (Effect::Water, Some(state)) => format!("{state}. R waters it"),
+                (Effect::Water, None) => format!("{name}. R waters what you grow"),
+                (Effect::Sow(_), _) => format!("{name}. R digs a bed and sows it"),
+                _ => format!("{name}. R plants it"),
+            });
+        }
         if held.effect == Effect::Mould {
             return Some(format!("{name}. R adds a bucketful to a sandcastle"));
         }

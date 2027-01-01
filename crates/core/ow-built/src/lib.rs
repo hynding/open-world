@@ -43,6 +43,7 @@ mod garden;
 mod glass;
 mod golf;
 mod grounds;
+mod grove;
 mod hall;
 mod hedge;
 mod holes;
@@ -155,6 +156,7 @@ pub use garden::{Blossom, Flower, gardens_look_alike};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
+pub use grove::{Grove, GroveChange, PlantedBy, Young, grown_share, settle, trees_with};
 pub use hall::{
     HALL_FLOOR_LIFT_M, Hall, HallDesk, HallDoor, HallInside, HallSeat, hall_inside, hall_looks,
     hall_room_m, halls,
@@ -207,7 +209,7 @@ pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use runoff::runoff_mesh;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
-pub use species::{Dress, TreeSpecies};
+pub use species::{Dress, Fruit, TreeSpecies};
 pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
 pub use stock::add_stock;
 pub use street_room::StreetRoom;
@@ -221,7 +223,7 @@ pub use tile::{
     Crossroads, GeoPoint, LEANS_MOST, Label, LabelKind, PavedArea, PavedKind, Place, Pole,
     PoleKind, Purpose, Road, RoadKind, RoadPoint, Roof, Round, Standing, Trains, Tree, TreeKind,
 };
-pub use tree::{Perch, hides_climbers, perch_in, trunk_tapers};
+pub use tree::{Perch, TREE_LIMBS, hides_climbers, limb_at, perch_in, trunk_tapers};
 pub use trim::balconies;
 pub use verge::{Planting, planting_at, verge_beside_m};
 pub use wares::Wares;
