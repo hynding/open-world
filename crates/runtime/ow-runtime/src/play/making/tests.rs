@@ -405,6 +405,9 @@ impl Player {
         let deeds = self.choose(choice);
         assert!(matches!(deeds[..], [Deed::Write | Deed::Name]), "{deeds:?}");
         assert!(!self.workshop.is_open());
+        if let Some(asked) = self.workshop.asks_for() {
+            known(&format!("{asked}: {text}"));
+        }
         self.with(|workshop, around, store| workshop.named(text, around.here.as_ref(), store));
     }
 

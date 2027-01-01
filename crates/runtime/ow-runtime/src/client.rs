@@ -274,6 +274,15 @@ impl SessionNews {
             (None, None) => String::new(),
         }
     }
+
+    /// Whether all there is to say about the connection is that it is slow, which can wait
+    /// until there is room for it.
+    pub(crate) fn is_only_slow(&self) -> bool {
+        self.refusal.is_none()
+            && self.lost().is_none()
+            && !self.is_coming_back()
+            && self.line.silent_s <= SILENT_TOLD_S
+    }
 }
 
 /// How long nothing has to arrive before the player is told, in seconds.
@@ -2728,6 +2737,7 @@ mod tests {
             ..SessionNews::default()
         };
         assert!(news.is_coming_back() && news.standing().contains("lost"));
+        assert!(!news.is_only_slow());
         // The word to move and the close came in one frame.
         news.move_to = Some(MoveTo {
             server_name: "East".to_owned(),
@@ -2736,6 +2746,7 @@ mod tests {
         assert_eq!(news.lost(), None);
         assert!(!news.is_coming_back());
         assert_eq!(news.standing(), "");
+        assert!(news.is_only_slow());
         // The other server cannot be reached, so the player stays, and it counts.
         let mut client = Client::new(ClientPorts::null());
         client.session = news;

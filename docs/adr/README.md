@@ -656,3 +656,5 @@ core crate, and any exception to the engineering standards.
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
+| [1600](1600-the-letter-board-types-whole-sentences.md) | The letter board types whole sentences |
+| [1601](1601-what-is-told-keeps-off-lists-map-and-bars.md) | What is told keeps off lists, the map and the bars |
