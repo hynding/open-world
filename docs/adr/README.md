@@ -607,3 +607,6 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1400](1400-the-camera-keeps-to-the-middle-of-a-storm-drain.md) | The camera keeps to the middle of a storm drain |
+| [1401](1401-waves-and-rips-are-for-open-shores.md) | Waves and rip currents are for open shores |
+| [1402](1402-nobody-swims-up-through-what-floats-over-them.md) | Nobody swims up through what floats over them |

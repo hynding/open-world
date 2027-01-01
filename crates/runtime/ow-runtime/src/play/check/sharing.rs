@@ -179,7 +179,9 @@ impl Two {
 
     /// Presses E once it is said to do this.
     pub(super) fn uses(&mut self, seat: usize, offers: &str) -> Result<PlayerStatus, String> {
-        self.until(offers, seat, OFFERED_S, |told| told.prompt == offers)?;
+        self.until(offers, seat, OFFERED_S, |told| {
+            told.prompt.ends_with(offers)
+        })?;
         self.press(seat);
         Ok(self.status(seat))
     }

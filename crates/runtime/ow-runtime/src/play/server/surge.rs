@@ -252,14 +252,8 @@ impl Inflow {
     /// Whether the open sea lies before a place, with the sea at `level_m`: the way the waves
     /// come from there is water. What is not known counts as water.
     pub(super) fn is_open(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> bool {
-        let frame = LocalFrame::at(place);
-        let (east, north) = self.surf.toward();
-        OPEN_FOR_M.iter().all(|far_m| {
-            let out = DVec3::new(-east * far_m, 0.0, north * far_m);
-            let to = Geodetic::from_ecef(frame.to_world(out));
-            let bed_m = ground.height_m(to.latitude_rad, to.longitude_rad);
-            bed_m.is_none_or(|bed_m| bed_m < level_m)
-        })
+        let bed_m = |latitude_rad, longitude_rad| ground.height_m(latitude_rad, longitude_rad);
+        lies_open(place, self.surf.toward(), level_m, &bed_m)
     }
 
     /// What the breaking waves make of the water at a place where the sea is `depth_m` metres
@@ -301,6 +295,23 @@ impl Inflow {
     pub(super) fn pulls_out(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> bool {
         self.out_m_s(place, ground, level_m) >= self.rips.tells_from_m_s
     }
+}
+
+/// Whether there is water before a place as far as [`OPEN_FOR_M`], with the sea at `level_m`.
+/// `toward` is the way the waves run, as shares of a metre east and north, and `bed_m` how high
+/// the ground is at a latitude and longitude in radians, in metres, where that is known.
+fn lies_open(
+    place: Geodetic,
+    (east, north): (f64, f64),
+    level_m: f64,
+    bed_m: &dyn Fn(f64, f64) -> Option<f64>,
+) -> bool {
+    let frame = LocalFrame::at(place);
+    OPEN_FOR_M.iter().all(|far_m| {
+        let out = DVec3::new(-east * far_m, 0.0, north * far_m);
+        let to = Geodetic::from_ecef(frame.to_world(out));
+        bed_m(to.latitude_rad, to.longitude_rad).is_none_or(|bed_m| bed_m < level_m)
+    })
 }
 
 /// How deep the sea is at a place with its surface at `level_m`, in metres, if the ground is
@@ -550,5 +561,28 @@ impl PlayServer {
             "Tsunami advisory: leave the beach and the water, and get to higher ground.",
             seconds + TOLD_FOR_S * 2.0,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waves_come_to_an_open_beach_and_not_into_a_harbour() {
+        // Waves run east, to a shore that lies north and south. A harbour south of the
+        // beach has a mole 120 to 200 m out.
+        let beach = Geodetic::from_degrees(34.01, -118.49, 0.0);
+        let harbour = Geodetic::from_degrees(33.99, -118.49, 0.0);
+        let bed_m = |latitude_rad: f64, longitude_rad: f64| {
+            let out_m = (beach.longitude_rad - longitude_rad) * 5_290_000.0;
+            let is_mole = latitude_rad < 34.0_f64.to_radians() && (120.0..200.0).contains(&out_m);
+            Some(if is_mole || out_m < -5.0 { 3.0 } else { -4.0 })
+        };
+        assert!(lies_open(beach, (1.0, 0.0), 0.0, &bed_m));
+        assert!(!lies_open(harbour, (1.0, 0.0), 0.0, &bed_m));
+        // With the mole under water the sea comes in.
+        assert!(lies_open(harbour, (1.0, 0.0), 3.5, &bed_m));
+        assert!(lies_open(harbour, (1.0, 0.0), 0.0, &|_, _| None));
     }
 }

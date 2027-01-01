@@ -90,7 +90,7 @@ impl Piece {
     }
 
     /// The way from a place in it to its middle, level.
-    fn to_middle(&self, at: DVec3) -> DVec3 {
+    fn to_middle(self, at: DVec3) -> DVec3 {
         let own = self.own(at);
         let aside = match self {
             Self::Chamber(..) => Vec3::new(own.x, 0.0, own.z),
