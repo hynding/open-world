@@ -212,6 +212,11 @@ impl PlayServer {
             .map(|(peer, _)| peer)
     }
 
+    /// Whether a player stands by a tent that is up.
+    pub(in crate::play::server) fn stands_by_a_tent(&self, player: &Player) -> bool {
+        self.tent_by(player).is_some()
+    }
+
     /// What the use control would do by a tent.
     pub(in crate::play::server) fn tent_prompt(
         &self,

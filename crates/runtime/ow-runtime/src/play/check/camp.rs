@@ -96,6 +96,8 @@ pub fn check_camp(physics: Box<dyn PhysicsPort>) -> Result<CampReport, String> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::Moment;
+    use super::super::treetops::with_helicopter;
     use super::*;
     use ow_null::NullPhysics;
 
@@ -104,5 +106,31 @@ mod tests {
         let report = check_camp(Box::new(NullPhysics::new())).unwrap();
         let (tent_h, car_h) = report.slept_h;
         assert!((9.0..11.0).contains(&tent_h) && car_h > 5.0, "{report:?}");
+    }
+
+    #[test]
+    fn a_tent_comes_before_a_helicopter_that_stands_farther_off() {
+        let coast = Coast::new().unwrap();
+        // Near enough to be got into from beside the tent, in metres east and north.
+        let mut save = with_helicopter(&coast, (3.5, -4.2));
+        save.belongings = vec![("tent".to_owned(), 1)];
+        let mut session = Session::start(Box::new(NullPhysics::new()), coast, |config| {
+            config.load = Some(save);
+            let _ = config.rules.set("ecology.plants", 0.0);
+        })
+        .unwrap();
+        let on_foot = |m: &Moment| m.activity == PlayerActivity::OnFoot;
+        session.until("standing", 20.0, on_foot).unwrap();
+        session.set(|input| input.heading_rad = -0.7);
+        session.run("turning", 0.3).unwrap();
+        let prompt = session.status().prompt;
+        assert!(prompt.contains("helicopter"), "before: {prompt:?}");
+        let said = uses_tent(&mut session).unwrap();
+        session.run("standing by it", 6.5).unwrap();
+        let prompt = session.status().prompt;
+        assert!(
+            prompt.contains("sleep in your tent"),
+            "after: {prompt:?}, {said:?}"
+        );
     }
 }
