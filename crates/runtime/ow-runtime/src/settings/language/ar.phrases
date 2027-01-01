@@ -4440,3 +4440,16 @@ Drift: {} m = انجراف: {} م
 You jumped {} m deep and opened {} m up = هبطت {} م وفتحت المظلة على ارتفاع {} م
 Close to the ground for {} m = قريبا من الأرض لمسافة {} م
 Your best yet = أفضل ما حققته حتى الآن
+
+## Trouble in the streets
+The wind has blown a tree down over the road, {} m to the {} = أسقطت الريح شجرة على الطريق، على بعد {} م إلى {}
+R chops at the fallen tree = R يضرب الشجرة الساقطة بالفأس
+The road is free again. Drivers thank you = الطريق سالك من جديد. السائقون يشكرونك
+The fire crew has cleared the tree away = أزال رجال الإطفاء الشجرة
+The traffic lights {} m to the {} flash red. Stop there and go in turn = إشارات المرور على بعد {} م إلى {} تومض بالأحمر. توقف هناك وامض بالدور
+The traffic lights work again = عادت إشارات المرور إلى العمل
+The police are after a car, {} m to the {}. Keep out of its way, or stop it = الشرطة تلاحق سيارة على بعد {} م إلى {}. ابتعد عن طريقها أو أوقفها
+The police have stopped the driver who ran from them = أوقفت الشرطة السائق الهارب
+You stopped the driver who ran from the police. They give you {} = أوقفت السائق الهارب من الشرطة. أعطوك {}
+The driver has got away from the police = أفلت السائق من الشرطة
+What I was told = ما قيل لي

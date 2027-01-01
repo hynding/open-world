@@ -85,6 +85,8 @@ pub(super) enum Page {
     Messages,
     Jobs,
     Stunts,
+    /// What the player was told of late.
+    Told,
 }
 
 /// Where a cab goes.
@@ -109,11 +111,18 @@ pub(super) enum Cab {
     There { to: To, cents: i64, paid: bool },
 }
 
+/// How many things a phone keeps that its owner was told on the screen.
+const MOST_TOLD: usize = 8;
+/// The line that leads to the messages.
+const MESSAGES_LINE: &str = "4 Messages";
+
 /// A player's phone.
 #[derive(Debug, Clone, Default)]
 pub(super) struct Phone {
     /// The last messages, newest last, with the time of day each came.
     messages: VecDeque<(String, String)>,
+    /// What they were told on the screen, in the same way.
+    told: VecDeque<(String, String)>,
     pub(super) cab: Option<Cab>,
     /// What its owner is called, as others see it: nothing if that is not known.
     owner: String,
@@ -153,6 +162,28 @@ fn moon_words(lit_share: f64, is_waxing: bool) -> &'static str {
 }
 
 impl PlayServer {
+    /// Keeps what the players are told on the screen, for whoever missed it.
+    pub(super) fn keep_what_was_told(&mut self, seconds: f64) {
+        let at = clock_text(self.weather_model.local_hour(self.world_time(seconds)));
+        for player in self.players.values_mut() {
+            let Some((words, _)) = player
+                .said
+                .as_ref()
+                .filter(|(_, until_s)| *until_s > seconds)
+            else {
+                continue;
+            };
+            let told = &mut player.phone.told;
+            if words.is_empty() || told.back().is_some_and(|(_, last)| last == words) {
+                continue;
+            }
+            told.push_back((at.clone(), words.clone()));
+            if told.len() > MOST_TOLD {
+                told.pop_front();
+            }
+        }
+    }
+
     /// Takes the phone out or puts it away.
     pub(super) fn phone_pressed(&mut self, peer: PeerId) {
         if let Some(player) = self.players.get_mut(&peer) {
@@ -260,7 +291,7 @@ impl PlayServer {
                         "1 Weather",
                         "2 Sun, moon and tides",
                         "3 Call a cab",
-                        "4 Messages",
+                        MESSAGES_LINE,
                         "5 Have my car brought",
                     ]
                     .map(str::to_owned),
@@ -330,7 +361,15 @@ impl PlayServer {
                 lines.push(STUNTS_LINE.to_owned());
             }
             Page::Stunts => lines.extend(player.stunts.lines()),
+            Page::Told => {
+                if player.phone.told.is_empty() {
+                    lines.push("Nothing yet.".to_owned());
+                }
+                let told = player.phone.told.iter().rev();
+                lines.extend(told.map(|(at, words)| format!("{at}  {words}")));
+            }
             Page::Messages => {
+                lines.push("1 What I was told".to_owned());
                 if player.phone.messages.is_empty() {
                     lines.push("No messages.".to_owned());
                 }
@@ -412,6 +451,8 @@ impl PlayServer {
             }
             (Page::Home, 7) if self.missions.has_any() => (Page::Jobs, String::new()),
             (Page::Home | Page::Jobs, 7) => (Page::Stunts, String::new()),
+            (Page::Messages, 0) => (Page::Told, String::new()),
+            (Page::Told, 8) => (Page::Messages, String::new()),
             (_, 8) => (Page::Home, String::new()),
             (Page::Jobs, _) => {
                 self.choose_job(peer, line, context);

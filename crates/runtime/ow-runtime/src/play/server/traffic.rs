@@ -24,6 +24,7 @@ mod passing;
 mod patrol;
 mod pumps;
 mod riders;
+pub(super) mod runaway;
 mod schools;
 mod signals;
 mod standing;
@@ -50,11 +51,11 @@ pub(crate) use collection::round_of_tile;
 pub(super) use emergency::{BESIDE_ROAD_M, Responder, Service};
 use emergency::{Errand, PULLS_OVER_M, PULLS_OVER_M_S};
 pub(crate) use junctions::road_marks;
+pub(super) use junctions::{Dark, Stop, stops_of};
 use junctions::{
     GOES_ON_RAD, Junctions, Light, Order, Ring, Turn, before_corner_m_s, class_of, is_corner,
     is_first, is_left, light_for, order,
 };
-pub(super) use junctions::{Stop, stops_of};
 use lines::{Serves, Service as LineService};
 use ow_built::BuiltTile;
 use ow_entity::{Entity, World};
@@ -85,8 +86,8 @@ use riders::{Ride, Rider};
 pub(super) use standing::Spot;
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
-pub(super) use works::Works;
 pub use works::WorksWatch;
+pub(super) use works::{LaneEdge, Works};
 
 /// How near a player a car's place on a lane must be for the car to be
 /// put out, in metres.
@@ -819,7 +820,7 @@ pub(super) struct Traffic {
     cars: Vec<TrafficCar>,
     lights: BTreeMap<TileId, Vec<Light>>,
     /// Whether the lights are out for want of power.
-    dark: bool,
+    dark: Dark,
     settled: BTreeSet<TileId>,
     /// The bus lines there are, and the buses somebody waits for.
     bus_lines: Vec<BusLine>,
@@ -1368,7 +1369,7 @@ impl Traffic {
             lanes: BTreeMap::new(),
             cars: Vec::new(),
             lights: BTreeMap::new(),
-            dark: false,
+            dark: Dark::default(),
             settled: BTreeSet::new(),
             pace: 1.0,
             patrol_share: 0.0,
@@ -1384,7 +1385,7 @@ impl Traffic {
     }
 
     /// The rules traffic keeps, and whether its lights are out.
-    pub(super) fn lights_rules(&self) -> (TrafficRules, bool) {
+    pub(super) fn lights_rules(&self) -> (TrafficRules, Dark) {
         (self.rules, self.dark)
     }
 
@@ -3209,7 +3210,7 @@ impl PlayServer {
     /// Keeps the traffic in step with the tiles and the hour, and drives
     /// it for `dt` seconds.
     pub(super) fn step_traffic(&mut self, dt: f64, context: &mut ServerContext<'_>) {
-        self.traffic.dark = !self.power.is_on();
+        self.traffic.dark.everywhere = !self.power.is_on();
         self.step_collisions(dt, context);
         self.step_fallen_riders(dt, context);
         let seconds = context.clock.simulated_seconds();
@@ -3332,6 +3333,7 @@ impl PlayServer {
         let lies = self.slides.in_the_way().into_iter();
         in_the_way.extend(
             lies.chain(self.hydrants.in_roads())
+                .chain(self.lies_over_roads())
                 .chain(self.gas.leaks().map(|(_, place)| place))
                 .chain(self.blasts.craters())
                 .map(|place| InTheWay {

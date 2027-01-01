@@ -12,6 +12,7 @@
 
 mod by_hand;
 mod by_shot;
+pub(super) mod windfall;
 pub(super) use by_shot::{Glass, PaneKey};
 
 use super::PlayServer;

@@ -4440,3 +4440,16 @@ Drift: {} m = Derrape: {} m
 You jumped {} m deep and opened {} m up = Caíste {} m y abriste a {} m del suelo
 Close to the ground for {} m = Cerca del suelo durante {} m
 Your best yet = Tu mejor marca
+
+## Trouble in the streets
+The wind has blown a tree down over the road, {} m to the {} = El viento ha tirado un árbol sobre la calzada, a {} m al {}
+R chops at the fallen tree = R da hachazos al árbol caído
+The road is free again. Drivers thank you = La calzada vuelve a estar libre. Quienes conducen te lo agradecen
+The fire crew has cleared the tree away = El equipo de bomberos ha retirado el árbol
+The traffic lights {} m to the {} flash red. Stop there and go in turn = Los semáforos a {} m al {} parpadean en rojo. Detente y pasa por turnos
+The traffic lights work again = Los semáforos vuelven a funcionar
+The police are after a car, {} m to the {}. Keep out of its way, or stop it = La policía persigue un coche, a {} m al {}. Apártate de su camino o páralo
+The police have stopped the driver who ran from them = La policía ha detenido a quien huía
+You stopped the driver who ran from the police. They give you {} = Has parado a quien huía de la policía. Te dan {}
+The driver has got away from the police = Quien huía ha escapado de la policía
+What I was told = Lo que me dijeron

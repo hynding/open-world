@@ -144,7 +144,49 @@ impl Works {
     }
 }
 
+/// A place in the middle of the lane by the edge of a road.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) struct LaneEdge {
+    pub(in crate::play::server) at: Geodetic,
+    /// The compass direction traffic goes in there, in radians.
+    pub(in crate::play::server) heading_rad: f64,
+    /// Half of how wide the lane is, in metres.
+    pub(in crate::play::server) half_wide_m: f64,
+}
+
 impl Traffic {
+    /// Places every few metres along the lanes by the edges of the streets within so many
+    /// metres of one of some places in Earth-centred metres. Freeways are not among them.
+    pub(in crate::play::server) fn edges_near(
+        &self,
+        players: &[DVec3],
+        within_m: f64,
+    ) -> Vec<LaneEdge> {
+        let mut found = Vec::new();
+        for lane in self.lanes.values().flatten() {
+            if lane.index + 1 != lane.of || lane.class == RoadClass::Motorway {
+                continue;
+            }
+            let first_m = lane.start_back_m + FROM_ENDS_M;
+            let last_m = lane.length_m - lane.end_back_m - FROM_ENDS_M;
+            let steps = ((last_m - first_m) / CONES_EVERY_M).max(-1.0);
+            for step in 0..(steps + 1.0) as u32 {
+                let gone_m = first_m + f64::from(step) * CONES_EVERY_M;
+                let Some((at, heading_rad)) = on_lane(lane, gone_m, 0.0) else {
+                    continue;
+                };
+                if nearest_m(players, at.to_ecef()) <= within_m {
+                    found.push(LaneEdge {
+                        at,
+                        heading_rad,
+                        half_wide_m: lane.half_wide_m,
+                    });
+                }
+            }
+        }
+        found
+    }
+
     /// Whether a place so far along a lane's line is in works or just before
     /// or after them.
     pub(super) fn is_closed(

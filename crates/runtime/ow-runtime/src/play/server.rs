@@ -1839,6 +1839,9 @@ impl PlayServer {
             .and_then(|()| surprise_rules.bees.apply(&rules))
             .and_then(|()| surprise_rules.landing.apply(&rules))
             .and_then(|()| surprise_rules.sinkhole.apply(&rules))
+            .and_then(|()| surprise_rules.windfall.apply(&rules))
+            .and_then(|()| surprise_rules.signals.apply(&rules))
+            .and_then(|()| surprise_rules.getaway.apply(&rules))
             .and_then(|()| surprise_rules.air_show.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
@@ -2239,6 +2242,10 @@ impl PlayServer {
             self.surprises.rules.bees.rule_set(),
             self.surprises.rules.landing.rule_set(),
             self.surprises.rules.sinkhole.rule_set(),
+            self.surprises.rules.windfall.rule_set(),
+            self.surprises.rules.signals.rule_set(),
+            self.surprises.rules.getaway.rule_set(),
+            self.stunt_counts.rule_set(),
             self.surprises.rules.air_show.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
@@ -5194,6 +5201,7 @@ impl ServerModule for PlayServer {
             self.step_laps(dt, context);
             self.step_occasions(dt, context);
             self.step_surprises(dt, context);
+            self.keep_what_was_told(context.clock.simulated_seconds());
             self.step_berths(context);
             self.step_quake(context);
             self.step_slides(dt, context);

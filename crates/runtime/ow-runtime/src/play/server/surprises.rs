@@ -1,24 +1,29 @@
 //! What happens near a player that nobody planned: a walker who has lost their way in the
 //! hills, bees that have left their hive, an aeroplane that has to come down where there is
-//! room, and a road that falls in.
+//! room, a road that falls in, a tree that is blown down over one, and traffic lights that
+//! fail, and a driver who runs from the police.
 //!
 //! There is one of each at the most at a time, and any player can take part. A tool or a check
 //! has one happen by putting a [`Surprise`] in the server's world.
 
 mod bees;
+mod getaway;
 mod hiker;
 mod landing;
+mod signals;
 mod sinkhole;
+mod windfall;
 
 use super::{PlayServer, Player};
 use crate::ServerContext;
-use ow_agents::LostHikerRules;
+use ow_agents::{GetawayRules, LostHikerRules};
 use ow_character::Mode;
-use ow_destruction::SinkholeRules;
+use ow_destruction::{SinkholeRules, WindfallRules};
 use ow_flight::{AirShowRules, ForcedLandingRules};
 use ow_geo::Geodetic;
 use ow_math::SeededRng;
 use ow_port_net::PeerId;
+use ow_traffic::SignalFaultRules;
 use ow_wildlife::{BeeMood, BeeRules};
 
 /// How often it is looked whether something is to happen, in ticks.
@@ -42,6 +47,12 @@ pub enum Surprise {
     Ditching,
     /// A road falls in.
     Sinkhole,
+    /// A tree is blown down over a road.
+    Windfall,
+    /// The traffic lights of a junction fail.
+    FailingLights,
+    /// A driver runs from the police.
+    Getaway,
 }
 
 /// What there is of all this in a session, kept as a resource of the server's world for checks
@@ -77,6 +88,28 @@ pub struct SurpriseWatch {
     pub sinkhole: Option<(Geodetic, f64, bool)>,
     /// How many roads have fallen in.
     pub sinkholes: u32,
+    /// Where a tree falls or lies over a road, and whether it lies.
+    pub fallen_tree: Option<(Geodetic, bool)>,
+    /// Where a driver is who runs from the police, and whether they are held.
+    pub getaway: Option<(Geodetic, bool)>,
+    /// How many police cars are after them.
+    pub chasing: usize,
+    /// How many have run, how many of them were stopped, how many got away, and how many a
+    /// player has stopped.
+    pub getaways: u32,
+    /// See `getaways`.
+    pub getaways_stopped: u32,
+    /// See `getaways`.
+    pub getaways_lost: u32,
+    /// See `getaways`.
+    pub getaways_by_players: u32,
+    /// Where the traffic lights of a junction fail.
+    pub failing_lights: Option<Geodetic>,
+    /// How many trees the wind has brought down over roads, and how many of them have been
+    /// cleared away by somebody.
+    pub trees_down: u32,
+    /// See `trees_down`.
+    pub trees_cleared: u32,
 }
 
 /// The rules of all of them.
@@ -86,6 +119,9 @@ pub(super) struct Rules {
     pub(super) bees: BeeRules,
     pub(super) landing: ForcedLandingRules,
     pub(super) sinkhole: SinkholeRules,
+    pub(super) windfall: WindfallRules,
+    pub(super) signals: SignalFaultRules,
+    pub(super) getaway: GetawayRules,
     pub(super) air_show: AirShowRules,
 }
 
@@ -100,6 +136,9 @@ pub(super) struct Surprises {
     bees: bees::Swarms,
     landing: landing::Landings,
     holes: sinkhole::Sinkholes,
+    windfalls: windfall::Windfalls,
+    failing: signals::Failing,
+    getaways: getaway::Getaways,
     watch: SurpriseWatch,
 }
 
@@ -114,6 +153,9 @@ impl Surprises {
             bees: bees::Swarms::default(),
             landing: landing::Landings::default(),
             holes: sinkhole::Sinkholes::default(),
+            windfalls: windfall::Windfalls::default(),
+            failing: signals::Failing::default(),
+            getaways: getaway::Getaways::default(),
             watch: SurpriseWatch::default(),
         }
     }
@@ -125,6 +167,9 @@ impl Surprises {
             Surprise::Bees => self.bees.has_one(),
             Surprise::Landing | Surprise::Ditching => self.landing.has_one(),
             Surprise::Sinkhole => self.holes.has_one(),
+            Surprise::Windfall => self.windfalls.has_one(),
+            Surprise::FailingLights => self.failing.has_one(),
+            Surprise::Getaway => self.getaways.has_one(),
         }
     }
 
@@ -189,6 +234,9 @@ impl PlayServer {
                 self.look_for_bees(asked, context);
                 self.look_for_landings(asked, looked_s, context);
                 self.look_for_sinkholes(asked, looked_s, context);
+                self.look_for_windfalls(asked, looked_s, context);
+                self.look_for_failing_lights(asked, looked_s, context);
+                self.look_for_getaways(asked, looked_s, context);
             }
             self.surprises.wanted = self
                 .surprises
@@ -202,6 +250,8 @@ impl PlayServer {
         self.bees_go_on(dt, context);
         self.landing_goes_on(dt, context);
         self.sinkhole_goes_on(dt, context);
+        self.windfall_goes_on(dt, context);
+        self.getaway_goes_on(dt, context);
         context.world.insert_resource(self.surprises.watch.clone());
     }
 
