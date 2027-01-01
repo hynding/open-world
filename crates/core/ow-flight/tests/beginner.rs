@@ -237,7 +237,6 @@ fn a_beginner_lands_nine_times_out_of_ten_with_the_steady_hand() {
     for make in [PlaneMake::Light, PlaneMake::Jet] {
         let (with, wrong) = out_of_ten(make, Some(SteadyRules::default()));
         let (without, _) = out_of_ten(make, None);
-        println!("{make:?}: {with} of ten with the steady hand, {without} without");
         assert!(with >= 9.0, "{make:?}: {with} of ten, {wrong:?}");
         assert!(with >= without + 0.5, "{make:?}: {with} and {without}");
     }

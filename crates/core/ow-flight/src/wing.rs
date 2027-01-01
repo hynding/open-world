@@ -18,6 +18,9 @@ const BANKS_FROM_M: f64 = 4.0;
 const WHEELS_FOLLOW_M: f64 = 0.3;
 const FOLLOW_BELOW_SHARE: f64 = 0.6;
 const FOLLOW_SLOWER_THAN_M_S: f64 = 1.5;
+/// Wheels that come down on the ground faster than this touch it, and do not only follow it, in
+/// metres per second.
+const MEETS_FROM_M_S: f64 = 0.2;
 /// How quickly the nose swings to face the way the wing is going, per second.
 const WEATHERCOCK_PER_S: f64 = 3.0;
 /// The tangent of the steepest bank for which the nose is turned all the way into a turn.
@@ -453,14 +456,17 @@ impl Flyer {
         let area = wing.area_m2.max(1e-3);
         // Air this thin still turns a craft as told; thinner air does less and less.
         let thickness = (air.density_kg_m3 / STEERS_FROM_KG_M3).clamp(0.0, 1.0);
+        let mut met_m_s = None;
         if let Some(ground) = ground_m
             && self.stays_down(wing, brake, air, ground)
         {
+            met_m_s = (self.velocity.y < -MEETS_FROM_M_S).then_some(-self.velocity.y);
             self.position.y = ground;
             self.velocity.y = 0.0;
         }
         let mut report = FlightReport {
             on_ground: ground_m.is_some_and(|ground| self.position.y <= ground + 1e-3),
+            touchdown_m_s: met_m_s,
             ..FlightReport::default()
         };
         for _ in 0..count {

@@ -221,7 +221,9 @@ fn meet(
         flyer.velocity = DVec3::new(0.0, flyer.velocity.y.min(0.0), 0.0);
         return;
     }
-    if !report.on_ground || *wrecked {
+    // Wheels may meet the ground and leave it again within one step.
+    let met = report.on_ground || report.touchdown_m_s.is_some();
+    if !met || *wrecked {
         return;
     }
     if let Some(sink) = report.touchdown_m_s {
