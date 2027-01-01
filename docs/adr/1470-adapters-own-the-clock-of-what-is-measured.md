@@ -24,7 +24,7 @@ slow version is only noticed by whoever measures again. Core crates read no cloc
 
 ## Consequences
 
-- F3 or Settings, Screen, Speed and battery shows a page over the game: what each system takes,
+- F3 or Settings, Screen, More for the screen shows a page over the game: what each system takes,
   memory, how much there is of what, and how finely the world is drawn. Parts that take a quarter of
   a frame or more are red. On a small screen the lines that say least are left out.
 - The same numbers can be written to a file, which says nothing of who plays.
