@@ -20,6 +20,7 @@ use crate::ruin::{add_bays, add_fallen, clear_ruins, is_fallen};
 use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::solar_tables::add_solar_tables;
 use crate::species::Habit;
+use crate::sun_roof::{add_frames, is_sun_roof, piles_of};
 use crate::tree::add_near_tree;
 use crate::trim::add_balconies;
 use crate::wings::add_wings;
@@ -857,7 +858,7 @@ pub(crate) type Hole = (f64, f64, f64, f64);
 /// The piles under a deck.
 pub(crate) struct Piles {
     /// The way their rows run, one metre long.
-    along: (f64, f64),
+    pub(crate) along: (f64, f64),
     /// Half of how thick each is, in metres.
     pub(crate) half_m: f64,
     /// The middle of each, in metres as the corners are.
@@ -932,15 +933,14 @@ pub(crate) fn piles_under(corners: &[(f64, f64)], deep_m: f64) -> Option<Piles> 
     })
 }
 
-/// Adds what is under a deck: its underside and the piles it stands on,
-/// which go `deep_m` metres down. `corners` run counter-clockwise, in
-/// metres from the site, which is as high as the underside. `has_pile` says
-/// which of the piles are there.
+/// Adds what is under a deck: its underside and the piles it stands on, which go `deep_m`
+/// metres down. `corners` run counter-clockwise, in metres from the site, which is as high as
+/// the underside. `has_pile` says which of the piles are there.
 fn add_underside(
     mesh: &mut BuiltMesh,
     site: &Site,
     corners: &[(f64, f64)],
-    deep_m: f64,
+    (piles, deep_m): (Option<Piles>, f64),
     color: [f32; 4],
     has_pile: &dyn Fn(usize) -> bool,
 ) {
@@ -953,7 +953,7 @@ fn add_underside(
     for [a, b, c] in triangulate(corners) {
         mesh.join([pick(a), pick(c), pick(b)]);
     }
-    let Some(piles) = piles_under(corners, deep_m) else {
+    let Some(piles) = piles else {
         return;
     };
     let (along, half) = (piles.along, piles.half_m);
@@ -1359,7 +1359,8 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
         }
         _ => {
             if building.roof == Roof::Deck {
-                add_underside(mesh, &site, &corners, rise, wall, has_pile);
+                let piles = (piles_of(building, &corners), rise);
+                add_underside(mesh, &site, &corners, piles, wall, has_pile);
             }
             let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
             mesh.level(
@@ -1368,6 +1369,9 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
                 &|(east, north)| site.world(east, north, wall_height),
                 roof,
             );
+            if near.is_some() && is_sun_roof(building) {
+                add_frames(mesh, &site, &corners, wall_height);
+            }
             // Nothing stands on a deck but what people put there.
             if let Some(tile) = near.filter(|_| building.roof != Roof::Deck) {
                 let pads = pads_on(tile, &site, base);

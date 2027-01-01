@@ -28,6 +28,9 @@ const AWNING_LIFT_M: f32 = 0.08;
 const HEM_M: f32 = 0.1;
 /// How far out the shelf under the window goes, in metres.
 const SHELF_M: f32 = 0.28;
+/// Where the top of the fan on the roof is: to the right of the middle, over the ground and behind
+/// the middle, in metres.
+pub(crate) const FAN_AT_M: Vec3 = Vec3::new(-0.375, TRUCK_M.y, 0.0);
 /// How high the fan on the roof is, in metres.
 const FAN_M: f32 = 0.2;
 /// The radius and width of its wheels, in metres.
@@ -209,7 +212,12 @@ fn push_as_built(mesh: &mut MeshData, color: [f32; 4]) {
         );
     }
     // What the roof carries: the fan over the kitchen.
-    part((-0.7, top, -0.35), (-0.05, top + FAN_M, 0.35), STEEL);
+    let (fan, half) = (FAN_AT_M, 0.35);
+    part(
+        (fan.x - half, top, fan.z - half),
+        (fan.x + half, top + FAN_M, fan.z + half),
+        STEEL,
+    );
     // The awning, in stripes, seen from above and from below.
     let long = (window_to - window_from) / f32::from(STRIPES);
     let (out, rises) = AWNING_M;

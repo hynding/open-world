@@ -17,6 +17,7 @@ mod buses;
 mod cabs;
 mod collection;
 mod emergency;
+mod galas;
 mod ice_cream;
 mod junctions;
 mod lines;
@@ -250,6 +251,8 @@ pub struct TrafficWatch {
     pub at_schools: usize,
     /// How many times one has let somebody out or in there.
     pub school_stops: u32,
+    /// How many times a car let guests out before a hall, or took them in.
+    pub hall_stops: u32,
     /// How many times one has stood somewhere and gone on.
     pub ice_cream_stops: u32,
     /// How many ice creams were bought.
@@ -496,6 +499,8 @@ struct Lane {
     /// Where cars stop before a school, and whether there is one near.
     school: Option<schools::SchoolStop>,
     is_near_school: bool,
+    /// Where guests get out before a hall.
+    gala: Option<galas::GalaStop>,
     /// Where the middle of its road begins and ends in its direction of travel, in
     /// Earth-centred metres at sea level.
     begins: DVec3,
@@ -865,6 +870,8 @@ pub(super) struct Traffic {
     /// are, in Earth-centred metres, each with whether they stand still.
     ice_cream: IceCreamRules,
     sells_ice_cream: bool,
+    /// Evenings on which guests are driven to a hall.
+    galas: galas::Galas,
     /// How schools are come to, and whether it is the hour for that.
     schools: SchoolRules,
     school_run: bool,
@@ -1365,6 +1372,7 @@ impl Traffic {
             sells_ice_cream: false,
             schools,
             school_run: false,
+            galas: galas::Galas::default(),
             school_hour: None,
             fills_since_roads: 0,
             waiting: Vec::new(),
@@ -1614,6 +1622,7 @@ impl Traffic {
                     ice_cream_m: Vec::new(),
                     school: None,
                     is_near_school: false,
+                    gala: None,
                     begins: middle(entry).unwrap_or(start),
                     ends: middle(exit).unwrap_or(end),
                     ring: road.round.as_ref().map(Ring::of),
@@ -1632,6 +1641,7 @@ impl Traffic {
         sweeping::add_rounds(&mut lanes, tile_seed);
         ice_cream::add_rounds(&mut lanes, tile_seed);
         schools::add_gates(tile, &mut lanes, &self.schools, tile_seed);
+        galas::add_halls(&mut lanes, &self.galas, tile_seed);
         self.lanes.insert(tile.id, lanes);
         self.corners.insert(tile.id, lines::corners_of(tile));
         self.lights.insert(tile.id, lights);
@@ -1709,7 +1719,7 @@ impl Traffic {
         };
         self.fills_since_roads = self.fills_since_roads.saturating_add(1);
         let has_every_road = self.fills_since_roads > ICE_CREAM_AFTER_FILLS;
-        let more_for_schools = self.more_for_schools();
+        let more_for_schools = (self.more_for_schools(), self.more_for_galas());
         let lanes = &mut self.lanes;
         let collecting = &self.collecting;
         let sweeping = &self.sweeping;
@@ -2897,10 +2907,16 @@ impl Traffic {
             let stands_s = match car.ride {
                 Ride::Bus => self.rules.bus_stands_s,
                 Ride::IceCreamTruck => self.ice_cream.stand_s(self.has_customer(car)),
-                Ride::Car => self.schools.stops_for_s(car.id).unwrap_or(0.0),
+                Ride::Car => self
+                    .guests_take_s(car)
+                    .or_else(|| self.schools.stops_for_s(car.id))
+                    .unwrap_or(0.0),
                 _ => self.collection.stands_s,
             };
-            let there_m = self.there_within_m(car);
+            let there_m = self
+                .hall_line_m(car)
+                .unwrap_or_else(|| self.there_within_m(car));
+            let lane_has_hall = lane.gala.is_some() && self.is_for_gala(car);
             let Some(car) = self.cars.get_mut(index) else {
                 continue;
             };
@@ -2916,6 +2932,7 @@ impl Traffic {
             {
                 match car.ride {
                     Ride::Bus => self.watch.bus_stops += 1,
+                    Ride::Car if lane_has_hall => self.watch.hall_stops += 1,
                     Ride::Car => self.watch.school_stops += 1,
                     Ride::IceCreamTruck => self.watch.ice_cream_stops += 1,
                     _ => self.watch.houses_emptied += 1,
@@ -3264,6 +3281,8 @@ impl PlayServer {
         let (waiting, buying) = (self.who_waits(), self.who_buys());
         self.traffic.see_who_waits(are_out, waiting, buying);
         self.traffic.set_school_run(self.is_school_run(seconds));
+        let gala = self.gala_phase(seconds);
+        self.traffic.set_gala(gala);
         for bell in self.traffic.school_bells(hour) {
             self.noise.make(NoiseKind::SchoolBell, bell, 0.0);
         }
@@ -3283,7 +3302,9 @@ impl PlayServer {
             );
             self.traffic.since_filled = 0;
             let players = self.watchers();
-            let share = share_on_road(hour) * self.traffic.rules.density.max(0.0);
+            let share = share_on_road(hour, self.is_school_holiday(seconds))
+                * self.traffic.rules.density.max(0.0)
+                * self.traffic.galas.rules.traffic(gala);
             let before = self.traffic.count();
             let trucks = self.traffic.trucks();
             self.traffic.begin_rounds(self.local_hours(seconds));

@@ -7,6 +7,8 @@ use ow_math::{DVec3, SeededRng, wrap_angle};
 const THERE_M: f64 = 0.6;
 /// The shortest and longest it stands at a spot, in seconds.
 const STANDS_S: (f64, f64) = (4.0, 16.0);
+/// How long it stands on its way to a neighbour's ground, as a share of that.
+const STRAY_LINGERS: f64 = 0.1;
 /// How quickly it gains and loses speed, in metres per second squared.
 const GAINS_M_S2: f64 = 7.0;
 /// How quickly it turns, in radians per second.
@@ -67,12 +69,13 @@ impl Animal {
     }
 
     /// One step over the ground at up to the speeds of its kind: `walk` and
-    /// `run`, in metres per second.
+    /// `run`, in metres per second. It goes to spots so far from the centre of the group, and
+    /// stands at them for a share of the usual time.
     fn go(
         &mut self,
         dt: f64,
         (walk, run): (f64, f64),
-        (centre, spread_m): (DVec3, f64),
+        (centre, spread_m, lingers): (DVec3, f64, f64),
         rng: &mut SeededRng,
     ) {
         self.spent_s = (self.spent_s - dt).max(0.0);
@@ -96,7 +99,7 @@ impl Animal {
             let to_go = flat(spot - self.position);
             if to_go.length() <= THERE_M {
                 self.spot = None;
-                self.rest_s = rng.range(STANDS_S.0, STANDS_S.1);
+                self.rest_s = rng.range(STANDS_S.0, STANDS_S.1) * lingers;
                 (DVec3::ZERO, 0.0)
             } else {
                 (to_go, walk)
@@ -132,8 +135,13 @@ impl Group {
             self.bound_for = self.centre;
         }
         let centre = self.centre;
+        let lingers = if self.strays.is_some() {
+            STRAY_LINGERS
+        } else {
+            1.0
+        };
         for animal in &mut self.animals {
-            animal.go(dt, (walk, run), (centre, spread_m), &mut self.rng);
+            animal.go(dt, (walk, run), (centre, spread_m, lingers), &mut self.rng);
         }
         // They give each other room.
         for index in 1..self.animals.len() {

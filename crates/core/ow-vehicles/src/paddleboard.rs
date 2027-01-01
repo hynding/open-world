@@ -150,6 +150,7 @@ impl Paddleboard {
         let pushed = BoatControls {
             throttle: ahead,
             helm: 0.0,
+            trim: 0.0,
         };
         let turn = aside * rules.turn_rate_rad_s * pull;
         if !self.hull.aground {
@@ -169,7 +170,11 @@ mod tests {
     const DT: f64 = 1.0 / 60.0;
 
     fn paddle(board: &mut Paddleboard, seconds: f64, throttle: f64, helm: f64) {
-        let controls = BoatControls { throttle, helm };
+        let controls = BoatControls {
+            throttle,
+            helm,
+            trim: 0.0,
+        };
         for _ in 0..(seconds / DT).round() as u32 {
             board.step(DT, &PaddleboardRules::realistic(), &controls, 0.0, 10.0);
         }
@@ -215,6 +220,7 @@ mod tests {
         let ahead = BoatControls {
             throttle: 1.0,
             helm: 0.0,
+            trim: 0.0,
         };
         for _ in 0..60 {
             board.step(DT, &rules, &ahead, 0.0, 0.03);
@@ -223,6 +229,7 @@ mod tests {
         let bad = BoatControls {
             throttle: f64::NAN,
             helm: f64::INFINITY,
+            trim: 0.0,
         };
         board.step(DT, &rules, &bad, 0.0, 10.0);
         board.step(f64::NAN, &rules, &bad, 0.0, 10.0);

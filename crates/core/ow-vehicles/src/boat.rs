@@ -14,6 +14,31 @@ const THRUST_STEER_SHARE: f64 = 0.35;
 /// How quickly the hull takes up the height of the water, per second. A
 /// swell is long and slow, and a small hull lies on it within centimetres.
 const HEAVE_PER_S: f64 = 10.0;
+/// Between these speeds a planing hull climbs out of the water, in metres per second.
+const PLANES_M_S: (f64, f64) = (4.0, 9.0);
+/// How high the bow stands while the hull climbs over its own wave, and once it planes, in
+/// radians, and how much the trim adds to that while it planes.
+const CLIMBS_RAD: f64 = 0.11;
+const PLANES_RAD: f64 = 0.035;
+const TRIM_RAD: f64 = 0.055;
+/// How quickly the engine's leg goes up and down, in shares of its way from the middle per
+/// second.
+const TRIMS_PER_S: f64 = 0.7;
+/// The trim at which the hull runs easiest, and the share of its drag that is gone there.
+const EASIEST_TRIM: f64 = 0.55;
+const EASIEST_LESS: f64 = 0.2;
+/// With more trim than this the bow goes up and down: how far at most, in radians, and how
+/// often, in radians of its swing per second. How much more drag that costs.
+const BOUNCES_FROM: f64 = 0.72;
+const BOUNCES_RAD: f64 = 0.06;
+const BOUNCES_RAD_S: f64 = 7.5;
+const BOUNCES_COST: f64 = 0.35;
+/// How much more drag there is with the bow pressed down, and how much quicker it turns then;
+/// with the bow up it turns as much slower.
+const PRESSED_COST: f64 = 0.3;
+const PRESSED_TURNS: f64 = 0.35;
+/// How much of the engine's push is lost getting onto the plane with the bow held up.
+const HANGS_COST: f64 = 0.35;
 
 rule_struct! {
     /// One boat. The defaults are an open runabout with an outboard engine.
@@ -74,6 +99,9 @@ pub struct BoatControls {
     pub throttle: f64,
     /// Helm to starboard (positive, turning right) or port, -1 to 1.
     pub helm: f64,
+    /// Which way the engine is tilted: 1 brings the bow up and -1 brings it down, and 0 leaves
+    /// it as it is.
+    pub trim: f64,
 }
 
 /// A boat on the water.
@@ -92,6 +120,10 @@ pub struct Boat {
     pub drift_m_s: f64,
     /// True when the hull is touching the bottom.
     pub aground: bool,
+    /// How its engine is tilted, from -1, with the bow pressed down, to 1, with the bow up.
+    pub trim: f64,
+    /// Where the bow is in its swing, in radians, when it has too much trim.
+    bounce_rad: f64,
 }
 
 impl Boat {
@@ -103,7 +135,45 @@ impl Boat {
             speed_m_s: 0.0,
             drift_m_s: 0.0,
             aground: false,
+            trim: 0.0,
+            bounce_rad: 0.0,
         }
+    }
+
+    /// How far the hull is out of the water on its own speed, 0 to 1.
+    pub fn planes(&self) -> f64 {
+        let (from, to) = PLANES_M_S;
+        let share = ((self.speed_m_s - from) / (to - from)).clamp(0.0, 1.0);
+        share * share * (3.0 - 2.0 * share)
+    }
+
+    /// How much too far its bow is up, 0 to 1.
+    fn bounces(&self) -> f64 {
+        ((self.trim - BOUNCES_FROM) / (1.0 - BOUNCES_FROM)).clamp(0.0, 1.0) * self.planes()
+    }
+
+    /// How high the bow of a hull that planes stands on level water, in radians. It rears up
+    /// as it climbs over its own wave, and then comes down to what the trim makes of it.
+    pub fn bow_up_rad(&self) -> f64 {
+        let planes = self.planes();
+        let speed = (self.speed_m_s / PLANES_M_S.0).clamp(0.0, 1.0);
+        let climbs = CLIMBS_RAD * speed * speed * (1.0 - planes);
+        let runs = (PLANES_RAD + TRIM_RAD * self.trim) * planes;
+        climbs + runs + BOUNCES_RAD * self.bounces() * self.bounce_rad.sin()
+    }
+
+    /// What the trim makes of the engine's push, of the water's drag and of the turn, as
+    /// multiples of each.
+    fn trimmed(&self) -> (f64, f64, f64) {
+        let planes = self.planes();
+        let (up, down) = (self.trim.max(0.0), (-self.trim).max(0.0));
+        // Best a little over halfway up, and as it was with none.
+        let short = (up - EASIEST_TRIM) / EASIEST_TRIM;
+        let easier = EASIEST_LESS * (1.0 - short * short).max(0.0);
+        let drag = 1.0 + planes * (PRESSED_COST * down - easier) + BOUNCES_COST * self.bounces();
+        let push = 1.0 - HANGS_COST * up * (1.0 - planes);
+        let turn = 1.0 + PRESSED_TURNS * planes * (down - up);
+        (push, drag, turn)
     }
 
     /// What its engine gives now under these controls, in watts. A propeller
@@ -156,17 +226,22 @@ impl Boat {
         };
         let throttle = clean(controls.throttle);
         let helm = clean(controls.helm);
+        let trims = clean(controls.trim);
         let mass = rules.mass_kg.max(1.0);
         let count = (dt_seconds * 60.0).ceil().clamp(1.0, 120.0);
         let dt = dt_seconds / count;
         for _ in 0..count as u32 {
             self.aground = depth_m < rules.draught_m;
+            self.trim = (self.trim + trims * TRIMS_PER_S * dt).clamp(-1.0, 1.0);
+            self.bounce_rad = (self.bounce_rad + BOUNCES_RAD_S * dt) % std::f64::consts::TAU;
+            let (push_share, drag_share, turn_share) = self.trimmed();
             let push = if throttle >= 0.0 {
-                throttle * rules.thrust_n
+                throttle * rules.thrust_n * push_share
             } else {
                 throttle * rules.thrust_n * rules.astern_share
             };
-            let drag = rules.hull_drag_n_s2_per_m2 * self.speed_m_s * self.speed_m_s.abs();
+            let drag =
+                drag_share * rules.hull_drag_n_s2_per_m2 * self.speed_m_s * self.speed_m_s.abs();
             self.speed_m_s += (push - drag) / mass * dt;
             if self.aground {
                 // The bottom holds the hull; only going astern gets it off.
@@ -180,6 +255,7 @@ impl Boat {
             let rudder = (self.speed_m_s / RUDDER_SPEED_M_S).clamp(-1.0, 1.0);
             let turn = helm
                 * rules.turn_rate_rad_s
+                * turn_share
                 * (rudder + THRUST_STEER_SHARE * throttle * (1.0 - rudder.abs()));
             // Turning throws the hull outward a little.
             self.drift_m_s -= turn * self.speed_m_s * 0.15 * dt;
@@ -219,6 +295,50 @@ mod tests {
         assert!((boat.velocity().x - left.x).abs() < 1e-9);
     }
 
+    /// How fast a boat goes after half a minute with the throttle open and its trim held at
+    /// `trim`, how high its bow is and how far it turns in 2 s from there.
+    fn runs_with(trim: f64) -> (f64, f64, f64) {
+        let mut boat = Boat::new(DVec3::ZERO, 0.0);
+        boat.trim = trim;
+        let mut ahead = BoatControls {
+            throttle: 1.0,
+            helm: 0.0,
+            trim: 0.0,
+        };
+        run(&mut boat, 30.0, ahead, 20.0);
+        let (speed, up) = (boat.speed_m_s, boat.bow_up_rad());
+        ahead.helm = 1.0;
+        run(&mut boat, 2.0, ahead, 20.0);
+        (speed, up, boat.heading_rad)
+    }
+
+    #[test]
+    fn trim_trades_speed_for_turning() {
+        let (down, level, up, too_far) = (
+            runs_with(-1.0),
+            runs_with(0.0),
+            runs_with(EASIEST_TRIM),
+            runs_with(1.0),
+        );
+        assert!(up.0 > level.0 + 1.0, "{up:?} against {level:?}");
+        assert!(down.0 < level.0 - 1.0, "{down:?} against {level:?}");
+        assert!(too_far.0 < level.0, "{too_far:?} against {level:?}");
+        assert!(down.1 < level.1 && level.1 < up.1);
+        assert!(down.2 > level.2 && level.2 > up.2);
+    }
+
+    #[test]
+    fn the_bow_rears_up_on_the_way_onto_the_plane() {
+        let mut boat = Boat::new(DVec3::ZERO, 0.0);
+        let bow_at = |boat: &mut Boat, speed_m_s: f64| {
+            boat.speed_m_s = speed_m_s;
+            boat.bow_up_rad()
+        };
+        assert_eq!(bow_at(&mut boat, 0.0), 0.0);
+        let (climbs, planes) = (bow_at(&mut boat, 5.0), bow_at(&mut boat, 17.0));
+        assert!(climbs > 2.0 * planes && planes > 0.0);
+    }
+
     #[test]
     fn full_ahead_reaches_top_speed_going_north() {
         let mut boat = Boat::new(DVec3::ZERO, 0.0);
@@ -228,6 +348,7 @@ mod tests {
             BoatControls {
                 throttle: 1.0,
                 helm: 0.0,
+                trim: 0.0,
             },
             20.0,
         );
@@ -246,6 +367,7 @@ mod tests {
             BoatControls {
                 throttle: 1.0,
                 helm: 0.0,
+                trim: 0.0,
             },
             20.0,
         );
@@ -263,6 +385,7 @@ mod tests {
             BoatControls {
                 throttle: 1.0,
                 helm: 0.0,
+                trim: 0.0,
             },
             20.0,
         );
@@ -272,6 +395,7 @@ mod tests {
             BoatControls {
                 throttle: 1.0,
                 helm: 1.0,
+                trim: 0.0,
             },
             20.0,
         );
@@ -289,6 +413,7 @@ mod tests {
             BoatControls {
                 throttle: -1.0,
                 helm: 0.0,
+                trim: 0.0,
             },
             20.0,
         );
@@ -309,6 +434,7 @@ mod tests {
             BoatControls {
                 throttle: 1.0,
                 helm: 0.0,
+                trim: 0.0,
             },
             20.0,
         );
@@ -319,6 +445,7 @@ mod tests {
             BoatControls {
                 throttle: 1.0,
                 helm: 0.0,
+                trim: 0.0,
             },
             0.2,
         );
@@ -331,6 +458,7 @@ mod tests {
             BoatControls {
                 throttle: -1.0,
                 helm: 0.0,
+                trim: 0.0,
             },
             0.2,
         );

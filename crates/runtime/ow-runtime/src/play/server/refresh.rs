@@ -54,14 +54,29 @@ impl PlayServer {
                 .min_by(f64::total_cmp)
                 .map(|far_m| (far_m, kind))
         };
-        let wants = player.character.stamina_s < self.character_rules.stamina_s * FRESH_SHARE
-            || player.warmth.body_c > AT_EASE_C + WARM_C;
-        let fountain = near(FittingKind::Fountain).filter(|_| wants);
+        let fountain = near(FittingKind::Fountain).filter(|_| self.wants_drink(player));
         [fountain, near(FittingKind::VendingMachine)]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, kind)| kind)
+    }
+
+    /// Whether a player is out of breath or hot.
+    pub(super) fn wants_drink(&self, player: &Player) -> bool {
+        player.character.stamina_s < self.character_rules.stamina_s * FRESH_SHARE
+            || player.warmth.body_c > AT_EASE_C + WARM_C
+    }
+
+    /// Has a player drink some water: it gives breath back and cools whoever is hot.
+    pub(super) fn drinks_up(&mut self, peer: PeerId) {
+        let (rules, full_s) = (self.refresh_rules, self.character_rules.stamina_s);
+        if let Some(player) = self.players.get_mut(&peer) {
+            let character = &mut player.character;
+            character.stamina_s = (character.stamina_s + rules.stamina_s.max(0.0)).min(full_s);
+            let hot_c = (player.warmth.body_c - AT_EASE_C).max(0.0);
+            player.warmth.body_c -= hot_c.min(rules.cools_c.max(0.0));
+        }
     }
 
     /// What the use control would do with a fountain or a machine.
@@ -88,19 +103,15 @@ impl PlayServer {
         else {
             return false;
         };
-        let (rules, price_cents) = (self.refresh_rules, self.bottle_cents());
-        let full_s = self.character_rules.stamina_s;
-        let Some(player) = self.players.get_mut(&peer) else {
-            return false;
-        };
+        let price_cents = self.bottle_cents();
         if kind == FittingKind::Fountain {
-            let character = &mut player.character;
-            character.stamina_s = (character.stamina_s + rules.stamina_s.max(0.0)).min(full_s);
-            let hot_c = (player.warmth.body_c - AT_EASE_C).max(0.0);
-            player.warmth.body_c -= hot_c.min(rules.cools_c.max(0.0));
+            self.drinks_up(peer);
             self.refresh_watch.drinks += 1;
             return true;
         }
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
         // Whoever is short, or has no room, keeps their money.
         if player.inventory.money_cents < price_cents
             || player

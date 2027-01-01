@@ -3922,6 +3922,27 @@ impl BuiltLayer {
         near
     }
 
+    /// The garden grills that stand in the tiles held near an eye, in metres, by where they
+    /// stand.
+    pub(crate) fn grills_near(&self, eye: DVec3, within_m: f64) -> Vec<Geodetic> {
+        let held = self.tiles.held().filter(|(_, _, shown)| *shown);
+        held.flat_map(|(_, drawn, _)| {
+            let grills = drawn.fittings.iter().filter(|thing| {
+                thing.kind == FittingKind::Outdoor(ow_built::OutdoorKind::KettleGrill)
+                    && !drawn.lights_down.contains(&thing.number)
+            });
+            grills.map(|thing| {
+                Geodetic::from_degrees(
+                    thing.point.latitude_deg,
+                    thing.point.longitude_deg,
+                    f64::from(thing.base_m),
+                )
+            })
+        })
+        .filter(|foot| foot.to_ecef().distance(eye) < within_m)
+        .collect()
+    }
+
     /// The trees on fire in the tiles being drawn.
     pub(crate) fn fires(&self) -> Vec<Fire> {
         self.tiles

@@ -11,6 +11,8 @@ rule_struct! {
     pub struct SchoolRules under "school" {
         /// 1 has a school run; 0 has none.
         enabled: 1.0,
+        /// 1 has the holidays of the calendar; 2 has holidays all year and 0 none.
+        holidays: 1.0,
         /// The hour of the day from which cars come in the morning.
         morning_from_hour: 7.6,
         /// The hour of the day at which the last are gone.
@@ -50,18 +52,27 @@ const PUT_ON_HOURS: f64 = 0.1;
 /// school again.
 const HOLIDAYS: [((u32, u32), (u32, u32)); 2] = [((6, 12), (8, 21)), ((12, 20), (1, 5))];
 
+/// Whether a month and a day of it lie in the weeks without school of the calendar.
+pub fn is_school_holiday(date: (u32, u32)) -> bool {
+    HOLIDAYS.iter().any(|(from, until)| {
+        if from <= until {
+            (*from..*until).contains(&date)
+        } else {
+            date >= *from || date < *until
+        }
+    })
+}
+
 impl SchoolRules {
+    /// Whether schools are closed for weeks in a month and on a day of it.
+    pub fn is_holiday(&self, date: (u32, u32)) -> bool {
+        self.holidays >= 1.5 || (self.holidays >= 0.5 && is_school_holiday(date))
+    }
+
     /// Whether schools are open on a day of the week, counted from 0 for Monday, in a month and
     /// on a day of it.
     pub fn is_school_day(&self, weekday: u32, date: (u32, u32)) -> bool {
-        let is_holiday = HOLIDAYS.iter().any(|(from, until)| {
-            if from <= until {
-                (*from..*until).contains(&date)
-            } else {
-                date >= *from || date < *until
-            }
-        });
-        self.enabled >= 0.5 && weekday < 5 && !is_holiday
+        self.enabled >= 0.5 && weekday < 5 && !self.is_holiday(date)
     }
 
     /// Whether it is the hour when cars come to schools, 0 to 24.
@@ -90,6 +101,17 @@ impl SchoolRules {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_rule_has_holidays_all_year_or_none() {
+        let with = |holidays: f64| SchoolRules {
+            holidays,
+            ..SchoolRules::default()
+        };
+        assert!(with(1.0).is_holiday((7, 4)) && !with(1.0).is_holiday((10, 4)));
+        assert!(with(2.0).is_holiday((10, 4)) && !with(2.0).is_school_day(1, (10, 4)));
+        assert!(!with(0.0).is_holiday((7, 4)) && with(0.0).is_school_day(1, (7, 4)));
+    }
 
     #[test]
     fn schools_are_open_on_weekdays_in_term() {

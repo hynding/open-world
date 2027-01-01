@@ -4,7 +4,7 @@ use super::kind::Craft;
 use super::step::{Placed, Tick, Toll};
 use super::walls::Hull;
 use super::{attitude, in_own_axes, place_of};
-use crate::play::lead::{boat_controls, dinghy_controls, sub_controls};
+use crate::play::lead::{boat_controls, dinghy_controls, motor_boat_controls, sub_controls};
 use crate::play::server::decks::bumps_up_to_m;
 use crate::play::server::surf::{SurfMap, thick_m};
 use crate::play::server::weather::wind_of;
@@ -22,6 +22,19 @@ const SAIL_AT_SHARE: f64 = 0.45;
 /// A hull that meets something slower than this only stops or slides along
 /// it, in metres per second. Faster throws whoever is at the helm about.
 const HULL_BUMP_M_S: f64 = 3.0;
+/// From how far to either side of level on the engine of a boat counts as tilted.
+const TRIMMED_FROM: f64 = 0.3;
+
+/// What a helmsman is told about the tilt of the engine.
+fn trim_words(trim: f64) -> &'static str {
+    if trim > TRIMMED_FROM {
+        "Trim: bow up"
+    } else if trim < -TRIMMED_FROM {
+        "Trim: bow down"
+    } else {
+        "Trim: level"
+    }
+}
 
 /// The breakers a hull rides over.
 pub(super) struct Breakers<'a> {
@@ -41,6 +54,8 @@ struct Water {
 struct Afloat<'a> {
     boat: &'a mut Boat,
     heel_rad: f64,
+    /// How high its bow stands by its own speed, in radians.
+    bow_up_rad: f64,
     hull: Hull,
     draught_m: f64,
 }
@@ -69,6 +84,7 @@ pub(super) fn step(
     let Afloat {
         boat,
         heel_rad,
+        bow_up_rad,
         hull,
         draught_m,
     } = drive(craft, tick, Water { level_m, bottom_m }, look, toll)?;
@@ -107,7 +123,7 @@ pub(super) fn step(
     let (toward_east, toward_north) = surf.toward();
     let (east, north) = (east + toward_east * rises, north + toward_north * rises);
     let (sin, cos) = boat.heading_rad.sin_cos();
-    let pitch = (HULL_FOLLOWS * (east * sin + north * cos)).atan();
+    let pitch = (HULL_FOLLOWS * (east * sin + north * cos)).atan() + bow_up_rad;
     let bank = -(HULL_FOLLOWS * (east * cos - north * sin)).atan();
     Some((
         boat.position,
@@ -145,6 +161,7 @@ fn drive<'a>(
             Afloat {
                 boat: &mut dinghy.hull,
                 heel_rad: dinghy.heel_rad,
+                bow_up_rad: 0.0,
                 hull: Hull {
                     length_m: rules.length_m,
                     width_m: rules.width_m,
@@ -169,6 +186,7 @@ fn drive<'a>(
             Afloat {
                 boat: hull,
                 heel_rad: *heel_rad,
+                bow_up_rad: 0.0,
                 hull: Hull {
                     length_m: rules.length_m,
                     width_m: rules.width_m,
@@ -187,6 +205,7 @@ fn drive<'a>(
             Afloat {
                 boat: &mut ski.hull,
                 heel_rad: ski.lean_rad,
+                bow_up_rad: 0.0,
                 hull: Hull {
                     length_m: rules.length_m,
                     width_m: rules.width_m,
@@ -206,6 +225,7 @@ fn drive<'a>(
             Afloat {
                 boat: &mut board.hull,
                 heel_rad: board.tips_rad,
+                bow_up_rad: 0.0,
                 hull: Hull {
                     length_m: rules.length_m,
                     width_m: rules.width_m,
@@ -220,8 +240,19 @@ fn drive<'a>(
                 toll.power_w = boat.power_w(&steered, rules);
             }
             boat.position = from;
+            let was = trim_words(boat.trim);
+            if input.is_none() {
+                // Whoever takes the helm next finds the engine level.
+                boat.trim = 0.0;
+            }
+            let steered = input.map_or(BoatControls::default(), motor_boat_controls);
             boat.step(dt, rules, &steered, level_m, deep_m);
+            let words = trim_words(boat.trim);
+            if words != was {
+                toll.said.extend(tick.rider.map(|peer| (peer, words)));
+            }
             Afloat {
+                bow_up_rad: boat.bow_up_rad(),
                 boat,
                 heel_rad: 0.0,
                 hull: Hull {

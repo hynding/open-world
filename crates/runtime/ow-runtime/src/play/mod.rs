@@ -63,6 +63,7 @@ pub use server::{
     WindowCleanerWatch, WishWatch, WorksWatch, Yard, YardKind, YardWatch, look_over_mod,
     permission_for,
 };
+pub use server::{ArmWatch, FunRunWatch, GalaWatch};
 pub(crate) use server::{CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, own_color};
 pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;

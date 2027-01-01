@@ -5,6 +5,7 @@
 //! stretch of its edge that has water under it, and more along the longest.
 
 use crate::mesh::{BuiltMesh, Site, linear, local_corners};
+use crate::sun_roof::is_sun_roof;
 use crate::tile::{Building, BuiltTile, Roof};
 use ow_math::polygon::{holds_point, signed_area_m2};
 use ow_math::{DVec3, length_2d};
@@ -54,6 +55,7 @@ pub struct Ladder {
 /// Whether a building is the deck of a pier.
 pub(crate) fn is_pier(building: &Building) -> bool {
     building.roof == Roof::Deck
+        && !is_sun_roof(building)
         && f64::from(building.base_m - building.roof_height_m) <= PILES_TO_M
         && f64::from(building.base_m + building.height_m) - DOWN_TO_M >= TALL_M
 }

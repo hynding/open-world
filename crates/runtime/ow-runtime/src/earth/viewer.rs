@@ -35,6 +35,7 @@ use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::garlands::GarlandLights;
 use crate::earth::glow::GlowLayer;
+use crate::earth::grills;
 use crate::earth::grunion::GrunionLayer;
 use crate::earth::guide::ShopSign;
 use crate::earth::headlights::{HeadlightLayer, Outside};
@@ -4693,6 +4694,15 @@ impl ClientModule for EarthViewer {
                 radius_m: size.y / 3.0,
             })
         }));
+        if let (Some(status), Some(built)) = (context.status, &self.built) {
+            let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
+            let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
+            let rain_mm_h = weather.map_or(0.0, |weather| weather.rain_mm_h);
+            let hot = (built.grills_near(eye, grills::COOKING_WITHIN_M).into_iter())
+                .filter(|at| grills::is_hot(*at, local_hours, rain_mm_h));
+            fires.extend(hot.map(grills::over_grill));
+            fires.extend(grills::over_trucks(context.snapshot, eye));
+        }
         for noise in context.noises {
             if noise.kind == NoiseKind::Blast {
                 self.flames
@@ -4772,6 +4782,10 @@ impl ClientModule for EarthViewer {
                     self.built.as_ref().is_some_and(|built| built.is_paved(at))
                 }),
             );
+            self.lawn
+                .trodden
+                .update(context.snapshot, eye, elapsed, &ground_m);
+            self.lawn.show_trodden(context.ports.render.as_mut());
             self.puddles.update(
                 context.ports,
                 eye,
