@@ -12,7 +12,7 @@ use ow_port_telemetry::Severity;
 use ow_session::KeptErrand;
 
 /// What the catalogue calls a parcel.
-const PARCEL: &str = "parcel";
+pub(in crate::play::server) const PARCEL: &str = "parcel";
 /// Two doors nearer each other than this are the same one, in metres.
 const SAME_DOOR_M: f64 = 2.0;
 

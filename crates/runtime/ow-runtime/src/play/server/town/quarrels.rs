@@ -18,8 +18,9 @@ use ow_sound::NoiseKind;
 
 /// How near the two a player steps in between them, in metres.
 const STEPS_IN_M: f64 = 2.6;
-/// What a player there is told.
-const PROMPT: &str = "Press E to step in between them";
+/// What a player there is told. While somebody shouts it stands behind what they say, if it is what
+/// the use control would do there.
+pub(in crate::play::server) const PROMPT: &str = "Press E to step in between them";
 /// How far off a player is told what they shout, in metres, and for how long, in seconds.
 const HEARD_M: f64 = 16.0;
 const SHOWN_S: f64 = 3.6;
@@ -187,7 +188,7 @@ impl PlayServer {
             row.for_s += dt;
             if row.for_s >= row.quarrel.for_s {
                 let is_push = row.quarrel.ends_in_push && self.pushes(one, other);
-                self.shout(one, (Quarrel::last_line(is_push), None), seconds);
+                self.shout(one, Quarrel::last_line(is_push), seconds);
                 self.town.part(row.who);
                 self.town.quarrels.watch.pushed += u32::from(is_push);
                 let how = if is_push { "with a push" } else { "in words" };
@@ -199,11 +200,7 @@ impl PlayServer {
             if row.for_s >= 0.0 && row.lines < due {
                 let (line, is_first) = row.quarrel.line(row.lines);
                 row.lines += 1;
-                self.shout(
-                    if is_first { one } else { other },
-                    (line, Some(row.at)),
-                    seconds,
-                );
+                self.shout(if is_first { one } else { other }, line, seconds);
             }
             going.push(row);
         }
@@ -236,9 +233,8 @@ impl PlayServer {
         goes_over
     }
 
-    /// Has somebody say something for all near them to hear. Those who stand near
-    /// where somebody can step in `between` are told how.
-    fn shout(&mut self, who: u64, (line, between): (&str, Option<Geodetic>), seconds: f64) {
+    /// Has somebody say something for all near them to hear.
+    fn shout(&mut self, who: u64, line: &str, seconds: f64) {
         let mut people = self.town.people.iter();
         let Some(person) = people.find(|person| person.id == who) else {
             return;
@@ -251,12 +247,7 @@ impl PlayServer {
             // What is said to the player themselves comes first.
             let is_quiet = (player.said.as_ref()).is_none_or(|(_, until_s)| *until_s < seconds);
             if away_m < HEARD_M && is_quiet && player.panel == Panel::Closed {
-                let mut told = said.clone();
-                // What is shouted stands where they would read what they can do.
-                if between.is_some_and(|at| apart(player.place, at).0 < STEPS_IN_M) {
-                    told = format!("{told} {PROMPT}");
-                }
-                player.said = Some((told, seconds + SHOWN_S));
+                player.said = Some((said.clone(), seconds + SHOWN_S));
             }
         }
     }
@@ -269,10 +260,21 @@ impl PlayServer {
         })
     }
 
-    /// What a player is told who could step in.
-    pub(super) fn quarrel_prompt(&self, player: &Player) -> Option<String> {
-        self.quarrel_by(player)?;
-        Some(PROMPT.to_owned())
+    /// What a player is told who could step in: nothing for as long as the two do not listen.
+    pub(super) fn quarrel_prompt(&self, player: &Player, seconds: f64) -> Option<String> {
+        let row = self.town.quarrels.now.get(self.quarrel_by(player)?)?;
+        let hears = seconds >= row.hears_from_s;
+        Some(if hears {
+            PROMPT.to_owned()
+        } else {
+            String::new()
+        })
+    }
+
+    /// Whether a player stands by people who quarrel, or by boxes they could take in. Both are at
+    /// their feet, while an aircraft is got into from metres away.
+    pub(in crate::play::server) fn is_by_quarrel_or_goods(&self, player: &Player) -> bool {
+        self.quarrel_by(player).is_some() || self.goods_by(player).is_some()
     }
 
     /// Who those words are about.

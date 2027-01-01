@@ -4474,6 +4474,7 @@ impl PlayServer {
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
                 .or_else(|| self.way_besides(peer, player, seconds))
+                .or_else(|| self.goods_way_prompt(player))
                 .or_else(|| Self::errand_prompt(player))
                 .or_else(|| self.bus_stop_prompt(player))
                 .or_else(|| self.climbing_hint(player))
@@ -5115,6 +5116,12 @@ impl PlayServer {
                     // The marks of a throw that is being timed are not hidden by it.
                     let is_timing = self.times_a_throw(player) || self.times_a_swing(*peer);
                     match &player.said {
+                        // Who can step in between two who shout is told so all the while.
+                        Some((said, until))
+                            if seconds < *until && !is_timing && prompt == town::QUARREL_PROMPT =>
+                        {
+                            format!("{said} {prompt}")
+                        }
                         Some((said, until)) if seconds < *until && !is_timing => said.clone(),
                         _ if self.is_pulled_out(player) => {
                             "A rip current pulls you out. Swim along the shore to leave it"
