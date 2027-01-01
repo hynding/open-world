@@ -105,7 +105,7 @@ impl<'a> Walls<'a> {
         if self.is_shed {
             return near.then(|| on.shut());
         }
-        if self.ground_m.is_empty() || !near {
+        if !near {
             return Some(on);
         }
         let count = self.corners.len().max(1);
