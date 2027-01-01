@@ -51,6 +51,7 @@ mod residents;
 mod riders;
 mod rounds;
 mod shelves;
+mod sites;
 mod sitters;
 mod sleep;
 mod tables;
@@ -98,6 +99,7 @@ pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
+pub use sites::SiteWatch;
 pub use sleep::SleepWatch;
 pub(super) use sleep::{Asleep, Bed, sleep_prompt};
 pub use tenancy::TurnoverWatch;
@@ -132,8 +134,8 @@ use ow_built::{BuiltTile, Place, RoadKind, Stage, door_of};
 use ow_character::Mode;
 use ow_destruction::Material;
 use ow_economy::{
-    Customer, EconomyRules, FareRules, HallRules, HireRules, RoundRules, Shop, ShopKind,
-    SupplyRules, TenancyRules, TillRules, TradeError, TradeRules, WorkRules,
+    Customer, EconomyRules, FareRules, HallRules, HireRules, RebuildRules, RoundRules, Shop,
+    ShopKind, SupplyRules, TenancyRules, TillRules, TradeError, TradeRules, WorkRules,
 };
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -719,6 +721,8 @@ pub(super) struct Town {
     shops: Vec<ShopUnit>,
     /// Who comes and goes in them, and what runs short.
     turnover: tenancy::Turnover,
+    /// Those at work where houses are taken down and built.
+    crews: sites::Crews,
     people: Vec<Person>,
     /// The people on buses, who are out of the world until they get off.
     riders: Vec<Rider>,
@@ -913,19 +917,20 @@ impl Town {
     /// Sets how shops come and go, what runs short in them, and how festivals are kept.
     pub(super) fn with_turnover(
         mut self,
-        (rules, supply): (TenancyRules, SupplyRules),
+        (rules, rebuild, supply): (TenancyRules, RebuildRules, SupplyRules),
         festival: FestivalRules,
     ) -> Self {
         self.festival = festival;
-        self.turnover = tenancy::Turnover::new(rules, supply);
+        self.turnover = tenancy::Turnover::new(rules, rebuild, supply);
         self
     }
 
     /// The rules of how shops come and go, and of what runs short in them.
-    pub(super) fn turnover_rules(&self) -> [ow_rules::RuleSet; 3] {
+    pub(super) fn turnover_rules(&self) -> [ow_rules::RuleSet; 4] {
         let turnover = &self.turnover;
         [
             turnover.rules.rule_set(),
+            turnover.rebuild.rule_set(),
             turnover.supply.rule_set(),
             self.festival.rule_set(),
         ]
@@ -1014,6 +1019,7 @@ impl Town {
             parked: Vec::new(),
             shops: Vec::new(),
             turnover: tenancy::Turnover::default(),
+            crews: sites::Crews::default(),
             people: Vec::new(),
             riders: Vec::new(),
             passengers: Vec::new(),

@@ -125,7 +125,11 @@ pub fn check_turnover(
     let mut frames = 0;
     let mut coffee_cents = [0; 4];
     for (cents, (rules, words, stage)) in coffee_cents.iter_mut().zip([
-        (&[("tenancy.enabled", 0.0)][..], "", None),
+        (
+            &[("tenancy.enabled", 0.0), ("rebuild.enabled", 0.0)][..],
+            "",
+            None,
+        ),
         (
             &[("tenancy.everywhere", 1.0)],
             "closing down",

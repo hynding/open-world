@@ -237,8 +237,9 @@ pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
     FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
-    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch,
-    StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
+    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SiteWatch,
+    SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch,
+    VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
 use town::{Panel, Town};
@@ -1672,6 +1673,7 @@ impl PlayServer {
         let mut round_rules = ow_economy::RoundRules::default();
         let mut till_rules = ow_economy::TillRules::default();
         let mut tenancy_rules = ow_economy::TenancyRules::default();
+        let mut rebuild_rules = ow_economy::RebuildRules::default();
         let mut festival_rules = ow_agents::FestivalRules::default();
         let mut supply_rules = ow_economy::SupplyRules::default();
         let mut trade_rules = ow_economy::TradeRules::default();
@@ -1799,6 +1801,7 @@ impl PlayServer {
             .and_then(|()| till_rules.apply(&rules))
             .and_then(|()| trade_rules.apply(&rules))
             .and_then(|()| tenancy_rules.apply(&rules))
+            .and_then(|()| rebuild_rules.apply(&rules))
             .and_then(|()| supply_rules.apply(&rules))
             .and_then(|()| festival_rules.apply(&rules))
             .and_then(|()| mission_rules.apply(&rules))
@@ -1977,7 +1980,7 @@ impl PlayServer {
                 ),
             )
             .with_halls(hall_rules)
-            .with_turnover((tenancy_rules, supply_rules), festival_rules),
+            .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
             traffic: {
                 let mut traffic = traffic::Traffic::new(
                     traffic_rules,
@@ -4995,6 +4998,7 @@ impl ServerModule for PlayServer {
 
         self.settle_renewed(context);
         self.settle_records(context);
+        self.step_builders(has_time_to_look, step_s, context);
 
         // Gravity points at the middle of the Earth from where play is, and
         // the physics origin stays near it.

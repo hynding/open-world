@@ -4196,7 +4196,6 @@ A seesaw = لعبة توازن
 A flower = زهرة
 A fallen branch = غصن ساقط
 
-<<<<<<< HEAD
 {}. Trams stop here = {}. يقف الترام هنا
 {}. A tram is in at the other platform = {}. ترام واقف عند الرصيف الآخر
 {}. A tram is in: walk to a door = {}. ترام واقف هنا: امشِ إلى أحد الأبواب
@@ -4206,7 +4205,6 @@ A fallen branch = غصن ساقط
 Tram stop = موقف ترام
 now = الآن
 in {} min = بعد {} دقيقة
-=======
 ## Shops that come and go, shortages and festivals
 {}, scarce = {}، شحيح
 {}, opening soon = {}، يفتح قريبًا
@@ -4248,4 +4246,6 @@ There are flowers everywhere = الأزهار في كل مكان
 Everybody is out in the streets = الجميع في الشوارع
 Come hungry = تعال جائعًا
 I cannot wait! = لا أطيق الانتظار!
->>>>>>> 54cf8d52
+They are taking down the old house down the street. = إنهم يهدمون البيت القديم في هذا الشارع.
+They are building a new house down the street. What a noise! = إنهم يبنون بيتًا جديدًا في هذا الشارع. يا لها من ضوضاء!
+The new house down the street is almost done. = البيت الجديد في هذا الشارع يكاد يكتمل.

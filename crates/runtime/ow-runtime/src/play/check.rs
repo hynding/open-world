@@ -159,6 +159,7 @@ mod quake;
 mod race;
 mod ragdoll;
 mod railway;
+mod rebuilding;
 mod refresh;
 mod refuel;
 mod rejoin;
@@ -367,6 +368,7 @@ pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use railway::{RailwayReport, check_railway};
+pub use rebuilding::{RebuildingReport, check_rebuilding};
 pub use refresh::{RefreshReport, check_refresh};
 pub use refuel::{RefuelReport, check_refuel};
 pub use rejoin::{RejoinReport, check_rejoin};
@@ -718,6 +720,8 @@ pub(super) struct Coast {
     bus_road: bool,
     /// Whether houses stand along a street north of the start.
     homes: bool,
+    /// What the house is built for.
+    house_purpose: ow_built::Purpose,
     /// Whether they are the buildings of a school instead.
     school: bool,
     /// How far north of the start the middle of a tall building of offices is, in metres.
@@ -872,6 +876,7 @@ impl Coast {
             grounds: Vec::new(),
             bus_road: false,
             homes: false,
+            house_purpose: ow_built::Purpose::Other,
             school: false,
             offices_north_m: None,
             driveway: false,
@@ -977,6 +982,7 @@ impl Coast {
     fn house(&self) -> Building {
         Building {
             height_m: self.house_height_m,
+            purpose: self.house_purpose,
             ..self.block(HOUSE_EAST_M, HOUSE_NORTH_M)
         }
     }
