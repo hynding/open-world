@@ -3,12 +3,12 @@
 
 use super::step::{Placed, Tick, Toll};
 use super::{DISMOUNT_SPEED_M_S, attitude, surface};
-use crate::play::lead::{Wheels, bike_controls, pace_of, reins};
+use crate::play::lead::{Wheels, bike_controls, flies, pace_of, reins, weight_of};
 use crate::play::server::Prop;
 use ow_character::Surroundings;
 use ow_character::heading_vector;
 use ow_math::{DVec3, Vec3};
-use ow_vehicles::{Bike, BikeControls, BikeRules, Flight, Leap, Pace};
+use ow_vehicles::{Bike, BikeControls, BikeRules, Flight, Leap, Pace, Spill};
 
 /// Water deeper than this stops a motorcycle, in metres.
 const BIKE_WADE_M: f64 = 0.7;
@@ -22,6 +22,10 @@ const SHOVE_LEAST_M_S: f64 = 1.5;
 /// How much faster than what shoved it a shoved thing leaves, as a
 /// share of that speed.
 const SHOVE_AHEAD_SHARE: f64 = 1.3;
+/// How fast a bike has to go to leave the ground, in metres per second.
+const FLIES_FROM_M_S: f64 = 1.0;
+/// The share of its speed that a rider who comes off meets the ground at.
+const SPILLS_AT_SHARE: f64 = 0.5;
 /// How far short of what is in its way a ride stops, in metres.
 const STOPS_SHORT_M: f64 = 0.05;
 /// A rider is hurt by a wall that is run into faster than this, in metres per second.
@@ -70,11 +74,10 @@ impl Going<'_> {
     }
 }
 
-/// Moves what somebody sits astride or stands on by one tick. `flight` is how a dirt bike is
-/// off the ground. Nothing where the world under it has not arrived.
+/// Moves what somebody sits astride or stands on by one tick. Nothing where the world
+/// under it has not arrived.
 pub(super) fn step(
     bike: &mut Bike,
-    mut flight: Option<&mut Flight>,
     going: &Going<'_>,
     tick: &Tick<'_>,
     toll: &mut Toll,
@@ -100,7 +103,7 @@ pub(super) fn step(
         if is_horse { reins } else { bike_controls },
     );
     let moving = going.rules(bike, tick);
-    let is_up = flight.as_ref().is_some_and(|flight| flight.is_up);
+    let is_up = bike.flight.is_up;
     if matches!(going.wheels, Wheels::Motorcycle | Wheels::DirtBike) {
         toll.power_w = bike.power_w(&controls, &moving);
     }
@@ -132,22 +135,8 @@ pub(super) fn step(
     );
     let (next, water) = surface(around, motion.x, motion.z, up_m + 1.5).unwrap_or((here, None));
     let mut y = if motion == DVec3::ZERO { here } else { next };
-    let mut nose_rad = 0.0;
-    if let Some(flight) = &mut flight {
-        // It went on from where it was as the ground went down under it.
-        let (at_m, met_m_s) = flight.step(dt, height_m, y, gear.nature.gravity_m_s2);
-        flight.tilt(dt, slope, bike.speed_m_s);
-        (y, nose_rad) = (at_m, flight.nose_rad);
-        let lands_at_m_s = gear.dirt_bike.lands_at_m_s;
-        if let Some(met_m_s) = met_m_s.filter(|met| *met > lands_at_m_s) {
-            toll.blows.push((-Vec3::Y, tick.crash(met_m_s)));
-            toll.told
-                .push(format!("a dirt bike came down at {met_m_s:.0} m/s"));
-            bike.speed_m_s = bike.speed_m_s.min(DISMOUNT_SPEED_M_S * 0.5);
-            if let Some(peer) = tick.rider {
-                toll.thrown.push((peer, tick.index, met_m_s));
-            }
-        }
+    if flies(going.wheels) {
+        y = fly(bike, (y, slope), (going.wheels, &moving), tick, toll);
     }
     let wades_m = if is_horse {
         gear.horse.wades_m
@@ -166,8 +155,77 @@ pub(super) fn step(
     }
     Some((
         DVec3::new(motion.x, y, motion.z),
-        attitude(&around.frame, bike.heading_rad, nose_rad, bike.lean_rad),
+        attitude(
+            &around.frame,
+            bike.heading_rad,
+            bike.flight.nose_rad,
+            bike.lean_rad,
+        ),
     ))
+}
+
+/// What a bike does over ground that is at `ground_m` where it gets to and rises by `slope`
+/// for each metre ahead: it leaves it, comes down on it, or goes on over it on both its wheels
+/// or on one. Gives how high it is then, in metres.
+fn fly(
+    bike: &mut Bike,
+    (ground_m, slope): (f64, f64),
+    (wheels, rules): (Wheels, &BikeRules),
+    tick: &Tick<'_>,
+    toll: &mut Toll,
+) -> f64 {
+    let gear = tick.gear;
+    let gravity_m_s2 = gear.nature.gravity_m_s2;
+    let (at_m, met_m_s) = if !bike.flight.is_up && bike.speed_m_s.abs() < FLIES_FROM_M_S {
+        // One that stands is not thrown up by who gets on it, or by what is put under it.
+        bike.flight.climb_m_s = 0.0;
+        (ground_m, None)
+    } else {
+        // It went on from where it was as the ground went down under it.
+        bike.flight.step(
+            tick.dt,
+            tick.height_m,
+            ground_m,
+            gravity_m_s2,
+            rules.springs_follow_m_s,
+        )
+    };
+    let weight = tick.input.as_ref().map(weight_of).unwrap_or_default();
+    let seen = (slope, bike.speed_m_s, met_m_s.is_some());
+    let spill = bike.flight.tilt(tick.dt, seen, &weight, &gear.stunts);
+    toll.lift_m = bike.flight.lifted_m(rules.wheelbase_m);
+    let name = match wheels {
+        Wheels::DirtBike => "dirt bike",
+        Wheels::Bicycle => "bicycle",
+        _ => "motorcycle",
+    };
+    let hard = met_m_s.filter(|met| *met > rules.lands_at_m_s);
+    let thrown_m_s = match (hard, spill) {
+        (Some(met_m_s), _) => {
+            toll.told
+                .push(format!("a {name} came down at {met_m_s:.0} m/s"));
+            Some(met_m_s)
+        }
+        (None, Some(Spill::NotOnItsWheels)) => {
+            toll.told
+                .push(format!("a {name} did not come down on its wheels"));
+            Some(met_m_s.unwrap_or(0.0).max(bike.speed_m_s * SPILLS_AT_SHARE))
+        }
+        (None, Some(Spill::Over)) => {
+            toll.told.push(format!("a {name} went over backwards"));
+            Some(bike.speed_m_s * SPILLS_AT_SHARE)
+        }
+        (None, None) => None,
+    };
+    if let Some(met_m_s) = thrown_m_s {
+        toll.blows.push((-Vec3::Y, tick.crash(met_m_s)));
+        bike.speed_m_s = bike.speed_m_s.min(DISMOUNT_SPEED_M_S * 0.5);
+        bike.flight = Flight::default();
+        if let Some(peer) = tick.rider {
+            toll.thrown.push((peer, tick.index, met_m_s));
+        }
+    }
+    at_m
 }
 
 /// How far a ride gets of the way it would go: light things it shoves on ahead, and at

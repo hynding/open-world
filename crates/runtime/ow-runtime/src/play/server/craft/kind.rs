@@ -94,10 +94,7 @@ pub(in crate::play::server) enum Craft {
     Kayak(Paddleboard),
     Bike(Bike),
     /// A dirt bike, which leaves the ground over a hump.
-    DirtBike {
-        bike: Bike,
-        flight: Flight,
-    },
+    DirtBike(Bike),
     /// A bicycle: it moves as a motorcycle does, on its rider's legs.
     Cycle(Bike),
     /// A bicycle on hire from a dock.
@@ -120,6 +117,16 @@ pub(in crate::play::server) enum Craft {
 }
 
 impl Craft {
+    /// How it is off the ground or on one wheel, for what can be.
+    pub(in crate::play::server) fn flight(&self) -> Option<&Flight> {
+        match self {
+            Self::Bike(bike) | Self::DirtBike(bike) | Self::Cycle(bike) | Self::DockCycle(bike) => {
+                Some(&bike.flight)
+            }
+            _ => None,
+        }
+    }
+
     /// Whether it comes out of the bag of whoever rides it, and goes back into it.
     pub(in crate::play::server) fn is_from_a_bag(&self) -> bool {
         matches!(self, Self::Skateboard(_) | Self::Skates(_))
@@ -147,7 +154,7 @@ impl Craft {
             | Self::Paddleboard(_)
             | Self::Windsurfer(_)
             | Self::Bike(_)
-            | Self::DirtBike { .. }
+            | Self::DirtBike(_)
             | Self::Cycle(_)
             | Self::DockCycle(_)
             | Self::Scooter(_)
@@ -167,7 +174,7 @@ impl Craft {
             Self::Windsurfer(_) => PlayerActivity::Windsurfing,
             Self::Kayak(_) => PlayerActivity::Kayaking,
             Self::Bike(_)
-            | Self::DirtBike { .. }
+            | Self::DirtBike(_)
             | Self::Cycle(_)
             | Self::DockCycle(_)
             | Self::Scooter(_)
@@ -187,16 +194,13 @@ impl Craft {
             Self::JetSki(ski) => ski.hull.velocity(),
             Self::Paddleboard(board) | Self::Kayak(board) => board.hull.velocity(),
             Self::Windsurfer(surfer) => surfer.board.hull.velocity(),
-            Self::DirtBike { bike, flight } => {
-                let climb_m_s = if flight.is_up { flight.climb_m_s } else { 0.0 };
-                bike.velocity() + DVec3::Y * climb_m_s
-            }
             Self::Bike(bike)
             | Self::Cycle(bike)
             | Self::DockCycle(bike)
             | Self::Scooter(bike)
             | Self::Skateboard(bike)
             | Self::Skates(bike)
+            | Self::DirtBike(bike)
             | Self::Horse { horse: bike, .. } => bike.velocity(),
             Self::Sub(sub) => sub.velocity(),
         }
@@ -213,7 +217,7 @@ impl Craft {
             Self::Paddleboard(_) => "stand up on the paddleboard",
             Self::Windsurfer(_) => "go windsurfing",
             Self::Kayak(_) => "take the kayak",
-            Self::DirtBike { .. } => "ride the dirt bike",
+            Self::DirtBike(_) => "ride the dirt bike",
             Self::Bike(_) => "ride",
             Self::Cycle(_) | Self::DockCycle(_) => "ride the bicycle",
             Self::Scooter(_) => "ride the scooter",
@@ -289,7 +293,7 @@ impl Craft {
                 ..
             }) => boat.heading_rad,
             Self::Bike(bike)
-            | Self::DirtBike { bike, .. }
+            | Self::DirtBike(bike)
             | Self::Cycle(bike)
             | Self::DockCycle(bike)
             | Self::Scooter(bike)
@@ -399,7 +403,7 @@ impl CraftUnit {
     /// How much its tank holds, in litres. Nothing for what burns no petrol.
     pub(in crate::play::server) fn tank_l(&self, rules: &FuelRules) -> Option<f64> {
         let holds_l = match self.craft {
-            Craft::Bike(_) | Craft::DirtBike { .. } => rules.bike_tank_l,
+            Craft::Bike(_) | Craft::DirtBike(_) => rules.bike_tank_l,
             Craft::Boat(_) => rules.boat_tank_l,
             Craft::JetSki(_) => rules.jet_ski_tank_l,
             Craft::Plane { .. } => rules.plane_tank_l,

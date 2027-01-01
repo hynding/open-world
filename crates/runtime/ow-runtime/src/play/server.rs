@@ -102,6 +102,7 @@ mod stage;
 mod stands;
 mod struck;
 mod stuck;
+mod stunts;
 mod surf;
 mod surge;
 mod surprises;
@@ -191,6 +192,7 @@ pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, own_color};
 pub use pier::PierWatch;
 pub use places::PlaceWatch;
+pub use stunts::StuntWatch;
 pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
 /// whoever comes down from a rescue helicopter.
@@ -640,6 +642,8 @@ struct Player {
     phone: phone::Phone,
     /// Whether they get on, and what is done if they do not.
     stuck: stuck::Stuck,
+    /// The stunts they do and the best they did.
+    stunts: stunts::Stunts,
     strike_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
@@ -976,6 +980,8 @@ struct Parked {
     injuries: ow_bodies::Injuries,
     /// How much attention of the law they had drawn.
     heat: f64,
+    /// The best stunts they did.
+    stunts: ow_games::StuntBests,
     inventory: Inventory,
     /// The errand they were on.
     errand: Option<town::Errand>,
@@ -1439,6 +1445,7 @@ pub struct PlayServer {
     pier: pier::Pier,
     rings: rings::Rows,
     playgrounds: playground::Playgrounds,
+    stunt_counts: ow_games::StuntCounts,
     treetops: treetops::Treetops,
     underground: drains::Underground,
     camp: town::Camp,
@@ -1784,6 +1791,7 @@ impl PlayServer {
         let mut pier_rules = ow_games::PierRules::default();
         let mut playground_rules = ow_games::PlaygroundRules::default();
         let mut drain_rules = ow_assembly::DrainRules::default();
+        let mut stunt_counts = ow_games::StuntCounts::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
@@ -1850,6 +1858,9 @@ impl PlayServer {
             .and_then(|()| surprise_rules.sinkhole.apply(&rules))
             .and_then(|()| whirl_rules.apply(&rules))
             .and_then(|()| surprise_rules.wrong_way.apply(&rules))
+            .and_then(|()| surprise_rules.windfall.apply(&rules))
+            .and_then(|()| surprise_rules.signals.apply(&rules))
+            .and_then(|()| surprise_rules.getaway.apply(&rules))
             .and_then(|()| surprise_rules.air_show.apply(&rules))
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
@@ -1918,6 +1929,7 @@ impl PlayServer {
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| playground_rules.apply(&rules))
             .and_then(|()| drain_rules.apply(&rules))
+            .and_then(|()| stunt_counts.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
@@ -2050,6 +2062,7 @@ impl PlayServer {
             pier,
             rings: rings::Rows::new(rings_rules),
             playgrounds: playground::Playgrounds::new(playground_rules),
+            stunt_counts,
             treetops: treetops::Treetops::default(),
             underground: drains::Underground::new(drain_rules),
             camp: town::Camp::default(),
@@ -2254,6 +2267,10 @@ impl PlayServer {
             self.surprises.rules.sinkhole.rule_set(),
             self.surprises.rules.wrong_way.rule_set(),
             self.whirls.rules.rule_set(),
+            self.surprises.rules.windfall.rule_set(),
+            self.surprises.rules.signals.rule_set(),
+            self.surprises.rules.getaway.rule_set(),
+            self.stunt_counts.rule_set(),
             self.surprises.rules.air_show.rule_set(),
             self.power.rules.rule_set(),
             self.surges.rules.rule_set(),
@@ -2466,6 +2483,7 @@ impl PlayServer {
         let mut errand = None;
         let mut work = town::Work::default();
         let mut heat = 0.0;
+        let mut bests = ow_games::StuntBests::default();
         let mut missions = ow_session::KeptMissions::default();
         let mut regard = ow_agents::Regard::default();
         let mut homes = Vec::new();
@@ -2482,6 +2500,7 @@ impl PlayServer {
         if let Some(save) = own.filter(|_| is_the_hosts) {
             fighter.injuries = lasting::injuries_of(&save.bearing);
             heat = save.bearing.heat.into();
+            bests = ow_games::StuntBests(save.stunts);
             character.health = f64::from(save.health) * self.character_rules.health;
             // It may be more than there is room for until whoever helps carry
             // it is there. Nothing of it is lost for that.
@@ -2547,6 +2566,7 @@ impl PlayServer {
             character.health = parked.health;
             fighter.injuries = parked.injuries;
             heat = parked.heat;
+            bests = parked.stunts;
             inventory = parked.inventory;
             errand = parked.errand;
             work = parked.work;
@@ -2602,6 +2622,7 @@ impl PlayServer {
                 phone_presses: 0,
                 phone: phone::Phone::default(),
                 stuck: stuck::Stuck::default(),
+                stunts: stunts::Stunts::new(bests),
                 strike_presses: 0,
                 digs_from_s: 0.0,
                 builds: ow_carpentry::PieceKind::Floor,
@@ -2766,6 +2787,7 @@ impl PlayServer {
                     health: player.character.health,
                     injuries: player.fighter.injuries,
                     heat: player.attention.heat(),
+                    stunts: player.stunts.bests,
                     left_s: context.clock.simulated_seconds(),
                     last_here_s,
                     inventory: player.inventory.clone(),
@@ -4743,6 +4765,7 @@ impl PlayServer {
                 latitude_deg: player.place.latitude_rad.to_degrees(),
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
+                stunt: None,
             });
         }
         for (peer, ridden_m, came_off) in rides_ended {
@@ -5233,6 +5256,7 @@ impl ServerModule for PlayServer {
             self.step_limp_players(dt, context);
             self.walk(&inputs, dt, context);
             self.step_stuck(&inputs, dt, context);
+            self.step_stunts(dt, context);
         });
         context.timed("play.events", |context| {
             self.step_courts(&inputs, dt, context);
@@ -5241,6 +5265,7 @@ impl ServerModule for PlayServer {
             self.step_laps(dt, context);
             self.step_occasions(dt, context);
             self.step_surprises(dt, context);
+            self.keep_what_was_told(context.clock.simulated_seconds());
             self.step_berths(context);
             self.step_quake(context);
             self.step_slides(dt, context);
