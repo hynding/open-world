@@ -12,7 +12,7 @@
 //! Then the recording is played back and must come
 //! to the same world.
 
-use super::replay::replay;
+use super::replay::replay_and_listen;
 use super::{Coast, Session, expect, lock};
 use crate::play::{ModWatch, Recording};
 use crate::{ModSound, ServerPorts};
@@ -345,10 +345,16 @@ pub fn check_mods(
     let recording = recording.ok_or("the session kept no recording")?;
     let recording =
         Recording::decode(&recording.encode()).map_err(|error| format!("recording: {error}"))?;
-    let outcome = replay(&recording, &Coast::new()?, physics(), script())?;
+    let (outcome, troubles) = replay_and_listen(&recording, &Coast::new()?, physics(), script())?;
     expect(outcome.matched() && outcome.compared > 0, || {
         format!("a recording with mods did not play back the same: {outcome:?}")
     })?;
+    // The rogue one does in the replay what it did in play, and nothing else is amiss.
+    let is_of_the_rogue = |trouble: &String| trouble.contains("check-rogue");
+    expect(
+        !troubles.is_empty() && troubles.iter().all(is_of_the_rogue),
+        || format!("the replay should warn of the rogue mod alone: {troubles:?}"),
+    )?;
     Ok(ModsReport {
         compared: outcome.compared,
         ..report
