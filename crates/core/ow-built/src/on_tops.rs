@@ -136,7 +136,7 @@ mod tests {
     /// The highest of a model over a place on the floor, in metres.
     fn top_m(solid: &ow_props::Solid, (x, z): (f32, f32)) -> f32 {
         let mut top = 0.0_f32;
-        for corners in solid.indices.chunks_exact(3) {
+        for corners in solid.indices.as_chunks::<3>().0 {
             let [a, b, c] = [0, 1, 2].map(|nth| solid.positions[corners[nth] as usize]);
             let all = (b[2] - c[2]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[2] - c[2]);
             if all.abs() < 1e-9 {

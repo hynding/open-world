@@ -159,11 +159,7 @@ pub(crate) fn stack_of_gold(it: &mut Solid, color: Color) {
                 continue;
             }
             let y = 0.12 + f32::from(level) * 0.075;
-            let (x, z) = if level % 2 == 0 {
-                (x * 0.22, z * 0.25)
-            } else {
-                (x * 0.22, z * 0.25)
-            };
+            let (x, z) = (x * 0.22, z * 0.25);
             it.bevelled(
                 at(x, y + 0.035, z),
                 at(0.2, 0.072, 0.235),

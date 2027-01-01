@@ -387,31 +387,26 @@ pub(crate) fn cemetery_gateway(it: &mut Solid, color: Color) {
         }
     }
     for side in [-1.0_f32, 1.0] {
-        turned(
-            it,
-            at(side * 1.58, 0.0, 0.0),
-            (Vec3::Y, side * -1.0),
-            |it| {
-                for a in 0..8_u8 {
-                    let x = -side * f32::from(a) * 0.19;
-                    rods(
-                        it,
-                        0.014,
-                        color,
-                        &[[x, 0.1, 0.0, x, 1.75 + f32::from(a) * 0.05, 0.0]],
-                    );
-                }
+        turned(it, at(side * 1.58, 0.0, 0.0), (Vec3::Y, -side), |it| {
+            for a in 0..8_u8 {
+                let x = -side * f32::from(a) * 0.19;
                 rods(
                     it,
-                    0.025,
+                    0.014,
                     color,
-                    &[
-                        [0.0, 0.25, 0.0, -side * 1.35, 0.25, 0.0],
-                        [0.0, 1.6, 0.0, -side * 1.35, 1.6, 0.0],
-                    ],
+                    &[[x, 0.1, 0.0, x, 1.75 + f32::from(a) * 0.05, 0.0]],
                 );
-            },
-        );
+            }
+            rods(
+                it,
+                0.025,
+                color,
+                &[
+                    [0.0, 0.25, 0.0, -side * 1.35, 0.25, 0.0],
+                    [0.0, 1.6, 0.0, -side * 1.35, 1.6, 0.0],
+                ],
+            );
+        });
     }
 }
 
