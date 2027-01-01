@@ -34,12 +34,7 @@ pub struct LampReport {
 }
 
 fn watch(session: &Session) -> DamageWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<DamageWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Drives into a street light on the adapter `physics` makes and reports

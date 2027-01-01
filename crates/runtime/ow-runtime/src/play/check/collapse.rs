@@ -92,10 +92,7 @@ pub struct LargeCollapseReport {
 }
 
 fn saved(session: &Session) -> Result<SaveGame, String> {
-    let server = session.simulation.server();
-    let save = server.and_then(|server| server.world().resource::<SaveGame>());
-    save.cloned()
-        .ok_or_else(|| "the session keeps no save".to_owned())
+    session.saved()
 }
 
 /// How many buildings lie in a heap in `book`.

@@ -871,7 +871,7 @@ mod tests {
     use super::*;
 
     fn model(seed: u64) -> WeatherModel {
-        WeatherModel::new(Climate::santa_monica(), seed, WeatherRules::default())
+        WeatherModel::new(Climate::sample(), seed, WeatherRules::default())
     }
 
     /// Local noon on a date, as a world time (local solar noon is about
@@ -1036,7 +1036,7 @@ mod tests {
             fixed: f64::from(kind.number()),
             ..WeatherRules::default()
         };
-        WeatherModel::new(Climate::santa_monica(), 1, rules)
+        WeatherModel::new(Climate::sample(), 1, rules)
     }
 
     #[test]
@@ -1198,7 +1198,7 @@ mod tests {
         assert!(in_west.is_some() && in_west < in_east);
         // The rules can have it the same everywhere.
         let even = WeatherModel::new(
-            Climate::santa_monica(),
+            Climate::sample(),
             1,
             WeatherRules {
                 place_scale: 0.0,
@@ -1242,7 +1242,7 @@ mod tests {
             wind_scale: 1.3,
             ..WeatherRules::default()
         };
-        let gale = WeatherModel::new(Climate::santa_monica(), 7, rules);
+        let gale = WeatherModel::new(Climate::sample(), 7, rules);
         let now = gale.at(local(2024, 11, 10, 10.0), Site::default());
         assert!(now.dust() > 0.8, "{}", now.dust());
         assert!(now.visibility_m < 5_000.0);

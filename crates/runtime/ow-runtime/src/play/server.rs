@@ -462,6 +462,8 @@ pub struct PlayConfig {
     pub start_time: WorldTime,
     /// The climate the weather is drawn from.
     pub climate: Climate,
+    /// What guides, teachers and books tell of the world.
+    pub lore: ow_agents::Lore,
     /// What players start with besides the usual: items, by what the
     /// catalogue calls them, and how many of each. What can be held or worn
     /// is in the hand or on them, the last named where two would be.
@@ -554,7 +556,8 @@ impl PlayConfig {
             aloft_m: None,
             deck_m: None,
             start_time: DEFAULT_START,
-            climate: Climate::santa_monica(),
+            climate: Climate::sample(),
+            lore: ow_agents::Lore::sample(),
             carries: Vec::new(),
             weather_seed: 0,
             lockstep: false,
@@ -2279,37 +2282,6 @@ impl PlayServer {
         self.players.len()
     }
 
-    /// Where a player's feet are, if that player is in the session.
-    pub fn player_place(&self, peer: PeerId) -> Option<Geodetic> {
-        self.players.get(&peer).map(|player| player.place)
-    }
-
-    /// The broad way a player is moving.
-    pub fn player_activity(&self, peer: PeerId) -> Option<PlayerActivity> {
-        self.players.get(&peer).map(|player| self.activity(player))
-    }
-
-    /// A player's health, 0 to 1.
-    pub fn player_health(&self, peer: PeerId) -> Option<f64> {
-        self.players
-            .get(&peer)
-            .map(|player| player.character.health / self.character_rules.health.max(1.0))
-    }
-
-    /// Where the aeroplane, the boat, the submersible and the motorcycle are, those that
-    /// have been put out, with what a player in each would be doing.
-    pub fn craft_places(&self) -> Vec<(PlayerActivity, Geodetic)> {
-        self.crafts
-            .iter()
-            .map(|unit| (unit.craft_activity(), unit.place))
-            .collect()
-    }
-
-    /// Where each car is.
-    pub fn car_places(&self) -> Vec<Geodetic> {
-        self.car_spots().collect()
-    }
-
     /// Where each car that is still on this server stands.
     fn car_spots(&self) -> impl Iterator<Item = Geodetic> + '_ {
         self.cars
@@ -2321,11 +2293,6 @@ impl PlayServer {
     /// The height of the terrain under a place, once it has arrived.
     pub fn ground_height_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
         self.ground.height_m(latitude_rad, longitude_rad)
-    }
-
-    /// How many static bodies the streamed world has in the physics adapter.
-    pub fn world_body_count(&self) -> usize {
-        self.ground.body_count()
     }
 
     /// The index of the step of the scenario a player is on, counted from 0,

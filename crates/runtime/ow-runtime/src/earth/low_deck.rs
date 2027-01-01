@@ -72,10 +72,11 @@ struct MadeFor {
 }
 
 /// The deck of low cloud round the eye.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct LowDeck {
     noise: Vec<f32>,
-    coast: Option<Coast>,
+    /// Where the land below ends.
+    coast: Coast,
     frame: Option<LocalFrame>,
     made: Option<MadeFor>,
     mesh: Option<MeshHandle>,
@@ -101,12 +102,25 @@ fn tint(light: &SkyLight, from_above: bool) -> [f32; 3] {
 }
 
 impl LowDeck {
+    /// None yet, off a coast.
+    pub(super) fn off(coast: Coast) -> Self {
+        Self {
+            noise: Vec::new(),
+            coast,
+            frame: None,
+            made: None,
+            mesh: None,
+            tint: [0; 3],
+            sheets: Vec::new(),
+            moved_m: (0.0, 0.0),
+            failed: false,
+        }
+    }
+
     /// How far a place is from the sea, in metres; less than 0 is over it.
-    pub(super) fn coast_m(&mut self, eye: DVec3) -> f64 {
+    pub(super) fn coast_m(&self, eye: DVec3) -> f64 {
         let place = Geodetic::from_ecef(eye);
-        self.coast
-            .get_or_insert_with(Coast::southern_california)
-            .inland_m(place.latitude_rad, place.longitude_rad)
+        self.coast.inland_m(place.latitude_rad, place.longitude_rad)
     }
 
     /// Whether any of it is drawn.
@@ -171,7 +185,7 @@ impl LowDeck {
     }
 
     /// One sheet, its middle at the origin.
-    fn sheet(&self, frame: &LocalFrame, made: &MadeFor, coast: &Coast) -> MeshData {
+    fn sheet(&self, frame: &LocalFrame, made: &MadeFor) -> MeshData {
         let mut mesh = MeshData::default();
         let (east, south) = made.middle_m;
         let grows = (RINGS_M.1 / RINGS_M.0).powf(1.0 / (RINGS - 1) as f64);
@@ -216,7 +230,7 @@ impl LowDeck {
                 };
                 let world =
                     Geodetic::from_ecef(frame.to_world(DVec3::new(east + x, 0.0, south + z)));
-                let coast_m = coast.inland_m(world.latitude_rad, world.longitude_rad);
+                let coast_m = self.coast.inland_m(world.latitude_rad, world.longitude_rad);
                 let share = radius_m / RINGS_M.1;
                 let thin = 1.0 - ((share - THINS_FROM) / (1.0 - THINS_FROM)).clamp(0.0, 1.0);
                 let covers = made.deck.cover(coast_m) * thin;
@@ -304,9 +318,7 @@ impl LowDeck {
                 sun,
                 from_above,
             };
-            let coast = self.coast.take().unwrap_or_else(Coast::southern_california);
-            let sheet = self.sheet(&frame, &made, &coast);
-            self.coast = Some(coast);
+            let sheet = self.sheet(&frame, &made);
             self.mesh = Some(render.create_mesh(sheet)?);
             self.made = Some(made);
         }
@@ -387,7 +399,7 @@ mod tests {
     #[test]
     fn it_is_a_ceiling_from_below_and_a_sea_from_above_and_goes_with_the_weather() {
         let mut ports = ClientPorts::null();
-        let mut deck = LowDeck::default();
+        let mut deck = LowDeck::off(Coast::sample());
         let time = WorldTime::from_utc(2024, 6, 9, 17, 0, 0.0);
         for (height_m, sheets) in [(5.0, 1), (500.0, SHEETS.len()), (5.0, 1), (40_000.0, 0)] {
             let eye = Geodetic::from_degrees(34.03, -118.53, height_m).to_ecef();
@@ -410,7 +422,7 @@ mod tests {
     fn a_sheet_is_sound_and_ends_inland() {
         let deck = LowDeck {
             noise: noise(),
-            ..LowDeck::default()
+            ..LowDeck::off(Coast::sample())
         };
         let frame = LocalFrame::at(Geodetic::from_degrees(34.03, -118.53, 0.0));
         let made = MadeFor {
@@ -420,7 +432,7 @@ mod tests {
             sun: DVec3::new(0.5, 0.7, 0.5).normalize_or(DVec3::Y),
             from_above: true,
         };
-        let sheet = deck.sheet(&frame, &made, &Coast::southern_california());
+        let sheet = deck.sheet(&frame, &made);
         assert!(sheet.validate().is_ok());
         let covers = |wanted: &dyn Fn(&[f32; 3]) -> bool| {
             let there: Vec<f32> = sheet

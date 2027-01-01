@@ -43,12 +43,7 @@ pub struct SurfReport {
 }
 
 fn surf(session: &Session) -> SurfWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<SurfWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn rules_for(config: &mut PlayConfig) {

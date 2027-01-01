@@ -43,12 +43,7 @@ pub struct ThicketReport {
 }
 
 fn watch(session: &Session) -> ThicketWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<ThicketWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn hills(physics: Box<dyn PhysicsPort>, plants: f64) -> Result<Session, String> {

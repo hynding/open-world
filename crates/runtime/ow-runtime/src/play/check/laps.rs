@@ -27,12 +27,7 @@ pub struct LapReport {
 }
 
 fn watch(session: &Session) -> LapWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<LapWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn beside(physics: Box<dyn PhysicsPort>, rules: &[(&str, f64)]) -> Result<Session, String> {
