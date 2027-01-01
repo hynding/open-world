@@ -60,26 +60,17 @@ impl<'a> Walls<'a> {
             .footprint
             .first()
             .map_or(0.0, |first| f64::from(variation(*first)));
-        // The front of a shop counts from the foot of its wall.
-        let is_level = building.ground_m.is_empty() || trades;
         let over_m = height_m - building.highest_ground_m();
         let mut ground_m: Vec<f64> = building.ground_m.iter().copied().map(f64::from).collect();
         if reversed {
             ground_m.reverse();
-        }
-        if is_level {
-            ground_m.clear();
         }
         Self {
             corners,
             front: Front::of((building.purpose, building.style), height_m, area_m2, draw),
             draw,
             height_m,
-            floor_m: if is_level {
-                0.0
-            } else {
-                building.highest_ground_m()
-            },
+            floor_m: building.highest_ground_m(),
             is_shed: !trades && is_shed(building.purpose, over_m, area_m2),
             ground_m,
         }
