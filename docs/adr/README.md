@@ -616,3 +616,5 @@ core crate, and any exception to the engineering standards.
 | [1410](1410-stunts-come-from-how-a-thing-rides.md) | Stunts come from how a thing rides, and are measured beside it |
 | [1411](1411-trouble-in-the-streets-uses-what-is-there.md) | Trouble in the streets uses the drivers, crews and figures that are there |
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |
+| [1430](1430-what-is-out-of-reach-is-passed-over-first.md) | What is surely out of reach is passed over before it is measured |
+| [1431](1431-what-dies-away-in-a-note-is-multiplied-on.md) | What dies away in a note is multiplied on |

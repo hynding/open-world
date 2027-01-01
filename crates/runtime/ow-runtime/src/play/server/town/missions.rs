@@ -11,7 +11,7 @@
 
 use super::company::on_foot;
 use super::work::{roughly, way};
-use super::{Panel, REACH_HEIGHT_M, TALK_REACH_M, apart, offset};
+use super::{Panel, REACH_HEIGHT_M, TALK_REACH_M, apart, apart_within, offset};
 use crate::play::Digest;
 use crate::play::server::equipment::lying_look;
 use crate::play::server::phone::Page;
@@ -643,12 +643,11 @@ impl PlayServer {
             return false;
         };
         self.town.people.iter().any(|person| {
-            let (flat, up) = apart(player.place, person.place);
             person.id == id
                 && person.has_part()
                 && !person.composure.is_down()
-                && flat <= within_m
-                && up.abs() <= REACH_HEIGHT_M
+                && apart_within(player.place, person.place, within_m)
+                    .is_some_and(|(_, up)| up.abs() <= REACH_HEIGHT_M)
         })
     }
 

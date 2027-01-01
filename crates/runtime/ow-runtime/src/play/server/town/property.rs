@@ -8,7 +8,7 @@
 use super::flats::HomeKey;
 use super::shelves::{NEXT_PAGE, OTHER_USE, PER_PAGE, page_after, page_of};
 use super::sleep::Until;
-use super::{Panel, REACH_HEIGHT_M, apart};
+use super::{Panel, REACH_HEIGHT_M, apart, apart_within};
 use crate::ServerContext;
 use crate::play::ground::{Open, Opened};
 use crate::play::server::breach::BuildingKey;
@@ -222,8 +222,11 @@ impl Houses {
         let in_street = self
             .standing()
             .filter(|house| !self.flats.contains_key(&house.key()))
-            .map(|house| (house, apart(place, house.door)))
-            .filter(|(_, (flat, up))| *flat <= self.rules.reach_m && up.abs() <= REACH_HEIGHT_M)
+            .filter_map(|house| {
+                let away = apart_within(place, house.door, self.rules.reach_m)?;
+                Some((house, away))
+            })
+            .filter(|(_, (_, up))| up.abs() <= REACH_HEIGHT_M)
             .map(|(house, (away_m, _))| (house, away_m));
         let off_halls = self
             .flats
@@ -240,8 +243,8 @@ impl Houses {
 /// How far a door in a hall counts for whoever stands and looks so, in metres: farther when it
 /// is at their back. `None` when they do not reach it.
 pub(super) fn counts_as_m(place: Geodetic, facing_rad: f64, door: Geodetic) -> Option<f64> {
-    let (away_m, up_m) = apart(place, door);
-    if away_m > FLAT_REACH_M || up_m.abs() > REACH_HEIGHT_M * 0.5 {
+    let (away_m, up_m) = apart_within(place, door, FLAT_REACH_M)?;
+    if up_m.abs() > REACH_HEIGHT_M * 0.5 {
         return None;
     }
     let to = LocalFrame::at(place).to_local(door.to_ecef());
