@@ -1873,6 +1873,10 @@ impl EarthViewer {
             low_m: low_m(&followed.appearance),
             towed_m: crate::client::towed_m(things, followed.id),
             leans: leans_out(followed).dot(heads_right(place, play.controls.rig().heading_rad)),
+            is_beneath: place.height_m < self.sea_level_m
+                && built.is_some_and(|built| {
+                    built.has_dock_over(place.latitude_rad, place.longitude_rad)
+                }),
         };
         let thrower = status.throws.map(|throws| Thrower {
             id: followed.id,
@@ -2421,6 +2425,7 @@ impl EarthViewer {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         };
         if let Some((position, heading_rad, pitch_rad)) = self.runs.view(&room) {
             self.camera.set_pose(CameraPose {
@@ -2503,6 +2508,7 @@ impl EarthViewer {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         };
         if let Some(sight) = self.studio.sight(&room) {
             self.camera.set_pose(CameraPose {

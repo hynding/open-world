@@ -12,7 +12,7 @@ use crate::dock_things::dock_things;
 use crate::grounds::{Kit, KitAt, seed_of};
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
-use crate::tile::{BuiltTile, GeoPoint, PavedKind};
+use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadPoint};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Vec3, hypot};
 use std::ops::Range;
@@ -223,6 +223,29 @@ pub fn open_boat_in_pieces(
 /// Whether a tile has docks or boats.
 pub fn has_docks(tile: &BuiltTile) -> bool {
     tile.areas.iter().any(|area| area.kind.is_afloat())
+}
+
+/// Whether one of a tile's floating docks is over the water at a latitude and longitude, in
+/// radians. What leads from a dock up to the shore does not count.
+pub fn is_under_dock(areas: &[PavedArea], latitude_rad: f64, longitude_rad: f64) -> bool {
+    let (east, north) = (longitude_rad.to_degrees(), latitude_rad.to_degrees());
+    let floats = |area: &&PavedArea| {
+        let is_low = |corner: &RoadPoint| corner.height_m <= AFLOAT_M;
+        area.kind == PavedKind::Dock && area.outline.iter().any(is_low)
+    };
+    areas.iter().filter(floats).any(|area| {
+        let corners = &area.outline;
+        let before = corners.iter().cycle().skip(corners.len().saturating_sub(1));
+        let crossed = corners.iter().zip(before).filter(|(a, b)| {
+            let (a, b) = (a.point, b.point);
+            (a.latitude_deg > north) != (b.latitude_deg > north)
+                && east
+                    < (b.longitude_deg - a.longitude_deg) * (north - a.latitude_deg)
+                        / (b.latitude_deg - a.latitude_deg)
+                        + a.longitude_deg
+        });
+        crossed.count() % 2 == 1
+    })
 }
 
 /// The docks and the boats of a tile with the sea so high, in metres above the ellipsoid.
@@ -1099,6 +1122,11 @@ mod tests {
         );
         let piles = super::dock_piles(&tile);
         assert_eq!(piles.len(), 1, "{piles:?}");
+        for (east, north, is_under) in [(1.0, 10.0, true), (3.0, 10.0, false), (1.0, -2.0, false)] {
+            let at = Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)));
+            let found = super::is_under_dock(&tile.areas, at.latitude_rad, at.longitude_rad);
+            assert_eq!(found, is_under, "{east} m east and {north} m north");
+        }
         let mut decks = Vec::new();
         for sea_m in [0.0, 1.5] {
             let (low, high) = reach(&docks_mesh(&tile, sea_m, &[]), &frame);

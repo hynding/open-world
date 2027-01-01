@@ -72,6 +72,10 @@ const CRAMPED_M: f64 = 1.6;
 const DRAIN_LOWER_M: f64 = 0.35;
 const DRAIN_STEEPEST_RAD: f64 = 0.04;
 const ROUND_RAD_S: f64 = 3.0;
+/// Under a floating dock it follows from this much lower, in metres, and looks down no more
+/// steeply than this, in radians, or it would be over the planks that hide them.
+const DOCK_LOWER_M: f64 = 0.5;
+const DOCK_STEEPEST_RAD: f64 = 0.0;
 /// How far right of the player the camera looks past them while they talk to somebody or have
 /// something to throw in the hand, in metres, how quickly it goes there and back, in metres
 /// per second, and which share of its distance it keeps.
@@ -328,6 +332,8 @@ pub struct CameraRoom<'a> {
     /// How they lean out from behind something: more than 0 to the right of the view, less to
     /// its left and 0 while they do not.
     pub leans: f64,
+    /// Whether a floating dock is right over their head, in the water.
+    pub is_beneath: bool,
 }
 
 impl PlayControls {
@@ -852,6 +858,10 @@ impl PlayControls {
             at.height_m -= DRAIN_LOWER_M;
             rig.pitch_rad = rig.pitch_rad.max(-DRAIN_STEEPEST_RAD);
         }
+        if room.is_beneath && !driving && rig.kind == CameraKind::ThirdPerson {
+            at.height_m -= DOCK_LOWER_M;
+            rig.pitch_rad = rig.pitch_rad.max(-DOCK_STEEPEST_RAD);
+        }
         // Far enough back to see where it goes, above all when it is backed.
         let step_m = TOW_M_S * room.elapsed_s.max(0.0);
         self.towed_m += (room.towed_m - self.towed_m).clamp(-step_m, step_m);
@@ -996,6 +1006,7 @@ mod tests {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         }
     }
 
@@ -1041,6 +1052,7 @@ mod tests {
                 low_m: 0.0,
                 towed_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
             };
             let (eye, _, _) = controls.view(&followed, activity, &room);
             (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
@@ -1077,6 +1089,7 @@ mod tests {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         };
         let followed = Transform::from_translation(place.to_ecef());
         let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
@@ -1124,6 +1137,7 @@ mod tests {
                 looks_past: false,
                 low_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
                 towed_m,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &room);
@@ -1158,6 +1172,7 @@ mod tests {
                 low_m: 0.0,
                 towed_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
             frame.to_local(eye.to_ecef()).x
@@ -1398,11 +1413,19 @@ mod tests {
             low_m: 0.6,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
             ..open(&ground)
         };
         let (crouched, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &low);
         let (upright, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &open(&ground));
         assert!((upright.height_m - crouched.height_m - 0.6).abs() < 0.01);
+        // Under a dock the camera stays in the water with them, below their head.
+        let beneath = CameraRoom {
+            is_beneath: true,
+            ..open(&ground)
+        };
+        let (under, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &beneath);
+        assert!(under.height_m < 30.0 + PERSON_FOCUS_M, "{}", under.height_m);
         let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &open(&ground));
         assert!(behind(eye) > on_foot * 1.5);
 

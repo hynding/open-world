@@ -13,6 +13,8 @@ use ow_ocean::{float_acceleration_m_s2, submerged_fraction};
 /// of it, and how near the surface they begin to, both in metres from the eyes
 /// to the surface.
 const KEEPS_UP_M: (f64, f64) = (1.0, 0.04);
+/// How far under a dock or a boat over them a swimmer's head stays, in metres.
+const CLEAR_OVER_M: f64 = 0.03;
 /// The gap kept between the character and anything it walks into, in metres.
 const SKIN_M: f64 = 0.02;
 /// The stick deflection below which the character walks rather than runs.
@@ -888,6 +890,11 @@ impl Character {
         }
         self.slide(dt, rules, world);
         self.turn_toward(self.velocity - current, dt);
+        // Nobody comes up through a dock or a boat that lies over them.
+        let (up_m, head_m) = (self.velocity.y * dt, rules.height_m);
+        if up_m > 0.0 && !world.has_room(self.position, head_m, head_m + up_m + CLEAR_OVER_M) {
+            self.velocity.y = 0.0;
+        }
         self.position.y += self.velocity.y * dt;
 
         if let Some(ground) = world.ground(
@@ -1308,6 +1315,45 @@ mod tests {
             under += i32::from(person.head_under);
         }
         assert!(under * 50 < ticks, "under for {under} of {ticks} ticks");
+    }
+
+    #[test]
+    fn a_swimmer_does_not_come_up_through_a_dock() {
+        /// Deep water with a dock over the west of it, whose planks begin at the surface.
+        struct Docked;
+        impl Surroundings for Docked {
+            fn ground(&self, _: f64, _: f64, _: f64) -> Option<Ground> {
+                Beach::plain().ground(0.0, 80.0, 0.0)
+            }
+            fn water_m(&self, _: f64, _: f64) -> Option<f64> {
+                Some(0.0)
+            }
+            fn sweep(&self, _: DVec3, _: DVec3) -> Option<Blocked> {
+                None
+            }
+            fn has_room(&self, feet: DVec3, _: f64, to_m: f64) -> bool {
+                feet.x > 0.0 || feet.y + to_m < 0.0
+            }
+        }
+        let rules = CharacterRules::realistic();
+        let mut person = Character::new(DVec3::new(-3.0, -4.0, 80.0), 0.0, &rules);
+        person.mode = Mode::Swimming;
+        let up = Intent {
+            jump: true,
+            ..Intent::default()
+        };
+        run(&mut person, 10.0, up, &rules, &Docked);
+        let head_m = person.position.y + rules.height_m;
+        assert!((-0.1..0.0).contains(&head_m), "{head_m}");
+        assert!(person.head_under);
+        // Out from under it they come up for air.
+        let east = Intent {
+            forward: 1.0,
+            heading_rad: std::f32::consts::FRAC_PI_2,
+            ..Intent::default()
+        };
+        run(&mut person, 12.0, east, &rules, &Docked);
+        assert!(!person.head_under, "{:?}", person.position);
     }
 
     #[test]
