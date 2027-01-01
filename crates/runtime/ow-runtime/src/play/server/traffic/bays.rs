@@ -707,7 +707,7 @@ impl Traffic {
         &mut self,
         dt: f64,
         others: &[(DVec3, &InTheWay)],
-        people: &[DVec3],
+        people: &dyn Fn() -> Vec<DVec3>,
         ground: &GroundTiles,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
@@ -718,8 +718,8 @@ impl Traffic {
         }
         let mut things: Vec<Near> = self.cars.iter().map(Near::of).collect();
         things.extend(others.iter().map(|(at, thing)| Near::other(*at, thing)));
-        things.extend(people.iter().map(|at| Near {
-            at: *at,
+        things.extend(people().into_iter().map(|at| Near {
+            at,
             heading_rad: None,
             half_m: (PERSON_M, PERSON_M),
             speed_m_s: 0.0,

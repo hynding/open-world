@@ -628,6 +628,11 @@ core crate, and any exception to the engineering standards.
 | [1451](1451-what-goes-on-beside-the-scenes.md) | What goes on beside the scenes stands in lines of its own |
 | [1452](1452-a-players-mission-on-a-server.md) | What a player's mission may do to a server's world |
 | [1453](1453-what-somebody-did-becomes-a-mission.md) | What somebody did in free play becomes a mission |
+| [1460](1460-what-is-far-from-everybody-takes-turns.md) | Players spread over the map cost what is near them, and the far takes turns |
+| [1461](1461-clients-and-servers-compare-what-they-hold.md) | Clients and servers compare what they hold |
+| [1462](1462-players-tell-of-other-players.md) | Players tell of other players |
+| [1463](1463-watching-instead-of-playing.md) | Players watch instead of playing |
+| [1464](1464-places-where-nobody-can-be-harmed.md) | Places where nobody can be harmed |
 | [1480](1480-a-mod-changes-another-in-its-text.md) | A mod changes another in its text, before anybody is told of either |
 | [1481](1481-events-and-panels-of-mods.md) | Events and panels are lines of a mod, and what comes of them is its script's |
 | [1482](1482-a-bundle-is-a-zip-that-packs-nothing.md) | A bundle is a ZIP archive that packs nothing |

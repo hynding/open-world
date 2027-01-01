@@ -590,8 +590,7 @@ impl PlayServer {
             }
         }
         for (key, (record, house)) in stand {
-            let mut tiles = self.ground.built_tiles();
-            let Some(tile) = tiles.find(|tile| tile.id == key.0) else {
+            let Some(tile) = self.ground.built_tile(key.0) else {
                 continue;
             };
             let flats = ow_built::open_flats(record);

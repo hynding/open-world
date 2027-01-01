@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 118;
+pub const PLAY_FORMAT_VERSION: u32 = 119;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -798,6 +798,9 @@ pub struct PlayerStatus {
     pub close_up: Option<CloseUp>,
     /// How the aeroplane they fly is rigged, while they fly one.
     pub rigging: Option<FlownRigging>,
+    /// The name of the player this is of, for somebody who only watches them. Empty for the
+    /// player themselves.
+    pub watches: String,
 }
 
 /// How the aeroplane a player flies is rigged. Shares travel in steps of a 255th.
@@ -1035,6 +1038,7 @@ impl PlayerStatus {
             Some(rigging) => rigging.write(&mut w),
             None => w.u8(0),
         }
+        w.string(&self.watches);
         w.into_bytes()
     }
 
@@ -1114,6 +1118,7 @@ impl PlayerStatus {
             attempt: None,
             close_up: None,
             rigging: None,
+            watches: String::new(),
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -1291,6 +1296,7 @@ impl PlayerStatus {
             });
         }
         status.rigging = FlownRigging::read(&mut r)?;
+        status.watches = r.string()?.to_owned();
         Ok(status)
     }
 }
@@ -1462,6 +1468,7 @@ mod tests {
                 wheels_out: 1.0,
                 runs: 0.2,
             }),
+            watches: "Ada".to_owned(),
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

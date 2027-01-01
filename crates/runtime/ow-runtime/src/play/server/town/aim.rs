@@ -203,6 +203,10 @@ impl PlayServer {
             share: 0.0,
             blocked: false,
         };
+        let at = self.town.people.get(index)?.place;
+        if self.safety.covers(at) || self.is_kept_from_harming(shooter, now) {
+            return None;
+        }
         let person = self.town.people.get_mut(index)?;
         let (id, entity) = (person.id, person.entity);
         let mut dealt = Dealt {

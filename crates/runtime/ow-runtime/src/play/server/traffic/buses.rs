@@ -41,6 +41,8 @@ pub(super) const BUS_WEIGHS: f64 = 8.0;
 const DOOR_AHEAD: f64 = 0.42;
 /// How far from the side of a bus someone getting off is put, in metres.
 pub(super) const OFF_ASIDE_M: f64 = 1.0;
+/// More than any bus, tram or train is long, in metres.
+const LONGEST_M: f64 = 400.0;
 /// How near to where they would get off someone must be to get on, in metres.
 const DOOR_REACH_M: f64 = 2.5;
 
@@ -452,7 +454,10 @@ impl PlayServer {
             return None;
         }
         let here = player.place.to_ecef();
-        self.carriers().find_map(|mut carrier| {
+        let mut by = self.carriers().filter(|carrier| {
+            super::super::town::apart_within(carrier.place, player.place, LONGEST_M).is_some()
+        });
+        by.find_map(|mut carrier| {
             // Somebody may have got in a moment ago.
             let mut seats = self.players.values().filter_map(|player| player.bus);
             if seats.any(|seat| seat.bus == carrier.id && seat.drives.is_some()) {

@@ -292,7 +292,7 @@ const GOOD_FOR_S: f64 = 30.0;
 
 /// The least time between two messages with the player's controls, in seconds:
 /// a little under a tick of the usual server.
-const INPUTS_EVERY_S: f64 = 1.0 / 62.0;
+pub(crate) const INPUTS_EVERY_S: f64 = 1.0 / 62.0;
 
 /// When controls were last sent over a line.
 #[derive(Debug, Clone, Copy, Default)]
@@ -903,6 +903,8 @@ pub struct Client {
     identity: Option<(String, u64)>,
     /// The invitation it comes with, or empty.
     invitation: String,
+    /// Whether the player only wants to watch others.
+    only_watches: bool,
     /// Whether the server this client is connected to was moved to.
     handed: bool,
     /// Whether a new connection to the same server has yet to come about.
@@ -977,6 +979,7 @@ impl Client {
             running_s: 0.0,
             identity: None,
             invitation: String::new(),
+            only_watches: false,
             handed: false,
             rejoining: false,
             unheard_s: 0.0,
@@ -1024,6 +1027,11 @@ impl Client {
     /// empty one for none.
     pub fn set_invitation(&mut self, invitation: &str) {
         invitation.clone_into(&mut self.invitation);
+    }
+
+    /// Has the player come to the server only to watch others play, or to play.
+    pub fn set_only_watches(&mut self, only_watches: bool) {
+        self.only_watches = only_watches;
     }
 
     /// Sets what a friend needs to come to this server: an address, or a page's, with
@@ -1185,6 +1193,7 @@ impl Client {
             token: *token,
             handed: self.handed,
             invitation: self.invitation.clone(),
+            watches: self.only_watches,
         };
         let _ = self
             .ports
@@ -1600,6 +1609,7 @@ impl Client {
             newest_tick: self.view.newest_tick(),
             since_ms: (self.view.since_newest_s() * 1_000.0).min(1e9) as u32,
             updates: self.view.updates(),
+            checks: self.view.checks(),
         };
         let _ = self
             .ports
@@ -1616,6 +1626,8 @@ impl Client {
             .as_ref()
             .filter(|status| status.activity == PlayerActivity::Driving)
             .filter(|_| self.view.delay_seconds() > 0.0)
+            // What others do is not led by what is pressed here.
+            .filter(|status| status.watches.is_empty())
             .and_then(|status| {
                 self.view.newest_place(status.follow?)?;
                 status.follow
@@ -1768,6 +1780,8 @@ impl Client {
             .status
             .as_ref()
             .filter(|_| self.view.delay_seconds() > 0.0)
+            // What others do is not led by what is pressed here.
+            .filter(|status| status.watches.is_empty())
             .and_then(|status| {
                 let going = Going::of(status.activity)?;
                 let own = status.follow?;

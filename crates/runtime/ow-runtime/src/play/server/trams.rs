@@ -1124,7 +1124,10 @@ impl PlayServer {
             let since_s = dt * DUE_EVERY_TICKS as f64;
             self.trams.bring_in(since_s, &watchers, world, physics);
         }
-        let people = self.on_the_tracks();
+        let noses = self.trams.trams.iter();
+        let noses = noses.filter_map(|tram| tram.halves.first());
+        let noses: Vec<Geodetic> = noses.map(|half| half.place).collect();
+        let people = self.on_the_tracks(&noses);
         self.trams.sit_in_cabs();
         self.trams.drive(dt, &watchers, &people, world, physics);
         for at in std::mem::take(&mut self.trams.horns) {

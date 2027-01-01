@@ -112,7 +112,7 @@ impl PlayServer {
             if burning.peek().is_none() {
                 continue;
             }
-            let Some(built) = self.ground.built_tiles().find(|built| built.id == tile) else {
+            let Some(built) = self.ground.built_tile(tile) else {
                 continue;
             };
             let alight = built.trees.iter().enumerate().filter(|(index, _)| {

@@ -7,7 +7,7 @@
 use super::super::bench::{Bench, seat_at};
 use super::super::damage::StandingKey;
 use super::visits::is_clear_way;
-use super::{Person, Town, apart};
+use super::{Person, Town, apart, apart_within};
 use crate::play::GroundTiles;
 use ow_agents::Composure;
 use ow_entity::World;
@@ -151,7 +151,11 @@ impl Town {
                     .iter()
                     .filter(|bench| takes_a_seat || bench.is_a_table())
                     .filter(|bench| {
-                        let (away_m, up_m) = apart(here, bench.foot);
+                        let farthest_m = TABLE_WITHIN_M.max(BENCH_WITHIN_M);
+                        let Some((away_m, up_m)) = apart_within(here, bench.foot, farthest_m)
+                        else {
+                            return false;
+                        };
                         if bench.is_a_table() {
                             return away_m <= TABLE_WITHIN_M && up_m.abs() <= TABLE_LEVEL_M;
                         }

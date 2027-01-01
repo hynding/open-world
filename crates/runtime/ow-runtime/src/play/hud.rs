@@ -1498,7 +1498,11 @@ impl Hud {
         }
 
         // Money, top right.
-        if status.activity != PlayerActivity::Waiting {
+        if !status.watches.is_empty() {
+            let mut line = Self::told(format!("You watch {}", status.watches));
+            line.offset_px[1] = MARGIN_PX;
+            widgets.push(line);
+        } else if status.activity != PlayerActivity::Waiting {
             widgets.push(text(
                 Anchor::TopRight,
                 [-MARGIN_PX, MARGIN_PX],
@@ -1512,7 +1516,11 @@ impl Hud {
             widgets.push(text(
                 Anchor::Center,
                 [0.0, 60.0],
-                "Loading the ground around you...".to_owned(),
+                if status.prompt.is_empty() {
+                    "Loading the ground around you...".to_owned()
+                } else {
+                    status.prompt.clone()
+                },
                 TEXT_PX + 2.0,
                 WHITE,
             ));

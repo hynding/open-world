@@ -30,6 +30,9 @@ use std::collections::BTreeMap;
 
 /// Lanes that pass farther than this from the middle of a station do not lead to it, in metres.
 const LANES_WITHIN_M: f64 = 45.0;
+/// How much farther away than it is long a lane has to begin besides, in metres, for it to be
+/// surely not one of them.
+const FAR_LANES_M: f64 = 50.0;
 /// How far apart the places are along a lane where a car may leave it or join it, and how far
 /// from either end of what cars drive of it they are, in metres.
 const TRIED_EVERY_M: f64 = 3.0;
@@ -318,6 +321,9 @@ impl Station {
     fn passing(&self, lanes: &BTreeMap<TileId, Vec<Lane>>) -> Vec<LaneKey> {
         let middle = self.frame.origin;
         let passes = |lane: &Lane| {
+            if lane.start.distance(middle) > lane.length_m + LANES_WITHIN_M + FAR_LANES_M {
+                return false;
+            }
             let to = plan(&lane.frame, middle);
             let away_m = |at: &(f64, f64)| hypot(at.0 - to.0, at.1 - to.1);
             let nearest_m = lane.line.iter().map(away_m).fold(f64::INFINITY, f64::min);
@@ -730,7 +736,7 @@ impl Traffic {
         &mut self,
         dt: f64,
         others: &[(DVec3, &InTheWay)],
-        people: &[DVec3],
+        people: &dyn Fn() -> Vec<DVec3>,
         (fuel, person_m): (&FuelRules, Vec3),
         ground: &GroundTiles,
         world: &mut World,
@@ -750,8 +756,8 @@ impl Traffic {
         }
         let mut things: Vec<Near> = self.cars.iter().map(Near::of).collect();
         things.extend(others.iter().map(|(at, thing)| Near::other(*at, thing)));
-        things.extend(people.iter().map(|at| Near {
-            at: *at,
+        things.extend(people().into_iter().map(|at| Near {
+            at,
             heading_rad: None,
             half_m: (PERSON_M, PERSON_M),
             speed_m_s: 0.0,

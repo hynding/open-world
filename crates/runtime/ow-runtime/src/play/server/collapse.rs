@@ -221,8 +221,7 @@ fn on_map(place: Geodetic) -> GeoPoint {
 impl PlayServer {
     /// A building of a tile that is here.
     pub(super) fn building(&self, key: BuildingKey) -> Option<&Building> {
-        let mut tiles = self.ground.built_tiles();
-        let tile = tiles.find(|tile| tile.id == key.0)?;
+        let tile = self.ground.built_tile(key.0)?;
         tile.buildings.get(key.1 as usize)
     }
 

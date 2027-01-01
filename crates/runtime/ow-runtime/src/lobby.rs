@@ -8,6 +8,13 @@
 //! of members is sent to all whenever it changes.
 
 mod door;
+mod reports;
+mod safe;
+mod watchers;
+
+pub use reports::{Reports, WallClock};
+pub use safe::SafeHere;
+pub use watchers::Watchers;
 
 use crate::voice_relay::{Speaker, VoiceRelay};
 use crate::{Eyes, Groups, Lines, VoiceRules};
@@ -30,10 +37,13 @@ const COMMAND_MARK: char = '/';
 const GROUP_MARK: &str = "/g ";
 /// What a player is told who asks for something there is not.
 const COMMANDS: &str = "You can say /mute, /unmute, /block or /unblock and a NAME, and \
-     /g TEXT to your group.";
+     /g TEXT to your group. With /report, a NAME and what they did you tell whoever keeps \
+     order. With /watch and a NAME you watch instead of playing. /safe lists the places where \
+     nobody can be harmed.";
 /// What a moderator is told besides.
-const MODERATOR_COMMANDS: &str =
-    " You can also say /kick, /ban or /unban and a NAME, and /say TEXT.";
+const MODERATOR_COMMANDS: &str = " You can also say /kick, /ban or /unban and a NAME, and /say TEXT. /reports shows what \
+     players told of others, and /settle and a NUMBER puts one away. With /safe, METRES and a \
+     NAME nobody can be harmed where you are, and with /unsafe and the NAME they can again.";
 /// What someone is told who asks for what only a moderator may do.
 const MODERATORS_ONLY: &str = "Only a moderator can do that.";
 /// The span over which talk is counted, in seconds.
@@ -60,6 +70,13 @@ rule_struct! {
         /// How many things of the map each of those may take away and put down, together; with 0
         /// only moderators change the map.
         places_take: 60.0,
+        /// Whom a player may watch instead of playing: 0 for nobody, 1 for those of their
+        /// group, 2 for anyone. Moderators may watch anyone.
+        watching: 1.0,
+        /// How many may watch at a time. They are not counted among the players.
+        watchers: 8.0,
+        /// Whether nobody can be harmed anywhere: 1 for yes, 0 for only where a safe place is.
+        safe_everywhere: 0.0,
     }
 }
 
@@ -134,6 +151,14 @@ pub enum AdminRequest {
     Appoint(String),
     /// Have whoever was made a moderator under this name be one no more.
     Dismiss(String),
+    /// Write the reports nobody has dealt with to the log.
+    Reports,
+    /// Mark the report of this number as dealt with.
+    Settle(String),
+    /// Have nobody harmed at a place, given as a line of [`ow_session::SafePlaces`].
+    MakeSafe(String),
+    /// Make the safe place of this name one like any other.
+    MakeUnsafe(String),
 }
 
 /// What whoever runs the server has asked for, put in the server's
@@ -301,6 +326,8 @@ pub(crate) struct Lobby {
     /// When anything last came from each member, in seconds.
     heard: BTreeMap<PeerId, f64>,
     roster_sent: Roster,
+    /// What was said and who was here, for reports.
+    reports: reports::Memory,
     voices: VoiceRelay,
     /// Who has been heard speaking from a neighbouring server, by name, so
     /// that they can be muted and blocked by it: who they are, and when they

@@ -7,6 +7,7 @@
 //! adapter can take one. Heights are answered from the tile data itself, so
 //! the ground is known even on an adapter with no collisions.
 
+use super::near_tiles::NearTiles;
 use super::road_marks;
 use super::server::{Post, mail_on_foot, posts_beside, posts_of};
 use crate::again::Again;
@@ -16,7 +17,7 @@ use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins,
-    Lift, MailStop, Manhole, ParkingRoom, Pothole, ShopWindow, StreetLight, StreetRoom,
+    Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, ShopWindow, StreetLight, StreetRoom,
     barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
     drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks, house_doors,
     is_fallen, kerb_bins_in, lifts, manholes, potholes, reach_of, shop_windows, solid_as,
@@ -171,6 +172,8 @@ pub(crate) struct BuiltWork {
     /// Around each of its buildings: a place in Earth-centred metres and how far the walls are
     /// from there at most, in metres.
     pub(super) reaches: Vec<Option<(DVec3, f64)>>,
+    /// Two corners of the square that all its roads and buildings are in.
+    spans: Option<[GeoPoint; 2]>,
     /// The lifts of its tall buildings.
     pub(super) lifts: Vec<Lift>,
     /// The buildings people walk into to do something there.
@@ -228,6 +231,7 @@ impl Collidable for BuiltTile {
             work.lifts = lifts(tile);
             work.halls = halls(tile, &|_| 0);
             work.reaches = tile.buildings.iter().map(reach_of).collect();
+            work.spans = spans_of(tile);
         },
     ];
 
@@ -247,6 +251,21 @@ impl Collidable for BuiltTile {
     fn solid(&self) -> Option<Solid> {
         solid_with(self, &[])
     }
+}
+
+/// Two corners of the square that all the roads and buildings of a tile are in. None without any.
+fn spans_of(tile: &BuiltTile) -> Option<[GeoPoint; 2]> {
+    let roads = tile.roads.iter().flat_map(|road| &road.points);
+    let walls = tile.buildings.iter().flat_map(|it| &it.footprint).copied();
+    let mut points = roads.map(|at| at.point).chain(walls);
+    let first = points.next()?;
+    Some(points.fold([first, first], |[least, most], at| {
+        let (east, north) = (at.longitude_deg, at.latitude_deg);
+        [
+            GeoPoint::new(least.longitude_deg.min(east), least.latitude_deg.min(north)),
+            GeoPoint::new(most.longitude_deg.max(east), most.latitude_deg.max(north)),
+        ]
+    }))
 }
 
 /// What there is to run into in a tile whose buildings in `open` have their front
@@ -1637,11 +1656,56 @@ impl GroundTiles {
         })
     }
 
+    /// One of them by its address, if it has arrived.
+    pub(super) fn built_tile(&self, id: TileId) -> Option<&BuiltTile> {
+        match &self.built.tiles.get(&id)?.0 {
+            Slot::Ready { tile, .. } => Some(tile),
+            _ => None,
+        }
+    }
+
     /// The same tiles, each with what was worked out from it.
     pub(super) fn built_worked(&self) -> impl Iterator<Item = (&BuiltTile, &BuiltWork)> {
         self.built.tiles.values().filter_map(|held| match &held.0 {
             Slot::Ready { tile, worked, .. } => Some((tile, worked)),
             _ => None,
+        })
+    }
+
+    /// What was worked out from the tiles that things within so many metres of a place may have
+    /// come with.
+    pub(super) fn worked_near(
+        &self,
+        at: Geodetic,
+        within_m: f64,
+    ) -> impl Iterator<Item = &BuiltWork> {
+        let near = NearTiles::new(at, within_m);
+        let held = self
+            .built
+            .tiles
+            .iter()
+            .filter(move |(id, _)| near.has(**id));
+        held.filter_map(|(_, held)| match &held.0 {
+            Slot::Ready { worked, .. } => Some(worked),
+            _ => None,
+        })
+    }
+
+    /// The tiles with a building or the middle of a road that may be within so many metres of a
+    /// place, in the order of their addresses. Players far apart have many tiles between
+    /// them, and whoever asks about one place should not look through them all.
+    pub(super) fn built_tiles_near(
+        &self,
+        at: Geodetic,
+        within_m: f64,
+    ) -> impl Iterator<Item = &BuiltTile> + Clone {
+        let nearby = Nearby::new(at, within_m);
+        self.built.tiles.values().filter_map(move |held| {
+            let Slot::Ready { tile, worked, .. } = &held.0 else {
+                return None;
+            };
+            let is_near = worked.spans.is_none_or(|spans| nearby.may_meet(&spans));
+            is_near.then_some(tile)
         })
     }
 

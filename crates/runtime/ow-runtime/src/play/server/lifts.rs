@@ -119,8 +119,8 @@ impl PlayServer {
             }
         };
         self.ground
-            .built_worked()
-            .flat_map(|(_, worked)| worked.lifts.iter())
+            .worked_near(player.place, self.lift_rules.reach_m)
+            .flat_map(|worked| worked.lifts.iter())
             .flat_map(|lift| {
                 [(lift.street.0, true), (lift.roof.0, false)]
                     .map(|(door, is_up)| (away(door), *lift, is_up))

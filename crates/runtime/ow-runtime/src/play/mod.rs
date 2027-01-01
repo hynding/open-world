@@ -20,6 +20,7 @@ mod hud;
 pub(crate) mod lamps;
 pub(crate) mod lead;
 pub(crate) mod making;
+mod near_tiles;
 mod replay;
 pub mod runs;
 mod server;

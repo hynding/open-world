@@ -61,7 +61,7 @@ impl PlayServer {
         let stands_m = place.height_m - above_m;
         let roofs: Vec<(Vec<(f64, f64)>, f64)> = self
             .ground
-            .built_tiles()
+            .built_tiles_near(place, BUILDINGS_WITHIN_M)
             .flat_map(|tile| &tile.buildings)
             .filter(|building| nearby.may_meet(&building.footprint))
             .map(|building| {

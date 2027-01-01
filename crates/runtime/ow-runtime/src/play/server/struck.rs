@@ -121,8 +121,15 @@ impl Oncoming {
     /// Whether it strikes someone whose feet are at a place now or in the
     /// next `dt` seconds.
     pub(super) fn strikes(&self, feet: DVec3, dt: f64) -> bool {
+        let way = (feet - self.middle).as_vec3();
+        let goes_m = self.velocity.length() * dt as f32;
+        let farthest_m = self.half_m.0 + self.half_m.1 + FEET_WITHIN_M + goes_m;
+        // Nearly everyone is nowhere near.
+        if way.length_squared() > farthest_m * farthest_m {
+            return false;
+        }
         let to_vehicle = self.rotation.inverse();
-        let offset = to_vehicle * (feet - self.middle).as_vec3();
+        let offset = to_vehicle * way;
         let ahead = to_vehicle * self.velocity * dt as f32;
         offset.y.abs() < FEET_WITHIN_M
             && [offset, offset - ahead]
@@ -293,6 +300,10 @@ impl PlayServer {
             .chain(self.slides.oncoming(TRAFFIC_REACH_M))
             .chain(self.astray().map(|astray| astray.oncoming(TRAFFIC_REACH_M)))
             .filter(|vehicle| vehicle.speed_m_s() >= least_m_s)
+            .filter(|vehicle| {
+                let is_safe = |middle| self.safety.covers(Geodetic::from_ecef(middle));
+                self.safety.is_nowhere() || !is_safe(vehicle.middle)
+            })
             .collect()
     }
 

@@ -5,7 +5,7 @@ use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, PeerId};
 use ow_port_telemetry::Severity;
 use ow_session::{
-    LinePace, LineReport, MessageKind, NetIdAllocator, PeerView, PlayerInput, ViewRules,
+    Agreement, LinePace, LineReport, MessageKind, NetIdAllocator, PeerView, PlayerInput, ViewRules,
     build_snapshot, message_kind,
 };
 use ow_time::{SimClock, Tick};
@@ -144,6 +144,10 @@ impl Eyes {
     }
 }
 
+/// How many times in a row a part of what a client holds has to differ from what it was sent for
+/// the log to say so: some ten seconds.
+const DISAGREES_IN_A_ROW: u32 = 25;
+
 /// How each client's line is doing, as a resource of the server's world. The
 /// server keeps it by what the clients report.
 #[derive(Debug, Clone, Default)]
@@ -152,12 +156,27 @@ pub struct Lines {
     /// How many ticks pass between what each client is sent and the next. A
     /// client in this process is not listed.
     every: BTreeMap<PeerId, u64>,
+    /// How often each client has held what it was sent and how often not.
+    agreements: BTreeMap<PeerId, Agreement>,
 }
 
 impl Lines {
     /// How one client's line is doing, if it has one.
     pub fn of(&self, peer: PeerId) -> Option<&LinePace> {
         self.paces.get(&peer)
+    }
+
+    /// How often one client has said that it holds what the server believes it holds, and how
+    /// often that it does not. A client in this process is not asked.
+    pub fn agreement(&self, peer: PeerId) -> Option<Agreement> {
+        self.agreements.get(&peer).copied()
+    }
+
+    /// Takes note of that, and says whether this client has just begun to disagree for so long
+    /// that it cannot be for what is lost on the way.
+    fn agrees(&mut self, peer: PeerId, now: Agreement) -> bool {
+        let before = self.agreements.insert(peer, now).unwrap_or_default();
+        before.row < DISAGREES_IN_A_ROW && now.row >= DISAGREES_IN_A_ROW
     }
 
     /// Whether what is told anew all the time is to be told to a client at a
@@ -169,7 +188,13 @@ impl Lines {
     }
 
     /// Takes in what clients said at a tick.
-    fn take(&mut self, events: &[NetEvent], tick: Tick, tick_hz: f64, rules: &ViewRules) {
+    fn take(
+        &mut self,
+        events: &[NetEvent],
+        views: &mut BTreeMap<PeerId, PeerView>,
+        (tick, tick_hz): (Tick, f64),
+        rules: &ViewRules,
+    ) {
         for event in events {
             match event {
                 NetEvent::Message { from, bytes, .. }
@@ -179,11 +204,15 @@ impl Lines {
                         (self.paces.get_mut(from), LineReport::decode(bytes))
                     {
                         pace.heard(&report, tick.0, tick_hz, rules);
+                        if let Some(view) = views.get_mut(from) {
+                            view.heard(&report.checks, tick.0, rules, tick_hz);
+                        }
                     }
                 }
                 NetEvent::Disconnected(peer, _) => {
                     self.paces.remove(peer);
                     self.every.remove(peer);
+                    self.agreements.remove(peer);
                 }
                 _ => {}
             }
@@ -352,7 +381,7 @@ impl Server {
         let tick_hz = 1.0 / clock.step_seconds();
         let view_rules = world.resource::<ViewRules>().copied().unwrap_or_default();
         if let Some(lines) = world.resource_mut::<Lines>() {
-            lines.take(&events, tick, tick_hz, &view_rules);
+            lines.take(&events, views, (tick, tick_hz), &view_rules);
         }
         // Only members' controls count, and a member put out this tick
         // is gone as surely as one who left.
@@ -423,6 +452,17 @@ impl Server {
                     .and_then(|eyes| eyes.figure_of(peer));
                 let view = views.entry(peer).or_default();
                 view.set_own(own);
+                if capabilities.remote && lines.agrees(peer, view.agreement()) {
+                    ports.telemetry.log(
+                        Severity::Warning,
+                        "server",
+                        &format!(
+                            "peer {} does not hold what it was sent, and sending it again has \
+                             not helped",
+                            peer.0
+                        ),
+                    );
+                }
                 let updates = view.updates(
                     &snapshot,
                     eye,
