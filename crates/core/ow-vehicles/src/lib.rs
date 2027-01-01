@@ -25,6 +25,7 @@ mod horse;
 mod jet_ski;
 mod kayak;
 mod kind;
+mod machine;
 mod paddleboard;
 mod parts;
 mod sail;
@@ -50,6 +51,10 @@ pub use kayak::KayakRules;
 pub use kind::{
     BOX_TRUCK_PAINTS, CarKind, GOLF_CART_PAINTS, SPORTS_PAINTS, TOW_TRUCK_PAINTS, TRAILER_PAINTS,
     VAN_PAINTS,
+};
+pub use machine::{
+    JOINTS, Link, MOST_LINKS, Machine, MachineControls, MachineKind, MachineRules, ToldJoints,
+    hangs_from, holds_at, links,
 };
 pub use paddleboard::{Paddleboard, PaddleboardRules};
 pub use parts::{

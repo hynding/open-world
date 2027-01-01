@@ -350,7 +350,9 @@ impl Way {
             | PlayerActivity::DrivingTrain
             | PlayerActivity::Windsurfing => Self::Wheels,
             PlayerActivity::Flying => Self::Plane,
-            PlayerActivity::Helicopter | PlayerActivity::Submerged => Self::Hover,
+            PlayerActivity::Helicopter | PlayerActivity::Submerged | PlayerActivity::Operating => {
+                Self::Hover
+            },
             PlayerActivity::OnBus
             | PlayerActivity::Passenger
             | PlayerActivity::OnLift

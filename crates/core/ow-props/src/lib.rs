@@ -10,12 +10,14 @@
 
 mod broken;
 mod glow;
+mod machine;
 mod measure;
 mod models;
 mod prop;
 mod solid;
 
 pub use broken::{BROKEN_LOOKS, Broken};
+pub use machine::{DIGGER_BACK_M, MachinePart, QUAY_CRANE_BACK_M};
 pub use measure::Measure;
 pub use prop::{BURGLAR_ALARM, FIRE_ALARM, Prop, is_fire_alarm};
 pub use solid::{Color, Rim, Solid, round, shade};

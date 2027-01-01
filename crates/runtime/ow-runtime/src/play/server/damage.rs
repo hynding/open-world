@@ -24,7 +24,7 @@ use super::treetops::Crown;
 use crate::play::ground::BuiltWork;
 use crate::play::near_tiles::NearTiles;
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{
+use ow_built::{OutdoorKind, 
     BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, POST_RADIUS_M,
     Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, dock_things,
     panels, perch_in, pier_piles, timber_poles, trunk_of,
@@ -958,6 +958,39 @@ impl Damage {
                 perch: trunk.perch?,
             })
         })
+    }
+
+    /// The things of the map near the players that somebody works on or a machine could lift,
+    /// each with what it is, its foot in Earth-centred metres and the compass direction it
+    /// faces, in radians. What floats on a dock is not among them.
+    pub(super) fn outdoors(
+        &self,
+    ) -> impl Iterator<Item = (StandingKey, OutdoorKind, DVec3, f64)> + '_ {
+        self.trunks
+            .iter()
+            .filter_map(|(key, trunk)| match trunk.top {
+                Top::Fitting(FittingKind::Outdoor(kind), heading_rad)
+                    if trunk.afloat.is_none() =>
+                {
+                    Some((*key, kind, trunk.foot_ecef, heading_rad))
+                }
+                _ => None,
+            })
+    }
+
+    /// Takes a thing of the map from where it stands, as if it had been broken, and gives what
+    /// it was; see [`Self::outdoors`].
+    pub(super) fn take_away(
+        &mut self,
+        key: StandingKey,
+        physics: &mut dyn PhysicsPort,
+    ) -> Option<(OutdoorKind, DVec3, f64)> {
+        let (_, kind, foot, heading_rad) = self.outdoors().find(|(of, ..)| *of == key)?;
+        let mut condition = self.book.condition(key.0, key.1);
+        condition.hit(1.0);
+        self.book.set(key.0, key.1, condition);
+        self.drop_trunk(key, physics)?;
+        Some((kind, foot, heading_rad))
     }
 
     /// The benches that stand near the players.

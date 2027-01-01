@@ -104,6 +104,10 @@ impl PlayServer {
             && player.on_rings.is_none()
             && player.along.is_none()
             && !player.is_below();
+        // At a machine: what its hook or its forks would take.
+        if let Some(sight) = self.machine_load_sight(physics, player) {
+            return sight.told(world);
+        }
         if !is_idle || !prompt.contains("Press E") {
             return None;
         }

@@ -8,7 +8,7 @@
 //! handed to this server is kept like one who left a short while ago,
 //! so that their hello puts them where they were.
 
-use super::craft::Craft;
+use super::craft::{Craft, Worked};
 use super::{Parked, PlayServer};
 use crate::{Handovers, OutgoingHandover, ServerContext, ServerKey, spawn_replicated};
 use ow_entity::Entity;
@@ -23,7 +23,9 @@ use ow_session::{
     Across, Appearance, Guise, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn,
 };
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind, Rigged};
-use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Leap, Paddleboard, Sub, Windsurfer};
+use ow_vehicles::{
+    Bike, Boat, Dinghy, JetSki, Leap, MachineKind, Paddleboard, Sub, Windsurfer,
+};
 use std::collections::BTreeMap;
 
 /// How far past the edge of this server's area a player is before they
@@ -948,6 +950,9 @@ impl PlayServer {
                             Some(RideKind::Helicopter | RideKind::HeavyHelicopter) => {
                                 " flying a helicopter"
                             }
+                            Some(RideKind::Forklift) => " in a forklift",
+                            Some(RideKind::PalletTruck) => " with a pallet truck",
+                            Some(RideKind::Digger) => " in a digger",
                             None => "",
                         }
                     }
@@ -1063,6 +1068,13 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
             speed_m_s: bike.speed_m_s.max(0.0) as f32,
             ..still
         },
+        // What it lifted stays behind, and a crane stays where it stands.
+        Craft::Machine(worked) => HandedRide {
+            kind: ridden_machine(worked.machine.kind)?,
+            heading_rad: worked.machine.heading_rad,
+            speed_m_s: worked.machine.speed_m_s.max(0.0) as f32,
+            ..still
+        },
         Craft::Horse { horse, coat, .. } => HandedRide {
             kind: RideKind::Horse,
             heading_rad: horse.heading_rad,
@@ -1161,6 +1173,16 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
     })
 }
 
+/// What a machine is called where somebody takes it along. A crane stays where it stands.
+pub(super) fn ridden_machine(kind: MachineKind) -> Option<RideKind> {
+    match kind {
+        MachineKind::Forklift => Some(RideKind::Forklift),
+        MachineKind::PalletTruck => Some(RideKind::PalletTruck),
+        MachineKind::Digger => Some(RideKind::Digger),
+        MachineKind::QuayCrane | MachineKind::TowerCrane => None,
+    }
+}
+
 /// The vehicle a rider who was passed on arrives with, moving as it was.
 /// Its height is given apart, since what keeps to the ground arrives at
 /// the height of the ground here.
@@ -1174,6 +1196,16 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
     match ride.kind {
         RideKind::Motorcycle => Craft::Bike(bike),
         RideKind::DirtBike => Craft::DirtBike(bike),
+        RideKind::Forklift | RideKind::PalletTruck | RideKind::Digger => {
+            let kind = match ride.kind {
+                RideKind::Forklift => MachineKind::Forklift,
+                RideKind::PalletTruck => MachineKind::PalletTruck,
+                _ => MachineKind::Digger,
+            };
+            let mut worked = Worked::at_rest(kind, ride.heading_rad, 0.0);
+            worked.machine.speed_m_s = speed_m_s;
+            Craft::Machine(worked)
+        }
         RideKind::Bicycle => Craft::Cycle(bike),
         RideKind::DockBicycle => Craft::DockCycle(bike),
         RideKind::Scooter => Craft::Scooter(bike),

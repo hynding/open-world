@@ -9,12 +9,15 @@ use ow_flight::PlaneMake;
 use ow_math::{Transform, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::StandIn;
+use ow_vehicles::MachineKind;
 
 /// How much lower than its deck a boat runs into things, in metres, so that it does not
 /// run into those who stand on it.
 const UNDER_DECK_M: f64 = 0.15;
 /// How high the top of a float is over its keel, in metres.
 const FLOAT_TOP_M: f32 = 0.64;
+/// How far over the ground the solid of a machine that rolls begins, in metres.
+const MACHINE_CLEAR_M: f32 = 0.12;
 /// Slower than this an aircraft stands, in metres per second.
 const STANDS_BELOW_M_S: f64 = 0.5;
 
@@ -86,6 +89,20 @@ fn solid_parts(craft: &Craft, gear: &GearRules) -> Vec<(Vec3, Vec3)> {
                 ),
             ]
         }
+        // A tower crane stands on a mast that is a building of the map.
+        Craft::Machine(worked) if worked.machine.kind != MachineKind::TowerCrane => {
+            let kind = worked.machine.kind;
+            let [wide, high, long] = kind.body_m().map(|size| size as f32);
+            if kind == MachineKind::QuayCrane {
+                // Its foot, and the column on that.
+                return vec![
+                    (Vec3::Y * 0.15, Vec3::new(wide, 0.3, long)),
+                    (Vec3::Y * high * 0.5, Vec3::new(0.45, high, 0.45)),
+                ];
+            }
+            let size = Vec3::new(wide, high - MACHINE_CLEAR_M, long);
+            vec![(Vec3::Y * (high + MACHINE_CLEAR_M) * 0.5, size)]
+        }
         _ => Vec::new(),
     }
 }
@@ -109,6 +126,7 @@ pub(super) fn plane_parts(gear: &GearRules) -> Vec<(Vec3, Vec3)> {
 pub(super) fn is_solid(craft: &Craft, ridden: bool) -> bool {
     match craft {
         Craft::Boat(_) => true,
+        Craft::Machine(worked) => worked.machine.kind != MachineKind::TowerCrane,
         Craft::Plane { on_ground, .. } | Craft::Helicopter { on_ground, .. } => {
             *on_ground && !ridden && craft.velocity().length() < STANDS_BELOW_M_S
         }

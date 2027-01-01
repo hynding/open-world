@@ -231,6 +231,11 @@ impl PlayServer {
                 | Craft::Kayak(_)
                 | Craft::Windsurfer(_)) => afloat::step(craft, &tick, &breakers, look, &mut toll),
                 Craft::Sub(sub) => afloat::dive(sub, &tick, &mut toll),
+                Craft::Machine(worked) => {
+                    let lifts_kg = gear.machine.lifts_kg(worked.machine.kind);
+                    let work = self.machines.work(unit.net_id, lifts_kg, physics);
+                    super::machine::step(worked, &tick, &work, look)
+                }
                 Craft::Horse { horse, leap, .. } => {
                     let rose_m = leap.step(
                         dt,

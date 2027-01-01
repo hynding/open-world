@@ -9,7 +9,7 @@ use super::PlayServer;
 use super::town::is_clear_footway;
 use crate::{ServerContext, spawn_replicated};
 use ow_destruction::{DigRules, Material, heap_size_m, hole_across_m};
-use ow_entity::Entity;
+use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::{Effect, money_text};
 use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
@@ -48,6 +48,8 @@ const LOOK_EVERY_TICKS: u64 = 120;
 const TOLD_FOR_S: f64 = 3.0;
 /// How hard a spade goes into the ground, in joules.
 const BLOW_J: f64 = 25.0;
+/// How hard the bucket of a digger does, in joules.
+const MACHINE_BLOW_J: f64 = 180.0;
 /// Dry sand and earth, as linear red, green, blue and alpha.
 const SAND: [f32; 4] = [0.6, 0.52, 0.36, 1.0];
 const EARTH: [f32; 4] = [0.17, 0.11, 0.065, 1.0];
@@ -86,9 +88,30 @@ struct Hole {
     litres: f64,
     /// When somebody last dug in it or was near it, in seconds.
     minded_s: f64,
-    hole: Entity,
-    heap: Entity,
+    /// What is shown of it. A digger leaves the heap elsewhere, where there is no hole.
+    hole: Option<Entity>,
+    heap: Option<Entity>,
     color: [f32; 4],
+}
+
+impl Hole {
+    fn take_away(&self, world: &mut World) {
+        for entity in [self.hole, self.heap].into_iter().flatten() {
+            world.despawn(entity);
+        }
+    }
+
+    /// Shows it as large as it is.
+    fn show(&self, world: &mut World) {
+        for (entity, look) in [
+            (self.hole, hole_look(self.litres, self.color)),
+            (self.heap, heap_look(self.litres, self.color)),
+        ] {
+            if let Some(shown) = entity.and_then(|entity| world.get_mut::<Appearance>(entity)) {
+                *shown = look;
+            }
+        }
+    }
 }
 
 /// The holes of a session.
@@ -188,7 +211,7 @@ impl PlayServer {
         let here = spot.to_ecef();
         let near = self.holes.dug.iter().position(|hole| {
             let reach_m = hole_across_m(hole.litres) * 0.5 + SAME_HOLE_M;
-            hole.at.to_ecef().distance(here) < reach_m
+            hole.hole.is_some() && hole.at.to_ecef().distance(here) < reach_m
         });
         let index = match near {
             Some(index) => index,
@@ -198,7 +221,7 @@ impl PlayServer {
                 let beside = self
                     .soft_ground_at(&frame, aside, player.place.height_m)
                     .unwrap_or(spot);
-                self.begin_hole((spot, beside), heading_rad, seconds, context)
+                self.begin_hole((spot, Some(beside)), heading_rad, seconds, context)
             }
         };
         let Some(hole) = self.holes.dug.get_mut(index) else {
@@ -214,12 +237,7 @@ impl PlayServer {
             return true;
         }
         hole.litres = (hole.litres + rules.spadeful_l.max(0.0)).min(rules.most_l);
-        if let Some(look) = context.world.get_mut::<Appearance>(hole.hole) {
-            *look = hole_look(hole.litres, hole.color);
-        }
-        if let Some(look) = context.world.get_mut::<Appearance>(hole.heap) {
-            *look = heap_look(hole.litres, hole.color);
-        }
+        hole.show(context.world);
         self.holes.watch.spadefuls += 1;
         self.noise
             .make(NoiseKind::Broke(Material::Soil), here, BLOW_J);
@@ -295,28 +313,112 @@ impl PlayServer {
             })
     }
 
+    /// The oldest hole goes where there are too many.
+    fn make_way_for_a_hole(&mut self, world: &mut World) {
+        if self.holes.dug.len() >= MOST {
+            self.holes.dug.remove(0).take_away(world);
+        }
+    }
+
+    /// Takes so many litres of earth out of the ground at a place, of at most so many out of
+    /// one hole, and leaves no heap. Returns false when the hole there gets no deeper.
+    pub(super) fn dig_out(
+        &mut self,
+        spot: Geodetic,
+        heading_rad: f64,
+        (litres, most_l): (f64, f64),
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let seconds = context.clock.simulated_seconds();
+        let here = spot.to_ecef();
+        let near = self.holes.dug.iter().position(|hole| {
+            let reach_m = hole_across_m(hole.litres) * 0.5 + SAME_HOLE_M;
+            hole.hole.is_some() && hole.at.to_ecef().distance(here) < reach_m
+        });
+        let index =
+            near.unwrap_or_else(|| self.begin_hole((spot, None), heading_rad, seconds, context));
+        let Some(hole) = self.holes.dug.get_mut(index) else {
+            return false;
+        };
+        hole.minded_s = seconds;
+        if hole.litres >= most_l {
+            return false;
+        }
+        hole.litres = (hole.litres + litres).min(most_l);
+        hole.show(context.world);
+        self.noise
+            .make(NoiseKind::Broke(Material::Soil), here, MACHINE_BLOW_J);
+        true
+    }
+
+    /// Lets so many litres of earth fall at a place: back into the hole there, onto the heap
+    /// there, or as a new one.
+    pub(super) fn heap_up(
+        &mut self,
+        spot: Geodetic,
+        heading_rad: f64,
+        litres: f64,
+        context: &mut ServerContext<'_>,
+    ) {
+        let seconds = context.clock.simulated_seconds();
+        let here = spot.to_ecef();
+        self.noise
+            .make(NoiseKind::Broke(Material::Soil), here, MACHINE_BLOW_J);
+        let near = self.holes.dug.iter().position(|one| {
+            let across_m = match one.hole {
+                Some(_) => hole_across_m(one.litres),
+                None => heap_size_m(one.litres).0,
+            };
+            one.at.to_ecef().distance(here) < across_m * 0.5 + SAME_HOLE_M
+        });
+        if let Some(index) = near
+            && let Some(one) = self.holes.dug.get_mut(index)
+        {
+            one.minded_s = seconds;
+            if one.hole.is_none() {
+                one.litres += litres;
+                one.show(context.world);
+                return;
+            }
+            one.litres -= litres;
+            one.show(context.world);
+            if one.litres <= 0.0 {
+                self.holes.dug.remove(index).take_away(context.world);
+            }
+            return;
+        }
+        self.make_way_for_a_hole(context.world);
+        let color = if self.is_sand(spot) { SAND } else { EARTH };
+        let lies = self.as_the_ground_lies(spot, heading_rad);
+        let (heap, _) = spawn_replicated(context.world, lies, heap_look(litres, color));
+        self.holes.dug.push(Hole {
+            at: spot,
+            litres,
+            minded_s: seconds,
+            hole: None,
+            heap: Some(heap),
+            color,
+        });
+    }
+
     /// Begins a hole at the first of two places with its heap at the second, and returns
     /// its number.
     fn begin_hole(
         &mut self,
-        (at, beside): (Geodetic, Geodetic),
+        (at, beside): (Geodetic, Option<Geodetic>),
         heading_rad: f64,
         seconds: f64,
         context: &mut ServerContext<'_>,
     ) -> usize {
-        if self.holes.dug.len() >= MOST {
-            let oldest = self.holes.dug.remove(0);
-            context.world.despawn(oldest.hole);
-            context.world.despawn(oldest.heap);
-        }
+        self.make_way_for_a_hole(context.world);
         let color = if self.is_sand(at) { SAND } else { EARTH };
         let [hole, heap] = [
-            (at, hole_look(0.0, color), heading_rad),
+            (Some(at), hole_look(0.0, color), heading_rad),
             (beside, heap_look(0.0, color), heading_rad + FRAC_PI_2),
         ]
         .map(|(place, look, turned_rad)| {
-            let lies = self.as_the_ground_lies(place, turned_rad);
-            spawn_replicated(context.world, lies, look).0
+            let lies = self.as_the_ground_lies(place?, turned_rad);
+            Some(spawn_replicated(context.world, lies, look).0)
         });
         self.holes.dug.push(Hole {
             at,
@@ -330,7 +432,7 @@ impl PlayServer {
             Severity::Info,
             "play",
             &format!(
-                "a player digs in the {} at {:.5}, {:.5}",
+                "somebody digs in the {} at {:.5}, {:.5}",
                 if color == SAND { "sand" } else { "earth" },
                 at.latitude_deg(),
                 at.longitude_deg()
@@ -375,8 +477,7 @@ impl PlayServer {
                 }
                 let stays = hole.at.height_m > reaches_m && seconds - hole.minded_s <= lasts_s;
                 if !stays {
-                    context.world.despawn(hole.hole);
-                    context.world.despawn(hole.heap);
+                    hole.take_away(context.world);
                 }
                 stays
             });
@@ -385,6 +486,7 @@ impl PlayServer {
             .holes
             .dug
             .iter()
+            .filter(|hole| hole.hole.is_some())
             .map(|hole| (hole.at, hole_across_m(hole.litres)))
             .collect();
         context.world.insert_resource(self.holes.watch.clone());

@@ -117,6 +117,7 @@ impl PlayServer {
                 | Craft::Dinghy(_)
                 | Craft::Paddleboard(_)
                 | Craft::Kayak(_)
+                | Craft::Machine(_)
                 | Craft::Windsurfer(_) => 0,
             },
         })

@@ -80,6 +80,7 @@ pub(crate) mod laws;
 mod lifts;
 mod lines;
 mod looks;
+mod machines;
 mod map_changes;
 mod medics;
 mod mending;
@@ -245,6 +246,7 @@ pub use scooters::ScooterWatch;
 pub use script::HOST_FUNCTIONS;
 pub use skunks::SkunkWatch;
 pub use slide::{SlideWatch, Slip};
+pub use machines::MachineWatch;
 pub use sling::SlingWatch;
 pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
@@ -987,6 +989,8 @@ struct Prop {
     body: BodyId,
     entity: Entity,
     mass_kg: f32,
+    /// How wide, high and long it is, in metres.
+    size_m: Vec3,
     /// How it sits in the water.
     loose: Option<ow_nature::Loose>,
     /// Whether it bursts under a vehicle.
@@ -1449,6 +1453,7 @@ pub struct PlayServer {
     buckets: bucket::Buckets,
     /// What hangs on lines under helicopters.
     slings: sling::Slings,
+    machines: machines::Machines,
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
@@ -2095,6 +2100,7 @@ impl PlayServer {
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             buckets: bucket::Buckets::new(bucket_rules),
             slings: sling::Slings::new(sling_rules),
+            machines: machines::Machines::default(),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
             blasts: blast::Blasts::new(blast_rules),
@@ -3483,6 +3489,7 @@ impl PlayServer {
                 body,
                 entity,
                 mass_kg,
+                size_m: size,
                 loose: adrift::sits_as(&shape, body, physics),
                 bursts: look == PrimitiveShape::Prop(Model::BeachBall),
             });
@@ -5244,7 +5251,10 @@ impl ServerModule for PlayServer {
             }
             if input.gear_presses != player.gear_presses {
                 player.gear_presses = input.gear_presses;
-                if !self.bucket_pressed(peer, context) && !self.flaps_pressed(peer) {
+                if !self.bucket_pressed(peer, context)
+                    && !self.flaps_pressed(peer)
+                    && !self.machine_digs(peer, context)
+                {
                     self.gear_pressed(peer, &input);
                 }
             }
@@ -5253,7 +5263,10 @@ impl ServerModule for PlayServer {
             };
             if input.grapple_presses != player.grapple_presses {
                 player.grapple_presses = input.grapple_presses;
-                if !self.wheels_pressed(peer, context) && !self.sling_pressed(peer, context) {
+                if !self.wheels_pressed(peer, context)
+                    && !self.sling_pressed(peer, context)
+                    && !self.machine_hooks(peer, context)
+                {
                     self.grapple_pressed(peer, &input, context);
                 }
             }
@@ -5407,6 +5420,7 @@ impl ServerModule for PlayServer {
             self.step_lines(context);
             self.step_haul(&inputs, dt, context);
             self.step_slings(dt, context);
+            self.step_machines(dt, context);
         });
         context.timed("play.traffic", |context| {
             self.step_trams(dt, context);

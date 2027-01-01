@@ -10,6 +10,7 @@ mod afloat;
 mod astride;
 mod helicopter;
 mod kind;
+mod machine;
 mod plane;
 pub(super) mod rigging;
 mod rules;
@@ -18,6 +19,7 @@ mod walls;
 
 pub(super) use helicopter::running;
 pub(super) use kind::{Air, Craft, CraftUnit};
+pub(super) use machine::Worked;
 pub(crate) use rules::GearRules;
 use walls::against_walls;
 
@@ -44,7 +46,7 @@ use ow_port_telemetry::Severity;
 use ow_scenario::{Activity, Observation};
 use ow_session::{Appearance, HeldLine, PlayerActivity, PlayerInput, RideKind, StandIn};
 use ow_terrain::Ground;
-use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Paddleboard, Parts, Sub, Windsurfer};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, MachineKind, Paddleboard, Parts, Sub, Windsurfer};
 
 /// A player is offered to shut a jetpack off no higher above what is under them than this, in
 /// metres.
@@ -236,6 +238,17 @@ fn landed(sink_m_s: f64, safe_m_s: f64) -> (Vec3, f64) {
     (-Vec3::Y, felt)
 }
 
+/// What a machine is painted, as linear red, green, blue and alpha.
+fn machine_color(kind: MachineKind) -> [f32; 4] {
+    match kind {
+        MachineKind::Forklift => [0.78, 0.16, 0.03, 1.0],
+        MachineKind::PalletTruck => [0.07, 0.24, 0.5, 1.0],
+        MachineKind::Digger => [0.8, 0.45, 0.03, 1.0],
+        MachineKind::QuayCrane => [0.78, 0.46, 0.04, 1.0],
+        MachineKind::TowerCrane => [0.76, 0.42, 0.02, 1.0],
+    }
+}
+
 /// The colour of a horse by the number of its coat. The numbers go round.
 fn coat_color(coat: u8) -> [f32; 4] {
     let [first, ..] = COATS;
@@ -400,6 +413,9 @@ impl PlayServer {
         physics: &dyn PhysicsPort,
         player: &Player,
     ) -> Option<String> {
+        if let Some(words) = self.machine_prompt(physics, player) {
+            return Some(words.to_owned());
+        }
         if let Some(unit) = self.ridden(player) {
             // Only offered while it can be done: nobody steps off at speed.
             let slow = unit.craft.velocity().length() <= DISMOUNT_SPEED_M_S;
@@ -501,6 +517,9 @@ impl PlayServer {
             None => {}
         }
         let Some((index, _)) = self.craft_in_reach(player) else {
+            if let Some((_, kind, ..)) = self.standing_machine(player) {
+                return Some(format!("Press E to {}", kind::worked_by(kind)));
+            }
             self.berth_in_reach(player)?;
             return Some("Press E to take the boat".to_owned());
         };
@@ -514,6 +533,10 @@ impl PlayServer {
     pub(super) fn craft_sight(&self, player: &Player) -> Option<Sight> {
         if let Some((index, _)) = self.craft_in_reach(player) {
             return Some(Sight::Net(self.crafts.get(index)?.net_id));
+        }
+        if let Some((_, kind, foot, heading_rad)) = self.standing_machine(player) {
+            let [wide_m, high_m, long_m] = kind.body_m();
+            return Some(Sight::spot(foot, heading_rad, (wide_m, high_m, long_m)));
         }
         let (_, boat) = self.berth_in_reach(player)?;
         let mut foot = boat.at;
@@ -885,6 +908,11 @@ impl PlayServer {
                 }
             }
             Craft::Helicopter { make, .. } => self.helicopter_look(make, false),
+            Craft::Machine(worked) => Appearance::Machine {
+                kind: worked.machine.kind,
+                color: machine_color(worked.machine.kind),
+                joints: worked.machine.told(false),
+            },
             Craft::Boat(_) => Appearance::Figure {
                 kind: StandIn::Boat,
                 size: Vec3::new(
@@ -1198,6 +1226,11 @@ impl PlayServer {
         }
         let index = if let Some((index, _)) = self.craft_in_reach(player) {
             index
+        } else if let Some(standing) = self.standing_machine(player) {
+            match self.work_standing(standing, context) {
+                Some(index) => index,
+                None => return false,
+            }
         } else if let Some(berth) = self.berth_in_reach(player) {
             self.take_off_berth(berth, context)
         } else {
@@ -1317,6 +1350,23 @@ impl PlayServer {
                 let up_m = unit.place.height_m + stands.y + LANDS_FROM_M;
                 fresh(player, &self.character_rules);
                 player.place = place_of(&frame, DVec3::new(at.x, up_m, at.z));
+            }
+            // Beside the seat, or where they stood at its controls.
+            Craft::Machine(worked) => {
+                if velocity.length() > DISMOUNT_SPEED_M_S {
+                    return;
+                }
+                let machine = &worked.machine;
+                let (seat, sits) = crate::seats::machine_seat(machine.kind, &machine.joints);
+                let right = heading_vector(heading_rad + std::f64::consts::FRAC_PI_2);
+                let beside = if sits {
+                    right * -machine.kind.body_m()[0]
+                } else {
+                    heading_vector(heading_rad) * -seat.translation.z
+                };
+                let at = DVec3::new(beside.x, unit.place.height_m, beside.z);
+                fresh(player, &self.character_rules);
+                player.place = place_of(&frame, at);
             }
             Craft::Boat(_)
             | Craft::Dinghy(_)

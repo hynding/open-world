@@ -8,6 +8,7 @@ use crate::carried::{placed_on, torch_light};
 use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
 use crate::helicopter_mesh::{hub, rotor_mesh};
 use crate::horse_mesh::{LegPart, horse_legs, horse_stride_m};
+use crate::machine_mesh::{self, machine_of, standing_part};
 use crate::primitives::figure_mesh_of;
 use crate::rigging_mesh::{self, Out, RigPart, rig_parts};
 use crate::sail_mesh::{mast_foot, rig_mesh};
@@ -23,7 +24,7 @@ use ow_port_render::{
     InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
     RenderError, RenderPort,
 };
-use ow_props::{Broken, Prop, Solid};
+use ow_props::{Broken, MachinePart, Prop, Solid};
 use ow_session::{
     Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Rigged, Snapshot,
     StandIn,
@@ -75,6 +76,8 @@ struct Drawn {
     motion: Motion,
     /// How far out the flaps and the wheels of an aeroplane are, if it is one.
     out: Option<Out>,
+    /// How the joints of a machine are drawn, if it is one.
+    joints: Option<machine_mesh::Drawn>,
     /// Where the renderer was last told it is.
     transform: Transform,
 }
@@ -115,6 +118,8 @@ enum Shape {
     /// The mast and the sail of a windsurfing board, by the bits of its colour, and whether
     /// the wind goes to the left.
     BoardRig([u32; 4], bool),
+    /// A part of a machine, by the bits of its colour.
+    Machine(MachinePart, [u32; 4]),
     /// The pieces on a chessboard, and the squares of the last move.
     Chessmen([u8; 32], [u8; 2]),
     /// What a screen shows, by its cells and the bits of its size.
@@ -421,6 +426,7 @@ impl Presenter {
             }
             (Shape::Leg(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Beast(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
+            (Shape::Machine(part, paint), _) => mesh_of(part.solid(paint.map(f32::from_bits))),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
             (Shape::BoardRig(color, is_left), _) => {
                 board_rig_mesh(color.map(f32::from_bits), is_left)
@@ -564,6 +570,11 @@ impl Presenter {
                 Vec3::ONE,
                 SCREEN_MATERIAL,
             )),
+            Appearance::Machine { kind, color, .. } => Some((
+                Shape::Machine(standing_part(*kind), color.map(f32::to_bits)),
+                Vec3::ONE,
+                POLISHED_MATERIAL,
+            )),
             Appearance::Model { .. } => Some((
                 Shape::Solid(PrimitiveShape::Cuboid),
                 Vec3::ONE,
@@ -626,6 +637,15 @@ impl Presenter {
     /// rotor by the tick, a sail by the wind, and the legs of an animal by how far it has
     /// gone.
     fn parts_of(&self, drawn: &Drawn, placed: &Transform, tick: u64) -> Vec<(Shape, Transform)> {
+        if let (Appearance::Machine { kind, color, .. }, Some(joints)) =
+            (&drawn.appearance, drawn.joints)
+        {
+            let paint = color.map(f32::to_bits);
+            let parts = joints.parts(*kind).into_iter();
+            return parts
+                .map(|(part, at)| (Shape::Machine(part, paint), at))
+                .collect();
+        }
         let Appearance::Figure {
             kind,
             size,
@@ -929,7 +949,8 @@ impl Presenter {
                 continue;
             };
             if let Some(drawn) = self.drawn.get_mut(&entity.id)
-                && drawn.appearance == entity.appearance
+                && (drawn.appearance == entity.appearance
+                    || machine_mesh::is_same(&drawn.appearance, &entity.appearance))
                 && drawn.is_under_umbrella == umbrella
                 && drawn.shape.fineness() == shape.fineness()
             {
@@ -940,6 +961,9 @@ impl Presenter {
                 drawn.transform = transform;
                 if let (Some(out), Some(rigged)) = (drawn.out, rigged_of(&entity.appearance)) {
                     drawn.out = Some(out.moved(rigged, self.since_s as f32));
+                }
+                if let (Some(joints), Some((kind, told))) = (drawn.joints, machine_of(entity)) {
+                    drawn.joints = Some(joints.moved(kind, told, self.since_s));
                 }
                 let posed = Self::posed(drawn, &transform);
                 if was != posed {
@@ -977,6 +1001,7 @@ impl Presenter {
                     speed_m_s: 0.0,
                     motion: Motion::new(entity.id),
                     out,
+                    joints: machine_of(entity).map(|(_, told)| machine_mesh::Drawn::at(told)),
                     transform,
                 },
             );

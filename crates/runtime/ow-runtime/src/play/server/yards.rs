@@ -5,15 +5,18 @@
 //! and leaves it where they like: once everybody has gone from it, it is back at its yard.
 
 use super::PlayServer;
-use super::craft::Craft;
+use super::craft::{Craft, Worked};
+use super::machines::linear;
 use super::open_ground::Room;
 use crate::ServerContext;
 use ow_character::heading_vector;
 use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Vec3};
-use ow_session::NetId;
-use ow_vehicles::{Bike, GOLF_CART_PAINTS, Paddleboard};
+use ow_port_physics::BodyId;
+use ow_props::Prop;
+use ow_session::{NetId, PrimitiveShape};
+use ow_vehicles::{Bike, GOLF_CART_PAINTS, MachineKind, Paddleboard};
 
 /// How near a player comes before what waits in a yard is put out, in metres.
 const PUT_OUT_WITHIN_M: f64 = 250.0;
@@ -36,6 +39,22 @@ const KAYAK_NEEDS_M: f64 = 0.8;
 const LOOKS_OUT_M: f64 = 240.0;
 const LOOKS_EVERY_M: f64 = 8.0;
 
+/// What waits in a yard of machines, side by side, and what lies before them: what it is, how
+/// heavy in kilograms, and its colour as sRGB.
+const MACHINES: [MachineKind; 3] = [
+    MachineKind::Forklift,
+    MachineKind::PalletTruck,
+    MachineKind::Digger,
+];
+const LOADS: [(Prop, f64, [u8; 3]); 3] = [
+    (Prop::BrickStack, 900.0, [179, 111, 85]),
+    (Prop::CementBags, 800.0, [173, 173, 170]),
+    (Prop::TimberStack, 550.0, [188, 153, 111]),
+];
+/// How far ahead of the machines that lies, and how far apart, in metres.
+const LOADS_AHEAD_M: f64 = 7.0;
+const LOADS_APART_M: f64 = 3.4;
+
 /// What waits in a yard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum YardKind {
@@ -49,6 +68,8 @@ pub enum YardKind {
     Jets,
     /// Heavy helicopters, on an airfield.
     HeavyHelicopters,
+    /// A forklift, a pallet truck and a small digger, and before each something to lift.
+    Machines,
 }
 
 /// How far everybody has gone from something that was left before it goes back, in metres.
@@ -70,6 +91,7 @@ impl YardKind {
             Self::GolfCarts => 2.4,
             Self::Jets => 19.0,
             Self::HeavyHelicopters => 24.0,
+            Self::Machines => 3.4,
         }
     }
 
@@ -112,6 +134,8 @@ pub(super) struct Yards {
     out: Vec<bool>,
     /// Everything that came from a yard and is in the world.
     theirs: Vec<NetId>,
+    /// What lies in a yard to be lifted, by the number of the yard.
+    loads: Vec<(usize, BodyId)>,
 }
 
 impl Yards {
@@ -182,6 +206,14 @@ impl PlayServer {
         for (yard, out) in self.config.yards.iter().zip(&mut self.yards.out) {
             *out = *out && !is_left(yard.place.to_ecef(), yard.kind.is_out_within_m().1);
         }
+        let out = &self.yards.out;
+        let (stay, go): (Vec<_>, Vec<_>) = std::mem::take(&mut self.yards.loads)
+            .into_iter()
+            .partition(|(yard, _)| out.get(*yard).copied().unwrap_or(false));
+        self.yards.loads = stay;
+        for (_, body) in go {
+            self.take_load_away(body, context);
+        }
     }
 
     fn fill_yards(&mut self, context: &mut ServerContext<'_>) {
@@ -199,6 +231,7 @@ impl PlayServer {
             let is_wanted = match yard.kind {
                 YardKind::Kayaks => self.gear.kayak.present >= 0.5,
                 YardKind::HeavyHelicopters => self.gear.helicopter.present >= 0.5,
+                YardKind::Machines => self.gear.machine.enabled >= 0.5,
                 YardKind::DirtBikes | YardKind::GolfCarts | YardKind::Jets => true,
             };
             if is_out
@@ -213,6 +246,7 @@ impl PlayServer {
             let half_row_m = f64::from(yard.count.min(MOST)) * 0.5 * yard.kind.apart_m();
             let room = match yard.kind {
                 YardKind::GolfCarts => self.room_near(at, half_row_m + CART_CLEAR_M),
+                YardKind::Machines => self.room_near(at, half_row_m.max(LOADS_AHEAD_M)),
                 _ => Room::At(at),
             };
             if room == Room::Unknown {
@@ -230,6 +264,9 @@ impl PlayServer {
             let frame = LocalFrame::at(at);
             let aside = heading_vector(yard.heading_rad + std::f64::consts::FRAC_PI_2);
             let count = yard.count.min(MOST);
+            if yard.kind == YardKind::Machines {
+                self.lay_loads(index, &yard, &frame, context);
+            }
             let cars: Vec<DVec3> = self.car_spots().map(|at| at.to_ecef()).collect();
             for number in 0..count {
                 let along_m =
@@ -249,6 +286,33 @@ impl PlayServer {
                     self.yards.theirs.push(id);
                 }
             }
+        }
+    }
+
+    /// Lays what is to be lifted before the machines of a yard: pallets of bricks and of
+    /// cement, and a crate on a pallet.
+    fn lay_loads(
+        &mut self,
+        number: usize,
+        yard: &Yard,
+        frame: &LocalFrame,
+        context: &mut ServerContext<'_>,
+    ) {
+        let ahead = heading_vector(yard.heading_rad);
+        let aside = heading_vector(yard.heading_rad + std::f64::consts::FRAC_PI_2);
+        for (place, (model, mass_kg, color)) in (0_u32..).zip(LOADS) {
+            let along_m = (f64::from(place) - 1.0) * LOADS_APART_M;
+            let out = ahead * LOADS_AHEAD_M + aside * along_m;
+            let spot = Geodetic::from_ecef(frame.to_world(out));
+            let Some(height_m) = self.ground.height_m(spot.latitude_rad, spot.longitude_rad) else {
+                continue;
+            };
+            let foot = Geodetic { height_m, ..spot };
+            let look = (PrimitiveShape::Prop(model), linear(color));
+            let size_m = model.size_m();
+            let at = (foot, yard.heading_rad);
+            let load = self.put_load(look, size_m, mass_kg, at, context);
+            self.yards.loads.extend(load.map(|body| (number, body)));
         }
     }
 
@@ -279,6 +343,10 @@ impl PlayServer {
         let ground_m = (self.ground).height_m(spot.latitude_rad, spot.longitude_rad)?;
         let craft = match yard.kind {
             YardKind::DirtBikes => Craft::DirtBike(Bike::new(yard.heading_rad)),
+            YardKind::Machines => {
+                let kind = MACHINES.get(number % MACHINES.len())?;
+                Craft::Machine(Worked::at_rest(*kind, yard.heading_rad, 0.0))
+            }
             YardKind::Kayaks => {
                 let sea_m = self.config.ocean.level_m();
                 Craft::Kayak(Paddleboard::new(DVec3::Y * sea_m, yard.heading_rad))

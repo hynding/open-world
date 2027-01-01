@@ -213,6 +213,18 @@ fn ways(activity: PlayerActivity) -> Ways {
                 GET_OUT,
             ],
         ),
+        PlayerActivity::Operating => (
+            "Working a machine",
+            &[
+                ("Drive, or reach with a crane", AHEAD, Use::Hold),
+                ("Steer, or turn a crane", SIDES, Use::Hold),
+                ("Lift", UP, Use::Hold),
+                ("Lower", DOWN, Use::Hold),
+                ("Hook up or let go", &[Key::G], Use::Press),
+                ("Dig or empty the bucket", &[Key::F], Use::Press),
+                GET_OUT,
+            ],
+        ),
         PlayerActivity::Submerged => (
             "In a submersible",
             &[

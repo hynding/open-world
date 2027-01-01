@@ -59,7 +59,7 @@ pub use server::{
     PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer, PlaygroundWatch, PowerWatch,
     QuakeWatch, RailwayWatch, RefreshWatch, RefuelWatch, Refuge, RescueStations, RescueWatch,
     RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek, SeenFrom,
-    Shake, ShutterWatch, SiteWatch, SkunkWatch, SleepWatch, SlideWatch, SlingWatch, Slip,
+    Shake, ShutterWatch, SiteWatch, SkunkWatch, SleepWatch, MachineWatch, SlideWatch, SlingWatch, Slip,
     SnakeWatch, SportWatch, Stable, StreetWatch, StrikeWatch, StuntWatch, SurfWatch, SurgeWatch,
     Surprise, SurpriseWatch, TakeIll, TelescopeWatch, TheftWatch, ThicketWatch, TillWatch,
     TimeRules, TrafficWatch, TrainWatch, TramWatch, TreetopWatch, TsunamiWave, TurnoverWatch,

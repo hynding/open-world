@@ -55,6 +55,7 @@ mod laws;
 mod light_player;
 mod lobby;
 mod loft;
+mod machine_mesh;
 mod mail_truck_mesh;
 mod mod_files;
 mod mods;
