@@ -6,6 +6,7 @@
 
 use crate::home::holes_on;
 use crate::mesh::{BuiltMesh, Hole, Site, linear};
+use crate::on_tops::on_top_of;
 use ow_math::polygon::holds_point;
 use ow_math::{SeededRng, hypot};
 use ow_props::Prop;
@@ -489,8 +490,24 @@ const SMALL_CAGE: [Part; 1] = [part((0.0, 0.6), (0.0, 0.36), (0.0, 0.46), [120, 
 const RACER: [Part; 1] = [part((0.0, 1.0), (0.0, 1.6), (0.0, 1.1), BLACK)];
 const HIGH_DESK: [Part; 1] = [part((0.0, 1.4), (0.0, 0.68), (0.0, 1.1), WALNUT)];
 
+const CURVED_SOFA: [Part; 1] = [part((0.0, 2.94), (0.0, 1.28), (0.0, 0.74), [86, 118, 108])];
+const VELVET_ARMCHAIR: [Part; 1] = [part((0.0, 0.84), (0.0, 0.78), (0.0, 1.01), [40, 86, 84])];
+const WINDOW_SEAT: [Part; 1] = [part((0.0, 1.59), (0.0, 0.49), (0.0, 0.84), CUPBOARD)];
+const BENCH_WITH_BASKETS: [Part; 1] = [part((0.0, 1.09), (0.0, 0.37), (0.0, 0.52), PINE)];
+const TRIPOD_LAMP: [Part; 1] = [part((0.0, 0.54), (0.0, 0.54), (0.0, 1.45), WALNUT)];
+const PAPER_GLOBE_LAMP: [Part; 1] = [part((0.0, 0.32), (0.0, 0.32), (0.0, 1.22), BLACK)];
+const BRANCH_COAT_STAND: [Part; 1] = [part((0.0, 0.51), (0.0, 0.51), (0.0, 1.78), PINE)];
+const THREE_TIER_PLANT_STAND: [Part; 1] = [part((0.0, 0.93), (0.0, 0.36), (0.0, 1.27), BLACK)];
+const TALL_THIN_SHELF: [Part; 1] = [part((0.0, 0.42), (0.0, 0.27), (0.0, 1.79), WALNUT)];
+const CAT_ON_A_CUSHION: [Part; 1] = [part((0.0, 0.82), (0.0, 0.66), (0.0, 0.12), [122, 98, 126])];
+const ROBOT_VACUUM_DOCK: [Part; 1] = [part((0.0, 0.35), (0.0, 0.46), (0.0, 0.13), BLACK)];
+const GUITAR_ON_STAND: [Part; 1] = [part((0.0, 0.79), (0.0, 0.41), (0.0, 1.11), [176, 108, 52])];
+const YOGA_CORNER: [Part; 1] = [part((0.0, 1.16), (0.0, 0.76), (0.0, 0.60), [120, 98, 150])];
+const HOME_OFFICE_PRINTER_STAND: [Part; 1] = [part((0.0, 0.69), (0.0, 0.56), (0.0, 0.94), WALNUT)];
+const TOY_SHELF: [Part; 1] = [part((0.0, 1.22), (0.0, 0.33), (0.0, 0.99), PINE)];
+
 /// What only some homes have besides, below and upstairs.
-const RARER_BELOW: [Piece; 37] = [
+const RARER_BELOW: [Piece; 51] = [
     boxed(
         Prop::Sideboard,
         (1.5, 0.44),
@@ -626,8 +643,90 @@ const RARER_BELOW: [Piece; 37] = [
         &[(Prop::BicycleHook, [62, 118, 168])],
     ),
     boxed(Prop::SportsRack, (1.14, 0.44), &SPORTS, &[]),
+    boxed(
+        Prop::CurvedSofa,
+        (2.95, 1.29),
+        &CURVED_SOFA,
+        &[(Prop::CurvedSofa, [186, 158, 128])],
+    ),
+    boxed(
+        Prop::VelvetArmchair,
+        (0.85, 0.79),
+        &VELVET_ARMCHAIR,
+        &[
+            (Prop::VelvetArmchair, [150, 62, 78]),
+            (Prop::VelvetArmchair, [196, 150, 62]),
+        ],
+    ),
+    boxed(
+        Prop::WindowSeat,
+        (1.60, 0.50),
+        &WINDOW_SEAT,
+        &[(Prop::WindowSeat, PINE)],
+    ),
+    boxed(
+        Prop::BenchWithBaskets,
+        (1.10, 0.38),
+        &BENCH_WITH_BASKETS,
+        &[(Prop::BenchWithBaskets, CUPBOARD)],
+    ),
+    boxed(
+        Prop::TripodLamp,
+        (0.55, 0.55),
+        &TRIPOD_LAMP,
+        &[(Prop::TripodLamp, [222, 214, 196])],
+    ),
+    boxed(Prop::PaperGlobeLamp, (0.33, 0.33), &PAPER_GLOBE_LAMP, &[]),
+    boxed(
+        Prop::BranchCoatStand,
+        (0.52, 0.52),
+        &BRANCH_COAT_STAND,
+        &[(Prop::BranchCoatStand, WALNUT)],
+    ),
+    boxed(
+        Prop::ThreeTierPlantStand,
+        (0.94, 0.37),
+        &THREE_TIER_PLANT_STAND,
+        &[(Prop::ThreeTierPlantStand, PINE)],
+    ),
+    boxed(
+        Prop::TallThinShelf,
+        (0.43, 0.28),
+        &TALL_THIN_SHELF,
+        &[(Prop::TallThinShelf, CUPBOARD)],
+    ),
+    boxed(
+        Prop::CatOnACushion,
+        (0.83, 0.67),
+        &CAT_ON_A_CUSHION,
+        &[(Prop::CatOnACushion, [88, 116, 128])],
+    ),
+    boxed(
+        Prop::RobotVacuumDock,
+        (0.36, 0.47),
+        &ROBOT_VACUUM_DOCK,
+        &[(Prop::RobotVacuumDock, CUPBOARD)],
+    ),
+    boxed(
+        Prop::GuitarOnStand,
+        (0.80, 0.42),
+        &GUITAR_ON_STAND,
+        &[(Prop::GuitarOnStand, [44, 44, 48])],
+    ),
+    boxed(
+        Prop::YogaCorner,
+        (1.17, 0.77),
+        &YOGA_CORNER,
+        &[(Prop::YogaCorner, [72, 132, 124])],
+    ),
+    boxed(
+        Prop::HomeOfficePrinterStand,
+        (0.70, 0.57),
+        &HOME_OFFICE_PRINTER_STAND,
+        &[(Prop::HomeOfficePrinterStand, PINE)],
+    ),
 ];
-const RARER_ABOVE: [Piece; 28] = [
+const RARER_ABOVE: [Piece; 38] = [
     boxed(
         Prop::DressingTable,
         (1.0, 0.65),
@@ -709,6 +808,61 @@ const RARER_ABOVE: [Piece; 28] = [
     boxed(Prop::LadderShelf, (0.74, 0.58), &LEANS, &[]),
     boxed(Prop::ClothesAirer, (1.02, 0.72), &DRYING, &[]),
     boxed(Prop::CubeShelves, (1.5, 0.38), &CUBES, &[]),
+    boxed(
+        Prop::VelvetArmchair,
+        (0.85, 0.79),
+        &VELVET_ARMCHAIR,
+        &[(Prop::VelvetArmchair, [40, 86, 84])],
+    ),
+    boxed(
+        Prop::WindowSeat,
+        (1.60, 0.50),
+        &WINDOW_SEAT,
+        &[(Prop::WindowSeat, CUPBOARD)],
+    ),
+    boxed(
+        Prop::TripodLamp,
+        (0.55, 0.55),
+        &TRIPOD_LAMP,
+        &[(Prop::TripodLamp, WALNUT)],
+    ),
+    boxed(Prop::PaperGlobeLamp, (0.33, 0.33), &PAPER_GLOBE_LAMP, &[]),
+    boxed(
+        Prop::ToyShelf,
+        (1.23, 0.34),
+        &TOY_SHELF,
+        &[(Prop::ToyShelf, CUPBOARD)],
+    ),
+    boxed(
+        Prop::GuitarOnStand,
+        (0.80, 0.42),
+        &GUITAR_ON_STAND,
+        &[(Prop::GuitarOnStand, [176, 108, 52])],
+    ),
+    boxed(
+        Prop::YogaCorner,
+        (1.17, 0.77),
+        &YOGA_CORNER,
+        &[(Prop::YogaCorner, [120, 98, 150])],
+    ),
+    boxed(
+        Prop::TallThinShelf,
+        (0.43, 0.28),
+        &TALL_THIN_SHELF,
+        &[(Prop::TallThinShelf, WALNUT)],
+    ),
+    boxed(
+        Prop::CatOnACushion,
+        (0.83, 0.67),
+        &CAT_ON_A_CUSHION,
+        &[(Prop::CatOnACushion, [122, 98, 126])],
+    ),
+    boxed(
+        Prop::HomeOfficePrinterStand,
+        (0.70, 0.57),
+        &HOME_OFFICE_PRINTER_STAND,
+        &[(Prop::HomeOfficePrinterStand, WALNUT)],
+    ),
 ];
 /// The room between the least circles round one of those and round anything else, in metres:
 /// enough to walk through.
@@ -921,6 +1075,12 @@ pub(crate) fn furnish(
                 )
             };
             mesh.model(&model.solid(linear(color, 1.0)), &place);
+            if seen.is_some_and(|seen| seen.is_finished) {
+                for (thing, color, [right, up, back]) in on_top_of(model, &mut rng) {
+                    let solid = thing.solid(linear(color, 1.0));
+                    mesh.model(&solid, &|[x, y, z]| place([right + x, up + y, back + z]));
+                }
+            }
             continue;
         }
         for part in piece.parts {
@@ -1036,7 +1196,7 @@ impl Looks<'_> {
         (stand, holes): (&[Stood], &[(Plan, Plan, Hole)]),
         rng: &mut SeededRng,
     ) {
-        const HUNG: [(Prop, [u8; 3]); 17] = [
+        const HUNG: [(Prop, [u8; 3]); 20] = [
             (Prop::PierPicture, [214, 122, 84]),
             (Prop::Portrait, [92, 108, 84]),
             (Prop::ShapesPicture, [196, 78, 60]),
@@ -1054,6 +1214,9 @@ impl Looks<'_> {
             (Prop::Calendar, [188, 66, 58]),
             (Prop::Dartboard, DARK_WALNUT),
             (Prop::ButterflyCase, WALNUT),
+            (Prop::ShelfOfPlantsHanging, PINE),
+            (Prop::GalleryOfHats, WALNUT),
+            (Prop::NeonWave, [96, 196, 220]),
         ];
         let high = stand
             .iter()

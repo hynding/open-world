@@ -37,9 +37,10 @@ use ow_built::{
     dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
     hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
     is_large, is_of_a_line, kerb_bins_in, lay_supplies, lit_billboards, lost_piles, parasols,
-    paved_areas, paved_ways, potholes, shop_awnings, speed_signs_in, standing_cranes,
-    standing_parts, street_lights_in, street_lights_meshes, street_signs_in, street_tables_in,
-    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    paved_areas, paved_ways, potholes, shop_awnings, shop_door_things, speed_signs_in,
+    standing_cranes, standing_parts, street_lights_in, street_lights_meshes, street_signs_in,
+    street_tables_in, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
+    wings_down,
 };
 use ow_built::{Grove, TREE_LIMBS, trees_with};
 use ow_built::{InnerWall, Stage};
@@ -2083,6 +2084,8 @@ pub(crate) fn street_things(
     };
     let tables = street_tables_in(tile, &things, &serves, room);
     things.extend(tables);
+    let put_out = shop_door_things(tile, &things, &wares_of, room);
+    things.extend(put_out);
     tile.change_things(&mut things);
     things
 }

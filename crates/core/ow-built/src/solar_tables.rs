@@ -172,6 +172,11 @@ fn tables_on(tile: &BuiltTile, building: &Building, site: &Site) -> Option<Laid>
     )
 }
 
+/// Whether a building has any.
+pub(crate) fn has_tables(tile: &BuiltTile, building: &Building, site: &Site) -> bool {
+    tables_on(tile, building, site).is_some()
+}
+
 /// Adds the tables of the buildings of a tile, with the panels on them when `painted`.
 /// `lost_walls` names the wall sections knocked out of a building, one bit each: a broken
 /// building has none of them.

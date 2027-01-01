@@ -705,3 +705,6 @@ core crate, and any exception to the engineering standards.
 | [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
+| [1740](1740-an-eighth-library-of-models.md) | An eighth library of models, for bars, roofs, tables and where goods come in |
+| [1741](1741-roofs-and-shop-doors-are-furnished-from-the-tile.md) | Roofs and shop doors are furnished from the tile, not in it |
+| [1742](1742-graves-keep-clear-of-tombs.md) | Graves keep clear of whatever stands among them |

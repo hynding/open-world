@@ -10,6 +10,7 @@ use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::nearby::Nearby;
 use crate::outdoors::OutdoorKind;
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
+use crate::roof_things::roof_things;
 use crate::street_room::StreetRoom;
 use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants, cloth_of, flowers_of};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
@@ -509,6 +510,18 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (Outdoor(OutdoorKind::TippedBin), 0.002),
                 (Outdoor(OutdoorKind::BucketDrums), 0.002),
                 (Outdoor(OutdoorKind::OneManBand), 0.002),
+                (Outdoor(OutdoorKind::FallenScooters), 0.006),
+                (Outdoor(OutdoorKind::BikeLockedToPost), 0.012),
+                (Outdoor(OutdoorKind::FlattenedCans), 0.004),
+                (Outdoor(OutdoorKind::OldNewspapersBlown), 0.004),
+                (Outdoor(OutdoorKind::LostCatPoster), 0.004),
+                (Outdoor(OutdoorKind::BrokenGlass), 0.003),
+                (Outdoor(OutdoorKind::LostGloveOnPost), 0.002),
+                (Outdoor(OutdoorKind::WhiteGhostBike), 0.0015),
+                (Outdoor(OutdoorKind::RoadsideMemorial), 0.0015),
+                (Outdoor(OutdoorKind::DroppedIceCream), 0.002),
+                (Outdoor(OutdoorKind::LostUmbrella), 0.002),
+                (Outdoor(OutdoorKind::PoliceTape), 0.001),
             ],
         )),
         RoadKind::Minor => Some((
@@ -553,6 +566,18 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (Outdoor(OutdoorKind::EmptyBottles), 0.003),
                 (Outdoor(OutdoorKind::FreeStuffBox), 0.005),
                 (Outdoor(OutdoorKind::TippedBin), 0.003),
+                (Outdoor(OutdoorKind::FallenScooters), 0.006),
+                (Outdoor(OutdoorKind::BikeLockedToPost), 0.014),
+                (Outdoor(OutdoorKind::FlattenedCans), 0.005),
+                (Outdoor(OutdoorKind::OldNewspapersBlown), 0.005),
+                (Outdoor(OutdoorKind::LostCatPoster), 0.007),
+                (Outdoor(OutdoorKind::BrokenGlass), 0.004),
+                (Outdoor(OutdoorKind::LostGloveOnPost), 0.003),
+                (Outdoor(OutdoorKind::WhiteGhostBike), 0.0015),
+                (Outdoor(OutdoorKind::SpilledGroceries), 0.002),
+                (Outdoor(OutdoorKind::DroppedIceCream), 0.002),
+                (Outdoor(OutdoorKind::LostShoe), 0.002),
+                (Outdoor(OutdoorKind::PileOfMoveOutStuff), 0.002),
             ],
         )),
         RoadKind::Residential => Some((
@@ -583,6 +608,16 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (Outdoor(OutdoorKind::RolledCarpet), 0.004),
                 (Outdoor(OutdoorKind::OldToilet), 0.003),
                 (Outdoor(OutdoorKind::SweptLeaves), 0.015),
+                (Outdoor(OutdoorKind::LostCatPoster), 0.014),
+                (Outdoor(OutdoorKind::BikeLockedToPost), 0.014),
+                (Outdoor(OutdoorKind::PileOfMoveOutStuff), 0.008),
+                (Outdoor(OutdoorKind::YardSaleSign), 0.008),
+                (Outdoor(OutdoorKind::FallenScooters), 0.006),
+                (Outdoor(OutdoorKind::FlattenedCans), 0.005),
+                (Outdoor(OutdoorKind::LostShoe), 0.003),
+                (Outdoor(OutdoorKind::SpilledGroceries), 0.003),
+                (Outdoor(OutdoorKind::LostGloveOnPost), 0.004),
+                (Outdoor(OutdoorKind::OldNewspapersBlown), 0.004),
             ],
         )),
         RoadKind::Motorway
@@ -785,6 +820,7 @@ pub fn fittings_in(tile: &BuiltTile, marks: &[RoadMark], room: &StreetRoom) -> V
             }
         }
     }
+    found.extend(roof_things(tile));
     found
 }
 

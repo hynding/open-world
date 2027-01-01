@@ -56,6 +56,33 @@ const JUKEBOX_M: [(f64, f64); 6] = [
 ];
 const JUKEBOX_ROOM_M: f64 = 0.5;
 const JUKEBOX_CLEAR_M: f64 = 1.45;
+/// What else a bar has in one of those places, by its own number, with its colour as a linear
+/// one, and how much room it needs to every side and stays from the jukebox, in metres.
+const ALSO_IN_A_BAR: [(Prop, [f32; 4]); 5] = [
+    (Prop::OneArmedBandit, [0.5, 0.05, 0.06, 1.0]),
+    (Prop::BarrelTable, [0.3, 0.16, 0.07, 1.0]),
+    (Prop::KaraokeCorner, [0.1, 0.12, 0.3, 1.0]),
+    (Prop::HighBarTable, [0.2, 0.1, 0.05, 1.0]),
+    (Prop::MirrorBall, [0.7, 0.72, 0.76, 1.0]),
+];
+const ALSO_ROOM_M: f64 = 0.85;
+const ALSO_APART_M: f64 = 1.6;
+/// What stands on tables while people eat there, and in bars, with its colour as a linear one,
+/// and where: to the right of the middle of the table and ahead of it, and how high, in metres.
+const SERVED: [(Prop, [f32; 4]); 5] = [
+    (Prop::CandleAndWine, [0.19, 0.02, 0.03, 1.0]),
+    (Prop::BowlOfSalad, [0.3, 0.14, 0.05, 1.0]),
+    (Prop::BowlOfNoodleSoup, [0.07, 0.15, 0.3, 1.0]),
+    (Prop::FishAndChips, [0.2, 0.3, 0.45, 1.0]),
+    (Prop::SoupInACup, [0.6, 0.5, 0.35, 1.0]),
+];
+const DRUNK: [(Prop, [f32; 4]); 4] = [
+    (Prop::BeerMugs, [0.75, 0.42, 0.06, 1.0]),
+    (Prop::RowOfBeerBottles, [0.2, 0.09, 0.03, 1.0]),
+    (Prop::ShotGlasses, [0.7, 0.6, 0.4, 1.0]),
+    (Prop::BarNuts, [0.35, 0.18, 0.08, 1.0]),
+];
+const ON_TABLE_M: (f64, f64, f64) = (0.19, 0.2, 0.753);
 const JUKEBOX_COLOR: [f32; 4] = [0.42, 0.1, 0.07, 1.0];
 /// Mixed into the number of a bar for who dances there.
 const DANCER_SALT: u64 = 0x6461_6e63;
@@ -100,6 +127,8 @@ struct Laid {
     /// The compass direction from the door into it, in radians.
     inward_rad: f64,
     jukebox: Option<Geodetic>,
+    /// Where there is room for something else a bar has.
+    also: Option<Geodetic>,
     floor: Option<Geodetic>,
 }
 
@@ -161,12 +190,21 @@ fn lay_out(tile: &BuiltTile, place: &Place, is_bar: bool, dances: bool) -> Optio
         let mut taken = tables.iter().chain(&floor);
         taken.all(|it| (it.0 - at.0).hypot(it.1 - at.1) > JUKEBOX_CLEAR_M)
     };
-    let jukebox = JUKEBOX_M
+    let jukebox: Option<(f64, f64)> = JUKEBOX_M
         .into_iter()
         .filter(|at| is_bar && has_room(*at, (JUKEBOX_ROOM_M, JUKEBOX_ROOM_M)))
         .find(is_clear);
+    let also = jukebox.and_then(|music| {
+        let mut others = JUKEBOX_M.into_iter();
+        others.find(|at| {
+            has_room(*at, (ALSO_ROOM_M, ALSO_ROOM_M))
+                && is_clear(at)
+                && (music.0 - at.0).hypot(music.1 - at.1) > ALSO_APART_M
+        })
+    });
     Some(Laid {
         inward_rad: door.inward_rad,
+        also: also.map(on_floor),
         jukebox: jukebox.map(on_floor),
         floor: floor.map(on_floor),
         tables: tables.into_iter().map(on_floor).collect(),
@@ -400,7 +438,34 @@ impl PlayServer {
                     .bodies
                     .extend(solid(physics, Prop::Jukebox, at, faces_door_rad));
             }
+            let (also, color_of_it) = ALSO_IN_A_BAR[rng.index(ALSO_IN_A_BAR.len())];
+            if let Some(at) = laid.also {
+                let way = (at, faces_door_rad);
+                let entity = stands(context.world, also, way, color_of_it);
+                dining.tables.push(entity);
+                let physics = context.ports.physics.as_mut();
+                dining
+                    .bodies
+                    .extend(solid(physics, also, at, faces_door_rad));
+            }
+            let served: &[(Prop, [f32; 4])] = if dining.bar.is_some() {
+                &DRUNK
+            } else {
+                &SERVED
+            };
             for table in laid.tables {
+                if let Some((thing, color)) = served.get(rng.index(served.len())) {
+                    let (right_m, ahead_m, up_m) = ON_TABLE_M;
+                    let (east, north) = inward_rad.sin_cos();
+                    let on_it = offset(
+                        &LocalFrame::at(table),
+                        north * right_m + east * ahead_m,
+                        -east * right_m + north * ahead_m,
+                        table.height_m + up_m,
+                    );
+                    let entity = stands(context.world, *thing, (on_it, inward_rad), *color);
+                    dining.tables.push(entity);
+                }
                 let entity = stands(context.world, Prop::TableForTwo, (table, inward_rad), color);
                 dining.tables.push(entity);
                 let body = solid(

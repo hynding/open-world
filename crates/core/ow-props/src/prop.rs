@@ -1,24 +1,28 @@
 //! The names of the models.
 
 use crate::models::{
-    at_the_curb, attire, autumn_scares, back_of_shop, backyard, ball_games, balls, bank_and_desk,
-    beach_service, beauty_rooms, building_site, burrows, bushes, camera_things, car_lots, children,
-    church_rooms, civic, class_rooms, clinic_rooms, crew_rooms, crops, decor, dockside, dog_park,
-    dress, driveway, dwelling, eating_places, evening_things, exercise, farm_market, farm_things,
-    feast, field_sports, filling_station, film_sets, fixtures, flower_beds, food, food_carts,
-    for_small_ones, fountains, freeway_side, front_yard, gadgets, game_rooms, gates, gear, harbor,
-    hedges, home, home_rooms, hotel_rooms, house, house_machines, house_parts, kerb,
-    kitchens_for_many, larder, large_yard, leaves_and_spikes, leisure, library_rooms, living,
-    lounging, machines, monuments, museum_rooms, music, outdoors, pantry, park_games, park_houses,
-    parkland, party_things, pastimes, patio, pavement, pier, play, play_ground, porch, public,
-    quayside, roadworks, roof_and_front, rooms, rooms_bath, rooms_play, rooms_show, rooms_work,
-    rubbish, sand, sand_play, sculptures, services, serving, shed, shelf, shiphouse, shop_walls,
-    shore_finds, sidewalk, signals, signs_rules, signs_warn, signs_ways, site_kit, skate_park,
-    smallcraft, special_shops, stable_things, stage_things, statues_beasts, statues_people, strand,
-    street, street_posts, street_pots, street_seats, street_set, substation, sweets_and_drinks,
-    tools, trade, trade_carts, trail_things, training_rooms, utility_rooms, walls_and_gates, wear,
-    wild_ground, wild_homes, wilds, winter_holidays, workshop, workshop_kit, worktop, world_feasts,
-    world_food, yard, young_trees,
+    airfield, apron_things, at_the_curb, attire, autumn_scares, back_of_shop, backyard, ball_games,
+    balls, bank_and_desk, bar_doors, bar_rooms, bar_shelves, beach_service, beauty_rooms,
+    building_site, burial_ground, burrows, bushes, camera_things, car_lots, children, church_rooms,
+    civic, class_rooms, clinic_rooms, crew_rooms, crops, decor, deliveries, desk_things, dockside,
+    dog_park, dress, driveway, dwelling, eating_places, evening_things, exercise, farm_market,
+    farm_things, feast, field_sports, filling_station, film_sets, fixtures, flower_beds, food,
+    food_carts, for_small_ones, fountains, freeway_side, front_yard, gadgets, game_rooms, gates,
+    gear, guest_pieces, hall_giants, hall_pieces, harbor, hedges, home, home_rooms, hospital_door,
+    hotel_rooms, house, house_corners, house_machines, house_parts, kerb, kitchens_for_many,
+    laid_tables, larder, large_yard, leaves_and_spikes, left_lying, leisure, library_rooms, living,
+    loading, lounging, machines, monuments, more_seats, museum_rooms, music, old_times, on_the_bar,
+    outdoors, pantry, park_games, park_houses, parkland, party_things, pastimes, patio, pavement,
+    pier, pilots_signs, play, play_ground, pool_side, porch, public, quayside, roadworks,
+    roof_and_front, roof_life, roof_lights, roof_machines, rooms, rooms_bath, rooms_play,
+    rooms_show, rooms_work, rubbish, sand, sand_play, school_yard, sculptures, services, serving,
+    shed, shelf, shiphouse, shop_doors, shop_food, shop_walls, shore_finds, sidewalk, signals,
+    signs_rules, signs_warn, signs_ways, site_kit, skate_park, small_goods, smallcraft,
+    special_shops, stable_things, stage_things, statues_beasts, statues_people, strand, street,
+    street_lives, street_posts, street_pots, street_seats, street_set, substation,
+    sweets_and_drinks, tools, trade, trade_carts, trail_things, training_rooms, utility_rooms,
+    walls_and_gates, wear, wild_ground, wild_homes, wilds, winter_holidays, workshop, workshop_kit,
+    worktop, world_feasts, world_food, yard, young_trees,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -3323,6 +3327,487 @@ props! {
     SwitchCabinets "switch-cabinets" (2.5, 1.96, 0.9) substation::switch_cabinets;
     /// A small brick house with water pumps.
     PumpHouse "pump-house" (3.2, 2.71, 2.69) substation::pump_house;
+    // The eighth library.
+    /// A mirrored wall of bottles behind a bar.
+    BackBar "back-bar" (2.5, 2.3, 0.402) bar_shelves::back_bar;
+    /// A low fridge of bottles with a glass door.
+    BeerFridge "beer-fridge" (1.3, 0.9, 0.555) bar_shelves::beer_fridge;
+    /// A row of taps for beer.
+    TallBeerTaps "tall-beer-taps" (0.9, 0.6, 0.3) bar_shelves::tall_beer_taps;
+    /// Glasses hung over a bar.
+    HangingGlasses "hanging-glasses" (1.8, 2.2, 0.5) bar_shelves::hanging_glasses;
+    /// A steel sink full of ice.
+    IceWell "ice-well" (0.91, 1.07, 0.725) bar_shelves::ice_well;
+    /// A board where drinks are mixed.
+    CocktailStation "cocktail-station" (1.4, 1.21, 0.62) bar_shelves::cocktail_station;
+    /// A machine that washes glasses.
+    GlassWasher "glass-washer" (0.6, 0.965, 0.612) bar_shelves::glass_washer;
+    /// A wall of wine bottles lying down.
+    WineWall "wine-wall" (2.1, 2.22, 0.36) bar_shelves::wine_wall;
+    /// Crates of empty bottles by the bar.
+    CrateOfEmpties "crate-of-empties" (0.42, 0.82, 0.32) bar_shelves::crate_of_empties;
+    /// A shaker with a strainer.
+    CocktailShaker "cocktail-shaker" (0.199, 0.24, 0.183) on_the_bar::cocktail_shaker;
+    /// A bucket of ice with a bottle.
+    IceBucket "ice-bucket" (0.246, 0.383, 0.227) on_the_bar::ice_bucket;
+    /// A tray of small glasses.
+    ShotGlasses "shot-glasses" (0.36, 0.07, 0.2) on_the_bar::shot_glasses;
+    /// Three mugs of beer.
+    BeerMugs "beer-mugs" (0.343, 0.16, 0.236) on_the_bar::beer_mugs;
+    /// A cut glass decanter with two tumblers.
+    WhiskeyDecanter "whiskey-decanter" (0.34, 0.24, 0.2) on_the_bar::whiskey_decanter;
+    /// Six bottles of beer.
+    RowOfBeerBottles "row-of-beer-bottles" (0.438, 0.238, 0.063) on_the_bar::row_of_beer_bottles;
+    /// Lemons and limes cut for drinks.
+    SlicedLemons "sliced-lemons" (0.325, 0.072, 0.2) on_the_bar::sliced_lemons;
+    /// Bowls of nuts, olives and crisps.
+    BarNuts "bar-nuts" (0.39, 0.063, 0.228) on_the_bar::bar_nuts;
+    /// A jar with coins and notes in it.
+    TipJar "tip-jar" (0.112, 0.21, 0.115) on_the_bar::tip_jar;
+    /// A bar with a rail and three stools.
+    BarWithStools "bar-with-stools" (2.34, 1.2, 1.11) bar_rooms::bar_with_stools;
+    /// A high round table with two stools.
+    HighBarTable "high-bar-table" (1.56, 1.19, 0.68) bar_rooms::high_bar_table;
+    /// A barrel with a round top to stand at.
+    BarrelTable "barrel-table" (0.82, 1.13, 0.82) bar_rooms::barrel_table;
+    /// A curved seat round a small table.
+    RoundBooth "round-booth" (2.47, 1.17, 1.81) bar_rooms::round_booth;
+    /// A screen and microphones to sing with.
+    KaraokeCorner "karaoke-corner" (1.52, 1.86, 0.919) bar_rooms::karaoke_corner;
+    /// A mirror ball on a stand, with lamps.
+    MirrorBall "mirror-ball" (0.896, 2.3, 0.87) bar_rooms::mirror_ball;
+    /// A machine with three reels and a lever.
+    OneArmedBandit "one-armed-bandit" (0.719, 1.55, 1.11) bar_rooms::one_armed_bandit;
+    /// A low stage with a stool and a lamp.
+    SmallStageCorner "small-stage-corner" (2.4, 2.3, 1.6) bar_rooms::small_stage_corner;
+    /// A wall of pictures of happy guests.
+    PhotoStripWall "photo-strip-wall" (1.6, 1.2, 0.051) bar_rooms::photo_strip_wall;
+    /// A rope and a stand for the list.
+    DoorRopeAndStand "door-rope-and-stand" (1.94, 1.24, 0.386) bar_doors::door_rope_and_stand;
+    /// A tall heater with a flame in glass.
+    FlameHeater "flame-heater" (0.56, 2.3, 0.56) bar_doors::flame_heater;
+    /// A half barrel to smoke by.
+    StandingAshtrayBarrel "standing-ashtray-barrel" (0.701, 0.5, 0.684) bar_doors::standing_ashtray_barrel;
+    /// A chalkboard that says what is on tonight.
+    BarChalkboard "bar-chalkboard" (0.7, 1.1, 0.517) bar_doors::bar_chalkboard;
+    /// A large arrow with bulbs along its edge.
+    BulbArrowSign "bulb-arrow-sign" (1.41, 1.84, 0.5) bar_doors::bulb_arrow_sign;
+    /// Two half barrels with palms.
+    BarrelPlanterPair "barrel-planter-pair" (1.99, 1.26, 0.935) bar_doors::barrel_planter_pair;
+    /// Beer kegs with cushions to sit on.
+    KegSeats "keg-seats" (1.42, 0.59, 0.65) bar_doors::keg_seats;
+    /// Two posts with a string of bulbs.
+    StringLightPosts "string-light-posts" (4.28, 2.4, 0.48) bar_doors::string_light_posts;
+    /// A pallet stacked with boxes.
+    PalletOfBoxes "pallet-of-boxes" (1.11, 1.39, 1.02) deliveries::pallet_of_boxes;
+    /// A pallet of drinks in crates.
+    PalletOfDrinks "pallet-of-drinks" (1.1, 0.97, 1.02) deliveries::pallet_of_drinks;
+    /// A jack that lifts pallets.
+    PalletJack "pallet-jack" (0.56, 1.37, 1.64) deliveries::pallet_jack;
+    /// A hand truck stacked with crates.
+    LoadedHandTruck "loaded-hand-truck" (0.566, 1.31, 0.588) deliveries::loaded_hand_truck;
+    /// A heap of parcels of every size.
+    ParcelHeap "parcel-heap" (1.48, 0.999, 0.768) deliveries::parcel_heap;
+    /// Buckets of cut flowers just brought.
+    CratesOfFlowers "crates-of-flowers" (1.41, 0.643, 0.75) deliveries::crates_of_flowers;
+    /// Boxes of fish on ice.
+    FishOnIce "fish-on-ice" (1.26, 0.38, 0.42) deliveries::fish_on_ice;
+    /// Crates of vegetables just brought.
+    StackOfVegetableCrates "stack-of-vegetable-crates" (1.23, 0.85, 0.395) deliveries::stack_of_vegetable_crates;
+    /// A tall rack of trays of bread.
+    RackOfWarmBread "rack-of-warm-bread" (0.6, 1.69, 0.7) deliveries::rack_of_warm_bread;
+    /// A low dock with a ramp for goods.
+    LoadingRamp "loading-ramp" (3.8, 1.92, 1.91) loading::loading_ramp;
+    /// A stack of empty pallets.
+    StackOfPallets "stack-of-pallets" (1.19, 1.28, 1.06) loading::stack_of_pallets;
+    /// A pallet of goods wrapped in film.
+    WrappedPallet "wrapped-pallet" (1.1, 1.59, 1.0) loading::wrapped_pallet;
+    /// Two gas bottles on a trolley for welding.
+    GasBottleTrolley "gas-bottle-trolley" (0.746, 1.54, 0.48) loading::gas_bottle_trolley;
+    /// A cage on wheels full of white linen.
+    LinenCage "linen-cage" (0.805, 1.51, 0.68) loading::linen_cage;
+    /// A rack of large water bottles.
+    WaterJugRack "water-jug-rack" (1.28, 1.4, 0.515) loading::water_jug_rack;
+    /// Sacks of flour and rice on a pallet.
+    StackOfSacks "stack-of-sacks" (1.1, 0.835, 0.9) loading::stack_of_sacks;
+    /// A belt of rollers that boxes slide on.
+    RollerConveyor "roller-conveyor" (0.6, 1.06, 2.6) loading::roller_conveyor;
+    /// A large air conditioner for a roof.
+    RoofAirUnit "roof-air-unit" (2.53, 1.46, 1.44) roof_machines::roof_air_unit;
+    /// A bent duct that runs over a roof.
+    RoofDuctRun "roof-duct-run" (3.02, 0.82, 1.61) roof_machines::roof_duct_run;
+    /// A row of pipes and turning vents.
+    RowOfRoofVents "row-of-roof-vents" (1.98, 0.8, 0.351) roof_machines::row_of_roof_vents;
+    /// A tower that cools water for a building.
+    RoofCoolingTower "roof-cooling-tower" (2.53, 2.8, 2.22) roof_machines::roof_cooling_tower;
+    /// A fan that blows out the air of a kitchen.
+    KitchenExhaustFan "kitchen-exhaust-fan" (1.23, 0.95, 1.02) roof_machines::kitchen_exhaust_fan;
+    /// Pipes on low stands across a roof.
+    RoofPipes "roof-pipes" (3.2, 0.42, 0.8) roof_machines::roof_pipes;
+    /// A mast of antennas with a red lamp.
+    RoofAntennaMast "roof-antenna-mast" (0.923, 6.83, 0.808) roof_machines::roof_antenna_mast;
+    /// Satellite dishes side by side.
+    RoofDishCluster "roof-dish-cluster" (2.77, 1.71, 1.01) roof_machines::roof_dish_cluster;
+    /// Four heat pumps in a row.
+    HeatPumpRow "heat-pump-row" (3.88, 0.89, 0.518) roof_machines::heat_pump_row;
+    /// A skylight like a small pyramid.
+    PyramidSkylight "pyramid-skylight" (2.1, 1.27, 2.1) roof_lights::pyramid_skylight;
+    /// A long roof window with two slopes.
+    LongSkylight "long-skylight" (3.2, 0.8, 1.3) roof_lights::long_skylight;
+    /// Glass tubes that heat water in the sun.
+    SunTubeHeater "sun-tube-heater" (2.0, 1.47, 1.76) roof_lights::sun_tube_heater;
+    /// A small house for the motor of a lift.
+    LiftMotorHouse "lift-motor-house" (2.6, 2.32, 2.4) roof_lights::lift_motor_house;
+    /// A white dome that lets smoke out.
+    SmokeVentDome "smoke-vent-dome" (1.36, 0.55, 1.38) roof_lights::smoke_vent_dome;
+    /// A hatch with the top of a ladder.
+    RoofHatchAndLadder "roof-hatch-and-ladder" (1.14, 1.34, 1.23) roof_lights::roof_hatch_and_ladder;
+    /// An arm that lowers window cleaners.
+    WindowCleanersArm "window-cleaners-arm" (1.2, 1.97, 2.8) roof_lights::window_cleaners_arm;
+    /// A black water tank on a frame.
+    RoofWaterDrum "roof-water-drum" (1.16, 2.04, 1.02) roof_lights::roof_water_drum;
+    /// Beds of vegetables for a roof.
+    RoofGardenBeds "roof-garden-beds" (3.2, 0.988, 0.9) roof_life::roof_garden_beds;
+    /// Low seats and a table for a roof.
+    RoofLounge "roof-lounge" (2.4, 0.72, 2.25) roof_life::roof_lounge;
+    /// A cloth stretched over a roof for shade.
+    RoofSunSail "roof-sun-sail" (3.64, 2.5, 3.04) roof_life::roof_sun_sail;
+    /// A house for racing pigeons.
+    PigeonLoft "pigeon-loft" (2.5, 2.18, 1.82) roof_life::pigeon_loft;
+    /// A wooden deck with mats.
+    RoofYogaDeck "roof-yoga-deck" (3.11, 1.15, 2.42) roof_life::roof_yoga_deck;
+    /// A small bar with a straw roof.
+    RoofBarHut "roof-bar-hut" (3.1, 3.01, 3.1) roof_life::roof_bar_hut;
+    /// Washing on lines over a roof.
+    RoofWashing "roof-washing" (3.4, 2.0, 1.0) roof_life::roof_washing;
+    /// Three bee hives on a roof.
+    RoofBeehives "roof-beehives" (2.04, 1.03, 0.48) roof_life::roof_beehives;
+    /// Two wedges that hold an aeroplane's wheel.
+    WheelChocks "wheel-chocks" (0.532, 0.18, 1.08) apron_things::wheel_chocks;
+    /// Steps on wheels up to an aeroplane.
+    AircraftStairs "aircraft-stairs" (1.43, 3.52, 4.0) apron_things::aircraft_stairs;
+    /// A small tanker of fuel for aeroplanes.
+    FuelBowser "fuel-bowser" (1.99, 1.93, 4.26) apron_things::fuel_bowser;
+    /// A cart full of suitcases.
+    LoadedBaggageCart "loaded-baggage-cart" (1.5, 1.82, 3.15) apron_things::loaded_baggage_cart;
+    /// A small tractor that pulls baggage carts.
+    BaggageTug "baggage-tug" (1.39, 2.01, 2.64) apron_things::baggage_tug;
+    /// A cart that gives an aeroplane power.
+    GroundPowerCart "ground-power-cart" (1.53, 1.69, 2.38) apron_things::ground_power_cart;
+    /// A long bar that pushes aeroplanes.
+    TowBar "tow-bar" (0.516, 0.377, 4.02) apron_things::tow_bar;
+    /// A small aeroplane tied to the ground.
+    AeroplaneTiedDown "aeroplane-tied-down" (9.4, 2.4, 5.7) apron_things::aeroplane_tied_down;
+    /// A jet engine on a stand.
+    JetEngineOnStand "jet-engine-on-stand" (1.68, 2.19, 3.27) airfield::jet_engine_on_stand;
+    /// A propeller on a wooden stand.
+    PropellerOnAStand "propeller-on-a-stand" (2.04, 1.92, 0.7) airfield::propeller_on_a_stand;
+    /// A work platform on wheels for mechanics.
+    MaintenanceSteps "maintenance-steps" (1.63, 2.82, 2.4) airfield::maintenance_steps;
+    /// A large extinguisher on wheels.
+    FireBottleOnWheels "fire-bottle-on-wheels" (0.686, 1.58, 0.735) airfield::fire_bottle_on_wheels;
+    /// A bench and a board where pilots wait.
+    PilotsBench "pilots-bench" (1.9, 2.3, 0.559) airfield::pilots_bench;
+    /// A cloth tube that shows the wind.
+    AirfieldWindsock "airfield-windsock" (2.77, 5.22, 0.7) pilots_signs::airfield_windsock;
+    /// A white arrow that tells pilots the wind.
+    WindTeeAndCircle "wind-tee-and-circle" (4.65, 0.994, 4.48) pilots_signs::wind_tee_and_circle;
+    /// A lit sign for taxiways.
+    TaxiwaySign "taxiway-sign" (2.2, 0.895, 0.5) pilots_signs::taxiway_sign;
+    /// A row of small lights by a runway.
+    RunwayEdgeLights "runway-edge-lights" (4.3, 0.43, 0.4) pilots_signs::runway_edge_lights;
+    /// Floodlights on a trailer for the apron.
+    ApronFloodlights "apron-floodlights" (2.04, 4.83, 2.73) pilots_signs::apron_floodlights;
+    /// A turning radar on a tower.
+    AirfieldRadar "airfield-radar" (3.02, 6.27, 2.28) pilots_signs::airfield_radar;
+    /// A small house of stone for a family's dead.
+    Mausoleum "mausoleum" (3.5, 3.9, 3.6) burial_ground::mausoleum;
+    /// A grave with an angel.
+    PrayingAngelGrave "praying-angel-grave" (0.9, 1.95, 0.7) burial_ground::praying_angel_grave;
+    /// A wide polished stone with flowers.
+    FamilyGrave "family-grave" (2.1, 1.42, 1.0) burial_ground::family_grave;
+    /// An old cross with a ring.
+    CelticCross "celtic-cross" (0.95, 2.15, 0.6) burial_ground::celtic_cross;
+    /// A small stone with fresh flowers.
+    GraveWithFlowers "grave-with-flowers" (0.8, 1.12, 1.37) burial_ground::grave_with_flowers;
+    /// A stone bench with a name on it.
+    MemorialBench "memorial-bench" (1.7, 0.585, 0.6) burial_ground::memorial_bench;
+    /// An iron arch over the way in.
+    CemeteryGateway "cemetery-gateway" (4.55, 3.38, 1.52) burial_ground::cemetery_gateway;
+    /// A wall with small doors for ashes.
+    WallOfUrns "wall-of-urns" (3.0, 2.34, 0.7) burial_ground::wall_of_urns;
+    /// Three lanterns with candles on a stone.
+    GraveLanterns "grave-lanterns" (1.0, 0.676, 0.45) burial_ground::grave_lanterns;
+    /// A long table where a school eats outside.
+    LongLunchTable "long-lunch-table" (2.6, 0.908, 1.78) school_yard::long_lunch_table;
+    /// A classroom in a wooden hut.
+    PortableClassroom "portable-classroom" (7.6, 3.06, 6.75) school_yard::portable_classroom;
+    /// A cage where pupils lock their bicycles.
+    BikeCage "bike-cage" (4.1, 2.33, 2.4) school_yard::bike_cage;
+    /// Squares painted for hopping.
+    HopscotchSquares "hopscotch-squares" (0.89, 0.014, 3.67) school_yard::hopscotch_squares;
+    /// A tall wall for throwing a ball against.
+    HandballWall "handball-wall" (4.7, 3.7, 3.43) school_yard::handball_wall;
+    /// A school bell on a post.
+    YardSchoolBell "yard-school-bell" (0.95, 2.17, 0.6) school_yard::yard_school_bell;
+    /// A bed of plants with names made by a class.
+    ClassGarden "class-garden" (2.4, 0.69, 1.28) school_yard::class_garden;
+    /// A sign with letters in front of a school.
+    SchoolMarquee "school-marquee" (2.95, 2.0, 0.55) school_yard::school_marquee;
+    /// Stumps of wood to step along.
+    BalanceStumps "balance-stumps" (3.69, 0.494, 0.829) school_yard::balance_stumps;
+    /// A tall white tank of oxygen.
+    OxygenTank "oxygen-tank" (3.0, 5.75, 2.4) hospital_door::oxygen_tank;
+    /// A lit red sign that shows the emergency door.
+    EmergencySign "emergency-sign" (2.5, 2.05, 0.6) hospital_door::emergency_sign;
+    /// Wheelchairs waiting in a row.
+    RowOfWheelchairs "row-of-wheelchairs" (1.41, 0.989, 0.956) hospital_door::row_of_wheelchairs;
+    /// A sign that keeps a place for ambulances.
+    AmbulanceOnlySign "ambulance-only-sign" (0.6, 2.3, 0.077) hospital_door::ambulance_only_sign;
+    /// A roof over the way to a hospital's door.
+    HospitalCanopy "hospital-canopy" (3.8, 3.05, 3.41) hospital_door::hospital_canopy;
+    /// Red bins for waste of the sick.
+    RedWasteBins "red-waste-bins" (2.02, 0.94, 0.78) hospital_door::red_waste_bins;
+    /// A sign that asks people not to smoke.
+    SmokeFreeSign "smoke-free-sign" (0.552, 1.9, 0.083) hospital_door::smoke_free_sign;
+    /// Flowers and balloons for somebody ill.
+    FlowersAndBalloons "flowers-and-balloons" (0.68, 1.65, 0.512) hospital_door::flowers_and_balloons;
+    /// A bowl of water for passing dogs.
+    DogWaterBowl "dog-water-bowl" (0.7, 0.55, 0.47) shop_doors::dog_water_bowl;
+    /// A board with today's offers.
+    SaleChalkboard "sale-chalkboard" (0.64, 1.03, 0.473) shop_doors::sale_chalkboard;
+    /// A rail of cheap clothes on the pavement.
+    SaleRail "sale-rail" (1.64, 1.82, 0.6) shop_doors::sale_rail;
+    /// A wire bin full of bargains.
+    BargainBin "bargain-bin" (1.03, 1.65, 0.73) shop_doors::bargain_bin;
+    /// Steps full of small plants for sale.
+    PlantsForSale "plants-for-sale" (1.5, 1.16, 0.81) shop_doors::plants_for_sale;
+    /// Bouquets in buckets on a stand.
+    BucketsOfBouquets "buckets-of-bouquets" (1.31, 0.95, 0.8) shop_doors::buckets_of_bouquets;
+    /// A painted bench between two pots.
+    ShopBenchAndPots "shop-bench-and-pots" (2.4, 0.9, 0.522) shop_doors::shop_bench_and_pots;
+    /// A tall flag that says a shop is open.
+    FeatherFlag "feather-flag" (0.93, 3.07, 0.5) shop_doors::feather_flag;
+    /// A basket of bread by a baker's door.
+    BasketOfLoaves "basket-of-loaves" (0.74, 1.22, 0.74) shop_doors::basket_of_loaves;
+    /// The armour of a samurai on its stand.
+    SamuraiArmour "samurai-armour" (0.853, 1.85, 0.64) old_times::samurai_armour;
+    /// The skeleton of a whale on stands.
+    WhaleSkeleton "whale-skeleton" (2.94, 2.16, 8.93) old_times::whale_skeleton;
+    /// The bones of a dinosaur with three horns.
+    HornedDinosaur "horned-dinosaur" (2.2, 2.45, 5.19) old_times::horned_dinosaur;
+    /// The dragon's head of an old ship.
+    VikingBoatProw "viking-boat-prow" (1.2, 2.75, 3.13) old_times::viking_boat_prow;
+    /// An old engine that ran on steam.
+    SteamEngine "steam-engine" (1.6, 2.59, 3.4) old_times::steam_engine;
+    /// A craft that landed on the moon.
+    MoonLander "moon-lander" (3.6, 2.65, 3.58) old_times::moon_lander;
+    /// A tall stone with very old writing.
+    StoneTablet "stone-tablet" (1.0, 2.0, 0.6) old_times::stone_tablet;
+    /// A tall pole carved with animals.
+    TotemPole "totem-pole" (2.1, 3.35, 1.2) old_times::totem_pole;
+    /// A wall of water with fish.
+    AquariumWall "aquarium-wall" (3.2, 2.6, 0.9) hall_pieces::aquarium_wall;
+    /// A chair for tattoos with a tray of inks.
+    TattooChair "tattoo-chair" (1.66, 1.28, 1.8) hall_pieces::tattoo_chair;
+    /// A frame with a loaded bar.
+    SquatRack "squat-rack" (2.2, 2.3, 1.62) hall_pieces::squat_rack;
+    /// An old fire pump drawn by men.
+    HandDrawnFirePump "hand-drawn-fire-pump" (1.6, 1.85, 3.5) hall_pieces::hand_drawn_fire_pump;
+    /// A ball of lamps that shows the stars.
+    PlanetariumProjector "planetarium-projector" (1.2, 2.24, 1.2) hall_pieces::planetarium_projector;
+    /// Old typewriters in a row on a desk.
+    RowOfTypewriters "row-of-typewriters" (2.2, 1.16, 0.7) hall_pieces::row_of_typewriters;
+    /// A wooden loom with half a carpet.
+    WeavingLoom "weaving-loom" (1.7, 1.6, 1.65) hall_pieces::weaving_loom;
+    /// A wheel for clay with a half made pot.
+    PottersWheel "potters-wheel" (0.81, 0.852, 1.25) hall_pieces::potters_wheel;
+    /// Tall lockers with a bench before them.
+    RowOfLockersAndBench "row-of-lockers-and-bench" (2.4, 2.0, 1.38) hall_pieces::row_of_lockers_and_bench;
+    /// A curved desk with a bell and a lamp.
+    ConciergeDesk "concierge-desk" (3.2, 1.42, 1.03) guest_pieces::concierge_desk;
+    /// A small fountain with plants for a lobby.
+    HotelFountain "hotel-fountain" (2.18, 1.34, 2.19) guest_pieces::hotel_fountain;
+    /// A stand that gives a number for waiting.
+    QueueNumberStand "queue-number-stand" (0.4, 1.32, 0.4) guest_pieces::queue_number_stand;
+    /// Bars of gold piled on a pallet.
+    StackOfGold "stack-of-gold" (1.0, 0.491, 0.8) guest_pieces::stack_of_gold;
+    /// A machine that reads what makes us.
+    GeneSequencer "gene-sequencer" (0.8, 1.76, 0.71) guest_pieces::gene_sequencer;
+    /// A chair with a machine that cleans blood.
+    DialysisChair "dialysis-chair" (1.65, 1.57, 1.67) guest_pieces::dialysis_chair;
+    /// A quiet booth where hearing is tried.
+    HearingBooth "hearing-booth" (1.5, 2.17, 1.44) guest_pieces::hearing_booth;
+    /// A mountain in small with a railway.
+    ModelOfAMountain "model-of-a-mountain" (2.6, 1.72, 1.8) hall_giants::model_of_a_mountain;
+    /// A great globe of the stars.
+    GlobeOfTheNightSky "globe-of-the-night-sky" (1.68, 1.52, 1.68) hall_giants::globe_of_the_night_sky;
+    /// A bench behind glass for dangerous work.
+    ChemistryHood "chemistry-hood" (1.64, 2.8, 0.852) hall_giants::chemistry_hood;
+    /// A gold throne with red cushions.
+    TheatreThrone "theatre-throne" (1.6, 2.26, 1.6) hall_giants::theatre_throne;
+    /// A tower of screens that all show pictures.
+    TallTotemOfScreens "tall-totem-of-screens" (1.3, 3.15, 1.3) hall_giants::tall_totem_of_screens;
+    /// An old press that printed by hand.
+    IronPrintingPress "iron-printing-press" (1.45, 2.25, 1.6) hall_giants::iron_printing_press;
+    /// Plates, forks and glasses for four.
+    PlaceSettings "place-settings" (1.02, 0.094, 1.02) laid_tables::place_settings;
+    /// A wooden bowl of salad.
+    BowlOfSalad "bowl-of-salad" (0.328, 0.204, 0.32) laid_tables::bowl_of_salad;
+    /// A pot of pasta with plates beside it.
+    PastaPotAndPlates "pasta-pot-and-plates" (0.615, 0.15, 0.244) laid_tables::pasta_pot_and_plates;
+    /// A board with bread, cheese and a knife.
+    BoardOfBreadAndCheese "board-of-bread-and-cheese" (0.49, 0.114, 0.28) laid_tables::board_of_bread_and_cheese;
+    /// A pot of tea with two cups and biscuits.
+    TeaForTwo "tea-for-two" (0.51, 0.16, 0.398) laid_tables::tea_for_two;
+    /// Breakfast on a tray.
+    BreakfastTray "breakfast-tray" (0.502, 0.105, 0.342) laid_tables::breakfast_tray;
+    /// Wine, two glasses and a candle.
+    CandleAndWine "candle-and-wine" (0.33, 0.32, 0.258) laid_tables::candle_and_wine;
+    /// Cards and chips from a game.
+    CardsAndChips "cards-and-chips" (0.68, 0.045, 0.68) laid_tables::cards_and_chips;
+    /// A bowl of cereal with milk and a spoon.
+    BowlOfCereal "bowl-of-cereal" (0.29, 0.17, 0.176) laid_tables::bowl_of_cereal;
+    /// An open notebook, a pen and a mug.
+    NotebookAndMug "notebook-and-mug" (0.496, 0.09, 0.23) desk_things::notebook_and_mug;
+    /// A pot of pens and scissors.
+    PensInAPot "pens-in-a-pot" (0.18, 0.21, 0.08) desk_things::pens_in_a_pot;
+    /// Letters nobody has opened yet.
+    PileOfPost "pile-of-post" (0.28, 0.03, 0.193) desk_things::pile_of_post;
+    /// A dish with keys and coins.
+    BowlOfKeys "bowl-of-keys" (0.22, 0.045, 0.214) desk_things::bowl_of_keys;
+    /// Three small framed pictures of a family.
+    FramedFamily "framed-family" (0.466, 0.258, 0.128) desk_things::framed_family;
+    /// A book left open with glasses on it.
+    ReadingGlassesOnBook "reading-glasses-on-book" (0.32, 0.045, 0.235) desk_things::reading_glasses_on_book;
+    /// Sunflowers in a jug.
+    VaseOfSunflowers "vase-of-sunflowers" (0.319, 0.501, 0.278) desk_things::vase_of_sunflowers;
+    /// Shells from the beach in a dish.
+    SmallSeaShellsDish "small-sea-shells-dish" (0.24, 0.053, 0.234) desk_things::small_sea_shells_dish;
+    /// A newspaper folded on the table.
+    FoldedNewspaper "folded-newspaper" (0.304, 0.015, 0.205) desk_things::folded_newspaper;
+    /// A round sofa.
+    CurvedSofa "curved-sofa" (2.95, 0.79, 1.29) more_seats::curved_sofa;
+    /// A green armchair with brass feet.
+    VelvetArmchair "velvet-armchair" (0.848, 1.07, 0.79) more_seats::velvet_armchair;
+    /// A seat with cushions and books under it.
+    WindowSeat "window-seat" (1.6, 0.89, 0.5) more_seats::window_seat;
+    /// A bench with baskets for shoes.
+    BenchWithBaskets "bench-with-baskets" (1.1, 0.55, 0.38) more_seats::bench_with_baskets;
+    /// A lamp on three wooden legs.
+    TripodLamp "tripod-lamp" (0.553, 1.54, 0.553) more_seats::tripod_lamp;
+    /// A tall lamp of paper.
+    PaperGlobeLamp "paper-globe-lamp" (0.325, 1.3, 0.325) more_seats::paper_globe_lamp;
+    /// A coat stand with coats on it.
+    BranchCoatStand "branch-coat-stand" (0.523, 1.89, 0.523) more_seats::branch_coat_stand;
+    /// Plants on a stand of three steps.
+    ThreeTierPlantStand "three-tier-plant-stand" (0.94, 1.35, 0.371) more_seats::three_tier_plant_stand;
+    /// A narrow shelf with odds and ends.
+    TallThinShelf "tall-thin-shelf" (0.43, 1.9, 0.28) more_seats::tall_thin_shelf;
+    /// A cat's cushion by the window with toys.
+    CatOnACushion "cat-on-a-cushion" (0.83, 0.13, 0.671) house_corners::cat_on_a_cushion;
+    /// A robot vacuum at its charger.
+    RobotVacuumDock "robot-vacuum-dock" (0.36, 0.14, 0.47) house_corners::robot_vacuum_dock;
+    /// A rolled mat, blocks and weights.
+    YogaCorner "yoga-corner" (1.17, 0.64, 0.77) house_corners::yoga_corner;
+    /// A guitar on a stand with a small amplifier.
+    GuitarOnStand "guitar-on-stand" (0.8, 1.18, 0.418) house_corners::guitar_on_stand;
+    /// A printer on a low cabinet with paper.
+    HomeOfficePrinterStand "home-office-printer-stand" (0.7, 1.0, 0.575) house_corners::home_office_printer_stand;
+    /// A low shelf full of toys.
+    ToyShelf "toy-shelf" (1.23, 1.05, 0.34) house_corners::toy_shelf;
+    /// A wall shelf with trailing plants.
+    ShelfOfPlantsHanging "shelf-of-plants-hanging" (0.9, 0.638, 0.224) house_corners::shelf_of_plants_hanging;
+    /// Straw hats on a wall.
+    GalleryOfHats "gallery-of-hats" (1.16, 0.773, 0.129) house_corners::gallery_of_hats;
+    /// A wave of light on the wall.
+    NeonWave "neon-wave" (0.9, 0.5, 0.044) house_corners::neon_wave;
+    /// A torn bag with its shopping on the ground.
+    SpilledGroceries "spilled-groceries" (0.813, 0.353, 0.973) left_lying::spilled_groceries;
+    /// Broken glass on the ground.
+    BrokenGlass "broken-glass" (0.836, 0.069, 0.721) left_lying::broken_glass;
+    /// An ice cream that fell on the ground.
+    DroppedIceCream "dropped-ice-cream" (0.234, 0.173, 0.198) left_lying::dropped_ice_cream;
+    /// One shoe that somebody lost.
+    LostShoe "lost-shoe" (0.09, 0.09, 0.27) left_lying::lost_shoe;
+    /// Cans that cars have run over.
+    FlattenedCans "flattened-cans" (0.424, 0.051, 0.618) left_lying::flattened_cans;
+    /// Sheets of newspaper blown about.
+    OldNewspapersBlown "old-newspapers-blown" (0.906, 0.079, 1.25) left_lying::old_newspapers_blown;
+    /// A lost glove put on a small post.
+    LostGloveOnPost "lost-glove-on-post" (0.145, 1.0, 0.11) left_lying::lost_glove_on_post;
+    /// Yellow tape between two cones.
+    PoliceTape "police-tape" (2.56, 0.73, 0.36) left_lying::police_tape;
+    /// An umbrella the wind has broken.
+    LostUmbrella "lost-umbrella" (0.953, 0.84, 0.86) left_lying::lost_umbrella;
+    /// A table of old things for sale at a home.
+    YardSaleTable "yard-sale-table" (2.0, 1.08, 1.02) street_lives::yard_sale_table;
+    /// A hand written sign for a yard sale.
+    YardSaleSign "yard-sale-sign" (0.7, 1.1, 0.056) street_lives::yard_sale_sign;
+    /// A poster of a lost cat on a board.
+    LostCatPoster "lost-cat-poster" (0.5, 1.35, 0.059) street_lives::lost_cat_poster;
+    /// Hire scooters that have fallen over.
+    FallenScooters "fallen-scooters" (1.5, 0.142, 1.83) street_lives::fallen_scooters;
+    /// A bicycle locked to a post.
+    BikeLockedToPost "bike-locked-to-post" (1.7, 1.05, 0.44) street_lives::bike_locked_to_post;
+    /// A white bicycle that remembers a rider.
+    WhiteGhostBike "white-ghost-bike" (1.7, 0.983, 0.554) street_lives::white_ghost_bike;
+    /// A small cross with flowers and candles.
+    RoadsideMemorial "roadside-memorial" (0.707, 0.8, 0.514) street_lives::roadside_memorial;
+    /// A ladder with pots of paint left out.
+    LadderAndPaintByWall "ladder-and-paint-by-wall" (1.32, 2.86, 0.74) street_lives::ladder_and_paint_by_wall;
+    /// A lamp, boxes and a chair left at the kerb.
+    PileOfMoveOutStuff "pile-of-move-out-stuff" (1.41, 1.63, 0.945) street_lives::pile_of_move_out_stuff;
+    /// Towels rolled in a basket by the pool.
+    RolledPoolTowels "rolled-pool-towels" (0.7, 0.307, 0.45) pool_side::rolled_pool_towels;
+    /// A net and a brush for a pool on a wall rack.
+    PoolNetOnHooks "pool-net-on-hooks" (3.06, 1.2, 0.5) pool_side::pool_net_on_hooks;
+    /// A large blown up flamingo.
+    InflatableFlamingo "inflatable-flamingo" (1.25, 1.09, 1.5) pool_side::inflatable_flamingo;
+    /// Foam noodles and a swim ring.
+    RingAndNoodles "ring-and-noodles" (0.887, 1.51, 0.757) pool_side::ring_and_noodles;
+    /// A board with the rules of a pool.
+    PoolRulesBoard "pool-rules-board" (0.9, 1.7, 0.072) pool_side::pool_rules_board;
+    /// A round bed with a roof by a pool.
+    OutdoorDaybed "outdoor-daybed" (1.9, 1.56, 1.9) pool_side::outdoor_daybed;
+    /// A small table with cold drinks and a hat.
+    SideTableWithDrinks "side-table-with-drinks" (0.56, 0.653, 0.56) pool_side::side_table_with_drinks;
+    /// A box of crayons.
+    BoxOfCrayons "box-of-crayons" (0.1, 0.095, 0.032) small_goods::box_of_crayons;
+    /// Sunscreen and a balm for lips.
+    SunscreenAndBalm "sunscreen-and-balm" (0.113, 0.16, 0.035) small_goods::sunscreen_and_balm;
+    /// A set of small paints and brushes.
+    PaintByNumbersSet "paint-by-numbers-set" (0.22, 0.11, 0.131) small_goods::paint_by_numbers_set;
+    /// A pack of batteries.
+    PackOfBatteries "pack-of-batteries" (0.1, 0.14, 0.021) small_goods::pack_of_batteries;
+    /// Cases for phones in a row.
+    PhoneCasesRow "phone-cases-row" (0.4, 0.15, 0.058) small_goods::phone_cases_row;
+    /// Small animals of wood.
+    WoodenToyAnimals "wooden-toy-animals" (0.422, 0.21, 0.045) small_goods::wooden_toy_animals;
+    /// A stack of postcards from the coast.
+    StackOfPostcards "stack-of-postcards" (0.16, 0.02, 0.119) small_goods::stack_of_postcards;
+    /// Candles in glasses with lids.
+    ScentedCandles "scented-candles" (0.276, 0.105, 0.107) small_goods::scented_candles;
+    /// A mask and snorkel in a box.
+    SnorkelSetInABox "snorkel-set-in-a-box" (0.26, 0.307, 0.08) small_goods::snorkel_set_in_a_box;
+    /// Sandwiches in triangle boxes.
+    WrappedSandwiches "wrapped-sandwiches" (0.28, 0.12, 0.12) shop_food::wrapped_sandwiches;
+    /// Hot soup in a paper cup with bread.
+    SoupInACup "soup-in-a-cup" (0.211, 0.142, 0.111) shop_food::soup_in_a_cup;
+    /// Cut fruit in a clear cup.
+    FruitCup "fruit-cup" (0.102, 0.171, 0.1) shop_food::fruit_cup;
+    /// Fried fish and chips in paper.
+    FishAndChips "fish-and-chips" (0.24, 0.068, 0.16) shop_food::fish_and_chips;
+    /// Noodles in soup with an egg.
+    BowlOfNoodleSoup "bowl-of-noodle-soup" (0.311, 0.103, 0.24) shop_food::bowl_of_noodle_soup;
+    /// Boxes of doughnuts with one open.
+    StackOfDoughnutBoxes "stack-of-doughnut-boxes" (0.3, 0.343, 0.222) shop_food::stack_of_doughnut_boxes;
+    /// A roast chicken in its box.
+    RotisserieBox "rotisserie-box" (0.247, 0.13, 0.173) shop_food::rotisserie_box;
+    /// Two cups of ice cream with spoons.
+    CupsOfGelato "cups-of-gelato" (0.214, 0.13, 0.084) shop_food::cups_of_gelato;
+    /// A tray of small bites for a party.
+    TrayOfCanapes "tray-of-canapes" (0.392, 0.07, 0.392) shop_food::tray_of_canapes;
 }
 
 impl Prop {
