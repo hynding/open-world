@@ -31,8 +31,10 @@ pub type Files = BTreeMap<String, Arc<[u8]>>;
 pub enum FileKind {
     /// A model: binary glTF 2.0.
     Model,
-    /// A picture: PNG or JPEG.
+    /// A picture: PNG, JPEG or KTX2.
     Picture,
+    /// A character that a player can be: a VRM.
+    Character,
     /// A sound: WAV or Ogg Vorbis.
     Sound,
 }
@@ -42,7 +44,8 @@ impl FileKind {
     pub fn of(name: &str) -> Option<Self> {
         Some(match name.rsplit_once('.')?.1 {
             "glb" => Self::Model,
-            "png" | "jpg" => Self::Picture,
+            "png" | "jpg" | "ktx2" => Self::Picture,
+            "vrm" => Self::Character,
             "wav" | "ogg" => Self::Sound,
             _ => return None,
         })
@@ -75,7 +78,7 @@ pub(crate) fn note(text: &str) -> Result<FileNote, String> {
         ));
     }
     let kind = FileKind::of(name).ok_or_else(|| {
-        format!("a file is a .glb, .png, .jpg, .wav or .ogg, which {name:?} is not")
+        format!("a file is a .glb, .vrm, .png, .jpg, .ktx2, .wav or .ogg, which {name:?} is not")
     })?;
     let words = words.trim();
     if !words.is_empty() && kind != FileKind::Sound {
@@ -95,7 +98,8 @@ pub(crate) fn note(text: &str) -> Result<FileNote, String> {
 /// Whether a file begins as its name says it is.
 fn begins_right(name: &str, bytes: &[u8]) -> bool {
     match name.rsplit_once('.').map(|(_, ending)| ending) {
-        Some("glb") => bytes.starts_with(b"glTF"),
+        Some("glb" | "vrm") => bytes.starts_with(b"glTF"),
+        Some("ktx2") => bytes.starts_with(b"\xabKTX 20\xbb\r\n\x1a\n"),
         Some("png") => bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
         Some("jpg") => bytes.starts_with(&[0xff, 0xd8, 0xff]),
         Some("wav") => bytes.starts_with(b"RIFF") && bytes.get(8..12) == Some(b"WAVE"),
@@ -143,6 +147,8 @@ mod tests {
     #[test]
     fn a_name_leads_nowhere_else() {
         assert_eq!(note("boat.glb").unwrap().kind, FileKind::Model);
+        assert_eq!(note("cat.vrm").unwrap().kind, FileKind::Character);
+        assert_eq!(note("sign.ktx2").unwrap().kind, FileKind::Picture);
         let bell = note("bell_2.ogg  a bell rings ").unwrap();
         assert_eq!(
             (bell.kind, bell.words.as_str()),

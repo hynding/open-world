@@ -1,6 +1,7 @@
 //! The people near enough to see walk, drawn limb by limb.
 
 use super::coarse::Fineness;
+use super::figure::{Figure, Fit};
 use super::form::eased;
 use super::looks::{Cloth, Looks};
 use super::manner::{Arms, Hands, Manner, Stance, waving};
@@ -12,15 +13,19 @@ use super::pose::{
 use super::worn::Costume;
 use ow_built::Escalator;
 use ow_math::{DVec3, Transform, Vec3};
-use ow_port_render::RenderPort;
-use ow_port_render::{InstanceDesc, InstanceHandle, MaterialHandle, MeshHandle, RenderError};
+use ow_port_render::{
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
+    RenderPort, TextureHandle,
+};
 use ow_session::{Guise, NetId, StandIn};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::f32::consts::TAU;
 
 /// How near someone comes to be drawn limb by limb, and how far they go to
 /// be drawn as one piece again, in metres.
 const NEAR_M: (f64, f64) = (45.0, 50.0);
+/// The same of whoever looks like a character, whom no one piece looks like.
+const CHARACTER_NEAR_M: (f64, f64) = (180.0, 190.0);
 /// The most people drawn limb by limb at once.
 const PEOPLE_AT_MOST: usize = 48;
 /// How quickly how fast someone looks to go follows how fast they go, and
@@ -131,6 +136,8 @@ struct Company {
 
 struct Drawn {
     parts: Vec<InstanceHandle>,
+    /// What they look like instead, if they are drawn as a character.
+    character: Vec<InstanceHandle>,
     fineness: Fineness,
     body: Body,
     pose: Pose,
@@ -168,9 +175,33 @@ struct Drawn {
     waves: bool,
 }
 
+/// A character as the renderer has it.
+struct Character {
+    fit: Fit,
+    parts: Vec<(MeshHandle, MaterialHandle)>,
+    materials: Vec<MaterialHandle>,
+    textures: Vec<TextureHandle>,
+}
+
+/// The characters that the mods of a world bring, as far as anybody near looks like one.
+#[derive(Default)]
+struct Characters {
+    /// By number. Of `None` nothing came that can be drawn.
+    here: BTreeMap<u8, Option<Character>>,
+    /// Those that somebody looks like and that are not here.
+    wanted: BTreeSet<u8>,
+}
+
+impl Characters {
+    fn of(&self, guise: Option<Guise>) -> Option<&Character> {
+        self.here.get(&guise?.figure()?)?.as_ref()
+    }
+}
+
 /// The people drawn limb by limb.
 #[derive(Default)]
 pub(crate) struct People {
+    characters: Characters,
     drawn: BTreeMap<NetId, Drawn>,
     meshes: HashMap<(Part, Fineness), MeshHandle>,
     /// Where they are looked at from. Nobody is near while nobody looks.
@@ -277,12 +308,17 @@ impl People {
     }
 
     /// Whether someone at a place is near enough to be drawn limb by limb.
-    pub(crate) fn is_near(&self, id: NetId, at: DVec3) -> bool {
+    pub(crate) fn is_near(&self, id: NetId, at: DVec3, guise: Option<Guise>) -> bool {
         let Some(eye) = self.eye else {
             return false;
         };
         let known = self.drawn.contains_key(&id);
-        let reach_m = if known { NEAR_M.1 } else { NEAR_M.0 };
+        let (comes_m, goes_m) = if self.characters.of(guise).is_some() {
+            CHARACTER_NEAR_M
+        } else {
+            NEAR_M
+        };
+        let reach_m = if known { goes_m } else { comes_m };
         (known || self.drawn.len() < PEOPLE_AT_MOST) && eye.distance(at) < reach_m
     }
 
@@ -307,8 +343,52 @@ impl People {
         id: NetId,
         render: &mut dyn RenderPort,
     ) -> Result<(), RenderError> {
-        for part in self.drawn.remove(&id).into_iter().flat_map(|d| d.parts) {
+        let gone = self.drawn.remove(&id).into_iter();
+        for part in gone.flat_map(|drawn| drawn.parts.into_iter().chain(drawn.character)) {
             render.despawn_instance(part)?;
+        }
+        Ok(())
+    }
+
+    /// Takes the characters that somebody looks like and that have not come yet.
+    pub(crate) fn take_wanted(&mut self) -> BTreeSet<u8> {
+        std::mem::take(&mut self.characters.wanted)
+    }
+
+    /// Takes in the character of a number. With `None` there is none to be drawn, and whoever
+    /// looks like it is drawn as the rest of their guise says.
+    pub(crate) fn take_character(
+        &mut self,
+        number: u8,
+        figure: Option<Figure>,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        // Whatever goes wrong, it is not tried again.
+        self.characters.here.insert(number, None);
+        if let Some(figure) = figure {
+            let character = load(figure, render)?;
+            self.characters.here.insert(number, Some(character));
+        }
+        Ok(())
+    }
+
+    /// Forgets all characters and whoever is drawn as one: the mods are others.
+    pub(crate) fn forget_characters(
+        &mut self,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        let worn = self
+            .drawn
+            .iter()
+            .filter(|(_, drawn)| !drawn.character.is_empty());
+        let worn: Vec<NetId> = worn.map(|(id, _)| *id).collect();
+        for id in worn {
+            self.remove(id, render)?;
+        }
+        self.characters.wanted.clear();
+        let gone = std::mem::take(&mut self.characters.here);
+        for character in gone.into_values().flatten() {
+            unload(character, render)?;
         }
         Ok(())
     }
@@ -321,6 +401,13 @@ impl People {
         render: &mut dyn RenderPort,
         mut material: impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<(), RenderError> {
+        if let Some(figure) = body.guise.and_then(|guise| guise.figure())
+            && !self.are_ghosts
+            && !self.characters.here.contains_key(&figure)
+        {
+            self.characters.wanted.insert(figure);
+        }
+        let as_character = !self.are_ghosts && self.characters.of(body.guise).is_some();
         let plays = |body: &Body| body.kind == StandIn::Strumming;
         let paddles = |body: &Body| body.kind == StandIn::Paddling;
         let kayaks = |body: &Body| body.kind == StandIn::Kayaking;
@@ -375,33 +462,47 @@ impl People {
             let mount = body.mount.is_some();
             (body.shirt, body.guise, is_child, mount, reads, holds(body))
         };
-        let dressed = self
-            .drawn
-            .get(&id)
-            .map(|drawn| (wears(&drawn.body, &drawn.stance), drawn.fineness));
-        if dressed.is_some_and(|dressed| dressed != (wears(&body, &stance), fineness)) {
+        let dressed = self.drawn.get(&id).map(|drawn| {
+            let is_character = !drawn.character.is_empty();
+            (
+                wears(&drawn.body, &drawn.stance),
+                drawn.fineness,
+                is_character,
+            )
+        });
+        if dressed.is_some_and(|dressed| dressed != (wears(&body, &stance), fineness, as_character))
+        {
             // Another shirt is another material, a helmet, a guitar or an umbrella another
             // part, and whoever comes near has finer ones: they are drawn afresh, in the pose
             // they were in.
             let Some(mut drawn) = self.drawn.remove(&id) else {
                 return Ok(());
             };
-            for part in drawn.parts.drain(..) {
+            for part in drawn.parts.drain(..).chain(drawn.character.drain(..)) {
                 render.despawn_instance(part)?;
             }
             drawn.parts =
                 self.spawn(&body, (looks, fineness), &drawn.pose, render, &mut material)?;
+            drawn.character = self.spawn_character(&body, &drawn.pose, render)?;
             (drawn.body.shirt, drawn.body.guise) = (body.shirt, body.guise);
             drawn.fineness = fineness;
             drawn.manner = Manner::of(id.0, &looks);
             self.drawn.insert(id, drawn);
         }
         let carried = self.carried_m_s(&body) * f64::from(dt);
+        let character = self.characters.of(body.guise).filter(|_| as_character);
         if let Some(drawn) = self.drawn.get_mut(&id) {
             if drawn.goes(&body, (dt, seconds), carried, (company, stance)) {
-                let places = places(&body, looks, &drawn.pose);
-                for (part, place) in drawn.parts.iter().zip(places) {
+                let places = places(&body, looks, &drawn.pose, as_character);
+                for (part, (_, place)) in drawn.parts.iter().zip(places) {
                     render.set_instance_transform(*part, place)?;
+                }
+                if let Some(character) = character {
+                    let bones = character.fit.bent(&Frames::of(&drawn.pose));
+                    for part in &drawn.character {
+                        render.set_instance_transform(*part, stands_at(&body))?;
+                        render.set_instance_bones(*part, &bones)?;
+                    }
                 }
             }
             return Ok(());
@@ -409,10 +510,12 @@ impl People {
         let manner = Manner::of(id.0, &looks);
         let pose = standing(&body, (0.0, 0.0), &manner, Stance::PLAIN);
         let parts = self.spawn(&body, (looks, fineness), &pose, render, &mut material)?;
+        let character = self.spawn_character(&body, &pose, render)?;
         self.drawn.insert(
             id,
             Drawn {
                 parts,
+                character,
                 fineness,
                 body,
                 pose,
@@ -449,7 +552,8 @@ impl People {
         material: &mut impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<Vec<InstanceHandle>, RenderError> {
         let mut parts = Vec::new();
-        for ((part, _), place) in Part::all(looks).zip(places(body, looks, pose)) {
+        let as_character = !self.are_ghosts && self.characters.of(body.guise).is_some();
+        for (part, place) in places(body, looks, pose, as_character) {
             let part = fineness.plainer(part);
             let mesh = match self.meshes.get(&(part, fineness)) {
                 Some(mesh) => *mesh,
@@ -468,20 +572,113 @@ impl People {
         }
         Ok(parts)
     }
+
+    /// Draws somebody as the character they look like, if they do and it is here.
+    fn spawn_character(
+        &self,
+        body: &Body,
+        pose: &Pose,
+        render: &mut dyn RenderPort,
+    ) -> Result<Vec<InstanceHandle>, RenderError> {
+        let character = self.characters.of(body.guise);
+        let Some(character) = character.filter(|_| !self.are_ghosts) else {
+            return Ok(Vec::new());
+        };
+        let bones = character.fit.bent(&Frames::of(pose));
+        let mut parts = Vec::with_capacity(character.parts.len());
+        for (mesh, material) in &character.parts {
+            let desc = InstanceDesc::new(*mesh, *material, stands_at(body));
+            let part = render.spawn_instance(desc)?;
+            render.set_instance_bones(part, &bones)?;
+            parts.push(part);
+        }
+        Ok(parts)
+    }
 }
 
-/// Where each part of someone goes, in the order of [`Part::all`].
-fn places(body: &Body, looks: Looks, pose: &Pose) -> impl Iterator<Item = Transform> {
+/// Gives a character to the renderer.
+fn load(figure: Figure, render: &mut dyn RenderPort) -> Result<Character, RenderError> {
+    let mut character = Character {
+        fit: figure.fit,
+        parts: Vec::new(),
+        materials: Vec::new(),
+        textures: Vec::new(),
+    };
+    let fill = || {
+        for texture in figure.textures {
+            character.textures.push(render.create_texture(texture)?);
+        }
+        for from in figure.materials {
+            let texture = |at: Option<usize>| character.textures.get(at?).copied();
+            character
+                .materials
+                .push(render.create_material(MaterialDesc {
+                    base_color_texture: texture(from.base_color_texture),
+                    roughness_texture: texture(from.roughness_texture),
+                    ..from.desc
+                })?);
+        }
+        for part in figure.parts {
+            if let Some(material) = character.materials.get(part.material) {
+                let mesh = render.create_boned_mesh(part.mesh, part.bones)?;
+                character.parts.push((mesh, *material));
+            }
+        }
+        Ok(())
+    };
+    let filled = fill();
+    if let Err(error) = filled {
+        // The first thing that went wrong is the one to tell of.
+        let _ = unload(character, render);
+        return Err(error);
+    }
+    Ok(character)
+}
+
+fn unload(character: Character, render: &mut dyn RenderPort) -> Result<(), RenderError> {
+    for (mesh, _) in character.parts {
+        render.destroy_mesh(mesh)?;
+    }
+    for material in character.materials {
+        render.destroy_material(material)?;
+    }
+    for texture in character.textures {
+        render.destroy_texture(texture)?;
+    }
+    Ok(())
+}
+
+/// Where the middle between the feet of somebody is who is as tall as bodies are made, and how
+/// much larger they are.
+fn stands_at(body: &Body) -> Transform {
+    let drop = body.at.rotation.rotate(Vec3::new(0.0, -body.drop_m, 0.0));
+    Transform {
+        translation: body.at.translation + drop.as_dvec3(),
+        rotation: body.at.rotation.normalize(),
+        scale: Vec3::splat(body.height_m / MADE_FOR_M),
+    }
+}
+
+/// Where each part of someone goes, in the order of [`Part::all`]. Of a character only what it
+/// has with it is.
+fn places(
+    body: &Body,
+    looks: Looks,
+    pose: &Pose,
+    as_character: bool,
+) -> impl Iterator<Item = (Part, Transform)> {
     let frames = Frames::built(pose, built(looks));
     let scale = body.height_m / MADE_FOR_M;
     let (at, drop) = (body.at, Vec3::new(0.0, body.drop_m, 0.0));
-    Part::all(looks).map(move |(part, joint)| {
+    let parts = Part::all(looks).filter(move |(part, _)| !as_character || part.is_with_anybody());
+    parts.map(move |(part, joint)| {
         let (from, turned) = frames.at(joint);
-        Transform {
+        let place = Transform {
             translation: at.translation + at.rotation.rotate(from * scale - drop).as_dvec3(),
             rotation: (at.rotation * turned).normalize(),
             scale: part.stretch(looks).mul_elements(frames.stretch(joint)) * scale,
-        }
+        };
+        (part, place)
     })
 }
 
@@ -846,14 +1043,14 @@ mod tests {
         let mut render = NullRender::new();
         let mut people = People::default();
         let id = NetId(5);
-        assert!(!people.is_near(id, DVec3::ZERO), "nobody looks yet");
+        assert!(!people.is_near(id, DVec3::ZERO, None), "nobody looks yet");
         let mut turned = Vec::new();
         for frame in 0..120 {
             let seconds = f64::from(frame) / 60.0;
             people.look(Some(DVec3::ZERO), 1.0 / 60.0);
             // Walks north for a second, and stands.
             let body = someone(-1.4 * seconds.min(1.0));
-            assert!(people.is_near(id, body.at.translation));
+            assert!(people.is_near(id, body.at.translation, None));
             people
                 .show(id, body, &mut render, |color, render| {
                     render.create_material(MaterialDesc::colored(color))
@@ -874,7 +1071,7 @@ mod tests {
             "both sides share a mesh"
         );
         people.look(Some(DVec3::new(80.0, 0.0, 0.0)), 1.0);
-        assert!(!people.is_near(id, DVec3::ZERO));
+        assert!(!people.is_near(id, DVec3::ZERO, None));
         people.remove(id, &mut render).unwrap();
         assert_eq!((render.stats().instances, people.count()), (0, 0));
     }
@@ -1002,5 +1199,44 @@ mod tests {
                 .unwrap();
             assert_eq!(people.drawn[&id].speed_m_s, 0.0);
         }
+    }
+
+    #[test]
+    fn who_looks_like_a_character_is_drawn_as_it_once_it_is_here() {
+        use crate::body::{Figure, somebody};
+        let mut render = NullRender::new();
+        let mut people = People::default();
+        let id = NetId(5);
+        let guise = Guise::invented(5).as_figure(Some(3));
+        let show = |people: &mut People, render: &mut NullRender, kind: StandIn| {
+            people.look(Some(DVec3::ZERO), 1.0 / 60.0);
+            let body = Body {
+                guise: Some(guise),
+                kind,
+                ..someone(0.0)
+            };
+            people
+                .show(id, body, render, |color, render| {
+                    render.create_material(MaterialDesc::colored(color))
+                })
+                .unwrap();
+            render.stats().instances
+        };
+        // An ordinary body until it has come.
+        assert!(show(&mut people, &mut render, StandIn::Person) > 5);
+        assert_eq!(people.take_wanted(), [3].into());
+        let figure = Figure::of(somebody(true, 1.0)).unwrap();
+        people.take_character(3, Some(figure), &mut render).unwrap();
+        assert_eq!(show(&mut people, &mut render, StandIn::Person), 1);
+        assert!(people.take_wanted().is_empty());
+        assert!(people.is_near(id, DVec3::new(100.0, 0.0, 0.0), Some(guise)));
+        assert!(!people.is_near(id, DVec3::new(100.0, 0.0, 0.0), None));
+        // What is played is there as well.
+        assert_eq!(show(&mut people, &mut render, StandIn::Strumming), 2);
+        people.forget_characters(&mut render).unwrap();
+        assert!(people.count() == 0 && render.stats().textures == 0);
+        people.take_character(3, None, &mut render).unwrap();
+        assert!(show(&mut people, &mut render, StandIn::Person) > 5);
+        assert!(people.take_wanted().is_empty(), "it was tried");
     }
 }

@@ -14,6 +14,7 @@ use crate::earth::blown::BlownLayer;
 use crate::earth::bolts::Bolts;
 use crate::earth::builder_layer::BuilderLayer;
 use crate::earth::burials::BurialLayer;
+use crate::earth::characters::CharacterLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
 use crate::earth::crawlers::{self, Crawlers};
@@ -519,6 +520,7 @@ pub struct EarthViewer {
     wheels: WheelLayer,
     landmarks: LandmarkLayer,
     skins: SkinLayer,
+    characters: CharacterLayer,
     /// How long the viewer has run, in seconds: the clock trains keep while
     /// there is no server to share one.
     viewed_seconds: f64,
@@ -1009,6 +1011,7 @@ impl EarthViewer {
             wheels: WheelLayer::new(config.wheels.clone()),
             landmarks: LandmarkLayer::new(config.landmarks.clone()),
             skins: SkinLayer::default(),
+            characters: CharacterLayer::default(),
             viewed_seconds: 0.0,
             lamps: StreetLamps::default(),
             sun_rad: 0.0,
@@ -4754,6 +4757,10 @@ impl ClientModule for EarthViewer {
             &mut self.landmarks,
             &moment,
         );
+        let wanted = context.take_wanted_characters();
+        let mods = &context.session.mods;
+        let made = (self.characters).update(context.ports, &mut self.inbox, mods, wanted);
+        context.give_characters(made);
         self.landmarks.update(context.ports, &moment);
         let (shown, failed) = self.skins.count();
         let telemetry = &mut context.ports.telemetry;

@@ -1,18 +1,21 @@
 //! What is to be said of the files of a mod before it is used.
 
-use super::skin_files::{Ready, make_ready};
+use super::skin_files::{Ready, make_character, make_ready};
 use super::skins::shows;
 use crate::play::LONGEST_MOD_SOUND_S;
 use ow_math::Vec3;
 use ow_mods::{FileKind, Mod, Model, Skin};
 use ow_port_audio::AudioPort;
 use ow_port_codec::CodecPort;
-use ow_port_models::ModelPort;
+use ow_port_models::{CharacterNotes, ModelPort};
 use std::collections::BTreeMap;
 
 /// A model of this many corners or more takes its time to draw, wherever it
 /// stands.
 const HEAVY_VERTICES: usize = 50_000;
+
+/// The longest that is shown of what a character's file says, in characters.
+const LONGEST_SAID: usize = 80;
 
 /// What the files of a mod hold.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -59,7 +62,25 @@ pub fn look_into_files(
             }
             continue;
         }
-        match make_ready(models, codec, note.kind, bytes) {
+        if note.kind == FileKind::Character {
+            match make_character(models, bytes, None) {
+                Ok((made, notes)) => {
+                    seen.about.push(format!(
+                        "{name}: a character of {} corners in {} materials, {:.2} high beside \
+                         somebody of 1.80, with pictures of {} KiB, {size}{}",
+                        made.vertices(),
+                        made.parts.len(),
+                        made.height_m,
+                        made.texture_bytes().div_ceil(1024),
+                        said_of(&notes)
+                    ));
+                    seen.problems.extend(kept_back(name, &notes));
+                }
+                Err(why) => seen.problems.push(format!("{name}: {why}")),
+            }
+            continue;
+        }
+        match make_ready(models, codec, note.kind, bytes, None) {
             Ok(made) => {
                 seen.about.push(about(name, &made, &size));
                 if made.vertices() > HEAVY_VERTICES {
@@ -77,6 +98,45 @@ pub fn look_into_files(
         seen.problems.extend(goes_through(name, model, &ready));
     }
     seen
+}
+
+/// What a character's file says of who made it and how it may be used.
+fn said_of(notes: &CharacterNotes) -> String {
+    let mut said = String::new();
+    let authors = notes.authors.join(", ");
+    for (word, text) in [
+        ("called", &notes.title),
+        ("by", &authors),
+        ("under", &notes.licence),
+    ] {
+        // It comes from a stranger, and is shown where text has colours and bells.
+        let text: String = (text.chars())
+            .filter(|letter| !letter.is_control())
+            .take(LONGEST_SAID)
+            .collect();
+        if !text.trim().is_empty() {
+            said.push_str(&format!(", {word} {}", text.trim()));
+        }
+    }
+    said
+}
+
+/// Whoever made a character may have kept something back that a mod does with it.
+fn kept_back(name: &str, notes: &CharacterNotes) -> Vec<String> {
+    let mut kept = Vec::new();
+    if !notes.for_everybody {
+        kept.push(format!(
+            "{name}: its file does not say that everybody may appear as it, and in a mod \
+             everybody can: ask whoever made it"
+        ));
+    }
+    if !notes.may_be_passed_on {
+        kept.push(format!(
+            "{name}: its file does not say that it may be passed on, and a mod passes it on to \
+             every player: ask whoever made it"
+        ));
+    }
+    kept
 }
 
 fn about(name: &str, made: &Ready, size: &str) -> String {

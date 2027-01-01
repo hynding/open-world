@@ -397,7 +397,13 @@ impl Feature {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Guise {
     of: [u8; FEATURES],
+    /// The character of a mod that they look like instead.
+    figure: Option<u8>,
 }
+
+/// The bit of a guise's number, as it is sent, that says a character follows. Every number of a
+/// guise is below it.
+const WITH_FIGURE: u64 = 1 << 63;
 
 /// A stream of even picks out of a number.
 struct Picks(u64);
@@ -695,7 +701,7 @@ impl Guise {
             _ => Bag::Bare,
         };
         set(Feature::Bag, bag as u8);
-        Self { of }
+        Self { of, figure: None }
     }
 
     /// Which kind of a feature it has.
@@ -711,6 +717,17 @@ impl Guise {
             *own = kind;
         }
         self
+    }
+
+    /// The character they look like, by its number among those that the mods of their world
+    /// bring. Whoever cannot be shown it sees the rest of the guise.
+    pub fn figure(&self) -> Option<u8> {
+        self.figure
+    }
+
+    /// The same as a character, or as none.
+    pub fn as_figure(self, figure: Option<u8>) -> Self {
+        Self { figure, ..self }
     }
 
     /// The colour of a feature that is one, as linear red, green and blue.
@@ -833,7 +850,7 @@ impl Guise {
         self.with(Feature::Height, USUAL_HEIGHT)
     }
 
-    /// The one number it is, never 0.
+    /// The one number it is but for its character, never 0.
     pub fn number(&self) -> u64 {
         let every = Feature::ALL.iter().rev();
         1 + every.fold(0, |sum, feature| {
@@ -850,19 +867,27 @@ impl Guise {
             *own = (rest % kinds) as u8;
             rest /= kinds;
         }
-        (rest == 0).then_some(Self { of })
+        (rest == 0).then_some(Self { of, figure: None })
     }
 
     pub(crate) fn write(own: Option<Self>, w: &mut ByteWriter) {
-        w.varint(own.map_or(0, |guise| guise.number()));
+        let figure = own.and_then(|guise| guise.figure);
+        let number = own.map_or(0, |guise| guise.number());
+        w.varint(number | figure.map_or(0, |_| WITH_FIGURE));
+        if let Some(figure) = figure {
+            w.u8(figure);
+        }
     }
 
     pub(crate) fn read(r: &mut ByteReader<'_>) -> Result<Option<Self>, WireError> {
         match r.varint()? {
             0 => Ok(None),
-            number => Self::numbered(number)
-                .map(Some)
-                .ok_or(WireError::UnknownTag(number as u8)),
+            number => {
+                let guise = Self::numbered(number & !WITH_FIGURE);
+                let guise = guise.ok_or(WireError::UnknownTag(number as u8))?;
+                let figure = (number & WITH_FIGURE != 0).then(|| r.u8()).transpose()?;
+                Ok(Some(guise.as_figure(figure)))
+            }
         }
     }
 }
@@ -905,13 +930,16 @@ mod tests {
             for feature in Feature::ALL {
                 assert!(guise.kind(feature) < feature.kinds(), "{feature:?}");
             }
-            let ask = GuiseAsk { guise: Some(guise) };
-            assert_eq!(GuiseAsk::decode(&ask.encode()), Ok(ask));
+            for figure in [None, Some(0), Some(255)] {
+                let guise = Some(guise.as_figure(figure));
+                let ask = GuiseAsk { guise };
+                assert_eq!(GuiseAsk::decode(&ask.encode()), Ok(ask));
+            }
         }
         let all = Feature::ALL
             .iter()
             .map(|feature| f64::from(feature.kinds()));
-        assert!(all.product::<f64>() < u64::MAX as f64 * 0.5);
+        assert!(all.product::<f64>() < WITH_FIGURE as f64);
         assert_eq!(Guise::numbered(0), None);
         assert_eq!(Guise::numbered(u64::MAX), None);
         let ask = GuiseAsk { guise: None };

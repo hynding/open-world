@@ -25,7 +25,7 @@ use std::fmt;
 /// The first bytes of a [`Modded`].
 pub const MODDED_MAGIC: [u8; 4] = *b"OWMO";
 /// The version of the message this build writes and reads.
-pub const MODDED_FORMAT_VERSION: u32 = 3;
+pub const MODDED_FORMAT_VERSION: u32 = 4;
 /// The first bytes of a [`ModAsk`].
 pub const MOD_ASK_MAGIC: [u8; 4] = *b"OWMA";
 /// The version of that message this build writes and reads.

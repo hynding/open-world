@@ -140,7 +140,38 @@ pub struct PlaceUp {
     pub since: u64,
 }
 
+/// A character that a mod of the world brings, for players to be.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CharacterHere {
+    /// What it is known by from one world to another: its mod and its name.
+    pub(crate) key: String,
+    /// What players read.
+    pub(crate) shown: String,
+    /// The number of its file.
+    pub(crate) file: u32,
+}
+
 impl ModsHere {
+    /// The characters there are, in the order that their numbers in guises count.
+    pub(crate) fn characters(&self) -> impl Iterator<Item = CharacterHere> {
+        let of_mod = |(number, it): (usize, &'_ ModShown)| {
+            let things = &it.things;
+            let here = things.characters.iter().map(|character| {
+                let mut notes = things.files.iter();
+                let file = notes.position(|note| note.name == character.file);
+                let file = file.and_then(|file| self.files.number(number, file));
+                CharacterHere {
+                    key: format!("{}/{}", it.id, character.name),
+                    shown: format!("{} ({})", character.shown_name(), it.title),
+                    file: file.unwrap_or(u32::MAX),
+                }
+            });
+            here.collect::<Vec<_>>()
+        };
+        let all: Vec<CharacterHere> = self.mods.iter().enumerate().flat_map(of_mod).collect();
+        all.into_iter().take(usize::from(u8::MAX))
+    }
+
     /// What the mods and the places that are up change of the map, in the order the server has
     /// them in.
     pub fn map_changes(&self) -> Changes {
@@ -633,6 +664,19 @@ impl ClientContext<'_> {
         self.aside.figures = figures;
     }
 
+    /// The characters of mods that somebody near looks like and that are to be made ready.
+    pub(crate) fn take_wanted_characters(&mut self) -> std::collections::BTreeSet<u8> {
+        std::mem::take(&mut self.aside.characters_wanted)
+    }
+
+    /// Has characters that are ready drawn from the next frame on.
+    pub(crate) fn give_characters(
+        &mut self,
+        made: impl IntoIterator<Item = (u8, Option<crate::body::Figure>)>,
+    ) {
+        self.aside.characters_made.extend(made);
+    }
+
     /// Whether the world would wait for someone taking pictures.
     pub fn world_can_wait(&self) -> bool {
         self.can_wait
@@ -862,6 +906,8 @@ pub struct Client {
     laws_asked: Option<Wanted>,
     /// How the player last asked to look.
     look_asked: Option<Guise>,
+    /// The mods whose characters are drawn, by [`ModsHere::count`].
+    characters_of: u64,
     settings: Settings,
     settings_keeper: Option<SettingsKeeper>,
     /// Where the player's runs of challenges are kept.
@@ -887,6 +933,7 @@ impl Client {
             rumbler: Rumbler::default(),
             modules: Vec::new(),
             presenter: Presenter::new(),
+            characters_of: 0,
             origin: OriginTracker::default(),
             snapshot: Snapshot::default(),
             view: ClientView::new(),
@@ -1153,6 +1200,12 @@ impl Client {
                     self.tell(&line);
                 }
                 self.session.mods.replace(mods);
+                let characters: Vec<String> =
+                    (self.session.mods.characters().map(|it| it.shown)).collect();
+                if !characters.is_empty() {
+                    let line = format!("You can look like: {}", characters.join(", "));
+                    self.tell(&line);
+                }
             }
             Modded::Feet(feet) => {
                 // A number past all there can be is of no place, and nothing
@@ -1386,7 +1439,7 @@ impl Client {
     /// How the player looks: as they chose, or else always the same for their name. Whoever
     /// plays by themselves has none, and goes by the one that a player gets who gives none.
     pub(crate) fn own_look(&self) -> Guise {
-        self.settings.look.unwrap_or_else(|| {
+        let own = self.settings.look.unwrap_or_else(|| {
             // By their name, which others may know. The number of the device is theirs alone.
             let name = self
                 .identity
@@ -1396,7 +1449,13 @@ impl Client {
                 (sum ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
             });
             Guise::invented(number).of_usual_height()
-        })
+        });
+        // A character that this world has not is not theirs here.
+        let character = self.settings.character.as_ref().and_then(|key| {
+            let mut here = self.session.mods.characters();
+            here.position(|it| it.key == *key)
+        });
+        own.as_figure(character.and_then(|number| u8::try_from(number).ok()))
     }
 
     /// Shows the player as they look by now, before the server has had their word for it: it
@@ -1414,6 +1473,27 @@ impl Client {
             && crate::play::is_own_color(*color)
         {
             *color = crate::play::own_color(Some(&look));
+        }
+    }
+
+    /// Gives whoever draws people the characters that are ready, and has it forget those of
+    /// other mods.
+    fn dress_characters(&mut self) {
+        let render = self.ports.render.as_mut();
+        let count = self.session.mods.count;
+        let mut dressed = Ok(());
+        if self.characters_of != count {
+            self.characters_of = count;
+            self.aside.characters_wanted.clear();
+            self.aside.characters_made.clear();
+            dressed = self.presenter.forget_characters(render);
+        }
+        for (number, figure) in self.aside.characters_made.drain(..) {
+            dressed = dressed.and(self.presenter.take_character(number, figure, render));
+        }
+        if let Err(error) = dressed {
+            let text = format!("a character is not shown: {error}");
+            (self.ports.telemetry).log(Severity::Warning, "client", &text);
         }
     }
 
@@ -1831,6 +1911,7 @@ impl Client {
             world_seconds
         };
         self.presenter.look_from(eye, moves_s);
+        self.dress_characters();
         // The client's own figures are only drawn: nothing else is told of them.
         let from_server = self.snapshot.entities.len();
         self.snapshot.entities.append(&mut self.aside.figures);
@@ -1848,6 +1929,8 @@ impl Client {
             self.ports.render.as_mut(),
         );
         self.snapshot.entities.truncate(from_server);
+        let wanted = self.presenter.take_wanted_characters();
+        self.aside.characters_wanted.extend(wanted);
         if let Err(error) = synced {
             self.ports.telemetry.log(
                 Severity::Error,
@@ -1871,6 +1954,8 @@ impl Client {
         let viewport = self.ports.platform.viewport();
         let mut aside = std::mem::take(&mut self.aside);
         aside.door = self.door.stands;
+        // Asked for while the scene was presented, for the modules of this frame.
+        self.aside.characters_wanted = std::mem::take(&mut aside.characters_wanted);
         for words in std::mem::take(&mut aside.tells) {
             self.tell(&words);
         }
@@ -2381,6 +2466,28 @@ mod tests {
         assert_eq!(client.snapshot.entities[0].guise, Some(own));
         client.set_identity(crate::lobby::DEFAULT_NAME, 7);
         assert_eq!(client.own_look(), own, "with others they look the same");
+    }
+
+    #[test]
+    fn characters_that_are_wanted_come_to_who_makes_them() {
+        struct Maker(std::sync::mpsc::Sender<std::collections::BTreeSet<u8>>);
+        impl ClientModule for Maker {
+            fn name(&self) -> &str {
+                "maker"
+            }
+            fn frame(&mut self, context: &mut ClientContext<'_>) {
+                let _ = self.0.send(context.take_wanted_characters());
+            }
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let mut client = Client::new(ClientPorts::null());
+        client.add_module(Box::new(Maker(tell)));
+        client.frame(0.1);
+        client.aside.characters_wanted.insert(4);
+        client.frame(0.1);
+        client.frame(0.1);
+        let told: Vec<Vec<u8>> = told.try_iter().map(|it| it.into_iter().collect()).collect();
+        assert_eq!(told, [vec![], vec![4], vec![]]);
     }
 
     #[test]

@@ -1,0 +1,15 @@
+[package]
+name = "ow-port-import"
+description = "The interface to whatever reads models and maps made for other programs."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-port-models.workspace = true
+ow-port-render.workspace = true
+
+[lints]
+workspace = true

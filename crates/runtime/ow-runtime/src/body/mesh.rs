@@ -165,6 +165,20 @@ impl Part {
         )
     }
 
+    /// Whether somebody has it with them, whoever they look like.
+    pub(super) fn is_with_anybody(self) -> bool {
+        matches!(
+            self,
+            Self::Guitar
+                | Self::Phone
+                | Self::SmallPhone
+                | Self::Umbrella
+                | Self::Paddle
+                | Self::TwoBlades
+                | Self::Worn(_)
+        )
+    }
+
     /// What someone is made of: each part and the joint it hangs on.
     pub(crate) fn all(looks: Looks) -> impl Iterator<Item = (Self, Joint)> {
         let guise = *looks.guise();

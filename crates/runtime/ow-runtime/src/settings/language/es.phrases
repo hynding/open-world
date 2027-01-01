@@ -1802,6 +1802,7 @@ That is enough strokes for one hole = Son bastantes golpes para un hoyo
 
 ## Mods, whose own words stay as whoever wrote them
 Mods in this world: {} = Mods de este mundo: {}
+You can look like: {} = Puedes parecerte a: {}
 Press {} to {} = Pulsa {} para {}
 
 ## Driving people for money
@@ -2275,6 +2276,7 @@ Clothes = Ropa
 Body = Cuerpo
 Face and hair = Cara y pelo
 Look like somebody else = Parecer otra persona
+Character: {} = Personaje: {}
 Skin: {} = Piel: {}
 Face: {} = Cara: {}
 Eyes: {} = Ojos: {}

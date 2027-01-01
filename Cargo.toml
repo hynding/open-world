@@ -56,6 +56,7 @@ ow-port-render = { path = "crates/ports/ow-port-render", version = "0.1.0" }
 ow-port-physics = { path = "crates/ports/ow-port-physics", version = "0.1.0" }
 ow-port-animation = { path = "crates/ports/ow-port-animation", version = "0.1.0" }
 ow-port-models = { path = "crates/ports/ow-port-models", version = "0.1.0" }
+ow-port-import = { path = "crates/ports/ow-port-import", version = "0.1.0" }
 ow-port-codec = { path = "crates/ports/ow-port-codec", version = "0.1.0" }
 ow-port-geodata = { path = "crates/ports/ow-port-geodata", version = "0.1.0" }
 ow-port-storage = { path = "crates/ports/ow-port-storage", version = "0.1.0" }

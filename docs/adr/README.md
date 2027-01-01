@@ -570,3 +570,8 @@ core crate, and any exception to the engineering standards.
 | [1261](1261-things-to-do-lists-everything.md) | "Things to do" lists everything there is |
 | [1262](1262-people-leave-a-beach-the-sea-floods.md) | People leave a beach the sea floods |
 | [1263](1263-platforms-tell-when-a-tram-comes.md) | Platforms tell when a tram comes |
+| [1350](1350-a-mesh-can-hang-on-bones.md) | A mesh can hang on bones, and the runtime says where they are |
+| [1351](1351-players-look-like-characters-of-mods.md) | Players can look like characters that mods bring |
+| [1352](1352-pictures-may-stay-in-blocks.md) | Pictures in KTX2 files may stay in the blocks a graphics card reads |
+| [1353](1353-files-of-other-programs-come-through-the-import-port.md) | Files of other programs come in through the import port, and only into the tools |
+| [1354](1354-the-mod-maker-works-out-what-is-solid.md) | What is brought in becomes a mod, and its solids are worked out |

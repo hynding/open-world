@@ -5,8 +5,8 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     BlockFormat, Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle,
     LightDesc, LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle,
-    MeshData, MeshHandle, Plume, ReadyMesh, Relief, RenderError, RenderPort, Ripple, SeaDesc,
-    Shallows, Shimmer, Slabs, Swell, TextureData, TextureFormat, TextureHandle,
+    MeshBones, MeshData, MeshHandle, Plume, ReadyMesh, Relief, RenderError, RenderPort, Ripple,
+    SeaDesc, Shallows, Shimmer, Slabs, Swell, TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -239,6 +239,63 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 (0, 0, 0, 0),
                 "counts after cleanup",
             )
+        },
+    );
+
+    report.check(
+        "a mesh bends with its bones, or the adapter says not",
+        || {
+            let before = port.stats();
+            let bones = MeshBones {
+                count: 2,
+                bones: vec![[0, 1, 0, 0]; 3],
+                shares: vec![[0.5, 0.5, 0.0, 0.0]; 3],
+            };
+            if !port.capabilities().bones {
+                return match port.create_boned_mesh(triangle(), bones) {
+                    Err(RenderError::Unsupported(_)) => Ok(()),
+                    other => Err(format!("create_boned_mesh gave {other:?}")),
+                };
+            }
+            let past = MeshBones {
+                count: 1,
+                ..bones.clone()
+            };
+            ensure_err(
+                port.create_boned_mesh(triangle(), past),
+                "a vertex that goes with a bone that is not there",
+            )?;
+            let mesh = must(port.create_boned_mesh(triangle(), bones), "a boned mesh")?;
+            let stiff = must(port.create_mesh(triangle()), "create_mesh")?;
+            let material = must(
+                port.create_material(MaterialDesc::default()),
+                "create_material",
+            )?;
+            let mut spawn = |mesh| {
+                let desc = InstanceDesc::new(mesh, material, Transform::IDENTITY);
+                must(port.spawn_instance(desc), "spawn_instance")
+            };
+            let (bends, stays) = (spawn(mesh)?, spawn(stiff)?);
+            let up = Transform::from_translation(DVec3::new(0.0, 1.0, 0.0));
+            let two = [Transform::IDENTITY, up];
+            must(port.set_instance_bones(bends, &two), "set_instance_bones")?;
+            ensure_err(port.set_instance_bones(bends, &[up]), "one of two bones")?;
+            ensure_err(
+                port.set_instance_bones(stays, &two),
+                "bones of a mesh that has none",
+            )?;
+            for instance in [bends, stays] {
+                must(port.despawn_instance(instance), "despawn_instance")?;
+            }
+            ensure_err(
+                port.set_instance_bones(bends, &two),
+                "bones of what is gone",
+            )?;
+            must(port.destroy_material(material), "destroy_material")?;
+            for mesh in [mesh, stiff] {
+                must(port.destroy_mesh(mesh), "destroy_mesh")?;
+            }
+            ensure_eq(port.stats(), before, "what is live afterwards")
         },
     );
 

@@ -334,6 +334,29 @@ impl Presenter {
         self.people.carry_on(escalators);
     }
 
+    /// The characters of mods that somebody looks like and that are to be made ready, by number.
+    pub(crate) fn take_wanted_characters(&mut self) -> std::collections::BTreeSet<u8> {
+        self.people.take_wanted()
+    }
+
+    /// Takes in a character of a number that was wanted, or that it cannot be shown.
+    pub(crate) fn take_character(
+        &mut self,
+        number: u8,
+        figure: Option<crate::body::Figure>,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        self.people.take_character(number, figure, render)
+    }
+
+    /// Forgets all characters, for the mods are others.
+    pub(crate) fn forget_characters(
+        &mut self,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        self.people.forget_characters(render)
+    }
+
     /// The number of entities currently drawn.
     pub fn drawn_count(&self) -> usize {
         self.drawn.len() + self.people.count()
@@ -741,19 +764,24 @@ impl Presenter {
                 color,
                 ground_drop,
                 ..
-            } if self.people.is_near(id, entity.transform.translation) => Body {
-                at: entity.transform,
-                kind: *kind,
-                height_m: size.y,
-                drop_m: *ground_drop,
-                shirt: *color,
-                carries: holds.is_some(),
-                raises: holds == Some(true),
-                umbrella,
-                mount: mount_of(entity, *kind, mounts),
-                guise: entity.guise,
-                is_own: self.umbrellas.own == Some(id),
-            },
+            } if self
+                .people
+                .is_near(id, entity.transform.translation, entity.guise) =>
+            {
+                Body {
+                    at: entity.transform,
+                    kind: *kind,
+                    height_m: size.y,
+                    drop_m: *ground_drop,
+                    shirt: *color,
+                    carries: holds.is_some(),
+                    raises: holds == Some(true),
+                    umbrella,
+                    mount: mount_of(entity, *kind, mounts),
+                    guise: entity.guise,
+                    is_own: self.umbrellas.own == Some(id),
+                }
+            }
             _ => {
                 self.people.remove(id, render)?;
                 return Ok(false);

@@ -9,6 +9,7 @@
 //! Each function takes a freshly made adapter and returns a [`Report`]. A test
 //! calls [`Report::into_result`] and unwraps it.
 
+mod import;
 mod io;
 mod media;
 mod models;
@@ -18,6 +19,7 @@ mod report;
 mod system;
 mod voice;
 
+pub use import::check_import;
 pub use io::{check_codec, check_geodata, check_net_pair, check_storage};
 pub use media::{check_animation, check_audio, check_ui};
 pub use models::{check_models, glb};

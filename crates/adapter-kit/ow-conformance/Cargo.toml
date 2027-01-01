@@ -12,6 +12,7 @@ ow-math.workspace = true
 ow-port-render.workspace = true
 ow-port-physics.workspace = true
 ow-port-animation.workspace = true
+ow-port-import.workspace = true
 ow-port-models.workspace = true
 ow-port-codec.workspace = true
 ow-port-geodata.workspace = true
