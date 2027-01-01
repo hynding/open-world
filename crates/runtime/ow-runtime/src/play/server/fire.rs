@@ -76,6 +76,19 @@ impl PlayServer {
         counts
     }
 
+    /// Where trees burn in the tiles the session holds.
+    pub(super) fn burning_trees(&self) -> impl Iterator<Item = Geodetic> + '_ {
+        self.ground.built_tiles().flat_map(|tile| {
+            let damage = self.damage.book.tile(tile.id);
+            let keys = damage.into_iter().flat_map(|damage| damage.burning());
+            keys.filter(|key| key.kind == ow_destruction::ObjectKind::Tree)
+                .filter_map(|key| tile.trees.get(key.index as usize))
+                .map(|tree| {
+                    Geodetic::from_degrees(tree.point.latitude_deg, tree.point.longitude_deg, 0.0)
+                })
+        })
+    }
+
     /// Sets fire to the standing tree nearest a place, if one that can
     /// burn is within `within_m` metres and fire is allowed. Returns how
     /// far away it was, in metres.

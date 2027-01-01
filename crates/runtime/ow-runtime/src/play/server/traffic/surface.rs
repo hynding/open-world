@@ -93,6 +93,13 @@ fn depth_m(holes: &[Hole], gone_m: f64, aside_m: f64) -> f64 {
 }
 
 impl Lane {
+    /// Whether there is a hole in the lane between two places, in metres from where it starts.
+    pub(super) fn has_hole_between(&self, from_m: f64, to_m: f64) -> bool {
+        self.surface.holes.iter().any(|hole| {
+            hole.gone_m + hole.hole.half_m.0 > from_m && hole.gone_m - hole.hole.half_m.0 < to_m
+        })
+    }
+
     /// How the road leans to the right of the way the lane goes, in radians, `aside_m` metres
     /// right of its middle.
     pub(super) fn leans_right_rad(&self, along_m: f64, aside_m: f64) -> f64 {

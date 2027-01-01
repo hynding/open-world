@@ -668,3 +668,9 @@ core crate, and any exception to the engineering standards.
 | [1570](1570-a-seventh-library-of-models.md) | A seventh library of models, for the unkept and the working parts of a town |
 | [1571](1571-rubbish-stands-behind-the-building-it-is-from.md) | Rubbish stands behind the building it is from |
 | [1590](1590-what-happens-is-told-and-what-goes-on-is-seen.md) | What happens at once is told by the server, and what goes on is worked out from what is shown |
+| [1750](1750-a-diving-board-is-a-spring-with-one-rider.md) | A diving board is a spring with one rider |
+| [1751](1751-what-is-tried-on-is-seen-and-not-owned.md) | What is tried on is seen by all and not owned |
+| [1752](1752-dirt-is-in-the-strength-of-a-cars-paint.md) | Dirt is in the strength of a car's paint |
+| [1753](1753-car-washes-stand-where-a-car-can-drive-through.md) | Car washes stand where a car can drive through |
+| [1754](1754-traffic-follows-the-day-of-the-week.md) | Traffic follows the day of the week, and mended lanes stay dark |
+| [1755](1755-the-air-is-worked-out-from-traffic-sun-and-smoke.md) | The air is worked out from traffic, sun and smoke |

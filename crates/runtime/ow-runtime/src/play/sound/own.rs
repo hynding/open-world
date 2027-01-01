@@ -519,6 +519,7 @@ impl Own {
             | PlayerActivity::InDrain
             | PlayerActivity::OnBars
             | PlayerActivity::OnDome
+            | PlayerActivity::OnBoard
             | PlayerActivity::Sleeping
             | PlayerActivity::AtGame
             | PlayerActivity::OnCarousel

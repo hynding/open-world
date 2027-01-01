@@ -263,6 +263,14 @@ fn ways(activity: PlayerActivity) -> Ways {
             "On the bars",
             &[("Swing", AHEAD, Use::Hold), ("Let go", USE, Use::Press)],
         ),
+        PlayerActivity::OnBoard => (
+            "On a diving board",
+            &[
+                ("Walk, turn over", MOVE, Use::Hold),
+                ("Bounce, tuck up", UP, Use::Hold),
+                ("Get off", USE, Use::Press),
+            ],
+        ),
         PlayerActivity::OnDome => ("On the dome", &[("Climb down", USE, Use::Press)]),
         PlayerActivity::Sleeping => ("Asleep", &[("Get up", USE, Use::Press)]),
         PlayerActivity::DrivingTrain => (

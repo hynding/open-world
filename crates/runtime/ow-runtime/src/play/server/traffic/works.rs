@@ -5,6 +5,7 @@
 //! spare have them, others every week. Drivers slow down and move over into
 //! the lane beside.
 
+use super::renewed::Renewed;
 use super::{APPEAR_WITHIN_M, InTheWay, Lane, RoadClass, Track, Traffic, moved_aside, tile_seed};
 use crate::play::server::{PlayServer, Prop};
 use crate::{ServerContext, spawn_replicated};
@@ -18,7 +19,7 @@ use ow_traffic::WorksRules;
 
 /// How long the slanting row of cones is that leads cars out of the lane, in
 /// metres, and how far apart its cones and those along the lane are.
-const TAPER_M: f64 = 12.0;
+pub(super) const TAPER_M: f64 = 12.0;
 const TAPER_EVERY_M: f64 = 2.4;
 const CONES_EVERY_M: f64 = 4.0;
 /// How far before the first cone the sign stands, and how far beside the lane,
@@ -68,12 +69,12 @@ const WORKS_SALT: u64 = 0x0077_6f72_6b73;
 /// A stretch of a lane that is closed.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Closure {
-    lane: (TileId, usize),
+    pub(super) lane: (TileId, usize),
     /// Where it begins and ends, as how far from where the lane starts, in
     /// metres.
-    from_m: f64,
+    pub(super) from_m: f64,
     to_m: f64,
-    middle: DVec3,
+    pub(super) middle: DVec3,
     /// How fast drivers go beside it, in metres per second.
     past_m_s: f64,
 }
@@ -109,14 +110,18 @@ pub struct WorksWatch {
     pub inside: usize,
     /// How many cars are on the road beside works.
     pub beside: usize,
+    /// Where earlier works have left new asphalt, and how many pieces of it lie there.
+    pub renewed: Vec<(Geodetic, usize)>,
 }
 
 /// The road works of a session.
 pub(in crate::play::server) struct Works {
     pub(in crate::play::server) rules: WorksRules,
     sites: Vec<Site>,
+    /// The new asphalt that earlier ones have left.
+    pub(super) renewed: Renewed,
     /// Whether anywhere has been looked at yet.
-    has_begun: bool,
+    pub(super) has_begun: bool,
 }
 
 impl Works {
@@ -124,6 +129,7 @@ impl Works {
         Self {
             rules,
             sites: Vec::new(),
+            renewed: Renewed::default(),
             has_begun: false,
         }
     }
@@ -257,7 +263,12 @@ impl Traffic {
 
     /// The stretches that have works in a week and could be set up near the
     /// players.
-    fn closures_near(&self, rules: &WorksRules, week: i64, players: &[DVec3]) -> Vec<Closure> {
+    pub(super) fn closures_near(
+        &self,
+        rules: &WorksRules,
+        week: i64,
+        players: &[DVec3],
+    ) -> Vec<Closure> {
         let long_m = TAPER_M + rules.long_m.max(CONES_EVERY_M);
         let mut found = Vec::new();
         for (tile, list) in &self.lanes {
@@ -340,6 +351,7 @@ impl PlayServer {
                 self.set_up_works(closure, week, &players, context);
             }
         }
+        self.step_renewed(week, &players, context);
         self.works.has_begun |= !self.traffic.lanes.is_empty();
         self.crews_come_and_go(self.works.rules.at_work(local_hours), context);
         self.traffic.closed = self.works.sites.iter().map(|site| site.closed).collect();
@@ -528,6 +540,9 @@ impl PlayServer {
                 .collect(),
             crew: sites.iter().map(|site| site.crew.len()).sum(),
             loose: sites.iter().map(|site| site.loose.len()).sum(),
+            renewed: (self.works.renewed.middles())
+                .map(|(middle, pieces)| (Geodetic::from_ecef(middle), pieces))
+                .collect(),
             ..WorksWatch::default()
         };
         for site in sites {
@@ -555,7 +570,7 @@ impl PlayServer {
 }
 
 /// How far the nearest of the players is from a place, in metres.
-fn nearest_m(players: &[DVec3], at: DVec3) -> f64 {
+pub(super) fn nearest_m(players: &[DVec3], at: DVec3) -> f64 {
     let far = players.iter().map(|player| player.distance(at));
     far.fold(f64::INFINITY, f64::min)
 }

@@ -23,6 +23,7 @@ use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{NetId, PHONE_CAMERA_LINE};
 use ow_sky::{WorldTime, moon, sun_elevation_rad};
+use ow_weather::AirGrade;
 use std::collections::VecDeque;
 use std::f64::consts::{FRAC_PI_2, PI};
 
@@ -265,6 +266,25 @@ impl PlayServer {
         told.into_iter().chain(along)
     }
 
+    /// What a phone says of how clean the air is where its owner stands.
+    fn air_line(&self, player: &super::Player, seconds: f64) -> Option<String> {
+        let (rules, weather) = (&self.air_rules, &player.weather);
+        if rules.enabled < 0.5 {
+            return None;
+        }
+        let on_road = ow_traffic::share_on_road(self.hour(seconds), self.drivers_day(seconds))
+            * self.traffic.rules.density.clamp(0.0, 1.0);
+        let sun_rad = sun_elevation_rad(self.world_time(seconds), player.place);
+        let frame = LocalFrame::at(player.place);
+        let smoke = self.burning_trees().map(|fire| {
+            let to_player_m = -frame.to_local(fire.to_ecef());
+            rules.smoke_of(weather, to_player_m.x, -to_player_m.z)
+        });
+        let index = rules.index(weather, on_road, sun_rad, smoke.sum());
+        let words = AirGrade::of(index).words();
+        Some(format!("The air is {words}, index {index:.0}"))
+    }
+
     /// Whether the phone of a player has a signal: there is none under the ground.
     pub(super) fn has_signal(&self, player: &super::Player) -> bool {
         let (at, rules) = (player.place, &self.signal_rules);
@@ -322,6 +342,8 @@ impl PlayServer {
             Page::Weather => {
                 lines.extend(self.warning_lines(player, now));
                 lines.push(format!("Now: {}", player.weather.kind.words()));
+                lines.push(format!("The sea is {:.0} C", player.weather.sea_c));
+                lines.extend(self.air_line(player, seconds));
                 for hours in HOURS_AHEAD {
                     let at = now.plus_seconds(hours * 3_600.0);
                     let words = self.weather_at(at, player.place).kind.words();

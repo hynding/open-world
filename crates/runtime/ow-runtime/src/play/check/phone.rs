@@ -77,7 +77,10 @@ pub fn check_phone(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PhoneRe
             format!("the phone does not say {words:?}: {:?}", status.panel)
         })
     };
-    has(&page(&mut session, "1 Weather")?, "Now: ")?;
+    let weather = page(&mut session, "1 Weather")?;
+    for words in ["Now: ", "The sea is ", "The air is "] {
+        has(&weather, words)?;
+    }
     let sky = page(&mut session, "tides")?;
     for words in ["Sunrise at ", "Sunset at ", "moon"] {
         has(&sky, words)?;

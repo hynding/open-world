@@ -14,8 +14,8 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, CarFit, SavedCar};
 use ow_vehicles::{
-    Build, ElectricRules, Fixings, FuelRules, GroundRules, Held, Parts, TuneRules, car_part,
-    has_flat_tyres, with_tyres_flat,
+    Build, DirtRules, ElectricRules, Fixings, FuelRules, GroundRules, Held, Parts, TuneRules,
+    car_part, has_flat_tyres, with_tyres_flat,
 };
 
 /// A car that stood higher over the ground than this was on a deck, in metres.
@@ -35,6 +35,9 @@ pub(super) const THEIRS_WITHIN_M: f64 = 60.0;
 pub(super) struct Garage {
     pub(super) fuel: FuelRules,
     pub(super) electric: ElectricRules,
+    pub(super) dirt: DirtRules,
+    /// How the washing of cars goes.
+    pub(super) washes: super::washing::WashWatch,
     pub(super) tune: TuneRules,
     pub(super) ground: GroundRules,
     /// How the charging of cars goes.
@@ -90,6 +93,7 @@ impl CarUnit {
             fuel: self.fuel as f32,
             stages: self.stages,
             parts: self.fixings.parts(),
+            dirt: self.dirt.clamp(0.0, 1.0) as f32,
         }
     }
 }
@@ -164,6 +168,7 @@ impl PlayServer {
         let garage = &self.garage;
         if let Some(unit) = self.cars.get_mut(index) {
             unit.fuel = f64::from(fit.fuel).clamp(0.0, 1.0);
+            unit.dirt = f64::from(fit.dirt).clamp(0.0, 1.0);
             unit.stages = garage.tune.held_to(fit.stages);
             unit.car.rules = garage.tune.tuned(&unit.made, unit.stages);
             if fit.parts != unit.fixings.parts() && unit.kind.comes_apart() {

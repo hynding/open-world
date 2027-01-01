@@ -76,6 +76,7 @@ mod day;
 mod deck;
 mod detector;
 mod dig;
+mod diving;
 mod dock;
 mod drains;
 mod drive_lead;
@@ -89,6 +90,7 @@ mod fetch;
 mod film;
 mod fire;
 mod fishing;
+mod fitting;
 mod fixtures;
 mod flats;
 mod flats_together;
@@ -238,6 +240,7 @@ mod volley;
 mod voyages;
 mod walls;
 mod warmth;
+mod washing;
 mod water_main;
 mod waves;
 mod wheel;
@@ -300,6 +303,7 @@ pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
 pub use detector::{DetectorReport, check_detector};
 pub use dig::{DigReport, check_dig};
+pub use diving::{DivingReport, check_diving};
 pub use dock::{DockReport, check_dock};
 pub use drains::{DrainReport, check_drains};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
@@ -318,6 +322,7 @@ pub use fetch::{FetchReport, check_fetch};
 pub use film::{FilmReport, check_film};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
+pub use fitting::{FittingReport, check_fitting};
 pub use fixtures::{FixturesReport, check_fixtures};
 pub use flats::{FlatsReport, check_flats};
 pub use flats_together::{FlatsTogetherReport, check_flats_together};
@@ -454,6 +459,7 @@ pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across}
 pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
 pub use warmth::{WarmthReport, check_warmth};
+pub use washing::{WashReport, check_car_wash};
 pub use water_main::{WaterMainReport, check_water_main};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
@@ -772,6 +778,9 @@ pub(super) struct Coast {
     meter_at_m: Option<(f64, f64)>,
     /// Where the pumps of a gas station stand, in metres east and north of the start.
     pumps_at_m: Vec<(f64, f64)>,
+    /// Where the arch of a car wash stands that is driven through to the north, if there is
+    /// one, in metres east and north of the start.
+    wash_at_m: Option<(f64, f64)>,
     /// How far north of the start the middle of a tower stands, in metres, with a
     /// street before it.
     tower_north_m: Option<f64>,
@@ -917,6 +926,7 @@ impl Coast {
             hydrant_at_m: None,
             meter_at_m: None,
             pumps_at_m: Vec::new(),
+            wash_at_m: None,
             tower_north_m: None,
             tower_is_flats: false,
             hall_north_m: None,
@@ -1979,6 +1989,17 @@ impl Coast {
             && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
         {
             things.roads.extend(self.roundabout(radius_m));
+        }
+        if let Some((east_m, north_m)) = self.wash_at_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.standing.push(Standing {
+                    kind: FittingKind::Outdoor(ow_built::OutdoorKind::CarWashArch),
+                    point: GeoPoint::new(at.longitude_deg(), at.latitude_deg()),
+                    base_m: coast_height_m(north_m) as f32,
+                    heading_rad: Some(0.0),
+                });
+            }
         }
         for (kind, at_m) in [
             (FittingKind::Bench, self.bench_at_m),

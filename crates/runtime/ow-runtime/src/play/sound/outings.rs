@@ -25,6 +25,8 @@ const CREAKS_RAD: (f32, f32) = (0.16, 0.7);
 const HARDLY_DB: f32 = -10.0;
 /// An end of a seesaw that has been up by this share of how far it goes is heard to come down
 /// when it has gone the other way by the second of these.
+/// How far a diving board is bent when it is heard, in radians.
+const BOARD_SOUNDS_RAD: f32 = 0.16;
 const SEESAW_SHARES: (f32, f32) = (0.7, 0.95);
 /// Somebody who goes down a slide slower than this is not heard, in metres per second, and how
 /// much louder they are for ten times the speed, in decibels.
@@ -141,7 +143,10 @@ impl Outings {
             let away_m = at.distance(ear);
             match &entity.appearance {
                 Appearance::Primitive {
-                    shape: PrimitiveShape::Prop(prop @ (Prop::SwingSeat | Prop::SeesawPlank)),
+                    shape:
+                        PrimitiveShape::Prop(
+                            prop @ (Prop::SwingSeat | Prop::SeesawPlank | Prop::DivingPlank),
+                        ),
                     ..
                 } if away_m < PLAY_WITHIN_M => self.leans(entity, *prop, mixer),
                 Appearance::Figure { kind, color, .. } => match kind {
@@ -224,8 +229,13 @@ impl Outings {
         });
         it.seen = frame;
         let at = entity.transform.translation;
-        if prop == Prop::SeesawPlank {
-            let share = rad.abs() / SEESAW_MOST_RAD as f32;
+        if matches!(prop, Prop::SeesawPlank | Prop::DivingPlank) {
+            let most_rad = if prop == Prop::SeesawPlank {
+                SEESAW_MOST_RAD as f32
+            } else {
+                BOARD_SOUNDS_RAD
+            };
+            let share = rad.abs() / most_rad;
             if share < SEESAW_SHARES.0 {
                 it.is_up = true;
             } else if share > SEESAW_SHARES.1 && std::mem::take(&mut it.is_up) {

@@ -26,6 +26,7 @@ mod parking;
 mod passing;
 mod patrol;
 mod pumps;
+mod renewed;
 mod riders;
 pub(super) mod runaway;
 mod schools;
@@ -73,9 +74,9 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use ow_traffic::{
-    Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, Manner, RefuelRules,
-    RoadClass, SchoolRules, TrafficRules, height_on, length_of, place_on, share_on_road,
-    weather_speed_factor,
+    Ahead, BusLine, CollectionRules, Driver, DriversDay, EmergencyRules, IceCreamRules, Manner,
+    RefuelRules, RoadClass, SchoolRules, TrafficRules, height_on, length_of, place_on,
+    share_on_road, weather_speed_factor,
 };
 use ow_vehicles::{
     BOX_TRUCK_PAINTS, Build, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS,
@@ -870,6 +871,8 @@ pub(super) struct Traffic {
     /// are, in Earth-centred metres, each with whether they stand still.
     ice_cream: IceCreamRules,
     sells_ice_cream: bool,
+    /// Whether it is Saturday or Sunday.
+    is_weekend: bool,
     /// Evenings on which guests are driven to a hall.
     galas: galas::Galas,
     /// How schools are come to, and whether it is the hour for that.
@@ -929,6 +932,15 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
     paints
         .get(pick)
         .map_or_else(|| plain_paint(id), |[r, g, b]| [*r, *g, *b, 1.0])
+}
+
+/// Whether the car made from a number is a van or a box truck that stands in a yard at the
+/// weekend: two of three of them do.
+fn rests_at_weekends(id: u64) -> bool {
+    let mixes = (COLORS.len() * TINTS.len()) as u64;
+    let lot = id / mixes % KIND_LOTS;
+    let works = (SPORTS_LOTS..SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS).contains(&lot);
+    works && !(id / mixes / KIND_LOTS).is_multiple_of(3)
 }
 
 /// The paint of an ordinary car, or of a motorcycle or a bicycle, made from a number.
@@ -1370,6 +1382,7 @@ impl Traffic {
             sweeping: BTreeSet::new(),
             ice_cream,
             sells_ice_cream: false,
+            is_weekend: false,
             schools,
             school_run: false,
             galas: galas::Galas::default(),
@@ -1724,6 +1737,7 @@ impl Traffic {
         let collecting = &self.collecting;
         let sweeping = &self.sweeping;
         let sells_ice_cream = self.sells_ice_cream;
+        let is_weekend = self.is_weekend;
         let more = more_for_schools;
         self.cars.retain_mut(|car| {
             let away = nearest(car.place.to_ecef());
@@ -1740,6 +1754,7 @@ impl Traffic {
                     Ride::GarbageTruck => collecting.contains(&car.home.0),
                     Ride::Sweeper => sweeping.contains(&car.home.0),
                     Ride::IceCreamTruck => sells_ice_cream,
+                    Ride::Car if is_weekend && rests_at_weekends(slot.id) => false,
                     _ => *is_out,
                 })
             });
@@ -1824,6 +1839,7 @@ impl Traffic {
                             sweeping.contains(tile) && sweepers.iter().all(is_far)
                         }
                         Ride::IceCreamTruck => next_truck == Some((*tile, number, place)),
+                        Ride::Car if is_weekend && rests_at_weekends(slot.id) => false,
                         _ => lane.is_out(slot.off_below, share, more),
                     };
                     if slot.out
@@ -3302,7 +3318,9 @@ impl PlayServer {
             );
             self.traffic.since_filled = 0;
             let players = self.watchers();
-            let share = share_on_road(hour, self.is_school_holiday(seconds))
+            let day = self.drivers_day(seconds);
+            self.traffic.is_weekend = day == DriversDay::Weekend;
+            let share = share_on_road(hour, day)
                 * self.traffic.rules.density.max(0.0)
                 * self.traffic.galas.rules.traffic(gala);
             let before = self.traffic.count();

@@ -3315,6 +3315,10 @@ props! {
     HummingbirdFeeder "hummingbird-feeder" (0.492, 1.81, 0.2) wild_homes::hummingbird_feeder;
     /// Mud nests of swallows under a beam.
     SwallowNests "swallow-nests" (1.8, 2.55, 0.901) wild_homes::swallow_nests;
+    /// The stand of a diving board with the back half of the board.
+    DivingStand "diving-stand" (0.64, 1.22, 1.9) outdoors::diving_stand;
+    /// The front half of a diving board, which bends.
+    DivingPlank "diving-plank" (0.46, 0.056, 1.7) outdoors::diving_plank;
 }
 
 impl Prop {

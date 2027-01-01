@@ -409,6 +409,9 @@ impl PlayServer {
         {
             return color;
         }
+        if let Some((tried, false)) = player.fitted() {
+            return super::looks::own_color(Some(&tried));
+        }
         player
             .inventory
             .worn_at(WornAt::Body, &self.town.catalogue)
