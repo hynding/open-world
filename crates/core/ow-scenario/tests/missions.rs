@@ -104,7 +104,7 @@ fn what_was_answered_decides_what_can_be_answered_later() {
         ScenarioEvent::Does(Effect::Mark("greedy".into()))
     );
     assert_eq!(runner.thing(0), (false, true));
-    runner.pick_up(0);
+    runner.pick_up(0, 0);
     assert_eq!(runner.observe(&tick(34.002)), [ScenarioEvent::StepDone(1)]);
     let (member, talk, open) = runner.talk().unwrap();
     assert_eq!((member, open.as_slice()), (0, [1, 2].as_slice()));
@@ -144,7 +144,7 @@ fn what_goes_wrong_goes_on_from_the_checkpoint() {
     );
     // Another minute is there.
     assert!(runner.observe(&tick(34.0)).is_empty());
-    runner.pick_up(0);
+    runner.pick_up(0, 0);
     runner.observe(&tick(34.0));
     let mut harmed = known(None);
     harmed.cast[0].harmed = true;
@@ -169,7 +169,7 @@ fn what_goes_wrong_goes_on_from_the_checkpoint() {
 fn a_way_is_taken_by_what_the_player_does() {
     let mut runner = Runner::new(ring());
     runner.answer(0);
-    runner.pick_up(0);
+    runner.pick_up(0, 0);
     runner.know(known(Some((34.001, -118.0))));
     runner.observe(&tick(34.0));
     for _ in 0..3 {

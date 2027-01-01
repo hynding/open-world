@@ -301,30 +301,40 @@ pub(super) fn table_on(
     physics: Box<dyn PhysicsPort>,
     adjust: impl FnOnce(&mut PlayConfig),
 ) -> Result<Table, String> {
-    let hub = NetHub::new(6);
     let mut server_ports = ServerPorts::null();
     server_ports.physics = physics;
     server_ports.geodata = Box::new(coast.geodata());
-    server_ports.net = Box::new(hub.server());
-    let mut server = Server::new(server_ports, RATE_HZ);
     let mut config = PlayConfig::free_play(coast.start, 0.0);
     let _ = config.rules.set("sea.waves", 0.0);
     adjust(&mut config);
+    Ok(table_of(server_ports, config, LocalFrame::at(coast.start)))
+}
+
+/// The same on a set of server adapters, whose net is the table's own, for a session as
+/// configured. Places are told from the middle of `frame`.
+pub(super) fn table_of(
+    mut server_ports: ServerPorts,
+    config: PlayConfig,
+    frame: LocalFrame,
+) -> Table {
+    let hub = NetHub::new(6);
+    server_ports.net = Box::new(hub.server());
+    let mut server = Server::new(server_ports, RATE_HZ);
     server.add_module(Box::new(PlayServer::new(config)));
     hub.set_quality(LinkQuality {
         delay_seconds: DELAY_SECONDS,
         loss: LOSS,
         ..LinkQuality::PERFECT
     });
-    Ok(Table {
+    Table {
         hub,
         server,
         seats: Vec::new(),
-        frame: LocalFrame::at(coast.start),
+        frame,
         frames: 0,
         clock: None,
         ticked: (0.0, 0.0, 0),
-    })
+    }
 }
 
 /// Two players with a reach of interest of 10 m: one walks away until

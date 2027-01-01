@@ -689,6 +689,12 @@ core crate, and any exception to the engineering standards.
 | [1643](1643-townspeople-work-machines-with-real-loads.md) | Townspeople work machines, with real loads |
 | [1644](1644-a-car-carrier-holds-a-car-by-its-wheels.md) | A car carrier holds a car by its four wheels |
 | [1645](1645-a-building-site-clears-its-ground.md) | A building site fells a few trees and clears away bins as it begins |
+| [1650](1650-a-mission-has-things-to-do-side-by-side.md) | A mission has things to do side by side |
+| [1651](1651-who-is-followed-looks-round-and-has-to-see-you.md) | Somebody who is followed looks round, and has to see you |
+| [1652](1652-the-server-says-what-a-picture-is-of.md) | The server says what a picture is of |
+| [1653](1653-objects-of-a-mission-are-mended-broken-and-defended.md) | Objects of a mission are mended, broken and defended |
+| [1654](1654-a-player-directs-the-traffic-of-a-junction.md) | A player directs the traffic of a junction |
+| [1655](1655-a-mission-may-have-teams-that-score.md) | A mission may have teams that score |
 | [1670](1670-trees-grow-from-a-list-and-the-day.md) | Trees grow from a list and the day |
 | [1671](1671-gales-tear-limbs-off.md) | Gales tear limbs off trees |
 | [1672](1672-players-sow-beds-and-plant-trees.md) | Players sow beds and plant trees of their own |

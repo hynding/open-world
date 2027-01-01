@@ -319,6 +319,8 @@ pub struct PlayControls {
     push_presses: u32,
     phone_presses: u32,
     strike_presses: u32,
+    /// How many pictures were taken with the phone, and the lens of the last, in radians.
+    pictures: (u32, f64),
     /// How far the dial of a radio has been turned and not yet taken.
     dial: i32,
     /// What is being typed, while something is.
@@ -402,6 +404,7 @@ impl PlayControls {
             push_presses: 0,
             phone_presses: 0,
             strike_presses: 0,
+            pictures: (0, 0.0),
             dial: 0,
             typing: None,
             spells: Spelling::Finding,
@@ -705,6 +708,12 @@ impl PlayControls {
         self.rig.distance_m = away_m;
     }
 
+    /// Notes that a picture is taken with the phone, of what the player looks at. `lens_rad` is
+    /// how much it shows from top to bottom, in radians.
+    pub(crate) fn takes_picture(&mut self, lens_rad: f64) {
+        self.pictures = (self.pictures.0.wrapping_add(1), lens_rad);
+    }
+
     /// Has the camera sit so, whatever the player chose.
     pub(crate) fn sit(&mut self, kind: CameraKind) {
         self.rig.kind = kind;
@@ -888,6 +897,8 @@ impl PlayControls {
             push_presses: self.push_presses,
             phone_presses: self.phone_presses,
             strike_presses: self.strike_presses,
+            picture_presses: self.pictures.0,
+            lens_rad: self.pictures.1 as f32,
             guard: self.held.guard || self.held.pointer_guard,
             // Filled in as it is sent, by what knows it.
             seen_tick: 0,

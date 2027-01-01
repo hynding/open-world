@@ -146,6 +146,8 @@ mod manners;
 mod market;
 mod medics;
 mod meters;
+mod mission_deeds;
+mod mission_for_eight;
 mod mission_together;
 mod missions;
 mod mods;
@@ -377,6 +379,10 @@ pub use manners::{MannersReport, check_manners};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
 pub use meters::{MeterReport, check_meters};
+pub use mission_deeds::{MISSION_DEEDS, check_mission_deeds};
+pub use mission_for_eight::{
+    MissionForEightReport, MissionTogether, attempt_mission_together, check_mission_for_eight,
+};
 pub use mission_together::{MissionTogetherReport, check_mission_together};
 pub use missions::{MissionReport, check_missions};
 pub use mods::{ModsReport, check_mods};
@@ -2384,6 +2390,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Strumming
                                 | StandIn::Dancing
                                 | StandIn::Filming
+                                | StandIn::Directing
                                 | StandIn::Drumming
                                 | StandIn::BearingFlag
                                 | StandIn::Placard
