@@ -24,6 +24,17 @@ enum Made {
 /// holds nothing of the renderer and works on any thread.
 pub type MeshPacker = fn(MeshData, f32) -> ReadyMesh;
 
+/// Turns what a [`MeshPacker`] made into bytes and back, so that another copy of the same
+/// program, which shares nothing with this one, can do the packing. The bytes are no format to
+/// keep: both ends are always the same build.
+#[derive(Debug, Clone, Copy)]
+pub struct MeshSender {
+    /// The bytes of a mesh made ready, or `None` for one that has to be sent as it was.
+    pub pack: fn(&ReadyMesh) -> Option<Vec<u8>>,
+    /// The mesh that some bytes are of, or `None` when they are of none.
+    pub unpack: fn(&[u8]) -> Option<ReadyMesh>,
+}
+
 impl ReadyMesh {
     /// The mesh as it is, for a renderer that does all there is to do as it takes it, and for
     /// one that is unsound: whoever takes it says why.
@@ -56,6 +67,14 @@ impl ReadyMesh {
         }
     }
 
+    /// What an adapter made of it, to look at, unless that was another adapter or none.
+    pub fn own_ref<T: Any>(&self) -> Option<&T> {
+        match &self.made {
+            Made::Own(made) => made.downcast_ref(),
+            Made::Plain(_) => None,
+        }
+    }
+
     /// What an adapter made of it, or itself when that was another adapter or none.
     pub fn into_own<T: Any>(self) -> Result<T, Self> {
         let bytes = self.bytes;
@@ -85,6 +104,8 @@ mod tests {
     fn only_its_own_adapter_looks_into_a_ready_mesh() {
         let own = ReadyMesh::own(12, "packed");
         assert_eq!(own.bytes(), 12);
+        assert_eq!(own.own_ref(), Some(&"packed"));
+        assert_eq!(own.own_ref::<u8>(), None);
         let own = own.into_plain().unwrap_err().into_own::<u8>().unwrap_err();
         assert_eq!(own.into_own::<&str>().unwrap(), "packed");
     }

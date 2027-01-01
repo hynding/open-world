@@ -566,3 +566,7 @@ core crate, and any exception to the engineering standards.
 | [1250](1250-awnings-are-kept-by-the-dozen.md) | Awnings and balconies are kept by the dozen, with a ball round each dozen |
 | [1251](1251-the-room-in-a-street-is-looked-for-once.md) | The room in a tile's streets is looked for once |
 | [1252](1252-far-off-things-are-ruled-out-before-they-are-measured.md) | Tunnels, pools and roads far off are ruled out before they are measured |
+| [1320](1320-collision-shapes-are-worked-out-by-an-errand.md) | Collision shapes are worked out by an errand |
+| [1321](1321-meshes-come-ready-for-the-renderer-from-an-errand.md) | Meshes come ready for the renderer from an errand |
+| [1322](1322-the-ground-under-the-eye-is-asked-for-at-once.md) | The ground under the eye is asked for all at once |
+| [1323](1323-what-a-page-makes-first-is-spread-over-frames.md) | What a page makes first is spread over frames |

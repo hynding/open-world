@@ -509,6 +509,36 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
                     format!("{plain_m} m up on the plain mesh, {ready_m} m on the ready one")
                 })
             });
+            report.check("a ready mesh comes back from its bytes", || {
+                let Some(packer) = port.shape_packer() else {
+                    return Ok(());
+                };
+                let mesh = Shape::TriangleMesh {
+                    vertices: vec![[-5.0, 0.0, -5.0], [-5.0, 0.0, 5.0], [5.0, 0.0, 5.0]],
+                    indices: vec![0, 1, 2],
+                };
+                let bytes =
+                    (packer.pack)(&port.shape_maker()(mesh)).ok_or("a ready mesh has no bytes")?;
+                let back = (packer.unpack)(&bytes).ok_or("its bytes are of nothing")?;
+                ensure((packer.pack)(&back).as_ref() == Some(&bytes), || {
+                    "it came back as another".to_owned()
+                })?;
+                ensure((packer.unpack)(&bytes[..bytes.len() / 2]).is_none(), || {
+                    "half of the bytes passed for a mesh".to_owned()
+                })?;
+                let body = must(
+                    port.create_body(BodyDesc::new(
+                        BodyKind::Static,
+                        Transform::from_translation(FAR_ORIGIN),
+                    )),
+                    "create a body",
+                )?;
+                must(
+                    port.add_collider(body, ColliderDesc::new(back)),
+                    "add what came back",
+                )?;
+                must(port.remove_body(body), "remove_body")
+            });
             report.check("a bad mesh is refused after the maker as before it", || {
                 let bad = Shape::TriangleMesh {
                     vertices: vec![[0.0; 3]; 3],

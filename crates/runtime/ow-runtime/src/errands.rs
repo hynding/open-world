@@ -10,13 +10,15 @@
 
 use crate::ClientPorts;
 use crate::earth::TileInbox;
-use ow_built::BuiltMesh;
+use ow_built::{BuiltMesh, BuiltTile};
 use ow_geo::TileId;
 use ow_math::DVec3;
 use ow_port_codec::CodecPort;
-use ow_port_render::{MeshData, TextureData, TextureFormat};
+use ow_port_physics::{ShapeMaker, ShapePacker};
+use ow_port_render::{MeshData, MeshPacker, MeshSender, ReadyMesh, TextureData, TextureFormat};
 use ow_port_task::{Errand, TaskId, TaskPort};
 use ow_sound::Recipe;
+use ow_terrain::TerrainTile;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::sync::Arc;
 
@@ -26,26 +28,48 @@ pub(crate) const SOUND: &str = "sound";
 pub(crate) const WALLS: &str = "walls";
 pub(crate) const LEAVES: &str = "leaves";
 pub(crate) const CLADDING: &str = "cladding";
+pub(crate) const WISPS: &str = "wisps";
 /// Makes the ground of a terrain tile and the picture on it.
 pub(crate) const GROUND: &str = "ground";
 /// Makes the meshes of a built tile.
 pub(crate) const TOWN: &str = "town";
+/// Work out what there is to run into in a terrain tile and in a built one.
+pub(crate) const SOLID_GROUND: &str = "solid ground";
+pub(crate) const SOLID_TOWN: &str = "solid town";
 
 /// How urgent pictures and sounds are. Nothing is drawn before the first are
 /// there, and the second take little and are heard at once.
 const PICTURES_PRIORITY: f32 = f32::MAX;
 pub(crate) const SOUNDS_PRIORITY: f32 = f32::MAX / 2.0;
 
+/// How shapes to run into are worked out and sent.
+pub type Shapes = (ShapeMaker, ShapePacker);
+
+/// How meshes are made ready for the renderer and sent.
+pub type Meshes = (MeshPacker, MeshSender);
+
+/// What errands are run with.
+pub struct Tools<'a> {
+    /// Reads and writes pictures.
+    pub codec: &'a dyn CodecPort,
+    /// Works out shapes, where the physics engine has some that can be sent.
+    pub shapes: Option<Shapes>,
+    /// Makes meshes ready, where the renderer has some that can be sent.
+    pub meshes: Option<Meshes>,
+}
+
 /// Runs the errand `name`. `None` when there is none of that name, or when
 /// its bytes are not what it goes by.
-pub fn run_errand(name: &str, input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u8>> {
+pub fn run_errand(name: &str, input: &[u8], tools: &Tools<'_>) -> Option<Vec<u8>> {
     match name {
         SOUND => {
             let number = ByteReader::new(input).u32().ok()?;
             Some(Recipe::all().nth(number as usize)?.wav())
         }
-        GROUND => crate::earth::ground_errand(input, codec),
-        TOWN => crate::earth::town_errand(input),
+        GROUND => crate::earth::ground_errand(input, tools.codec, tools.meshes.as_ref()),
+        TOWN => crate::earth::town_errand(input, tools.meshes.as_ref()),
+        SOLID_GROUND => crate::play::solid_errand::<TerrainTile>(input, tools.shapes.as_ref()?),
+        SOLID_TOWN => crate::play::solid_errand::<BuiltTile>(input, tools.shapes.as_ref()?),
         _ => draw(name),
     }
 }
@@ -59,13 +83,35 @@ pub(crate) fn send(
     input: Vec<u8>,
 ) -> TaskId {
     let codec = Arc::clone(codec);
-    let run = move |input: &[u8]| run_errand(name, input, codec.as_ref()).unwrap_or_default();
+    let run = move |input: &[u8]| {
+        let tools = Tools {
+            codec: codec.as_ref(),
+            shapes: None,
+            // Whoever asked makes them ready after.
+            meshes: None,
+        };
+        run_errand(name, input, &tools).unwrap_or_default()
+    };
     task.spawn_errand(
         priority,
         Errand {
             name,
             input,
             run: Box::new(run),
+        },
+    )
+}
+
+/// Sends off the errand that works out what there is to run into in a tile, before anything
+/// else: nobody can stand anywhere until it is back. Here it comes to nothing, for whoever asked
+/// then does it in steps.
+pub(crate) fn send_solid(task: &mut dyn TaskPort, name: &'static str, input: Vec<u8>) -> TaskId {
+    task.spawn_errand(
+        f32::INFINITY,
+        Errand {
+            name,
+            input,
+            run: Box::new(|_| Vec::new()),
         },
     )
 }
@@ -101,6 +147,10 @@ fn draw(name: &str) -> Option<Vec<u8>> {
             let boards = ow_built::cladding_picture();
             (boards.width_px, boards.height_px, vec![boards.pixels])
         }
+        WISPS => {
+            let (side_px, pixels) = crate::earth::wisps_picture();
+            (side_px, side_px, vec![pixels])
+        }
         _ => return None,
     };
     let bytes: usize = pictures.iter().map(Vec::len).sum();
@@ -114,6 +164,7 @@ fn draw(name: &str) -> Option<Vec<u8>> {
 }
 
 /// Pictures that take long to draw and are needed once.
+#[derive(Debug)]
 pub(crate) struct Pictures {
     name: &'static str,
     asked: Option<TaskId>,
@@ -187,8 +238,13 @@ pub(crate) fn tile_id(reader: &mut ByteReader<'_>) -> Option<TileId> {
     Some(TileId { level, x, y })
 }
 
+/// Reads what [`put_point`] wrote.
+pub(crate) fn point(reader: &mut ByteReader<'_>) -> Result<DVec3, WireError> {
+    Ok(DVec3::new(reader.f64()?, reader.f64()?, reader.f64()?))
+}
+
 /// Writes a point in Earth-centred metres.
-fn put_point(writer: &mut ByteWriter, at: DVec3) {
+pub(crate) fn put_point(writer: &mut ByteWriter, at: DVec3) {
     for part in [at.x, at.y, at.z] {
         writer.f64(part);
     }
@@ -227,7 +283,7 @@ pub(crate) fn put_mesh(writer: &mut ByteWriter, center: DVec3, mesh: &MeshData) 
 
 /// Reads what [`put_mesh`] wrote.
 pub(crate) fn mesh(reader: &mut ByteReader<'_>) -> Result<(DVec3, MeshData), WireError> {
-    let center = DVec3::new(reader.f64()?, reader.f64()?, reader.f64()?);
+    let center = point(reader)?;
     let mesh = MeshData {
         positions: rows(reader)?,
         normals: rows(reader)?,
@@ -239,6 +295,53 @@ pub(crate) fn mesh(reader: &mut ByteReader<'_>) -> Result<(DVec3, MeshData), Wir
         },
     };
     Ok((center, mesh))
+}
+
+/// A mesh that an errand brought.
+pub(crate) enum BroughtMesh {
+    /// As it was built.
+    Plain(MeshData),
+    /// Ready for the renderer.
+    Ready(ReadyMesh),
+}
+
+/// Writes a mesh and the point it is measured from, in Earth-centred metres: ready for the
+/// renderer if `ready` says with what, and how far each corner may be moved, in metres.
+pub(crate) fn put_for_renderer(
+    writer: &mut ByteWriter,
+    (center, mesh): (DVec3, MeshData),
+    ready: Option<(&Meshes, f32)>,
+) {
+    let ready = ready.filter(|_| !mesh.indices.is_empty());
+    let packed = ready.and_then(|((packer, sender), within_m)| {
+        // One that cannot be sent so goes as it was.
+        (sender.pack)(&packer(mesh.clone(), within_m))
+    });
+    writer.bool(packed.is_some());
+    match packed {
+        Some(packed) => {
+            put_point(writer, center);
+            writer.bytes(&packed);
+        }
+        None => put_mesh(writer, center, &mesh),
+    }
+}
+
+/// Reads what [`put_for_renderer`] wrote.
+pub(crate) fn for_renderer(
+    reader: &mut ByteReader<'_>,
+    sender: Option<MeshSender>,
+) -> Result<(DVec3, BroughtMesh), String> {
+    let failed = |error: WireError| error.to_string();
+    if !reader.bool().map_err(failed)? {
+        let (center, mesh) = mesh(reader).map_err(failed)?;
+        return Ok((center, BroughtMesh::Plain(mesh)));
+    }
+    let center = point(reader).map_err(failed)?;
+    let bytes = reader.own_bytes().map_err(failed)?;
+    let ready = sender.and_then(|sender| (sender.unpack)(bytes));
+    let ready = ready.ok_or("no mesh for this renderer")?;
+    Ok((center, BroughtMesh::Ready(ready)))
 }
 
 /// A built mesh as [`put_mesh`] takes it, and back.
@@ -269,6 +372,12 @@ mod tests {
     use super::*;
     use ow_null::NullCodec;
 
+    const TOOLS: Tools<'_> = Tools {
+        codec: &NullCodec,
+        shapes: None,
+        meshes: None,
+    };
+
     #[test]
     fn a_mesh_comes_back_as_it_was_sent() {
         let sent = MeshData {
@@ -291,10 +400,10 @@ mod tests {
     #[test]
     fn a_sound_is_the_same_when_another_makes_it() {
         let input = sound_input(Recipe::Door).unwrap();
-        let made = run_errand(SOUND, &input, &NullCodec);
+        let made = run_errand(SOUND, &input, &TOOLS);
         assert_eq!(made, Some(Recipe::Door.wav()));
-        assert_eq!(run_errand(SOUND, &[1], &NullCodec), None);
-        assert_eq!(run_errand("nothing", &input, &NullCodec), None);
+        assert_eq!(run_errand(SOUND, &[1], &TOOLS), None);
+        assert_eq!(run_errand("nothing", &input, &TOOLS), None);
     }
 
     #[test]
@@ -304,11 +413,11 @@ mod tests {
         let [drawn] = pictures.take([format]).unwrap();
         assert!(drawn.validate().is_ok());
         let mut come = Pictures::of(LEAVES);
-        come.come = run_errand(LEAVES, &[], &NullCodec);
+        come.come = run_errand(LEAVES, &[], &TOOLS);
         assert_eq!(come.take([format]).unwrap(), [drawn]);
         // The largest there are.
         let mut walls = Pictures::of(WALLS);
-        walls.come = run_errand(WALLS, &[], &NullCodec);
+        walls.come = run_errand(WALLS, &[], &TOOLS);
         assert!(walls.take([format; 3]).is_some());
         // One that failed on the way is made good.
         let mut failed = Pictures::of(CLADDING);

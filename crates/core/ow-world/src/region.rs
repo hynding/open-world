@@ -149,6 +149,16 @@ impl Eye {
         }
     }
 
+    /// Its latitude in radians.
+    pub(crate) fn latitude_rad(&self) -> f64 {
+        self.place.latitude_rad
+    }
+
+    /// Its longitude in radians.
+    pub(crate) fn longitude_rad(&self) -> f64 {
+        self.place.longitude_rad
+    }
+
     /// Whether the curve of the Earth hides a point, given in Earth-centred
     /// metres.
     fn is_hidden(&self, point: DVec3) -> bool {

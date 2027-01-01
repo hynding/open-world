@@ -7,7 +7,7 @@ use crate::earth::tide_pools::RockPiece;
 use crate::earth::tiles::{
     Built, LayerStats, Maker, Need, ProblemLog, TileContent, TileInbox, TileLayer,
 };
-use crate::errands;
+use crate::errands::{self, BroughtMesh};
 use crate::opening::{Opening, Skin, open_in};
 use crate::play::sound::Creek;
 use crate::sea::{PATCH_LEVEL, patch_m, swell_trains};
@@ -18,8 +18,8 @@ use ow_math::{DVec3, SeededRng, Transform};
 use ow_port_codec::CodecPort;
 use ow_port_render::{
     BlockFormat, Bluffs, Foam, Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc,
-    MaterialHandle, MeshData, MeshHandle, MeshPacker, ReadyMesh, RenderError, RenderPort, Ripple,
-    Shallows, Swell, TextureData, TextureFormat, TextureHandle,
+    MaterialHandle, MeshData, MeshHandle, MeshPacker, MeshSender, ReadyMesh, RenderError,
+    RenderPort, Ripple, Shallows, Swell, TextureData, TextureFormat, TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_port_telemetry::Severity;
@@ -868,9 +868,10 @@ fn blocks_number(blocks: Option<BlockFormat>) -> u8 {
 }
 
 /// What [`ground_errand`] goes by.
-fn ground_input(id: TileId, bytes: &[u8], paint: Paint) -> Vec<u8> {
+fn ground_input(id: TileId, bytes: &[u8], paint: Paint, readies: bool) -> Vec<u8> {
     let mut writer = ByteWriter::new();
     errands::put_tile_id(&mut writer, id);
+    writer.bool(readies);
     writer.string(paint.style.name());
     writer.u8(blocks_number(paint.blocks));
     let growth = paint.growth;
@@ -883,9 +884,17 @@ fn ground_input(id: TileId, bytes: &[u8], paint: Paint) -> Vec<u8> {
 
 /// Makes the surfaces of a tile and the picture on its ground, as the errand
 /// that a tile's maker leaves them to.
-pub(crate) fn ground_errand(input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u8>> {
+pub(crate) fn ground_errand(
+    input: &[u8],
+    codec: &dyn CodecPort,
+    meshes: Option<&errands::Meshes>,
+) -> Option<Vec<u8>> {
     let mut reader = ByteReader::new(input);
     let id = errands::tile_id(&mut reader)?;
+    let readies = reader.bool().ok()?;
+    let ready = meshes
+        .filter(|_| readies)
+        .map(|meshes| (meshes, rough_m(id.level)));
     let style = MapStyle::named(reader.string().ok()?)?;
     let blocks = *BLOCKS.get(usize::from(reader.u8().ok()?))?;
     let growth = Growth {
@@ -897,7 +906,7 @@ pub(crate) fn ground_errand(input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u
     let tile = read(id, reader.own_bytes().ok()?).ok()?;
     let (ground, water) = surfaces_of(&tile);
     let mut writer = ByteWriter::new();
-    errands::put_mesh(&mut writer, ground.center, &ground.mesh);
+    errands::put_for_renderer(&mut writer, (ground.center, ground.mesh), ready);
     writer.bool(water.is_some());
     if let Some(water) = water {
         errands::put_mesh(&mut writer, water.center, &water.mesh);
@@ -931,14 +940,29 @@ pub(crate) fn ground_errand(input: &[u8], codec: &dyn CodecPort) -> Option<Vec<u
 }
 
 /// Adds what [`ground_errand`] brought to a tile.
-fn add_ground(made: &mut MadeTile, brought: &[u8]) -> Result<(), WireError> {
+fn add_ground(
+    made: &mut MadeTile,
+    brought: &[u8],
+    sender: Option<MeshSender>,
+) -> Result<(), String> {
     let mut reader = ByteReader::new(brought);
-    let surface = |reader: &mut ByteReader<'_>| {
-        errands::mesh(reader).map(|(center, mesh)| Placeable { mesh, center })
+    let (center, mesh) = errands::for_renderer(&mut reader, sender)?;
+    let (mesh, ready) = match mesh {
+        BroughtMesh::Plain(mesh) => (mesh, None),
+        BroughtMesh::Ready(ready) => (MeshData::default(), Some(ready)),
     };
-    made.ground = surface(&mut reader)?;
+    made.ground = Placeable { mesh, center };
+    made.ready = ready;
+    add_water_and_picture(made, &mut reader).map_err(|error| error.to_string())
+}
+
+fn add_water_and_picture(
+    made: &mut MadeTile,
+    reader: &mut ByteReader<'_>,
+) -> Result<(), WireError> {
     made.water = if reader.bool()? {
-        Some(surface(&mut reader)?)
+        let (center, mesh) = errands::mesh(reader)?;
+        Some(Placeable { mesh, center })
     } else {
         None
     };
@@ -1438,12 +1462,14 @@ impl TileContent for TerrainContent {
         })
     }
 
-    fn errand(&self, id: TileId, bytes: &[u8]) -> (&'static str, Vec<u8>) {
-        (errands::GROUND, ground_input(id, bytes, self.paint))
+    fn errand(&self, id: TileId, bytes: &[u8], readies: bool) -> (&'static str, Vec<u8>) {
+        let input = ground_input(id, bytes, self.paint, readies);
+        (errands::GROUND, input)
     }
 
-    fn join(made: &mut MadeTile, brought: &[u8]) -> Result<(), String> {
-        add_ground(made, brought).map_err(|error| format!("its ground did not come: {error}"))
+    fn join(made: &mut MadeTile, brought: &[u8], sender: Option<MeshSender>) -> Result<(), String> {
+        add_ground(made, brought, sender)
+            .map_err(|error| format!("its ground did not come: {error}"))
     }
 
     fn pack(
@@ -1452,6 +1478,9 @@ impl TileContent for TerrainContent {
         openings: Vec<Opening>,
         packer: MeshPacker,
     ) -> Step<MadeTile> {
+        if made.ready.is_some() {
+            return Step::Done(made);
+        }
         Step::more(move || {
             let mut mesh = std::mem::take(&mut made.ground.mesh);
             let skin = Skin {
@@ -2411,9 +2440,12 @@ mod tests {
                 made.finish().unwrap()
             };
             let (whole, mut apart) = (made(false), made(true));
-            let input = ground_input(id, &bytes, paint);
-            let brought = ground_errand(&input, &ow_null::NullCodec).unwrap();
-            TerrainContent::join(&mut apart, &brought).unwrap();
+            let input = ground_input(id, &bytes, paint, false);
+            let render = ow_null::NullRender::new();
+            let meshes = (render.mesh_packer(), render.mesh_sender().unwrap());
+            let errand = |input: &[u8]| ground_errand(input, &ow_null::NullCodec, Some(&meshes));
+            let brought = errand(&input).unwrap();
+            TerrainContent::join(&mut apart, &brought, None).unwrap();
             let surface = |it: &Placeable| (it.center, it.mesh.clone());
             assert_eq!(surface(&apart.ground), surface(&whole.ground));
             assert_eq!(
@@ -2422,7 +2454,18 @@ mod tests {
             );
             assert_eq!(apart.picture, whole.picture);
             assert_eq!(apart.painted, whole.painted);
-            assert!(TerrainContent::join(&mut apart, &brought[..50]).is_err());
+            assert!(TerrainContent::join(&mut apart, &brought[..50], None).is_err());
+            // The same again, made ready for the renderer there and here.
+            let ready = errand(&ground_input(id, &bytes, paint, true)).unwrap();
+            let [there, here] = [ready, brought].map(|brought| {
+                let mut made = made(true);
+                TerrainContent::join(&mut made, &brought, Some(meshes.1)).unwrap();
+                let was_ready = made.ready.is_some();
+                let made = TerrainContent::pack(id, made, Vec::new(), meshes.0).finish();
+                (was_ready, made.ready.unwrap().bytes(), made.ground.center)
+            });
+            assert!(there.0 && !here.0);
+            assert_eq!((there.1, there.2), (here.1, here.2));
         }
     }
 

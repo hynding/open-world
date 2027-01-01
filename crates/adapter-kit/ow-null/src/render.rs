@@ -3,9 +3,9 @@
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, CopiedPicture, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc,
-    LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, MeshPacker, PictureRequest,
-    ReadyMesh, RenderCapabilities, RenderError, RenderPort, RenderStats, SeaDesc, TextureData,
-    TextureHandle, sharpness_of, validate_look,
+    LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, MeshPacker, MeshSender,
+    PictureRequest, ReadyMesh, RenderCapabilities, RenderError, RenderPort, RenderStats, SeaDesc,
+    TextureData, TextureHandle, sharpness_of, validate_look,
 };
 use std::collections::BTreeMap;
 
@@ -119,6 +119,22 @@ impl RenderPort for NullRender {
 
     fn mesh_packer(&self) -> MeshPacker {
         checked_ahead
+    }
+
+    fn mesh_sender(&self) -> Option<MeshSender> {
+        Some(MeshSender {
+            pack: |mesh| {
+                let Checked(triangles) = mesh.own_ref()?;
+                Some([mesh.bytes(), *triangles].map(u64::to_le_bytes).concat())
+            },
+            unpack: |bytes| {
+                let ([bytes, triangles], []) = bytes.as_chunks::<8>() else {
+                    return None;
+                };
+                let triangles = Checked(u64::from_le_bytes(*triangles));
+                Some(ReadyMesh::own(u64::from_le_bytes(*bytes), triangles))
+            },
+        })
     }
 
     fn create_ready_mesh(&mut self, mesh: ReadyMesh) -> Result<MeshHandle, RenderError> {

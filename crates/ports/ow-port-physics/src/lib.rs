@@ -11,7 +11,7 @@ mod shape;
 
 pub use body::{BodyDesc, BodyKind, BodyState, MassProperties};
 pub use joint::{JointDesc, JointKind};
-pub use shape::{ColliderDesc, ReadyShape, Shape, ShapeMaker, Surfaces};
+pub use shape::{ColliderDesc, ReadyShape, Shape, ShapeMaker, ShapePacker, Surfaces};
 
 use ow_math::{DVec3, Transform, Vec3};
 use std::fmt;
@@ -142,6 +142,12 @@ pub trait PhysicsPort: Send {
     /// says what. An adapter that works nothing out ahead leaves this alone.
     fn shape_maker(&self) -> ShapeMaker {
         Arc::new(|shape| shape)
+    }
+    /// How to send what the [`shape_maker`](PhysicsPort::shape_maker) makes to another copy of
+    /// this program. An adapter that cannot leaves this alone, and its shapes are worked out
+    /// where they are needed.
+    fn shape_packer(&self) -> Option<ShapePacker> {
+        None
     }
     /// Attaches a collider to a body.
     fn add_collider(

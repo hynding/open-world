@@ -31,6 +31,7 @@ mod voice;
 pub use client::{CameraRoom, PlayControls};
 pub(crate) use client::{digit, key_of, typed};
 pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
+pub(crate) use ground::solid_errand;
 pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]
 pub(crate) use hud::panel_line_middle_px;
