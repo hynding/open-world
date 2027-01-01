@@ -37,6 +37,8 @@ pub(super) struct Onward {
     walker: Walker,
     stops: (Option<Stop>, Option<Stop>),
     on_wide_path: bool,
+    /// Whether it is a path and not a walk beside a street.
+    on_path: bool,
     /// How cars come to the junction by the road that is crossed on the
     /// way, if one is.
     pub(super) crosses: Option<Stop>,
@@ -179,6 +181,7 @@ impl Person {
             walker,
             stops: way.stretch.stops,
             on_wide_path: way.stretch.is_wide_path(),
+            on_path: way.stretch.kind == RoadKind::Path,
             crosses,
         }
     }
@@ -216,6 +219,7 @@ impl Person {
                 self.walker = onward.walker;
                 self.stops = onward.stops;
                 self.on_wide_path = onward.on_wide_path;
+                self.on_path = onward.on_path;
             }
             None => self.walker.cross_over(),
         }

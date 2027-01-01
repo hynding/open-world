@@ -45,6 +45,9 @@ const SAME_JOINT_M: f64 = 1.0;
 const CROSSWALK_M: f64 = 2.5;
 /// How far before a junction a driver begins to mind it, in metres.
 const MINDS_WITHIN_M: f64 = 80.0;
+/// How long something stands within a junction before the others go on round it as they can, in
+/// seconds: it may be they whom it waits for.
+const STUCK_FROM_S: f64 = 8.0;
 /// How near the stop line a stopped driver's bumper is for them to count as
 /// first in line, in metres.
 const FIRST_WITHIN_M: f64 = 4.5;
@@ -666,7 +669,7 @@ impl Junctions {
                 });
             }
             if car.turn.is_some() {
-                if let Some(stop) = car.came_by {
+                if let Some(stop) = car.came_by.filter(|_| car.stuck_s < STUCK_FROM_S) {
                     found.let_go(&stop.run(dark), car.id);
                 }
                 continue;
@@ -680,6 +683,10 @@ impl Junctions {
             };
             let stop = stop.run(dark);
             if car.let_go {
+                if car.stuck_s >= STUCK_FROM_S {
+                    // It cannot get in. Nobody waits for it, or nobody would ever go.
+                    continue;
+                }
                 found.let_go(&stop, car.id);
             }
             let left_m = lane.left_m(car.driver.along_m);

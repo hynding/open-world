@@ -13,6 +13,7 @@ pub mod check;
 mod client;
 mod course;
 mod echo;
+pub mod experiment;
 mod film;
 pub(crate) mod films;
 mod ground;

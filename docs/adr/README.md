@@ -683,3 +683,5 @@ core crate, and any exception to the engineering standards.
 | [1623](1623-what-a-player-has-done-is-kept-with-their-settings.md) | What a player has done is kept with their settings |
 | [1630](1630-the-longest-frames-are-kept-with-what-took-them.md) | The longest frames are kept with what took them |
 | [1631](1631-a-step-of-a-job-takes-a-page-a-few-milliseconds.md) | A step of a job takes a page a few milliseconds |
+| [1720](1720-experiments-are-described-in-a-text-file.md) | An experiment on the town is a text file, and its results are tables |
+| [1721](1721-what-an-experiment-changes-in-the-town.md) | What an experiment changes in the town is a rule or a happening |

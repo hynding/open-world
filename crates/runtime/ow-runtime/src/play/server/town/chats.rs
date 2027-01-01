@@ -119,6 +119,7 @@ impl Person {
         self.line.clone_from(&stretch.line);
         self.stops = stretch.stops;
         self.on_wide_path = stretch.is_wide_path();
+        self.on_path = stretch.kind == ow_built::RoadKind::Path;
         self.walker = stretch.walker(forward, 1.0, self.walker.speed_m_s);
         self.walker.along_m = along_m;
     }
