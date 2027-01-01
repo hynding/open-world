@@ -613,3 +613,5 @@ core crate, and any exception to the engineering standards.
 | [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
 | [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
 | [1390](1390-names-give-way-to-what-a-player-is-told.md) | The names of streets and shops give way to what a player is told |
+| [1430](1430-what-is-out-of-reach-is-passed-over-first.md) | What is surely out of reach is passed over before it is measured |
+| [1431](1431-what-dies-away-in-a-note-is-multiplied-on.md) | What dies away in a note is multiplied on |
