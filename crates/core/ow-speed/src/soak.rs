@@ -8,6 +8,10 @@ use std::fmt::Write;
 const HEAD: &str = "ow-soak 1";
 /// The fewest minutes from which growth is read.
 const FEWEST_MINUTES: usize = 8;
+/// The share of the growth over half the run that has to fall into its last quarter for it to
+/// be called growth. What is never let go puts half of it there; a world that changed once,
+/// such as by the hour or by where somebody is, puts nothing there.
+const STILL_GROWING: f64 = 0.25;
 
 /// What one minute of the world was like.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -107,7 +111,8 @@ impl SoakLog {
 
     /// How each watched value grew. What is low is compared, as what is held rises and falls
     /// with where somebody is, and only what is never let go raises the lows. The first
-    /// quarter is left out, in which everything fills. A value that is no number is too much.
+    /// quarter is left out, in which everything fills, and what rose once and then stayed does
+    /// not count. A value that is no number is too much.
     /// `None` for a run that is too short to say.
     pub fn growth(&self, limits: &SoakLimits) -> Option<Vec<Growth>> {
         if self.minutes.len() < FEWEST_MINUTES {
@@ -115,12 +120,14 @@ impl SoakLog {
         }
         let grown = limits.watched.iter().filter_map(|(name, room)| {
             let (from, to) = (self.low(name, 1)?, self.low(name, 3)?);
+            let between = self.low(name, 2)?;
             let most = from + (from.abs() * limits.share).max(*room);
             Some(Growth {
                 name: name.clone(),
                 from,
                 to,
-                is_too_much: !to.is_finite() || to > most,
+                is_too_much: !to.is_finite()
+                    || (to > most && to - between >= (to - from) * STILL_GROWING),
             })
         });
         Some(grown.collect())
@@ -171,6 +178,19 @@ mod tests {
             "{growth:?}"
         );
         assert_eq!(run(5, 1.0).growth(&limits()), None);
+    }
+
+    #[test]
+    fn what_rose_once_and_stayed_is_no_growth() {
+        let mut log = run(240, 0.0);
+        for minute in log.minutes.iter_mut().skip(110) {
+            for value in minute.values.values_mut() {
+                *value *= 1.5;
+            }
+        }
+        let growth = log.growth(&limits()).unwrap();
+        assert!(growth[0].to > growth[0].from * 1.4);
+        assert!(growth.iter().all(|one| !one.is_too_much), "{growth:?}");
     }
 
     #[test]
