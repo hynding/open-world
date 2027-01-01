@@ -4,11 +4,14 @@
 //! behind this port. It has two halves: [`PlatformPort`], which the core
 //! queries each frame, and [`HostPort`], which owns the frame loop and calls
 //! the application back once per frame. Beside them, a [`FilePort`] passes files
-//! between a player and the game, where the platform has somewhere to put them.
+//! between a player and the game, where the platform has somewhere to put them, and a
+//! [`DevicePort`] says how the device is doing.
 
+mod device;
 mod files;
 mod input;
 
+pub use device::{DevicePort, FAULT_NAME, MAX_NOTE_BYTES, Power, Vitals};
 pub use files::{FileError, FilePort, MAX_TAKEN, MAX_TAKEN_BYTES, TakenFile, is_plain_file_name};
 pub use input::{GamepadAxis, GamepadButton, InputEvent, Key, PointerButton, TouchPhase};
 
