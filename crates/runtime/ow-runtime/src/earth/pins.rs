@@ -1,7 +1,9 @@
 //! Pins the player puts on the map, and how far apart they are.
 
+use crate::earth::friends::{FRIEND_COLOR, MARK_COLOR, overlap};
 use crate::earth::guide::ShopSign;
-use crate::earth::labels::project;
+use crate::earth::labels::{NAME_COLOR, project};
+use crate::play::text_width_px;
 use ow_geo::{Geodetic, great_circle_distance_m};
 use ow_math::DVec3;
 use ow_port_platform::{InputEvent, PointerButton, Viewport};
@@ -84,6 +86,48 @@ pub(super) fn covers(placed: &PlacedWidget) -> Option<[f32; 4]> {
     let [left, top] = placed.offset_px;
     let width = text.chars().count() as f32 * size_px * LETTER_WIDTH;
     Some([left, top, left + width, top + size_px])
+}
+
+/// Takes away the names of the town that would be read through what a player is told at the
+/// sides of a window so many logical pixels wide and high, such as their speed, the small map
+/// and the buttons of a touch screen: neither could be read. Pins, marks and the names of
+/// people, which have colours of their own, stay, for they also say where something is.
+pub(super) fn clear_of_told<'a>(
+    names: &mut Vec<PlacedWidget>,
+    told: impl Iterator<Item = &'a PlacedWidget>,
+    (wide_px, high_px): (f32, f32),
+) {
+    let taken: Vec<[f32; 4]> = told
+        .filter_map(|placed| {
+            let (wide, high) = match &placed.widget {
+                Widget::Text { text, size_px, .. } => (text_width_px(text, *size_px), *size_px),
+                Widget::Image {
+                    width_px,
+                    height_px,
+                    ..
+                } => (*width_px as f32, *height_px as f32),
+                Widget::Button { .. } | Widget::Progress { .. } => return None,
+            };
+            let [x, y] = placed.offset_px;
+            let (left, top) = match placed.anchor {
+                Anchor::TopLeft => (x, y),
+                Anchor::TopRight => (wide_px + x - wide, y),
+                Anchor::BottomRight => (wide_px + x - wide, high_px + y - high),
+                _ => return None,
+            };
+            Some([left, top, left + wide, top + high])
+        })
+        .collect();
+    let says_where = |name: &PlacedWidget| match &name.widget {
+        Widget::Text { color, .. } => {
+            [PIN_COLOR, MARK_COLOR, FRIEND_COLOR, NAME_COLOR].contains(color)
+        }
+        _ => true,
+    };
+    names.retain(|name| {
+        says_where(name)
+            || covers(name).is_none_or(|place| !taken.iter().any(|other| overlap(&place, other)))
+    });
 }
 
 /// The place on the ground seen at a point of the screen, in logical pixels from
@@ -305,6 +349,48 @@ mod tests {
             34.01, -118.5, height_m, 0.0, -89.0,
         ))
         .view(SCREEN)
+    }
+
+    #[test]
+    fn no_name_is_read_through_what_a_player_is_told() {
+        let text = |anchor, offset_px, text: &str| PlacedWidget {
+            anchor,
+            offset_px,
+            widget: Widget::Text {
+                text: text.to_owned(),
+                size_px: 16.0,
+                color: [1.0; 4],
+            },
+        };
+        let map = PlacedWidget {
+            anchor: Anchor::BottomRight,
+            offset_px: [-12.0, -60.0],
+            widget: Widget::Image {
+                width_px: 150,
+                height_px: 150,
+                revision: 0,
+                rgba: Vec::new().into(),
+            },
+        };
+        let told = [
+            text(Anchor::TopLeft, [12.0, 70.0], "0.0 m/s"),
+            text(Anchor::TopRight, [-12.0, 40.0], "12:00"),
+            map,
+        ];
+        let name = |x, y| text(Anchor::TopLeft, [x, y], "Dune Goods");
+        let mut pin = name(40.0, 78.0);
+        if let Widget::Text { color, .. } = &mut pin.widget {
+            *color = PIN_COLOR;
+        }
+        let mut names = vec![
+            pin.clone(),
+            name(40.0, 78.0),
+            name(700.0, 45.0),
+            name(600.0, 420.0),
+            name(40.0, 100.0),
+        ];
+        clear_of_told(&mut names, told.iter(), (800.0, 600.0));
+        assert_eq!(names, [pin, name(40.0, 100.0)]);
     }
 
     #[test]

@@ -43,12 +43,7 @@ pub struct DeckReport {
 }
 
 fn saved(session: &Session) -> Result<SaveGame, String> {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<SaveGame>())
-        .cloned()
-        .ok_or_else(|| "the session keeps no save".to_owned())
+    session.saved()
 }
 
 /// How near a friend somebody who joins them on a deck is put, in metres.

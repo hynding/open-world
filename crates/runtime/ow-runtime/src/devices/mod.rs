@@ -1480,7 +1480,9 @@ mod tests {
         let aside = Aside::default();
         let moment = Moment::of(Some(&walking), Viewport::default(), &aside);
         let mut read = |input: &[InputEvent]| {
-            devices.read(input, &moment, 0.1, &settings, (false, false)).1
+            devices
+                .read(input, &moment, 0.1, &settings, (false, false))
+                .1
         };
         read(&[touch(1, TouchPhase::Started, 500.0, 450.0)]);
         let moving = read(&[touch(1, TouchPhase::Moved, 540.0, 410.0)]);
@@ -1568,6 +1570,10 @@ mod tests {
         assert!(has(&helicopter, "F"), "{helicopter:?}");
         let playing = labels(PlayerActivity::AtGame, "Press Q to throw");
         assert!(has(&playing, "Play") && !has(&playing, "Q"), "{playing:?}");
+        // Two at once: a finger holds the one while another taps the other.
+        let in_car = "Press E to get out, or C with E to sleep in the car";
+        let car = labels(PlayerActivity::Driving, in_car);
+        assert!(has(&car, "Out") && has(&car, "C"), "{car:?}");
     }
 
     #[test]

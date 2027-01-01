@@ -1085,6 +1085,13 @@ impl Client {
         self.session.board.clear();
     }
 
+    /// Adds the phrases of the world to the books the player reads by, a line
+    /// `ENGLISH = SAID` for each.
+    pub fn add_phrases(&mut self, language: crate::Language, phrases: &str) {
+        let books = std::mem::take(&mut self.settings.books);
+        self.settings.books = books.with(language, phrases);
+    }
+
     /// Tells the player something that comes from the host and not from
     /// the server.
     pub fn tell(&mut self, words: &str) {
@@ -2034,7 +2041,8 @@ impl Client {
             }
         }
         let mut on_screen = self.devices.widgets(&moment);
-        self.interpreter.speak(self.settings.language);
+        self.interpreter
+            .speak(self.settings.language, &self.settings.books);
         self.interpreter.label(&mut on_screen);
         let at_line = self.devices.at_line(&moment);
         let reworded = self

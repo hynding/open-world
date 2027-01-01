@@ -10,11 +10,11 @@ use ow_character::Mode;
 use ow_entity::{Entity, World};
 use ow_games::{RING_HANGS_M, RINGS, RINGS_APART_M, RingSwing, RingSwinger, RingsRules};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
+use ow_math::{DQuat, DVec3, SeededRng, Transform};
 use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, Dents, StandIn};
+use ow_session::{Appearance, StandIn};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
@@ -441,7 +441,7 @@ impl PlayServer {
                 visitor.waits_s = rules.rests_least_s + more_s * rng.next_f64();
                 visitor.on = None;
                 row.rings[on.ring].1 = on.swing;
-                let look = figure(StandIn::Person, person_m, visitor.color);
+                let look = Appearance::figure(StandIn::Person, person_m, visitor.color);
                 let _ = context.world.insert(visitor.entity, look);
                 let facing_rad = row.along_rad + if visitor.way < 0.0 { PI } else { 0.0 };
                 let stands = Self::person_transform(row.under(on.ring), facing_rad);
@@ -457,7 +457,7 @@ impl PlayServer {
             if visitor.waits_s <= 0.0 && !is_used {
                 visitor.waits_s = 0.0;
                 visitor.on = Some(RingSwinger::on(visitor.ring));
-                let look = figure(StandIn::OnRings, person_m, visitor.color);
+                let look = Appearance::figure(StandIn::OnRings, person_m, visitor.color);
                 let _ = context.world.insert(visitor.entity, look);
             }
         }
@@ -547,7 +547,7 @@ impl PlayServer {
             };
             let foot = Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);
             let stands = Self::person_transform(foot, placed.along_rad);
-            let look = figure(StandIn::RingFrame, RING_FRAME_M, [1.0; 4]);
+            let look = Appearance::figure(StandIn::RingFrame, RING_FRAME_M, [1.0; 4]);
             let frame = spawn_replicated(context.world, stands, look).0;
             let mut row = Row {
                 foot,
@@ -560,7 +560,7 @@ impl PlayServer {
             };
             for ring in 0..RINGS {
                 let hangs = row.hangs(ring, 0.0, RING_HANGS_M + RING_UNDER_M, (1.0, 0.0));
-                let look = figure(StandIn::HandRing, HAND_RING_M, [1.0; 4]);
+                let look = Appearance::figure(StandIn::HandRing, HAND_RING_M, [1.0; 4]);
                 row.rings[ring].0 = spawn_replicated(context.world, hangs, look).0;
             }
             self.rings.out.insert(index, row);
@@ -586,7 +586,7 @@ impl PlayServer {
             }
             let color = COATS[rng.index(COATS.len())];
             let stands = Self::person_transform(row.under(0), row.along_rad);
-            let look = figure(StandIn::Person, person_m, color);
+            let look = Appearance::figure(StandIn::Person, person_m, color);
             row.visitor = Some(Visitor {
                 entity: spawn_replicated(context.world, stands, look).0,
                 color,
@@ -605,15 +605,5 @@ impl PlayServer {
                 ),
             );
         }
-    }
-}
-
-fn figure(kind: StandIn, size: Vec3, color: [f32; 4]) -> Appearance {
-    Appearance::Figure {
-        kind,
-        size,
-        color,
-        ground_drop: 0.0,
-        dents: Dents::NONE,
     }
 }

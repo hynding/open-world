@@ -48,12 +48,7 @@ pub struct QuakeReport {
 }
 
 fn quake(session: &Session) -> QuakeWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<QuakeWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 fn ask(session: &mut Session, magnitude: f64) -> Result<(), String> {

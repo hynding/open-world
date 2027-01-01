@@ -339,12 +339,7 @@ impl NetPort for HubNet {
     }
 
     fn send(&mut self, to: PeerId, delivery: Delivery, bytes: Vec<u8>) -> Result<(), NetError> {
-        if bytes.len() > MAX_MESSAGE_BYTES {
-            return Err(NetError::MessageTooLarge {
-                bytes: bytes.len(),
-                limit: MAX_MESSAGE_BYTES,
-            });
-        }
+        NetError::check_size(&bytes, MAX_MESSAGE_BYTES)?;
         let from = self.id;
         let mut hub = lock(&self.hub);
         // A client speaks only to the server, and the server to clients.

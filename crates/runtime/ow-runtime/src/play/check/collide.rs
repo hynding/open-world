@@ -47,12 +47,7 @@ pub struct CollideReport {
 }
 
 pub(super) fn traffic(session: &Session) -> TrafficWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<TrafficWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Where the car last run into is, in metres east and north of the start.
@@ -191,12 +186,7 @@ fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<Coll
     expect(moved_while_stopped_m < 0.05, || {
         format!("the car that was run into moved {moved_while_stopped_m:.2} m while stopped")
     })?;
-    let law = session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<LawWatch>())
-        .cloned()
-        .unwrap_or_default();
+    let law = session.watched::<LawWatch>();
     expect(law.warnings == 1, || {
         format!("nobody called the police: {law:?}")
     })?;

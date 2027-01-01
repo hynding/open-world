@@ -39,6 +39,19 @@ pub enum NetError {
     Transport(String),
 }
 
+impl NetError {
+    /// Refuses a message of more than `limit` bytes. Every adapter asks this before it sends.
+    pub fn check_size(bytes: &[u8], limit: usize) -> Result<(), Self> {
+        if bytes.len() > limit {
+            return Err(Self::MessageTooLarge {
+                bytes: bytes.len(),
+                limit,
+            });
+        }
+        Ok(())
+    }
+}
+
 impl fmt::Display for NetError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

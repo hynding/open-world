@@ -55,12 +55,7 @@ pub struct KnockReport {
 }
 
 pub(super) fn watch(session: &Session) -> ConflictWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<ConflictWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Gets into the car and drives at the nearest person on the street

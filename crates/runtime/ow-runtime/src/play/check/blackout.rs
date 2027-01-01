@@ -36,12 +36,7 @@ pub struct BlackoutReport {
 }
 
 fn seen<T: Copy + Default + ow_entity::Component>(session: &Session) -> T {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<T>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Has the mains go off for a while.

@@ -615,3 +615,12 @@ core crate, and any exception to the engineering standards.
 | [1515](1515-heights-are-measured-between-pins.md) | Heights are measured between pins |
 | [1516](1516-what-death-is-follows-from-a-rule.md) | What death is follows from a rule |
 | [1517](1517-the-storage-port-says-how-much-room-is-left.md) | The storage port says how much room is left |
+| [1370](1370-old-houses-come-down-and-new-ones-go-up.md) | Old houses come down and new ones go up over the years, following from the day |
+| [1371](1371-each-festival-has-its-own-food-and-games.md) | Each festival has its own food, throwing booths and something to guess |
+| [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |
+| [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
+| [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
+| [1390](1390-names-give-way-to-what-a-player-is-told.md) | The names of streets and shops give way to what a player is told |
+| [1410](1410-stunts-come-from-how-a-thing-rides.md) | Stunts come from how a thing rides, and are measured beside it |
+| [1411](1411-trouble-in-the-streets-uses-what-is-there.md) | Trouble in the streets uses the drivers, crews and figures that are there |
+| [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |

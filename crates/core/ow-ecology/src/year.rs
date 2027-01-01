@@ -250,7 +250,7 @@ mod tests {
     use ow_weather::{Climate, WeatherKind, WeatherRules};
 
     fn weather(rules: WeatherRules) -> WeatherModel {
-        WeatherModel::new(Climate::santa_monica(), 2024, rules)
+        WeatherModel::new(Climate::sample(), 2024, rules)
     }
 
     fn noon(year: i32, month: u32, day: u32) -> WorldTime {

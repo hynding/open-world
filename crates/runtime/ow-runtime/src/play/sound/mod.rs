@@ -9,6 +9,7 @@
 
 mod air;
 mod brought;
+mod camps;
 mod filmed;
 mod mixer;
 mod others;
@@ -16,15 +17,17 @@ mod outings;
 mod own;
 mod radio;
 mod scene;
+mod squares;
 mod talk;
 mod worn;
 
 pub(crate) use brought::LONGEST_S as LONGEST_MOD_SOUND_S;
 pub(crate) use filmed::{FILM_SOUND_HZ, FilmSound};
 pub use scene::{
-    Around, Block, Creek, Filmed, FixedSound, FromMods, Ride, Shut, SmallCall, SoundScene,
-    Underfoot,
+    Around, Block, Creek, Filmed, FixedSound, FromMods, Harbor, HouseWork, Ride, Shut, SmallCall,
+    SoundScene, Underfoot,
 };
+pub(crate) use squares::is_heard;
 
 use crate::ClientPorts;
 use crate::earth::TileInbox;
@@ -103,6 +106,7 @@ pub struct WorldSound {
     own: own::Own,
     others: others::Others,
     outings: outings::Outings,
+    camps: camps::Camps,
     air: air::Air,
     radios: radio::Radios,
     /// Whether the port has been told the volumes.
@@ -120,6 +124,7 @@ impl WorldSound {
             own: own::Own::default(),
             others: others::Others::default(),
             outings: outings::Outings::default(),
+            camps: camps::Camps::default(),
             air: air::Air::default(),
             radios: radio::Radios::default(),
             is_set_up: false,
@@ -225,7 +230,10 @@ impl WorldSound {
             }
             let has_music = self.radios.has_the_street();
             self.outings.sound(scene, has_music, &mut self.mixer);
-            self.air.sound(scene, &mut self.mixer);
+            self.camps.sound(scene, &mut self.mixer);
+            squares::sound(scene, &mut self.mixer);
+            self.air
+                .sound(scene, self.others.standing(), &mut self.mixer);
             self.hear_noises(scene);
             self.mixer.brought.sound(scene, audio);
         }

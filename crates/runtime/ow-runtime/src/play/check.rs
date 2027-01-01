@@ -164,6 +164,7 @@ mod quake;
 mod race;
 mod ragdoll;
 mod railway;
+mod rebuilding;
 mod refresh;
 mod refuel;
 mod rejoin;
@@ -199,8 +200,10 @@ mod sound;
 mod sport;
 mod stands;
 mod station_bays;
+mod street_trouble;
 mod strike;
 mod stuck;
+mod stunts;
 mod sub;
 mod surf;
 mod surge;
@@ -379,6 +382,7 @@ pub use quake::{QuakeReport, check_quake};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use railway::{RailwayReport, check_railway};
+pub use rebuilding::{RebuildingReport, check_rebuilding};
 pub use refresh::{RefreshReport, check_refresh};
 pub use refuel::{RefuelReport, check_refuel};
 pub use rejoin::{RejoinReport, check_rejoin};
@@ -409,8 +413,10 @@ pub use sound::{SoundReport, check_sound};
 pub use sport::{SportReport, check_sport};
 pub use stands::{StandsReport, check_stands};
 pub use station_bays::{StationBaysReport, check_station_bays};
+pub use street_trouble::{StreetTroubleReport, check_street_trouble};
 pub use strike::{StrikeReport, check_strike};
 pub use stuck::{StuckReport, check_stuck};
+pub use stunts::{StuntReport, check_stunts};
 pub use sub::{SubReport, check_sub};
 pub use surf::{SurfReport, check_surf};
 pub use surge::{SurgeReport, check_surge};
@@ -732,6 +738,8 @@ pub(super) struct Coast {
     bus_road: bool,
     /// Whether houses stand along a street north of the start.
     homes: bool,
+    /// What the house is built for.
+    house_purpose: ow_built::Purpose,
     /// Whether they are the buildings of a school instead.
     school: bool,
     /// How far north of the start the middle of a tall building of offices is, in metres.
@@ -886,6 +894,7 @@ impl Coast {
             grounds: Vec::new(),
             bus_road: false,
             homes: false,
+            house_purpose: ow_built::Purpose::Other,
             school: false,
             offices_north_m: None,
             driveway: false,
@@ -991,6 +1000,7 @@ impl Coast {
     fn house(&self) -> Building {
         Building {
             height_m: self.house_height_m,
+            purpose: self.house_purpose,
             ..self.block(HOUSE_EAST_M, HOUSE_NORTH_M)
         }
     }
@@ -2506,6 +2516,24 @@ impl Moment {
 }
 
 impl Session {
+    /// What the server keeps count of in a `T`, or an empty one when it keeps none.
+    fn watched<T: Clone + Default + Send + Sync + 'static>(&self) -> T {
+        let server = self.simulation.server();
+        server
+            .and_then(|server| server.world().resource::<T>())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The save the session keeps.
+    fn saved(&self) -> Result<ow_session::SaveGame, String> {
+        let server = self.simulation.server();
+        server
+            .and_then(|server| server.world().resource::<ow_session::SaveGame>())
+            .cloned()
+            .ok_or_else(|| "the session keeps no save".to_owned())
+    }
+
     /// Begins free play at the coast's start on `physics`, with everything
     /// else a null adapter. `adjust` may change how the session starts.
     fn start(

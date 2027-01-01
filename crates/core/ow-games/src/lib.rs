@@ -1,5 +1,5 @@
 //! Games people play with a ball or at a board, those of a pier and its arcade, laps on a
-//! running track, and playgrounds.
+//! running track, playgrounds, and stunts.
 //!
 //! A game here knows its court, its ball, its rules and how someone who
 //! knows it plays. It knows nothing of the world around the court: whoever
@@ -12,6 +12,7 @@ mod laps;
 mod pier;
 mod playground;
 mod rings;
+mod stunts;
 mod tennis;
 mod volleyball;
 
@@ -32,6 +33,7 @@ pub use playground::{
     PlaygroundRules, SEESAW_MOST_RAD, SWING_LONG_M, SeatSwing, SeesawPlank, SlideRun,
 };
 pub use rings::{RING_HANGS_M, RINGS, RINGS_APART_M, RingSwing, RingSwinger, RingsRules};
+pub use stunts::{Doing, Moved, Stunt, StuntBests, StuntCounts, StuntKind, StuntTally};
 pub use tennis::{
     RALLIERS, Rallier, Stroke, Tennis, TennisEvent, TennisFault, TennisPhase, TennisRules,
 };

@@ -66,12 +66,7 @@ pub struct StrikeReport {
 }
 
 pub(super) fn resource<T: Clone + Default + ow_entity::Component>(session: &Session) -> T {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<T>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// The way to the nearest of some places on the street: metres east and north.

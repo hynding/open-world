@@ -411,7 +411,7 @@ pub fn check_codec(port: &dyn CodecPort) -> Report {
     let mut report = Report::new("codec");
     let formats = port.data_formats();
     let sample = Value::map([
-        ("name", "Pacific Palisades".into()),
+        ("name", "Sample village".into()),
         ("count", Value::Int(-42)),
         ("ratio", Value::Float(0.375)),
         ("flag", Value::Bool(true)),

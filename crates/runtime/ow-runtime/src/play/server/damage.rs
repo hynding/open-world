@@ -12,6 +12,7 @@
 
 mod by_hand;
 mod by_shot;
+pub(super) mod windfall;
 pub(super) use by_shot::{Glass, PaneKey};
 
 use super::PlayServer;
@@ -1496,12 +1497,6 @@ impl PlayServer {
     /// Everything in the world that is not as built.
     pub fn damage(&self) -> &DamageBook {
         &self.damage.book
-    }
-
-    /// How many trees near the players have trunks to run into, and how
-    /// many loose pieces of broken things are in the world.
-    pub fn trunks_and_pieces(&self) -> (usize, usize) {
-        (self.damage.trunk_count(), self.damage.piece_count())
     }
 
     /// Notes the speed a car was put down with, in metres per second,

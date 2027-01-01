@@ -26,6 +26,17 @@ rule_struct! {
         crowds: 1.6,
         /// How many days before it begins people speak of it.
         spoken_of_days: 6.0,
+        /// 1 has stalls with games among the others; 0 has none.
+        games: 1.0,
+        /// What a try at the guessing game costs, in dollars.
+        guess_price: 2.0,
+        /// 1 ends each with fireworks on its last evening; 0 has none. Where every day is a
+        /// festival every evening has them.
+        fireworks: 1.0,
+        /// The hour of the day at which the fireworks begin.
+        fireworks_hour: 21.0,
+        /// How long they go on, in minutes of the world.
+        fireworks_minutes: 10.0,
     }
 }
 
@@ -71,6 +82,16 @@ impl Festival {
         }
     }
 
+    /// The word in the catalogue for what its stalls sell.
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::Lanterns => "lanterns",
+            Self::Blossom => "blossom",
+            Self::Seaside => "seaside",
+            Self::Harvest => "harvest",
+        }
+    }
+
     /// What people say while it is held.
     pub fn is_on_words(self) -> &'static str {
         match self {
@@ -90,6 +111,16 @@ impl Festival {
             Self::Blossom => "News: The Blossom Festival begins today. There are stalls and music.",
             Self::Seaside => "News: The Seaside Festival begins today. There are stalls and music.",
             Self::Harvest => "News: The Harvest Festival begins today. There are stalls and music.",
+        }
+    }
+
+    /// What the phones tell on its last day.
+    pub fn ends_words(self) -> &'static str {
+        match self {
+            Self::Lanterns => "News: The Lantern Festival ends tonight with fireworks.",
+            Self::Blossom => "News: The Blossom Festival ends tonight with fireworks.",
+            Self::Seaside => "News: The Seaside Festival ends tonight with fireworks.",
+            Self::Harvest => "News: The Harvest Festival ends tonight with fireworks.",
         }
     }
 
@@ -148,6 +179,22 @@ impl FestivalRules {
         })
     }
 
+    /// The festival that ends with fireworks on the evening of a day, counted from 1 January
+    /// 1970.
+    pub fn closes_on(&self, day: i64) -> Option<Festival> {
+        let is_last = self.every_day >= 0.5 || day.rem_euclid(DAYS_A_WEEK) == *DAYS.end();
+        self.on(day).filter(|_| is_last && self.fireworks >= 0.5)
+    }
+
+    /// The festival whose fireworks are let off at a moment of local time, counted in hours
+    /// since 1 January 1970, where the weather allows them.
+    pub fn fireworks_at(&self, local_hours: f64) -> Option<Festival> {
+        let since = local_hours.rem_euclid(24.0) - self.fireworks_hour;
+        let is_time = (0.0..self.fireworks_minutes.max(0.0) / 60.0).contains(&since);
+        self.closes_on((local_hours / 24.0).floor() as i64)
+            .filter(|_| is_time)
+    }
+
     /// The festival that begins within the days that people speak of it.
     pub fn is_coming(&self, day: i64) -> Option<Festival> {
         let days = self.spoken_of_days.clamp(0.0, 30.0) as i64;
@@ -190,6 +237,12 @@ mod tests {
                 assert!(three.iter().all(|(_, which)| *which == festival));
                 assert_eq!(three[0].0.rem_euclid(7), 1);
                 assert_eq!(three[2].0 - three[0].0, 2);
+                // The fireworks are on the last evening.
+                let evening = |day: i64| rules.fireworks_at(day as f64 * 24.0 + 21.1);
+                assert_eq!(evening(three[2].0), Some(festival));
+                assert_eq!((evening(three[1].0), evening(three[2].0 + 1)), (None, None));
+                let late = rules.fireworks_at(three[2].0 as f64 * 24.0 + 21.3);
+                assert_eq!(late, None);
                 for ahead in 1..=6 {
                     assert_eq!(rules.is_coming(three[0].0 - ahead), Some(festival));
                 }
@@ -220,6 +273,7 @@ mod tests {
             assert_eq!(Festival::of_number(festival.number()), Some(festival));
             assert!(festival.is_on_words().contains(festival.name()));
             assert!(festival.begins_words().contains(festival.name()));
+            assert!(festival.ends_words().contains(festival.name()));
             assert!(festival.is_coming_words().contains(festival.name()));
         }
         assert_eq!(Festival::of_number(0), None);

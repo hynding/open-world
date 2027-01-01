@@ -20,7 +20,7 @@ pub(crate) use buttons::{BUTTONS, button_name};
 pub use ease::{Framing, Steadiness};
 pub use keys::{ACTIONS, KeyMap};
 pub(crate) use language::Interpreter;
-pub use language::Language;
+pub use language::{Language, Phrasebooks};
 pub use menu::{Menu, Pressed};
 pub(crate) use menu::{OUTINGS_FIRST, Stands, Todo, Whereabouts};
 pub use pads::{Curve, PadHand, PadProfile, Pads};
@@ -106,6 +106,8 @@ pub struct Settings {
     pub view_deg: u32,
     /// The language the game is read in.
     pub language: Language,
+    /// The books it is read by. They are not the player's to choose, and are not kept.
+    pub books: Phrasebooks,
     /// The units measures are read in.
     pub units: Units,
     /// How the world is heard.
@@ -170,6 +172,7 @@ impl Default for Settings {
             framing: Framing::Learning,
             view_deg: 55,
             language: Language::English,
+            books: Phrasebooks::default(),
             units: Units::Metric,
             hearing: Hearing::default(),
             look_percent: 100,
@@ -316,7 +319,7 @@ impl Settings {
 
     /// A line of the game as this player reads it: in their units and language.
     pub fn line(&self, text: &str) -> String {
-        self.language.line(&self.units.line(text))
+        self.books.line(self.language, &self.units.line(text))
     }
 
     /// Takes in settings kept as text. What is not there, or cannot be read,

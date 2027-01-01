@@ -41,12 +41,7 @@ pub struct SportReport {
 }
 
 fn watch(session: &Session) -> SportWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<SportWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Starts a session beside a ground for a game.

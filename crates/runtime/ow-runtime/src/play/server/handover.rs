@@ -23,7 +23,7 @@ use ow_session::{
     Across, Appearance, Guise, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn,
 };
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind};
-use ow_vehicles::{Bike, Boat, Dinghy, Flight, JetSki, Leap, Paddleboard, Sub, Windsurfer};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Leap, Paddleboard, Sub, Windsurfer};
 use std::collections::BTreeMap;
 
 /// How far past the edge of this server's area a player is before they
@@ -605,6 +605,7 @@ impl PlayServer {
                     injuries: ow_bodies::Injuries::default(),
                     fate: (0, false),
                     heat: 0.0,
+                    stunts: ow_games::StuntBests(handover.stunts),
                     left_s: seconds,
                     last_here_s: 0.0,
                     inventory,
@@ -876,6 +877,7 @@ impl PlayServer {
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),
+                stunts: player.stunts.bests.0,
                 homes: player.homes.clone(),
                 missions: self.kept_missions(player, true),
                 work: player.work.kept(seconds),
@@ -1042,7 +1044,7 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
         // It goes in its rider's bag.
         Craft::Skateboard(_) | Craft::Skates(_) => return None,
         Craft::Bike(bike)
-        | Craft::DirtBike { bike, .. }
+        | Craft::DirtBike(bike)
         | Craft::Cycle(bike)
         | Craft::DockCycle(bike)
         | Craft::Scooter(bike) => HandedRide {
@@ -1050,7 +1052,7 @@ fn handed_ride(craft: &Craft, height_m: f64, fuel: f64) -> Option<HandedRide> {
                 Craft::Cycle(_) => RideKind::Bicycle,
                 Craft::DockCycle(_) => RideKind::DockBicycle,
                 Craft::Scooter(_) => RideKind::Scooter,
-                Craft::DirtBike { .. } => RideKind::DirtBike,
+                Craft::DirtBike(_) => RideKind::DirtBike,
                 _ => RideKind::Motorcycle,
             },
             heading_rad: bike.heading_rad,
@@ -1156,16 +1158,12 @@ pub(super) fn arriving_craft(ride: &HandedRide, height_m: f64) -> Craft {
     let at = DVec3::new(0.0, height_m, 0.0);
     let speed_m_s = f64::from(ride.speed_m_s);
     let bike = Bike {
-        heading_rad: ride.heading_rad,
         speed_m_s,
-        lean_rad: 0.0,
+        ..Bike::new(ride.heading_rad)
     };
     match ride.kind {
         RideKind::Motorcycle => Craft::Bike(bike),
-        RideKind::DirtBike => Craft::DirtBike {
-            bike,
-            flight: Flight::default(),
-        },
+        RideKind::DirtBike => Craft::DirtBike(bike),
         RideKind::Bicycle => Craft::Cycle(bike),
         RideKind::DockBicycle => Craft::DockCycle(bike),
         RideKind::Scooter => Craft::Scooter(bike),
@@ -1271,10 +1269,7 @@ mod tests {
             Craft::Windsurfer(surfer),
             Craft::Sub(sub),
             Craft::Bike(bike),
-            Craft::DirtBike {
-                bike,
-                flight: Flight::default(),
-            },
+            Craft::DirtBike(bike),
             Craft::Cycle(bike),
             Craft::DockCycle(bike),
             Craft::Scooter(bike),
@@ -1313,6 +1308,7 @@ mod tests {
                 in_use: Vec::new(),
                 errand: None,
                 regard: Vec::new(),
+                stunts: ow_session::KeptStunts::default(),
                 homes: Vec::new(),
                 company: Vec::new(),
                 missions: ow_session::KeptMissions::default(),
