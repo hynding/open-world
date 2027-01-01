@@ -403,6 +403,11 @@ impl PlayControls {
         self.typed_for(Spelling::Seeking)
     }
 
+    /// The line being typed for something of the player's own, while one is.
+    pub fn writing(&self) -> Option<&str> {
+        self.typed_for(Spelling::Writing)
+    }
+
     fn typed_for(&self, spelling: Spelling) -> Option<&str> {
         self.typing.as_deref().filter(|_| self.spells == spelling)
     }
@@ -495,7 +500,10 @@ impl PlayControls {
                 match self.spells {
                     Spelling::Finding => self.asked = text,
                     Spelling::Saying => self.said = text.filter(|text| !text.trim().is_empty()),
-                    Spelling::Naming | Spelling::Telling | Spelling::Seeking => self.named = text,
+                    Spelling::Naming
+                    | Spelling::Telling
+                    | Spelling::Seeking
+                    | Spelling::Writing => self.named = text,
                 }
             }
             Key::Escape => {
@@ -512,7 +520,7 @@ impl PlayControls {
                     self.spells = Spelling::Finding;
                     *text = text.chars().take(MAX_SEARCH_CHARS).collect();
                 }
-                Spelling::Naming | Spelling::Telling | Spelling::Seeking => {}
+                Spelling::Naming | Spelling::Telling | Spelling::Seeking | Spelling::Writing => {}
             },
             Key::Backspace => {
                 text.pop();
@@ -526,6 +534,7 @@ impl PlayControls {
                     Spelling::Saying => ow_session::MAX_CHAT_CHARS,
                     Spelling::Naming => ow_scenario::MAX_TITLE_CHARS,
                     Spelling::Telling => ow_mods::LONGEST_LINE,
+                    Spelling::Writing => ow_scenario::MAX_TALK_CHARS,
                 };
                 // The names of the map and of the player's own things are in Latin letters.
                 let arabic = (self.in_arabic && self.spells.is_in_own_language())

@@ -1,4 +1,7 @@
-//! Challenges that players make, as they are asked for, shown and kept.
+//! Challenges and missions that players make, as they are asked for, shown and kept.
+//!
+//! A mission is shared, begun and taken down like a challenge, and is one of them wherever
+//! this speaks of challenges.
 //!
 //! A player sends a server a [`ChallengeAsk`]: to begin a challenge of their
 //! own, or one that is shared there, to leave it, or to share one with
@@ -105,8 +108,13 @@ pub struct SharedChallenge {
     pub by: String,
     /// Whether the player who is told may take it down.
     pub own: bool,
-    /// How many places it leads to, without the start line.
+    /// How many places it leads to, without the start line; for a mission, how many scenes it
+    /// has.
     pub places: u32,
+    /// How many people a mission has.
+    pub people: u32,
+    /// How many ways a mission ends; 0 for what is none.
+    pub endings: u32,
     /// How long it is from place to place, in metres.
     pub length_m: f32,
     /// The vehicle it puts out, if it does.
@@ -124,6 +132,15 @@ pub enum ChallengeNews {
     Copy(String),
     /// What came of something they asked for, in words.
     Said(String),
+    /// They are on the mission of this short name, which a player made.
+    MissionOn(String),
+    /// They are on none any more.
+    MissionOver {
+        /// The short name of the ending they came to, if it was not broken off.
+        ending: Option<String>,
+        /// How long they were on it, in seconds.
+        seconds: f32,
+    },
 }
 
 impl ChallengeNews {
@@ -146,6 +163,18 @@ impl ChallengeNews {
                 w.u8(2);
                 w.string(words);
             }
+            Self::MissionOn(id) => {
+                w.u8(3);
+                w.string(id);
+            }
+            Self::MissionOver { ending, seconds } => {
+                w.u8(4);
+                w.bool(ending.is_some());
+                if let Some(ending) = ending {
+                    w.string(ending);
+                }
+                w.f32(*seconds);
+            }
         }
         w.into_bytes()
     }
@@ -167,6 +196,15 @@ impl ChallengeNews {
             }
             1 => Self::Copy(text(&mut r, MAX_SHARED_BYTES)?),
             2 => Self::Said(text(&mut r, MAX_SAID_BYTES)?),
+            3 => Self::MissionOn(text(&mut r, MAX_SAID_BYTES)?),
+            4 => Self::MissionOver {
+                ending: if r.bool()? {
+                    Some(text(&mut r, MAX_SAID_BYTES)?)
+                } else {
+                    None
+                },
+                seconds: Some(r.f32()?).filter(|s| s.is_finite()).unwrap_or(0.0),
+            },
             tag => return Err(WireError::UnknownTag(tag)),
         })
     }
@@ -178,7 +216,9 @@ impl SharedChallenge {
         w.string(&self.title);
         w.string(&self.by);
         w.bool(self.own);
-        w.varint(u64::from(self.places));
+        for count in [self.places, self.people, self.endings] {
+            w.varint(u64::from(count));
+        }
         w.f32(self.length_m);
         let vehicle = PropKind::ALL
             .iter()
@@ -196,12 +236,15 @@ impl SharedChallenge {
         const TITLE_BYTES: usize = MAX_TITLE_CHARS * 4;
         const NAME_BYTES: usize = MAX_NAME_CHARS * 4;
         let real = |v: f32| if v.is_finite() { v.max(0.0) } else { 0.0 };
+        let count = |r: &mut ByteReader<'_>| Ok(r.varint()?.min(u64::from(u32::MAX)) as u32);
         Ok(Self {
-            number: r.varint()?.min(u64::from(u32::MAX)) as u32,
+            number: count(r)?,
             title: text(r, TITLE_BYTES)?,
             by: text(r, NAME_BYTES)?,
             own: r.bool()?,
-            places: r.varint()?.min(u64::from(u32::MAX)) as u32,
+            places: count(r)?,
+            people: count(r)?,
+            endings: count(r)?,
             length_m: real(r.f32()?),
             vehicle: match r.u8()? {
                 0 => None,
@@ -487,12 +530,20 @@ impl ChallengeList {
                 .windows(2)
                 .map(|pair| distance_m(pair[0], pair[1]))
                 .sum();
+            let scenario = &shared.scenario;
+            let places = if scenario.is_mission() {
+                scenario.steps.len()
+            } else {
+                places.len().saturating_sub(1)
+            };
             SharedChallenge {
                 number: shared.number,
                 title: shared.scenario.title.clone(),
                 by: shared.owner.clone(),
                 own: Self::may_take_down(shared, token, moderates),
-                places: places.len().saturating_sub(1) as u32,
+                places: places as u32,
+                people: scenario.plot.cast.len() as u32,
+                endings: scenario.plot.endings.len() as u32,
                 length_m: length_m as f32,
                 vehicle: shared.scenario.props.first().map(|prop| prop.kind),
                 best: shared
@@ -547,6 +598,15 @@ mod tests {
             ChallengeNews::Board(list.board(7, false)),
             ChallengeNews::Copy("scenario a".to_owned()),
             ChallengeNews::Said("Shared.".to_owned()),
+            ChallengeNews::MissionOn("parcel".to_owned()),
+            ChallengeNews::MissionOver {
+                ending: None,
+                seconds: 3.5,
+            },
+            ChallengeNews::MissionOver {
+                ending: Some("kind".to_owned()),
+                seconds: 90.0,
+            },
         ] {
             let bytes = news.encode();
             assert_eq!(message_kind(&bytes), Some(MessageKind::ChallengeNews));
@@ -591,6 +651,20 @@ mod tests {
         assert_eq!(board[0].vehicle, Some(PropKind::Bicycle));
         assert!(list.board(9, true).iter().all(|row| row.own));
         assert!(list.board(0, false).iter().all(|row| !row.own));
+    }
+
+    #[test]
+    fn a_mission_is_shared_like_a_challenge() {
+        let text = "scenario parcel\ntitle The parcel\nstart 34 -118 0\n\
+                    cast ann 34 -118 0 | Ann\nend kind | Thank you.\n\
+                    step talk ann | Talk to Ann.\nsay Hello.\nanswer Hello.\n\
+                    step wait 5 | Wait.\nthen kind\n";
+        let mut list = ChallengeList::default();
+        list.share(7, "Ann", Scenario::from_player(text).unwrap())
+            .unwrap();
+        let row = list.board(7, false).remove(0);
+        assert_eq!((row.places, row.people, row.endings), (2, 1, 1));
+        assert_eq!(ChallengeList::parse(&list.to_text()), Ok(list));
     }
 
     #[test]

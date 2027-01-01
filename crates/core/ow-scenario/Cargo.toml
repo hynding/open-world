@@ -10,6 +10,7 @@ repository.workspace = true
 [dependencies]
 ow-games.workspace = true
 ow-rules.workspace = true
+ow-weather.workspace = true
 
 [lints]
 workspace = true

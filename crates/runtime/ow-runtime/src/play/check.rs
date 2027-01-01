@@ -134,6 +134,7 @@ mod lines;
 #[cfg(test)]
 mod looks;
 mod low;
+mod made_mission;
 mod mail;
 mod manners;
 mod market;
@@ -355,6 +356,9 @@ pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
+pub use made_mission::{
+    MadeMissionReport, MadeTogetherReport, check_made_mission, check_made_together,
+};
 pub use mail::{MailReport, check_mail};
 pub use manners::{MannersReport, check_manners};
 pub use market::{MarketReport, check_market};

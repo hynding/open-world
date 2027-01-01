@@ -161,7 +161,13 @@ impl PlayServer {
         else {
             return;
         };
-        let said = match unit.shop.buy_from(item, &mut player.inventory, &rules) {
+        let is_lent = player.jobs.lent(item) >= player.inventory.count(item);
+        let sold = if is_lent {
+            Err(TradeError::NotWanted(item.to_owned()))
+        } else {
+            unit.shop.buy_from(item, &mut player.inventory, &rules)
+        };
+        let said = match sold {
             Ok(receipt) => {
                 let paid = money_text(-receipt.paid_cents);
                 context.ports.telemetry.log(
@@ -175,6 +181,7 @@ impl PlayServer {
                 );
                 format!("{name}: here is {paid}.")
             }
+            Err(TradeError::NotWanted(_)) if is_lent => "That is only lent to you.".to_owned(),
             Err(TradeError::NotWanted(_)) => "That is not something we deal in.".to_owned(),
             Err(_) => return,
         };

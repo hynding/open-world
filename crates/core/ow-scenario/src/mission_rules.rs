@@ -22,5 +22,12 @@ rule_struct! {
         /// How fast somebody of a mission who is sent somewhere walks at the least, in metres
         /// per second: a brisk walk, so that who goes after them need not stand and wait.
         sent_walks_m_s: 2.4,
+        /// Who may have a mission that a player made change the weather and the hour and have
+        /// things happen on a server, which everybody there shares: 0 nobody, 1 moderators,
+        /// 2 everybody. In one's own world it always does.
+        made_events: 1.0,
+        /// 1 has a mission that a player made pay, and hand things over for good, on a server;
+        /// 0 leaves that out of it there.
+        made_pays: 0.0,
     }
 }

@@ -86,6 +86,7 @@ impl MissionPilot {
         match leaves {
             Leaves::Done | Leaves::Answer(_) => Some(step.goal),
             Leaves::Way(way) => step.ways.get(way).map(|way| way.goal),
+            Leaves::When(when) => self.mission.plot.whens.get(when).map(|when| when.goal),
         }
     }
 

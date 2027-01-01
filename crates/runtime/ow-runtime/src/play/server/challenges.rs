@@ -62,7 +62,7 @@ fn is_held(player: &Player) -> Option<&'static str> {
     None
 }
 
-fn tell(peer: PeerId, news: &ChallengeNews, context: &mut ServerContext<'_>) {
+pub(super) fn tell(peer: PeerId, news: &ChallengeNews, context: &mut ServerContext<'_>) {
     send(peer, news.encode(), context);
 }
 
@@ -77,7 +77,7 @@ fn send(peer: PeerId, bytes: Vec<u8>, context: &mut ServerContext<'_>) {
     }
 }
 
-fn say(peer: PeerId, words: &str, context: &mut ServerContext<'_>) {
+pub(super) fn say(peer: PeerId, words: &str, context: &mut ServerContext<'_>) {
     tell(peer, &ChallengeNews::Said(words.to_owned()), context);
 }
 
@@ -106,7 +106,7 @@ impl PlayServer {
     pub(super) fn step_challenges(&mut self, context: &mut ServerContext<'_>) {
         if let Some(playback) = &self.playback {
             for (peer, text) in playback.begins_now() {
-                match text.map(|text| Scenario::from_player(&text)) {
+                match text.map(|text| Scenario::parse(&text)) {
                     Some(Ok(scenario)) => {
                         let _ = self.begin_challenge(peer, scenario, None, context);
                     }
@@ -116,6 +116,7 @@ impl PlayServer {
             }
             return;
         }
+        self.begin_given(context);
         let asks = context
             .world
             .resource_mut::<ChallengeAsks>()
@@ -251,10 +252,10 @@ impl PlayServer {
 
     /// Takes a player to the start of a challenge and has them follow it. Fails, with words
     /// for them, where they or the challenge cannot.
-    fn begin_challenge(
+    pub(super) fn begin_challenge(
         &mut self,
         peer: PeerId,
-        scenario: Scenario,
+        mut scenario: Scenario,
         number: Option<u32>,
         context: &mut ServerContext<'_>,
     ) -> Result<(), String> {
@@ -275,6 +276,17 @@ impl PlayServer {
             return Err("The challenge begins too far from here".to_owned());
         }
         let place = self.free_beside(peer, place, start.heading_deg.to_radians());
+        let heading_rad = start.heading_deg.to_radians();
+        self.leave_made(peer, context);
+        if scenario.is_mission() {
+            self.leave_challenge(peer, context);
+            // What is left out of it where it is recorded was not there.
+            if self.playback.is_none()
+                && let Some(words) = self.fit_made(peer, &mut scenario, context)
+            {
+                say(peer, words, context);
+            }
+        }
         self.drop_mission(peer, context);
         self.let_go_of(peer, context);
         self.leave_props(peer);
@@ -285,6 +297,16 @@ impl PlayServer {
         let Some(player) = self.players.get_mut(&peer) else {
             return Ok(());
         };
+        player.aloft_m = start.aloft_m;
+        player.deck_m = start.deck_m;
+        if scenario.is_mission() {
+            let from = player.place;
+            self.put_at(peer, place, heading_rad);
+            self.begin_made(peer, scenario, from, (place, heading_rad), context);
+            let line = format!("a player begins the mission \"{title}\"");
+            context.ports.telemetry.log(Severity::Info, "play", &line);
+            return Ok(());
+        }
         let from = match &player.chosen {
             Some(chosen) if !player.world_known => chosen.from,
             _ => player.place,
@@ -294,10 +316,8 @@ impl PlayServer {
             course,
             from,
         });
-        player.aloft_m = start.aloft_m;
-        player.deck_m = start.deck_m;
         player.follow(scenario);
-        self.put_at(peer, place, start.heading_deg.to_radians());
+        self.put_at(peer, place, heading_rad);
         let line = format!("a player begins \"{title}\"");
         context.ports.telemetry.log(Severity::Info, "play", &line);
         Ok(())
@@ -306,6 +326,10 @@ impl PlayServer {
     /// Has a player follow what the session is about again, where they are. Whoever waits
     /// for ground that does not come is put back where they were.
     fn leave_challenge(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        if self.leave_made(peer, context) {
+            self.note_begun(peer, None, context);
+            return;
+        }
         let scenario = self.config.scenario.clone();
         let Some(player) = self.players.get_mut(&peer) else {
             return;
