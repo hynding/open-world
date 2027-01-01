@@ -7,12 +7,14 @@
 //! from one side of it to the other.
 
 use super::sharing::{ADA, BO, Two};
+use super::sound::were_heard;
 use super::{Coast, expect, lock};
 use crate::play::{DigWatch, MachineWatch, Yard, YardKind};
 use ow_built::{Building, BuiltTile, GeoPoint, OutdoorKind, Road, RoadKind, RoadPoint, Roof};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{NetId, PlayerActivity, PlayerInput};
+use ow_sound::NoiseKind;
 
 /// Where the yard is, in metres east and north of the start: its forklift stands to the left of
 /// that and its digger to the right.
@@ -337,6 +339,7 @@ fn crane(site: &mut Site) -> Result<Option<(f64, f64)>, String> {
     let from = site
         .load()
         .ok_or_else(|| format!("nothing is hooked up: {:?}", site.two.status(BO).prompt))?;
+    were_heard(site.two.table.server.world(), &[NoiseKind::CraneHorn])?;
     site.hold(
         "the pipes going up",
         BO,

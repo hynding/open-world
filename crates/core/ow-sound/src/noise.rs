@@ -216,6 +216,14 @@ pub enum NoiseKind {
 }
 
 impl NoiseKind {
+    /// Whether somebody says it, each in the voice they have.
+    pub fn is_spoken(self) -> bool {
+        matches!(
+            self,
+            Self::Says | Self::Asks | Self::Help | Self::Shout | Self::Argues
+        )
+    }
+
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
     const PLAIN: [(Self, Recipe); 82] = [

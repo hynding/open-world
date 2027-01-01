@@ -705,3 +705,4 @@ core crate, and any exception to the engineering standards.
 | [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
+| [1780](1780-a-bar-is-heard-by-its-guests.md) | Bars, quarters and machines are heard by what is seen of them |

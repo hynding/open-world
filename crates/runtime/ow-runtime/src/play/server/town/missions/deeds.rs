@@ -467,7 +467,9 @@ impl PlayServer {
                 }
             }
         }
-        self.traffic.direct_at(&asked, dt);
+        for at in self.traffic.direct_at(&asked, dt) {
+            self.noise.make(NoiseKind::WhistlePips, at, 0.0);
+        }
         for (peer, player) in &mut self.players {
             let directs = directing.iter().find(|(it, _)| it == peer);
             match directs {
@@ -700,6 +702,14 @@ impl PlayServer {
                     Some(put)
                         if run.is_none() || away_m > OBJECT_WITHIN_M.1 || put.broken != broken =>
                     {
+                        let is_mended = put.broken && run.is_some() && !broken;
+                        if is_mended
+                            && model == Prop::StandbyGenerator
+                            && let Some(at) = context.world.get::<Transform>(put.entity)
+                        {
+                            let at = at.translation;
+                            self.noise.make(NoiseKind::Starter, at, 0.0);
+                        }
                         take_down(put, context);
                         self.note_put(index, object, None);
                     }

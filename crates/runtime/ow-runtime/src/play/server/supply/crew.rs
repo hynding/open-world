@@ -40,6 +40,11 @@ pub(super) struct Crew {
 }
 
 impl Crew {
+    /// Whether they are there and at work.
+    pub(super) fn is_at_work(&self) -> bool {
+        self.works_s > 0.0
+    }
+
     /// Where they are, in Earth-centred metres, and whether they work.
     pub(super) fn seen(&self) -> (DVec3, bool) {
         (self.figure.place.to_ecef(), self.cone.is_some())

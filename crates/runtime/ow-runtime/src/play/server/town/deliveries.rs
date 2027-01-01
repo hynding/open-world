@@ -333,6 +333,11 @@ impl PlayServer {
             if let Some(delivery) = now.find(|delivery| delivery.shop == shop) {
                 delivery.left = delivery.left.saturating_sub(1);
                 delivery.pile_up(context.world);
+                if delivery.left > 0 {
+                    // The driver is back for the next.
+                    let at = delivery.pile.0.to_ecef();
+                    self.noise.make(NoiseKind::BoxUp, at, 0.0);
+                }
             }
         }
         for delivery in &self.town.deliveries.now {
@@ -452,6 +457,8 @@ impl PlayServer {
         player.brings_goods_to = Some(delivery.shop);
         delivery.left -= 1;
         delivery.pile_up(context.world);
+        let at = delivery.pile.0.to_ecef();
+        self.noise.make(NoiseKind::BoxUp, at, 0.0);
         true
     }
 }

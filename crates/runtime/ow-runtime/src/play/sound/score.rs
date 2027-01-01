@@ -8,7 +8,7 @@ use super::mixer::Mixer;
 use super::scene::SoundScene;
 use ow_port_audio::{AudioBus, AudioPort, PlayDesc, VoiceHandle};
 use ow_session::{PlayerActivity, PlayerStatus, Police};
-use ow_sound::{Follows, Mood, NoiseKind, SCORE_HZ, Score, Turn};
+use ow_sound::{Follows, Mood, SCORE_HZ, Score, Turn};
 
 /// How loud it is played beside the world, as a gain.
 const GAIN: f32 = 0.5;
@@ -212,11 +212,7 @@ impl Music {
         }
 
         let is_spoken = scene.noises.iter().any(|noise| {
-            let speaks = matches!(
-                noise.kind,
-                NoiseKind::Says | NoiseKind::Asks | NoiseKind::Help | NoiseKind::Shout
-            );
-            speaks && noise.at.distance(scene.ear.translation) < SPOKEN_WITHIN_M
+            noise.kind.is_spoken() && noise.at.distance(scene.ear.translation) < SPOKEN_WITHIN_M
         });
         self.since_spoken_s = since(self.since_spoken_s, is_spoken, SPOKEN_FOR_S, elapsed_s);
         let to = if self.since_spoken_s.is_some() {
