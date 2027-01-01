@@ -27,7 +27,7 @@ use crate::earth::dust::DustLayer;
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
-use crate::earth::flames::{Burns, Fire, FlameLayer, lit};
+use crate::earth::flames::{Burns, Fire, FlameLayer, lit, plumes_over};
 use crate::earth::flora::{KnownFineness, Land};
 use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
@@ -67,7 +67,7 @@ use crate::earth::seabed::SeabedLife;
 use crate::earth::signals::SignalLayer;
 use crate::earth::skins::SkinLayer;
 use crate::earth::skirting::SkirtingLayer;
-use crate::earth::sky::shimmer;
+use crate::earth::sky::{over_fires, shimmer};
 use crate::earth::small::{self, Haunts, SmallLife};
 use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
@@ -118,8 +118,8 @@ use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
 use ow_ocean::{SeaRules, SwellTrain, TideRules, mean_square_slope, white_share};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
-    Focus, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort,
-    SeaDesc,
+    Focus, InstanceDesc, InstanceHandle, MAX_PLUMES, MaterialDesc, MaterialHandle, MeshHandle,
+    Plume, RenderPort, SeaDesc,
 };
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
@@ -498,6 +498,8 @@ pub struct EarthViewer {
     footing: FootingLayer,
     headlights: HeadlightLayer,
     flames: FlameLayer,
+    /// The hot air over the fires of the last frame.
+    plumes: [Plume; MAX_PLUMES],
     small: SmallLife,
     pigeons: Pigeons,
     perchers: Perchers,
@@ -990,6 +992,7 @@ impl EarthViewer {
             footing: FootingLayer::default(),
             headlights: HeadlightLayer::default(),
             flames: FlameLayer::default(),
+            plumes: [Plume::NONE; MAX_PLUMES],
             small: SmallLife::default(),
             pigeons: Pigeons::default(),
             perchers: Perchers::default(),
@@ -2814,7 +2817,15 @@ impl EarthViewer {
                 let up = eye.normalize_or(DVec3::Y);
                 shimmer(weather, (over_m, coast_m), self.sun_rad, up, seconds)
             });
-        self.sky.set_shimmer(shimmer);
+        // Those of the frame before, which is as near as the eye can tell.
+        let plumes = if self.under_sea_m.is_none() {
+            self.plumes
+        } else {
+            [Plume::NONE; MAX_PLUMES]
+        };
+        let up = eye.normalize_or(DVec3::Y);
+        self.sky
+            .set_shimmer(over_fires(shimmer, plumes, up, seconds));
         let wavers = shimmer.map_or(0.0, |shimmer| f64::from(shimmer.wavers));
         let words = "sky: the air wavers over hot ground";
         self.begins_to_show(context, 0, wavers > 0.0, words);
@@ -4599,6 +4610,7 @@ impl ClientModule for EarthViewer {
                     .goes_off(noise.at, noise.energy_j, self.viewed_seconds);
             }
         }
+        self.plumes = plumes_over(&fires, eye, self.sky.weather());
         self.flames.update(
             context.ports,
             &fires,

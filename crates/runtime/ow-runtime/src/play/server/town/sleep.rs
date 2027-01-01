@@ -11,6 +11,7 @@ use super::Panel;
 use crate::ServerContext;
 use crate::dates::clock_text;
 use crate::play::server::{PlayServer, Player, PlayerInputs};
+use ow_geo::Geodetic;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::Police;
@@ -42,6 +43,26 @@ pub(in crate::play::server) struct Asleep {
     since_s: f64,
     /// How long ago the hours went by, in seconds, once they have.
     passed_s: Option<f64>,
+    bed: Bed,
+}
+
+/// Where somebody is seen while they sleep. They get up where they lay down in any case.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(in crate::play::server) enum Bed {
+    /// In a bed, on their back: where their feet are, on top of it, and the compass direction
+    /// from their head to them, in radians.
+    Seen(Geodetic, f64),
+    /// In a room that is not there to look into.
+    OutOfSight,
+    /// There is no bed: where they stand.
+    None,
+}
+
+impl Asleep {
+    /// Where they are seen.
+    pub(in crate::play::server) fn bed(&self) -> Bed {
+        self.bed
+    }
 }
 
 /// Who sleeps and what has come of it, kept as a resource of the server's world for checks
@@ -124,8 +145,8 @@ impl PlayServer {
         vec![line(5, Until::Morning), line(6, Until::Evening)]
     }
 
-    /// Has a player lie down to sleep. Returns why they cannot, if they cannot.
-    pub(super) fn falls_asleep(&mut self, peer: PeerId, until: Until) -> Option<String> {
+    /// Has a player lie down to sleep in a bed. Returns why they cannot, if they cannot.
+    pub(super) fn falls_asleep(&mut self, peer: PeerId, until: Until, bed: Bed) -> Option<String> {
         let police = self.police_status(peer, self.players.get(&peer)?);
         if matches!(police, Police::Sought { .. }) {
             return Some("You cannot sleep with the police after you.".to_owned());
@@ -137,6 +158,7 @@ impl PlayServer {
             until,
             since_s: 0.0,
             passed_s: None,
+            bed,
         });
         None
     }

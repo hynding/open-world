@@ -12,6 +12,7 @@
 //! is in trouble off a beach. Nobody dies of any of it.
 
 pub(super) mod crew;
+mod friend;
 mod helper;
 mod ropes;
 pub(super) mod spots;
@@ -242,6 +243,8 @@ pub(super) struct FarRescues {
     leaving: Vec<Crew>,
     /// Those who were stuck and walk off, with how long they have.
     freed: Vec<(Stranded, f64)>,
+    /// Those on their way up to the helicopter of a friend.
+    hauls: Vec<friend::Haul>,
     /// Until which second of play no lifeguard comes to a player unasked.
     left_alone: Vec<(PeerId, f64)>,
     watch: FarRescueWatch,
@@ -254,6 +257,7 @@ impl FarRescues {
             calls: Vec::new(),
             leaving: Vec::new(),
             freed: Vec::new(),
+            hauls: Vec::new(),
             left_alone: Vec::new(),
             watch: FarRescueWatch::default(),
         }
@@ -307,6 +311,7 @@ impl PlayServer {
         }
         self.step_leaving(dt, context);
         self.step_freed(dt, context);
+        self.step_hauls(dt, context);
         let calls = &self.far.calls;
         let stranded = calls.iter().find_map(|call| match &call.who {
             Who::Stranded(someone) => Some(someone),
@@ -1101,20 +1106,23 @@ impl PlayServer {
     fn carry(&mut self, call: &mut Call, feet: Geodetic, dt: f64) {
         match &mut call.who {
             Who::Stranded(someone) => someone.place = feet,
-            Who::Player(peer) => {
-                let Some(player) = self.players.get_mut(peer) else {
-                    return;
-                };
-                let (over_m, up_m) = apart(player.place, feet);
-                player.speed_m_s = (over_m / dt.max(1e-6)) as f32;
-                player.climb_m_s = (up_m / dt.max(1e-6)) as f32;
-                player.above_m = 0.0;
-                player.sprinting = false;
-                player.place = feet;
-                player.character.position = DVec3::new(0.0, feet.height_m, 0.0);
-                player.character.velocity = DVec3::ZERO;
-            }
+            Who::Player(peer) => self.is_carried_to(*peer, feet, dt),
         }
+    }
+
+    /// Has a player whom somebody has on a line or aboard be at a place, their feet there.
+    fn is_carried_to(&mut self, peer: PeerId, feet: Geodetic, dt: f64) {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let (over_m, up_m) = apart(player.place, feet);
+        player.speed_m_s = (over_m / dt.max(1e-6)) as f32;
+        player.climb_m_s = (up_m / dt.max(1e-6)) as f32;
+        player.above_m = 0.0;
+        player.sprinting = false;
+        player.place = feet;
+        player.character.position = DVec3::new(0.0, feet.height_m, 0.0);
+        player.character.velocity = DVec3::ZERO;
     }
 
     /// Shows a player whom a crew has: on the line, in tow or in the boat, and not at all
@@ -1453,6 +1461,9 @@ impl PlayServer {
 
     /// The use key where a crew or somebody stuck is. Returns whether it was for that.
     pub(super) fn use_far(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
+        if self.use_friend_line(peer, context) {
+            return true;
+        }
         let is_theirs = |call: &&mut Call| matches!(call.who, Who::Player(of) if of == peer);
         if let Some(call) = self.far.calls.iter_mut().find(is_theirs) {
             if call.has_them() {

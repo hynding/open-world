@@ -113,7 +113,7 @@ fn beside(at: GeoPoint, a: GeoPoint, b: GeoPoint) -> (f64, f64) {
     let share = (-(a.0 * way.0 + a.1 * way.1) / square).clamp(0.0, 1.0);
     let foot = (a.0 + way.0 * share, a.1 + way.1 * share);
     let is_left = way.1 * foot.0 - way.0 * foot.1 > 0.0;
-    let away_m = foot.0.hypot(foot.1);
+    let away_m = ow_math::hypot(foot.0, foot.1);
     (if is_left { away_m } else { -away_m }, share)
 }
 
@@ -426,7 +426,7 @@ impl LawnLayer {
                 let (latitude, longitude) =
                     patch.bounds().clamp(eye.latitude_rad, eye.longitude_rad);
                 let east = (longitude - eye.longitude_rad) * eye.latitude_rad.cos();
-                let away_m = (latitude - eye.latitude_rad).hypot(east) * MEAN_RADIUS_M;
+                let away_m = ow_math::hypot(latitude - eye.latitude_rad, east) * MEAN_RADIUS_M;
                 let keeps = if self.patches.contains_key(&patch) {
                     KEEPS
                 } else {

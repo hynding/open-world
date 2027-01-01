@@ -790,7 +790,7 @@ pub(crate) fn add_home(
                 add_splinters_in(mesh, &at, pane.hole);
             }
         }
-        let on = walls.windows(index, around.near);
+        let on = walls.finish(index, around.near);
         for piece in wall_pieces(length_m, 0.0, walls.height_m(), &outer) {
             mesh.windowed_wall(
                 on,

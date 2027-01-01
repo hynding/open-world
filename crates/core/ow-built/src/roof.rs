@@ -36,6 +36,57 @@ pub(crate) struct Wings {
     parts: Vec<(Plan, Plan)>,
 }
 
+/// How far from the roof of another wing a place has to be to be clear of it, in metres.
+const CLEAR_OF_M: f64 = 0.3;
+
+/// How wide a wing is across its ridge, in metres.
+fn width((least, most): &(Plan, Plan)) -> f64 {
+    (most.0 - least.0).min(most.1 - least.1)
+}
+
+/// One of the two long slopes of the roof of a wing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Slope {
+    /// The number of its wing.
+    part: usize,
+    /// From where to where the walls under it go along the ridge, in metres.
+    pub(crate) ends: Plan,
+    /// How far across the ridge is, in metres.
+    middle: f64,
+    /// One metre along the ridge and across it, east and north.
+    along: Plan,
+    aside: Plan,
+    /// Which side of the ridge it is on: 1 or -1.
+    side: f64,
+    /// How far the ridge is in from the wall, how high the wall is, in metres, and how much the
+    /// roof rises for each metre in.
+    half_m: f64,
+    foot_m: f64,
+    steep: f64,
+    /// How much shorter the ridge is than the wall at each end, in metres.
+    pub(crate) narrows_m: f64,
+    /// The way it looks, east and north, of length 1.
+    pub(crate) looks: Plan,
+    /// How long it is from over the wall up to the ridge, in metres.
+    pub(crate) long_m: f64,
+}
+
+impl Slope {
+    /// The place so far along the ridge, up the slope from over the wall and out from it, all
+    /// in metres: metres east, north and up.
+    pub(crate) fn at(&self, ahead_m: f64, up_m: f64, over_m: f64) -> (f64, f64, f64) {
+        let cos = 1.0 / hypot(1.0, self.steep);
+        let sin = self.steep * cos;
+        let out_m = self.half_m - up_m * cos + over_m * sin;
+        let across = self.middle + self.side * out_m;
+        (
+            self.along.0 * ahead_m + self.aside.0 * across,
+            self.along.1 * ahead_m + self.aside.1 * across,
+            self.foot_m + up_m * sin + over_m * cos,
+        )
+    }
+}
+
 /// The lines that walls are on, sorted, with those near each other as one.
 fn lines(mut values: Vec<f64>) -> Vec<f64> {
     values.sort_by(f64::total_cmp);
@@ -127,6 +178,75 @@ impl Wings {
         (is_whole && !parts.is_empty()).then_some(Self { along, parts })
     }
 
+    /// How much the roofs rise for each metre in from the walls, with the widest rising `rise_m`.
+    fn steepness(&self, rise_m: f64) -> f64 {
+        let widest = self.parts.iter().map(width).fold(0.0, f64::max);
+        rise_m / (widest / 2.0).max(NARROWEST_M / 2.0)
+    }
+
+    /// The two long slopes of the roof of each wing, over walls `foot_m` high, the widest
+    /// rising `rise_m`, in metres.
+    pub(crate) fn slopes(&self, (foot_m, rise_m): (f64, f64), is_hipped: bool) -> Vec<Slope> {
+        let steep = self.steepness(rise_m);
+        let (x, y) = self.along;
+        let mut slopes = Vec::with_capacity(self.parts.len() * 2);
+        for (part, (least, most)) in self.parts.iter().enumerate() {
+            let half_m = width(&(*least, *most)) / 2.0;
+            let is_long = most.0 - least.0 >= most.1 - least.1;
+            let (ends, middle, along, aside) = if is_long {
+                let middle = f64::midpoint(least.1, most.1);
+                ((least.0, most.0), middle, (x, y), (-y, x))
+            } else {
+                let middle = f64::midpoint(least.0, most.0);
+                ((least.1, most.1), middle, (-y, x), (x, y))
+            };
+            let narrows_m = if is_hipped {
+                half_m.min((ends.1 - ends.0) * LONGEST_HIP_SHARE)
+            } else {
+                0.0
+            };
+            for side in [1.0, -1.0] {
+                slopes.push(Slope {
+                    part,
+                    ends,
+                    middle,
+                    along,
+                    aside,
+                    side,
+                    half_m,
+                    foot_m,
+                    steep,
+                    narrows_m,
+                    looks: (aside.0 * side, aside.1 * side),
+                    long_m: half_m * hypot(1.0, steep),
+                });
+            }
+        }
+        slopes
+    }
+
+    /// Whether the roof of another wing is as high as a slope at a place of it, so far along
+    /// its ridge and up from the wall, in metres, or nearly.
+    pub(crate) fn is_over(&self, slope: &Slope, ahead_m: f64, up_m: f64) -> bool {
+        let (east, north, up) = slope.at(ahead_m, up_m, 0.0);
+        let x = east * self.along.0 + north * self.along.1;
+        let y = north * self.along.0 - east * self.along.1;
+        self.parts.iter().enumerate().any(|(part, (least, most))| {
+            let in_m = if most.0 - least.0 >= most.1 - least.1 {
+                (y - least.1).min(most.1 - y)
+            } else {
+                (x - least.0).min(most.0 - x)
+            };
+            let past_m = (least.0 - x)
+                .max(x - most.0)
+                .max(least.1 - y)
+                .max(y - most.1);
+            part != slope.part
+                && past_m < CLEAR_OF_M
+                && slope.foot_m + slope.steep * in_m > up - CLEAR_OF_M
+        })
+    }
+
     /// Adds the roofs of all wings, `foot_m` above the building's base, the
     /// widest rising `rise_m`, in metres.
     pub(crate) fn add_roofs(
@@ -137,12 +257,10 @@ impl Wings {
         is_hipped: bool,
         (roof, wall): (&Skin, [f32; 4]),
     ) {
-        let width = |(least, most): &(Plan, Plan)| (most.0 - least.0).min(most.1 - least.1);
-        let widest = self.parts.iter().map(width).fold(0.0, f64::max);
+        // The slope is the same on all, out to the end of the eaves.
+        let slope = self.steepness(rise_m);
         for part in &self.parts {
             let (least, most) = *part;
-            // The slope is the same on all, out to the end of the eaves.
-            let slope = rise_m / (widest / 2.0).max(NARROWEST_M / 2.0);
             let ridge_m = foot_m + slope * (width(part) / 2.0);
             let past = &roof.eaves;
             let eaves_m = foot_m - slope * past.out_m;

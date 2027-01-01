@@ -97,7 +97,7 @@ pub use race::RunWatch;
 pub use riders::RiderWatch;
 pub use rounds::RoundWatch;
 pub use sleep::SleepWatch;
-pub(super) use sleep::{Asleep, sleep_prompt};
+pub(super) use sleep::{Asleep, Bed, sleep_prompt};
 pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
@@ -2890,6 +2890,10 @@ impl PlayServer {
             .get(&peer)
             .is_some_and(|player| self.stance(player, person) == Stance::Wary);
         let said = match line {
+            6 => match self.gives_flower(peer, person, wary, context) {
+                Some(said) => said,
+                None => return,
+            },
             0..=2 | 4 if wary => say(&who, &Topic::Refusal),
             0 => {
                 self.note_deed(peer, person, Deed::Talked);
@@ -3016,6 +3020,9 @@ impl PlayServer {
                     lines.extend(self.hire_line(player, *person));
                 }
                 lines.push(format!("6 {}", asking::MORE));
+                if Self::flower_to_give(player).is_some() {
+                    lines.push(super::flowers::GIVE_LINE.to_owned());
+                }
                 lines.push("0 Walk away".to_owned());
                 lines
             }

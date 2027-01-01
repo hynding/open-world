@@ -329,6 +329,39 @@ impl PlayServer {
         }
     }
 
+    /// Has whoever of the town is nearest to a player, and free, call something out to them.
+    /// Returns whether anybody did.
+    pub(in crate::play::server) fn calls_out_to(
+        &mut self,
+        peer: PeerId,
+        line: &str,
+        within_m: f64,
+        seconds: f64,
+    ) -> bool {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return false;
+        };
+        let is_quiet = (player.said.as_ref()).is_none_or(|(_, until)| *until < seconds);
+        let near = (self.town.people.iter())
+            .filter(|person| person.is_free())
+            .map(|person| {
+                (
+                    person.place.to_ecef().distance(player.place.to_ecef()),
+                    person,
+                )
+            })
+            .filter(|(away_m, _)| *away_m < within_m)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        let (true, Some((_, person))) = (is_quiet, near) else {
+            return false;
+        };
+        let said = format!("{}: {line}", super::given(&person.identity));
+        player.said = Some((said, seconds + CALLS_FOR_S));
+        self.noise
+            .make(NoiseKind::Says, person.place.to_ecef(), 0.0);
+        true
+    }
+
     /// Has those near somebody a player does harm to remember it.
     pub(super) fn witnessed(&mut self, peer: PeerId, victim: u64) {
         let (daily, regard) = (self.town.daily, self.town.regard);

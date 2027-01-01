@@ -274,11 +274,11 @@ impl LandSurvey {
             barred_columns: (2.0 * half_m.0 / BAR_M).ceil() as usize + 1,
             in_town: bars.buildings >= TOWN_BUILDINGS,
         };
+        let east_m_per_rad = METRES_PER_RAD * center.latitude_rad.cos().max(0.01);
         let at = |east_m: f64, north_m: f64| {
             height_m(
                 center.latitude_rad + north_m / METRES_PER_RAD,
-                center.longitude_rad
-                    + east_m / (METRES_PER_RAD * center.latitude_rad.cos().max(0.01)),
+                center.longitude_rad + east_m / east_m_per_rad,
             )
         };
         let edge = MARGIN_STEPS as f64 * STEP_M;
@@ -315,18 +315,47 @@ impl LandSurvey {
         Some(survey)
     }
 
+    /// Where a point is, in metres east and north of the cell's south-west corner.
+    fn local(&self, point: GeoPoint) -> (f64, f64) {
+        let at = self.frame.to_local(
+            Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef(),
+        );
+        (at.x + self.half_m.0, -at.z + self.half_m.1)
+    }
+
+    /// Whether a line between two points, which bars so many metres around it, is plainly too
+    /// far off to bar any of the cell. Most are, and to place them to the centimetre takes a
+    /// while.
+    fn far_off(&self) -> impl Fn(&GeoPoint, &GeoPoint, f64) -> bool + use<> {
+        let center = self.cell.bounds().center();
+        let half_m = self.half_m;
+        let north_m = METRES_PER_RAD.to_radians();
+        let east_m = north_m * center.latitude_rad.cos();
+        let longitude_deg = center.longitude_rad.to_degrees();
+        let latitude_deg = center.latitude_rad.to_degrees();
+        let beside = |a_m: f64, b_m: f64, within_m: f64| {
+            // Places found so are out by a few metres in a kilometre.
+            let near_m = a_m.abs().min(b_m.abs());
+            (a_m > 0.0) == (b_m > 0.0) && near_m * 0.98 - 1.0 > within_m
+        };
+        move |a, b, reach_m| {
+            let east = |at: &GeoPoint| (at.longitude_deg - longitude_deg) * east_m;
+            let north = |at: &GeoPoint| (at.latitude_deg - latitude_deg) * north_m;
+            beside(east(a), east(b), half_m.0 + reach_m)
+                || beside(north(a), north(b), half_m.1 + reach_m)
+        }
+    }
+
     /// Notes the squares of the cell that are barred.
     fn note(&mut self, bars: &Bars) {
         let rows = (2.0 * self.half_m.1 / BAR_M).ceil() as usize + 1;
         self.barred = vec![false; self.barred_columns * rows];
-        let local = |point: GeoPoint| {
-            let at = self.frame.to_local(
-                Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0).to_ecef(),
-            );
-            (at.x + self.half_m.0, -at.z + self.half_m.1)
-        };
+        let is_far = self.far_off();
         for (a, b, reach_m) in &bars.kept_clear {
-            let (a, b) = (local(*a), local(*b));
+            if is_far(a, b, *reach_m) {
+                continue;
+            }
+            let (a, b) = (self.local(*a), self.local(*b));
             let square = |value: f64, count: usize| {
                 ((value / BAR_M).floor().max(0.0) as usize).min(count.saturating_sub(1))
             };
@@ -361,7 +390,8 @@ impl LandSurvey {
             }
         }
         for outline in &bars.covered {
-            let corners: Vec<(f64, f64)> = outline.iter().map(|corner| local(*corner)).collect();
+            let corners: Vec<(f64, f64)> =
+                outline.iter().map(|corner| self.local(*corner)).collect();
             let reach = |of: &dyn Fn(&(f64, f64)) -> f64, count: usize| {
                 let (least, most) = corners.iter().map(of).fold(
                     (f64::INFINITY, f64::NEG_INFINITY),
@@ -487,6 +517,36 @@ mod tests {
         let east_m = (longitude - center.longitude_rad) * METRES_PER_RAD * 0.83;
         let north_m = (latitude - center.latitude_rad) * METRES_PER_RAD;
         Some(200.0 + 0.1 * north_m + 0.5 * east_m.abs())
+    }
+
+    #[test]
+    fn only_what_bars_nothing_is_too_far_off_to_be_placed() {
+        let survey = LandSurvey::of(cell(), &Bars::default(), &canyon).unwrap();
+        let is_far = survey.far_off();
+        let center = cell().bounds().center();
+        let mut rng = ow_math::SeededRng::new(5);
+        let mut far = 0;
+        for _ in 0..20_000 {
+            let mut near = |by_deg: f64| {
+                GeoPoint::new(
+                    center.longitude_rad.to_degrees() + rng.range(-by_deg, by_deg),
+                    center.latitude_rad.to_degrees() + rng.range(-by_deg, by_deg),
+                )
+            };
+            let (a, b) = (near(0.003), near(0.02));
+            let reach_m = 6.0;
+            if is_far(&a, &b, reach_m) {
+                far += 1;
+                let (a, b) = (survey.local(a), survey.local(b));
+                assert!(
+                    a.0.max(b.0) + reach_m < 0.0
+                        || a.1.max(b.1) + reach_m < 0.0
+                        || a.0.min(b.0) - reach_m > 2.0 * survey.half_m.0
+                        || a.1.min(b.1) - reach_m > 2.0 * survey.half_m.1
+                );
+            }
+        }
+        assert!(far > 1_000, "{far}");
     }
 
     #[test]

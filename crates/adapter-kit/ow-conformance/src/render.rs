@@ -5,8 +5,8 @@ use ow_math::{DVec3, Transform};
 use ow_port_render::{
     BlockFormat, Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle,
     LightDesc, LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle,
-    MeshData, MeshHandle, ReadyMesh, Relief, RenderError, RenderPort, Ripple, SeaDesc, Shallows,
-    Shimmer, Slabs, Swell, TextureData, TextureFormat, TextureHandle,
+    MeshData, MeshHandle, Plume, ReadyMesh, Relief, RenderError, RenderPort, Ripple, SeaDesc,
+    Shallows, Shimmer, Slabs, Swell, TextureData, TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -613,6 +613,19 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
                 mirrors: 0.5,
                 up: ow_math::Vec3::Y,
                 seconds: 12.5,
+                plumes: [
+                    Plume {
+                        foot: DVec3::new(-2.5e6, -4.6e6, 3.5e6),
+                        top: DVec3::new(-2.5e6, -4.6e6, 3.5e6 + 9.0),
+                        wide_m: 2.0,
+                    },
+                    Plume {
+                        wide_m: f32::NAN,
+                        ..Plume::NONE
+                    },
+                    Plume::NONE,
+                    Plume::NONE,
+                ],
             }),
             ..EnvironmentDesc::default()
         });

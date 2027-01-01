@@ -7,7 +7,8 @@ use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
+    InstanceDesc, InstanceHandle, MAX_PLUMES, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
+    Plume, RenderPort,
 };
 use ow_weather::Weather;
 use std::f32::consts::{PI, TAU};
@@ -92,6 +93,55 @@ pub(crate) struct Fire {
     pub(crate) crown: DVec3,
     /// How wide its crown is from the middle, or a third of how high gas burns, in metres.
     pub(crate) radius_m: f32,
+}
+
+/// How near a fire has to be for the hot air over it to be seen, in metres.
+const TREMBLES_WITHIN_M: f64 = 450.0;
+/// How wide the hot air over a burning tree is and how high it rises over the middle of the
+/// crown, as shares of the radius of that, with so many metres more.
+const TREE_AIR_SHARE: (f32, f64) = (1.0, 5.0);
+const TREE_AIR_MORE_M: f64 = 5.0;
+/// The same over a flame of gas, as shares of the radius it is drawn with, and over gas that
+/// does not burn, in metres.
+const GAS_AIR_SHARE: (f32, f64) = (0.5, 6.0);
+const LEAK_AIR_M: (f32, f64) = (0.5, 1.6);
+/// How far the wind bends hot air over, in metres for each metre per second and each metre up.
+const AIR_BENDS_S: f64 = 0.08;
+
+/// The hot air over the fires nearest an eye, those first.
+pub(crate) fn plumes_over(
+    fires: &[Fire],
+    eye: DVec3,
+    weather: Option<&Weather>,
+) -> [Plume; MAX_PLUMES] {
+    let mut near: Vec<(f64, &Fire)> = fires
+        .iter()
+        .filter(|fire| fire.burns != Burns::Engine)
+        .map(|fire| (fire.crown.distance(eye), fire))
+        .filter(|(away_m, _)| *away_m < TREMBLES_WITHIN_M)
+        .collect();
+    near.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut plumes = [Plume::NONE; MAX_PLUMES];
+    for (plume, (_, fire)) in plumes.iter_mut().zip(near) {
+        let radius_m = f64::from(fire.radius_m);
+        let (wide_m, high_m) = match fire.burns {
+            Burns::Tree => (
+                fire.radius_m * TREE_AIR_SHARE.0,
+                radius_m * TREE_AIR_SHARE.1 + TREE_AIR_MORE_M,
+            ),
+            Burns::Gas => (fire.radius_m * GAS_AIR_SHARE.0, radius_m * GAS_AIR_SHARE.1),
+            Burns::Unlit | Burns::Engine => LEAK_AIR_M,
+        };
+        let (east, north) = weather.map_or((0.0, 0.0), |it| (it.wind_east_m_s, it.wind_north_m_s));
+        let bends = AIR_BENDS_S * high_m;
+        let frame = LocalFrame::at_ecef(fire.crown);
+        *plume = Plume {
+            foot: fire.crown,
+            top: frame.to_world(DVec3::new(east * bends, high_m, -north * bends)),
+            wide_m,
+        };
+    }
+    plumes
 }
 
 /// The flames and the smoke there are.
@@ -400,6 +450,34 @@ mod tests {
             crown: Geodetic::from_degrees(34.0 + east * 1e-5, -118.5, 12.0).to_ecef(),
             radius_m: 3.0,
         }
+    }
+
+    #[test]
+    fn the_air_trembles_over_the_nearest_fires_and_leans_with_the_wind() {
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 30.0));
+        let fire = |south_m: f64, burns| Fire {
+            burns,
+            crown: frame.to_world(DVec3::new(0.0, 6.0, south_m)),
+            radius_m: 3.0,
+        };
+        let mut fires: Vec<Fire> = (1..=6)
+            .rev()
+            .map(|number| fire(f64::from(number) * 20.0, Burns::Tree))
+            .collect();
+        fires.push(fire(5.0, Burns::Engine));
+        let wind = Weather {
+            wind_east_m_s: 5.0,
+            ..Weather::fair()
+        };
+        let plumes = plumes_over(&fires, frame.origin, Some(&wind));
+        for (number, plume) in (1..).zip(&plumes) {
+            assert!(plume.is_there());
+            let (foot, top) = (frame.to_local(plume.foot), frame.to_local(plume.top));
+            assert!((foot.z - f64::from(number) * 20.0).abs() < 1e-3);
+            assert!(top.y > foot.y + 10.0 && top.x > foot.x + 2.0);
+        }
+        let far = [fire(900.0, Burns::Gas)];
+        assert!(!plumes_over(&far, frame.origin, None)[0].is_there());
     }
 
     #[test]

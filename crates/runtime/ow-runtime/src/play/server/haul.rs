@@ -259,6 +259,9 @@ impl PlayServer {
         if crouches && self.untie_car(peer, context) {
             return true;
         }
+        if crouches && self.stop_alarm(peer, context) {
+            return true;
+        }
         let rules = self.haul.rules;
         let Some(player) = self.players.get(&peer) else {
             return false;

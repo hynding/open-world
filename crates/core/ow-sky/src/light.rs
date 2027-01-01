@@ -7,8 +7,27 @@ use ow_math::{DVec3, smoothstep};
 /// The brightness of direct sunlight on a clear day with the sun overhead,
 /// in lux.
 const NOON_SUN_LUX: f64 = 100_000.0;
-/// The brightness of skylight alone on a clear day, in lux.
-const DAY_SKY_LUX: f64 = 20_000.0;
+/// The brightness of skylight alone on a clear day with the sun so high, in degrees, and in lux.
+/// It fades by factors between them: slowly until the sun is down, then ever faster. That at the
+/// last is kept however high the sun is, and that at the first however low.
+const SKY_LUX_AT: [(f64, f64); 11] = [
+    (-12.0, NIGHT_SKY_LUX),
+    (-8.0, 4.2),
+    (-6.0, 9.0),
+    (-4.0, 28.0),
+    (-2.0, 110.0),
+    (0.0, 400.0),
+    (3.0, 1_600.0),
+    (6.0, 4_000.0),
+    (9.0, 7_200.0),
+    (12.0, 11_500.0),
+    (20.0, 20_000.0),
+];
+/// How much of the light of a low sun an eye minds: between houses it is in their shade, and
+/// what is lit is only the tops of walls. It minds all of it from the second height of the sun
+/// on, in radians, and least below the first.
+const MINDS_LOW_SUN: f64 = 0.4;
+const LOW_SUN_RAD: (f64, f64) = (0.1, 0.25);
 /// The share of the sunlight on level ground that comes back into the shade from sunny ground
 /// and walls round it. No light is followed from wall to wall, so it is part of the light
 /// from all around.
@@ -213,6 +232,21 @@ impl SkyLight {
     }
 }
 
+/// The brightness of a clear sky, in lux, with the sun so high, in radians.
+fn clear_sky_lux(elevation_rad: f64) -> f64 {
+    let high_deg = elevation_rad.to_degrees();
+    let mut lux = NIGHT_SKY_LUX;
+    for pair in SKY_LUX_AT.windows(2) {
+        if let [(from_deg, from_lux), (to_deg, to_lux)] = *pair
+            && high_deg > from_deg
+        {
+            let share = ((high_deg - from_deg) / (to_deg - from_deg)).min(1.0);
+            lux = by_factors(from_lux, to_lux, share);
+        }
+    }
+    lux
+}
+
 /// The light for an eye at a point in Earth-centred metres at a moment.
 pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
     let moon = moon(time);
@@ -243,10 +277,11 @@ pub fn sky_light(time: WorldTime, eye: DVec3) -> SkyLight {
         * (1.0 - smoothstep(NIGHT_ELEVATION_RAD, 0.0, elevation));
     // Twilight fades by factors, over four powers of ten, and an eye opens as
     // the light on the ground falls, by factors too.
-    let sky_lux = (by_factors(NIGHT_SKY_LUX, DAY_SKY_LUX, day) * left.max(SKY_IN_TOTALITY))
-        .max(NIGHT_SKY_LUX);
+    let sky_lux = (clear_sky_lux(elevation) * left.max(SKY_IN_TOTALITY)).max(NIGHT_SKY_LUX);
     let around_lux = sky_lux + thrown_back_lux(sun_lux, elevation);
-    let ground_lux = sky_lux + sun_lux * elevation.max(0.0).sin();
+    let minds =
+        MINDS_LOW_SUN + (1.0 - MINDS_LOW_SUN) * smoothstep(LOW_SUN_RAD.0, LOW_SUN_RAD.1, elevation);
+    let ground_lux = sky_lux + sun_lux * elevation.max(0.0).sin() * minds;
     let eye = (ground_lux / NIGHT_SKY_LUX).ln() / (DAY_GROUND_LUX / NIGHT_SKY_LUX).ln();
     let exposure =
         NIGHT_EXPOSURE_EV100 + (DAY_EXPOSURE_EV100 - NIGHT_EXPOSURE_EV100) * eye.clamp(0.0, 1.0);
@@ -442,6 +477,29 @@ mod tests {
             let (shade, sunlit) = (drawn(light.ambient_lux), drawn(light.sun_lux));
             assert!(shade < 0.35 && sunlit < 2.0, "{minute}: {shade} {sunlit}");
         }
+    }
+
+    #[test]
+    fn a_street_in_the_shade_is_seen_well_until_the_sun_is_down() {
+        // What a white wall in the shade sends to the picture, of the 1 it shows at most.
+        let shade_at = |high_deg: f64| {
+            let evening = (0..720).map(|minute| {
+                sky_light(noon().plus_seconds(f64::from(minute) * 60.0), at_pier(2.0))
+            });
+            let light = evening
+                .min_by(|a, b| {
+                    let off =
+                        |light: &SkyLight| (light.sun_elevation_rad.to_degrees() - high_deg).abs();
+                    off(a).total_cmp(&off(b))
+                })
+                .unwrap();
+            light.ambient_lux / std::f32::consts::PI / (1.2 * 2.0_f32.powf(light.exposure_ev100))
+        };
+        for high_deg in [2.0, 4.0, 6.0, 10.0] {
+            let shade = shade_at(high_deg);
+            assert!((0.22..0.35).contains(&shade), "{high_deg}: {shade}");
+        }
+        assert!(shade_at(-4.0) < 0.15 && shade_at(-10.0) < 0.08);
     }
 
     #[test]

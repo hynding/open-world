@@ -53,6 +53,7 @@ mod far_rescue;
 mod fetch;
 mod fire;
 mod fishing;
+mod flowers;
 mod footing;
 mod friends;
 mod garage;
@@ -83,6 +84,7 @@ mod pet;
 mod phone;
 mod pier;
 mod places;
+mod playground;
 mod power;
 mod quake;
 mod ragdoll;
@@ -105,6 +107,7 @@ mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
+mod treetops;
 pub(in crate::play) use damage::{Post, posts_beside, posts_of};
 pub(in crate::play) use town::mail_on_foot;
 mod atop;
@@ -193,6 +196,7 @@ pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
 ];
 pub use bells::{BellKind, BellWatch};
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
+pub use flowers::FlowerWatch;
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
 pub use meters::MeterWatch;
@@ -209,6 +213,7 @@ use ow_sky::WorldTime;
 use ow_weather::{Climate, Weather, WeatherKind, WeatherModel, WeatherRules};
 pub use pet::{PetSeen, PetWatch, PetsWatch};
 pub use phone::CabStop;
+pub use playground::PlaygroundWatch;
 pub use power::{Blackout, PowerWatch};
 pub use quake::{QuakeWatch, Shake};
 pub use railway::RailwayWatch;
@@ -240,6 +245,7 @@ use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, RefuelWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
 pub use trams::TramWatch;
+pub use treetops::TreetopWatch;
 pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
 pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
@@ -249,6 +255,11 @@ pub use wildlife::WildlifeWatch;
 pub use window_cleaners::WindowCleanerWatch;
 pub use wishes::WishWatch;
 
+/// Whether two places are on one storey: nobody reaches through a deck to what stands under it.
+fn is_on_a_level(here: DVec3, there: DVec3) -> bool {
+    (here - there).dot(here.normalize_or(DVec3::Y)).abs() <= REACH_UP_M
+}
+
 /// The layer holding terrain tiles.
 const TERRAIN_LAYER: &str = "terrain";
 /// The layer holding buildings and roads.
@@ -257,6 +268,9 @@ const BUILT_LAYER: &str = "built";
 const EARTH_RADIUS_M: f64 = 6_378_137.0;
 /// How near a player must be to a car to get in, in metres.
 const CAR_REACH_M: f64 = 3.5;
+/// How far above or below a player what they get into on land may stand, in metres: less than
+/// there is between a deck and what is parked under it, and more than a steep street makes.
+const REACH_UP_M: f64 = 2.4;
 /// How deep under water the middle of a car is when nobody can drive it, in metres.
 const SUNK_M: f64 = 0.7;
 /// The fastest a car may be moving for its driver to get out, in metres per second.
@@ -724,6 +738,8 @@ struct Player {
     at_pier: Option<pier::AtPier>,
     /// How they hang from a row of rings.
     on_rings: Option<rings::OnRings>,
+    /// The swing, slide, seesaw or branch they are on.
+    at_play: Option<playground::AtPlay>,
     /// The bus they ride, if they ride one.
     bus: Option<traffic::BusSeat>,
     /// The lift they ride, if they ride one.
@@ -1404,6 +1420,9 @@ pub struct PlayServer {
     chess: chess::Tables,
     pier: pier::Pier,
     rings: rings::Rows,
+    playgrounds: playground::Playgrounds,
+    treetops: treetops::Treetops,
+    flowers: flowers::Flowers,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
     skunks: skunks::Skunks,
@@ -1736,6 +1755,7 @@ impl PlayServer {
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut chess_rules = ow_games::ChessRules::default();
         let mut pier_rules = ow_games::PierRules::default();
+        let mut playground_rules = ow_games::PlaygroundRules::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
         let mut golf_rules = ow_games::GolfRules::default();
@@ -1862,6 +1882,7 @@ impl PlayServer {
             .and_then(|()| chess_rules.apply(&rules))
             .and_then(|()| pier_rules.apply(&rules))
             .and_then(|()| rings_rules.apply(&rules))
+            .and_then(|()| playground_rules.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
@@ -1992,6 +2013,9 @@ impl PlayServer {
             chess: chess::Tables::new(chess_rules),
             pier,
             rings: rings::Rows::new(rings_rules),
+            playgrounds: playground::Playgrounds::new(playground_rules),
+            treetops: treetops::Treetops::default(),
+            flowers: flowers::Flowers::default(),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
             skunks: skunks::Skunks::new(skunk_rules),
@@ -2294,6 +2318,8 @@ impl PlayServer {
             PlayerActivity::OnWheel
         } else if player.on_rings.is_some() {
             PlayerActivity::OnRings
+        } else if let Some(play) = &player.at_play {
+            play.activity()
         } else if let Some(berth) = player.berth {
             if self.trains.is_carousel(berth) {
                 PlayerActivity::OnCarousel
@@ -2625,6 +2651,7 @@ impl PlayServer {
                 at_chess: None,
                 at_pier: None,
                 on_rings: None,
+                at_play: None,
                 bus: None,
                 shift: None,
                 hoist: None,
@@ -3571,6 +3598,13 @@ impl PlayServer {
             self.use_rings(peer, context);
             return;
         }
+        if (self.players.get(&peer)).is_some_and(|player| player.at_play.is_some()) {
+            self.use_playground(peer, context);
+            return;
+        }
+        if self.sit_on_branch(peer, context) {
+            return;
+        }
         if self
             .players
             .get(&peer)
@@ -3692,6 +3726,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_rings(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.use_playground(peer, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.use_fishing(peer, context) {
             return;
         }
@@ -3705,6 +3742,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.pick_orange(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.pick_flower(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_friend(peer) {
@@ -3778,6 +3818,9 @@ impl PlayServer {
             let kick = frame.direction_to_world(ahead + DVec3::new(0.0, 0.35, 0.0));
             let _ =
                 physics.apply_impulse(prop.body, kick.as_vec3() * (KICK_SPEED_M_S * prop.mass_kg));
+            return;
+        }
+        if self.takes_trunk(peer) {
             return;
         }
         // Their own pets are always about, so whatever else is to hand comes before them.
@@ -3993,6 +4036,12 @@ impl PlayServer {
         {
             return prompt;
         }
+        if player.at_play.is_some() {
+            return self.playground_prompt(player).unwrap_or_default();
+        }
+        if let Some(prompt) = self.branch_prompt(player, seconds) {
+            return prompt;
+        }
         if let Some(prompt) = self
             .chess_prompt(player)
             .filter(|_| player.at_chess.is_some())
@@ -4010,6 +4059,9 @@ impl PlayServer {
             return "Press Space to climb up, or C to drop".to_owned();
         }
         if let Some(prompt) = self.rescue_prompt(peer, player) {
+            return prompt;
+        }
+        if let Some(prompt) = self.friend_line_prompt(peer, player, physics) {
             return prompt;
         }
         if let Some(prompt) = self.far_prompt(peer, player) {
@@ -4082,6 +4134,8 @@ impl PlayServer {
         }) {
             if self.car_tow_near(player).is_some() {
                 "Press E to drive, or C with E to untie the rope".to_owned()
+            } else if self.can_stop_alarm(player) {
+                "Press E to drive, or C with E to stop its alarm".to_owned()
             } else {
                 "Press E to drive".to_owned()
             }
@@ -4105,6 +4159,7 @@ impl PlayServer {
                 .or_else(|| self.pier_prompt(player, hour))
                 .or_else(|| self.chess_prompt(player))
                 .or_else(|| self.rings_prompt(player))
+                .or_else(|| self.playground_prompt(player))
                 .or_else(|| self.detector_prompt(peer))
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
@@ -4112,6 +4167,7 @@ impl PlayServer {
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.wish_prompt(player))
                 .or_else(|| self.orange_prompt(player, seconds))
+                .or_else(|| self.flower_prompt(peer, player))
                 .or_else(|| self.friend_prompt(peer, player))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(here))
@@ -4123,6 +4179,7 @@ impl PlayServer {
                 .or_else(|| self.way_besides(peer, player, seconds))
                 .or_else(|| Self::errand_prompt(player))
                 .or_else(|| self.bus_stop_prompt(player))
+                .or_else(|| self.climbing_hint(player))
                 .or_else(|| self.own_pet_prompt(player, peer, false))
                 .unwrap_or_default()
         }
@@ -4506,6 +4563,8 @@ impl PlayServer {
                 {
                     *kind = if player.on_rings.is_some() {
                         StandIn::OnRings
+                    } else if let Some(play) = &player.at_play {
+                        play.figure
                     } else if let Some(berth) = player.berth {
                         self.trains.pose(berth)
                     } else if player.sits.is_some()
@@ -4565,11 +4624,19 @@ impl PlayServer {
             if let Some(on) = player.on_rings {
                 transform = on.hangs;
             }
-            if player.composure.is_flat() {
+            if let Some(play) = &player.at_play {
+                transform = play.shown;
+            }
+            let bed = player.asleep.map_or(town::Bed::None, |asleep| asleep.bed());
+            let lies = match bed {
+                town::Bed::Seen(feet, heading_rad) => Some((feet, heading_rad)),
+                _ => (player.composure.is_flat())
+                    .then_some((player.place, player.character.facing_rad)),
+            };
+            if let Some((mut lying, heading_rad)) = lies {
                 // Flat on their back, half a body's depth off the ground.
-                let mut lying = player.place;
                 lying.height_m += LYING_LIFT_M;
-                let upright = Self::person_transform(lying, player.character.facing_rad);
+                let upright = Self::person_transform(lying, heading_rad);
                 let back = DQuat::from_rotation_x(std::f64::consts::FRAC_PI_2).as_quat();
                 transform = upright.with_rotation(upright.rotation * back);
             }
@@ -4590,7 +4657,8 @@ impl PlayServer {
             if !is_placed
                 && let Some(appearance) = context.world.get_mut::<Appearance>(player.entity)
             {
-                let wanted = if standing { look } else { Appearance::Hidden };
+                let is_seen = standing && bed != town::Bed::OutOfSight;
+                let wanted = if is_seen { look } else { Appearance::Hidden };
                 if *appearance != wanted {
                     *appearance = wanted;
                 }
@@ -4716,10 +4784,10 @@ impl PlayServer {
                         self.prompt(context.ports.physics.as_ref(), *peer, player, hour, seconds);
                     // Something just said is shown before what the use
                     // control would do; it gives way after a few seconds.
+                    // The marks of a throw that is being timed are not hidden by it.
+                    let is_timing = self.times_a_throw(player) || self.times_a_swing(*peer);
                     match &player.said {
-                        Some((said, until)) if context.clock.simulated_seconds() < *until => {
-                            said.clone()
-                        }
+                        Some((said, until)) if seconds < *until && !is_timing => said.clone(),
                         _ if self.is_pulled_out(player) => {
                             "A rip current pulls you out. Swim along the shore to leave it"
                                 .to_owned()
@@ -5083,6 +5151,9 @@ impl ServerModule for PlayServer {
             self.step_chess(&inputs, dt, context);
             self.step_pier(&inputs, dt, context);
             self.step_rings(&inputs, dt, context);
+            self.step_playgrounds(&inputs, dt, context);
+            self.step_treetops(&inputs, context);
+            self.step_flowers(context);
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);
             self.step_warmth(dt, context);
@@ -5270,6 +5341,18 @@ mod tests {
         let again = PlayServer::new(config);
         assert!(again.rule_problem.is_none(), "{:?}", again.rule_problem);
         assert_eq!(again.rules_in_force(), rules);
+    }
+
+    #[test]
+    fn nobody_reaches_through_a_deck_to_what_stands_under_it() {
+        let at = |east_deg: f64, height_m: f64| {
+            Geodetic::from_degrees(34.009_2, -118.497_2 + east_deg, height_m).to_ecef()
+        };
+        // Beside each other, up a steep street, and on a pier over a motorcycle on the sand.
+        assert!(is_on_a_level(at(0.0, 7.2), at(0.000_03, 7.2)));
+        assert!(is_on_a_level(at(0.0, 7.2), at(0.000_05, 5.9)));
+        assert!(!is_on_a_level(at(0.0, 7.2), at(0.000_03, 3.7)));
+        assert!(!is_on_a_level(at(0.0, 3.7), at(0.0, 7.2)));
     }
 
     #[test]

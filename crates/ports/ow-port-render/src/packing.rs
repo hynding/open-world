@@ -12,6 +12,13 @@ const STEPS_OF_HALF: f32 = 32_767.0;
 /// How far from one of the four values that two bits have an opacity may be, as a share.
 const ALPHA_SLACK: f32 = 1e-3;
 
+/// The nearest whole number to one that is not below zero. A browser has no instruction for
+/// [`f32::round`], and a mesh has many thousands of colours.
+fn nearest(value: f32) -> u32 {
+    let whole = value as u32;
+    whole + u32::from(value - whole as f32 >= 0.5)
+}
+
 /// How the colours of a mesh are laid out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ColorPacking {
@@ -60,7 +67,7 @@ impl MeshPacking {
             [red, green, blue, alpha]
                 .iter()
                 .all(|channel| (0.0..=1.0).contains(*channel))
-                && (thirds - thirds.round()).abs() <= ALPHA_SLACK
+                && (thirds - nearest(thirds) as f32).abs() <= ALPHA_SLACK
         };
         Self {
             packs_positions,
@@ -110,7 +117,7 @@ impl MeshData {
 /// A linear colour in ten bits for each of red, green and blue, the red lowest, and two for the
 /// opacity.
 pub fn ten_bits([red, green, blue, alpha]: [f32; 4]) -> u32 {
-    let steps = |value: f32, most: f32| (value.clamp(0.0, 1.0) * most).round() as u32;
+    let steps = |value: f32, most: f32| nearest(value.clamp(0.0, 1.0) * most);
     steps(red, 1023.0)
         | steps(green, 1023.0) << 10
         | steps(blue, 1023.0) << 20

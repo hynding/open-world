@@ -17,6 +17,7 @@ pub(crate) mod kerb;
 pub(crate) mod larder;
 pub(crate) mod leisure;
 pub(crate) mod living;
+pub(crate) mod outdoors;
 pub(crate) mod pantry;
 pub(crate) mod pastimes;
 pub(crate) mod pavement;

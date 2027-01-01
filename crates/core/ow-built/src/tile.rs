@@ -1007,6 +1007,20 @@ impl BuiltTile {
             .buildings
             .iter_mut()
             .filter_map(|building| {
+                // Most are somewhere else, which needs no list to see.
+                let start = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+                let around = building.footprint.iter().map(flat);
+                let around = around.fold(start, |all, at| {
+                    (
+                        all.0.min(at.0),
+                        all.1.min(at.1),
+                        all.2.max(at.0),
+                        all.3.max(at.1),
+                    )
+                });
+                if around.0 > 0.0 || around.1 > 0.0 || around.2 < 0.0 || around.3 < 0.0 {
+                    return None;
+                }
                 let corners: Vec<(f64, f64)> = building.footprint.iter().map(flat).collect();
                 let area = ow_math::polygon::signed_area_m2(&corners).abs();
                 (area < most_m2 && ow_math::polygon::holds_origin(&corners))

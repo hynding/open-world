@@ -408,6 +408,7 @@ impl Player {
             || self.at_chess.is_some()
             || self.at_pier.is_some()
             || self.on_rings.is_some()
+            || self.at_play.is_some()
             || self.hoist.is_some()
             || self.fetched.is_some()
     }
