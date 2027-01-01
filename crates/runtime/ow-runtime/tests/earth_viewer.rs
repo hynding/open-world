@@ -130,7 +130,8 @@ fn from_orbit_the_whole_globe_is_drawn_coarsely() {
     // The stars, the sun, the moon and the rim of the air, and no sky.
     let heavens = viewer.lock().unwrap().heavens_stats();
     assert_eq!((heavens.meshes, heavens.materials), (4, 1), "{heavens:?}");
-    assert_eq!(render.instances, stats.loaded + heavens.meshes);
+    // The clouds of the whole globe are one thing more.
+    assert_eq!(render.instances, stats.loaded + heavens.meshes + 1);
     assert_eq!(render.lights, 1, "one sun");
 }
 
