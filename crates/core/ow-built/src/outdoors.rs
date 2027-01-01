@@ -1097,6 +1097,270 @@ outdoors! {
     HummingbirdFeeder = 512, "hummingbird feeder", 4.0, [225, 48, 48], [];
     /// Mud nests of swallows under a beam.
     SwallowNests = 513, "swallows' nests", 900.0, [149, 124, 97], [((0.00, 0.00, 2.42), (1.7, 0.7, 0.3), STONE), ((-0.20, 0.00, 1.10), (0.4, 0.2, 2.4), STONE)];
+    /// A rope and a stand for the list.
+    DoorRopeAndStand = 514, "rope at a door", 34.0, [188, 39, 48], [((0.00, -0.40, 0.55), (1.9, 0.05, 0.9), IRON), ((0.00, 0.70, 0.55), (0.45, 0.4, 1.2), [188, 39, 48])];
+    /// A tall heater with a flame in glass.
+    FlameHeater = 515, "tall flame heater", 31.0, [188, 189, 191], [((0.00, 0.00, 1.05), (0.36, 0.36, 2.3), IRON)];
+    /// A half barrel to smoke by.
+    StandingAshtrayBarrel = 516, "barrel for ash", 26.0, [149, 111, 75], [((0.00, 0.00, 0.15), (0.6, 0.58, 0.5), [149, 111, 75])];
+    /// A chalkboard that says what is on tonight.
+    BarChalkboard = 517, "board of a bar", 9.0, [48, 53, 53], [((0.00, 0.00, 0.45), (0.6, 0.42, 1.1), [48, 53, 53])];
+    /// A large arrow with bulbs along its edge.
+    BulbArrowSign = 518, "arrow of bulbs", 28.0, [188, 56, 48], [((0.00, 0.00, 1.59), (1.31, 0.4, 0.5), [188, 56, 48]), ((0.00, -0.50, 0.55), (0.06, 0.06, 1.3), IRON), ((0.00, 0.50, 0.55), (0.06, 0.06, 1.3), IRON)];
+    /// Two half barrels with palms.
+    BarrelPlanterPair = 519, "plants in barrels", 62.0, [149, 111, 75], [];
+    /// Beer kegs with cushions to sit on.
+    KegSeats = 520, "seats made of kegs", 27.0, [196, 197, 200], [];
+    /// Two posts with a string of bulbs.
+    StringLightPosts = 521, "lights on two posts", 58.0, [105, 80, 63], [((0.00, -2.00, 1.05), (0.07, 0.07, 2.3), TIMBER), ((0.00, 2.00, 1.05), (0.07, 0.07, 2.3), TIMBER)];
+    /// Crates of empty bottles by the bar.
+    CrateOfEmpties = 522, "crates of empties", 24.0, [63, 118, 85], [((0.00, 0.00, 0.31), (0.32, 0.22, 0.82), [63, 118, 85])];
+    /// A high round table with two stools.
+    HighBarTable = 523, "tall table with stools", 38.0, [118, 89, 69], [((0.00, 0.00, 0.49), (0.1, 0.1, 1.19), IRON), ((0.00, 0.00, 1.16), (0.66, -0.22, 0.06), [118, 89, 69])];
+    /// A barrel with a round top to stand at.
+    BarrelTable = 524, "barrel table", 54.0, [158, 118, 80], [((0.00, 0.00, 0.46), (0.72, 0.72, 1.13), [158, 118, 80])];
+    /// A pallet stacked with boxes.
+    PalletOfBoxes = 525, "pallet of boxes", 260.0, [188, 153, 115], [((0.00, 0.00, 0.59), (1.01, 0.92, 1.39), [188, 153, 115])];
+    /// A pallet of drinks in crates.
+    PalletOfDrinks = 526, "pallet of drinks", 520.0, [188, 56, 56], [((0.00, 0.00, 0.39), (1.0, 0.92, 0.97), [188, 56, 56])];
+    /// A jack that lifts pallets.
+    PalletJack = 527, "pallet jack", 72.0, [225, 149, 39], [((0.60, 0.00, 0.65), (0.4, 0.1, 1.3), IRON), ((0.00, 0.00, 0.10), (0.55, 1.4, 0.2), [225, 149, 39])];
+    /// A hand truck stacked with crates.
+    LoadedHandTruck = 528, "loaded hand truck", 64.0, [188, 48, 48], [((0.00, 0.00, 0.56), (0.42, 0.44, 1.31), CRUST)];
+    /// A heap of parcels of every size.
+    ParcelHeap = 529, "heap of parcels", 48.0, [184, 151, 115], [];
+    /// Buckets of cut flowers just brought.
+    CratesOfFlowers = 530, "buckets of cut flowers", 31.0, [97, 149, 124], [];
+    /// Boxes of fish on ice.
+    FishOnIce = 531, "boxes of fish", 55.0, [231, 236, 239], [];
+    /// Crates of vegetables just brought.
+    StackOfVegetableCrates = 532, "crates of vegetables", 66.0, [188, 155, 115], [((0.00, 0.00, 0.32), (1.13, 0.3, 0.85), [188, 155, 115])];
+    /// A tall rack of trays of bread.
+    RackOfWarmBread = 533, "rack of bread", 52.0, [196, 197, 200], [((0.00, 0.00, 0.74), (0.5, 0.6, 1.69), IRON)];
+    /// A low dock with a ramp for goods.
+    LoadingRamp = 534, "loading ramp", 3900.0, [188, 188, 184], [((0.88, -0.90, 1.30), (1.8, 0.06, 1.1), IRON), ((0.00, -0.90, 0.35), (1.8, 1.8, 0.9), [188, 188, 184]), ((0.00, 1.00, 0.10), (1.9, 1.8, 0.5), [188, 188, 184])];
+    /// A stack of empty pallets.
+    StackOfPallets = 535, "stack of pallets", 190.0, [181, 149, 108], [((0.00, 0.00, 0.54), (1.09, 0.96, 1.28), [181, 149, 108])];
+    /// A pallet of goods wrapped in film.
+    WrappedPallet = 536, "wrapped pallet", 480.0, [188, 197, 203], [((0.00, 0.00, 0.70), (1.0, 0.9, 1.59), WHITE)];
+    /// Two gas bottles on a trolley for welding.
+    GasBottleTrolley = 537, "gas bottles on a trolley", 118.0, [188, 63, 56], [((0.00, 0.00, 0.67), (0.55, 0.28, 1.54), [188, 63, 56])];
+    /// A cage on wheels full of white linen.
+    LinenCage = 538, "cage of linen", 58.0, [218, 219, 222], [((0.00, 0.00, 0.66), (0.71, 0.58, 1.51), WHITE)];
+    /// A rack of large water bottles.
+    WaterJugRack = 539, "rack of water bottles", 290.0, [149, 188, 212], [((0.00, 0.00, 0.60), (1.18, 0.42, 1.4), [149, 188, 212])];
+    /// Sacks of flour and rice on a pallet.
+    StackOfSacks = 540, "stack of sacks", 620.0, [203, 188, 158], [((0.00, 0.00, 0.32), (1.0, 0.8, 0.83), [203, 188, 158])];
+    /// A belt of rollers that boxes slide on.
+    RollerConveyor = 541, "roller conveyor", 94.0, [111, 124, 144], [((0.00, 0.00, 0.65), (0.6, 2.5, 0.15), IRON)];
+    /// A large air conditioner for a roof.
+    RoofAirUnit = 542, "large air conditioner", 820.0, [212, 214, 212], [((0.00, 0.00, 0.63), (2.43, 1.34, 1.46), [212, 214, 212])];
+    /// A bent duct that runs over a roof.
+    RoofDuctRun = 543, "air duct on a roof", 210.0, [221, 222, 223], [((-0.20, 0.00, 0.45), (2.9, 0.6, 0.55), [221, 222, 223]), ((0.60, 1.20, 0.45), (0.6, 1.0, 0.55), [221, 222, 223])];
+    /// A row of pipes and turning vents.
+    RowOfRoofVents = 544, "vents of a roof", 60.0, [212, 212, 209], [((0.00, 0.00, 0.30), (1.9, 0.25, 0.7), [212, 212, 209])];
+    /// A tower that cools water for a building.
+    RoofCoolingTower = 545, "cooling tower", 1900.0, [188, 197, 197], [((0.00, 0.00, 1.30), (2.23, 1.92, 2.8), [188, 197, 197])];
+    /// A fan that blows out the air of a kitchen.
+    KitchenExhaustFan = 546, "fan of a kitchen", 74.0, [203, 203, 203], [((0.00, 0.00, 0.38), (0.93, 0.72, 0.95), [203, 203, 203])];
+    /// Pipes on low stands across a roof.
+    RoofPipes = 547, "pipes on a roof", 160.0, [196, 149, 97], [((0.00, 0.00, 0.10), (3.1, 0.7, 0.2), [196, 149, 97])];
+    /// A mast of antennas with a red lamp.
+    RoofAntennaMast = 548, "mast of antennas", 240.0, [206, 208, 211], [((0.00, 0.00, 3.31), (0.35, 0.35, 6.83), IRON)];
+    /// Satellite dishes side by side.
+    RoofDishCluster = 549, "dishes on a roof", 150.0, [229, 229, 226], [((0.00, 0.00, 0.76), (2.17, 0.41, 1.71), WHITE)];
+    /// Four heat pumps in a row.
+    HeatPumpRow = 550, "row of heat pumps", 260.0, [231, 231, 229], [((0.00, 0.00, 0.34), (3.73, 0.37, 0.89), [231, 231, 229])];
+    /// A skylight like a small pyramid.
+    PyramidSkylight = 551, "pyramid skylight", 170.0, [206, 209, 212], [((0.00, 0.00, 0.10), (2.1, 2.1, 0.4), [206, 209, 212]), ((0.00, 0.00, 0.65), (1.1, 1.1, 1.1), GLASS)];
+    /// A long roof window with two slopes.
+    LongSkylight = 552, "long skylight", 210.0, [200, 203, 206], [((0.00, 0.00, 0.10), (3.2, 1.3, 0.4), [200, 203, 206]), ((0.00, 0.00, 0.45), (3.1, 0.7, 0.5), GLASS)];
+    /// Glass tubes that heat water in the sun.
+    SunTubeHeater = 553, "sun tube heater", 120.0, [69, 63, 89], [((0.00, 0.00, 0.35), (1.9, 1.3, 0.6), [69, 63, 89]), ((-0.80, 0.00, 1.20), (1.9, 0.4, 0.4), WHITE)];
+    /// A small house for the motor of a lift.
+    LiftMotorHouse = 554, "lift motor house", 5200.0, [212, 206, 197], [((0.00, 0.00, 1.06), (2.5, 2.3, 2.32), [212, 206, 197])];
+    /// A white dome that lets smoke out.
+    SmokeVentDome = 555, "smoke vent", 90.0, [231, 236, 239], [((0.00, 0.00, 0.18), (1.26, 1.28, 0.55), [231, 236, 239])];
+    /// A hatch with the top of a ladder.
+    RoofHatchAndLadder = 556, "roof hatch", 96.0, [188, 191, 194], [((-0.45, 0.00, 0.90), (1.0, 0.08, 0.8), [188, 191, 194]), ((0.00, 0.00, 0.10), (1.1, 1.0, 0.4), [188, 191, 194])];
+    /// An arm that lowers window cleaners.
+    WindowCleanersArm = 557, "window cleaners' arm", 1400.0, [218, 153, 48], [((-0.90, 0.00, 0.10), (1.2, 0.7, 0.4), STONE), ((-0.90, 0.00, 0.90), (0.3, 0.3, 1.4), [218, 153, 48]), ((0.20, 0.00, 1.75), (0.2, 2.5, 0.2), [218, 153, 48])];
+    /// A black water tank on a frame.
+    RoofWaterDrum = 558, "black water tank", 640.0, [75, 80, 85], [((0.00, 0.00, 0.35), (1.0, 1.0, 0.9), TIMBER), ((0.00, 0.00, 1.30), (1.0, 1.0, 1.2), [75, 80, 85])];
+    /// Beds of vegetables for a roof.
+    RoofGardenBeds = 559, "beds of a roof garden", 640.0, [162, 129, 97], [((0.00, -0.85, 0.60), (1.2, 0.6, 0.6), GREEN), ((0.00, 0.85, 0.60), (1.2, 0.6, 0.6), GREEN), ((0.00, -0.85, 0.15), (1.4, 0.8, 0.5), TIMBER), ((0.00, 0.85, 0.15), (1.4, 0.8, 0.5), TIMBER)];
+    /// Low seats and a table for a roof.
+    RoofLounge = 560, "lounge on a roof", 130.0, [188, 162, 129], [((-0.75, 0.00, 0.25), (1.7, 0.8, 0.6), WHITE), ((0.20, -1.15, 0.25), (0.8, 1.7, 0.6), WHITE), ((0.35, 0.10, 0.10), (0.9, 0.6, 0.4), [188, 162, 129])];
+    /// A cloth stretched over a roof for shade.
+    RoofSunSail = 561, "sun sail", 190.0, [234, 226, 206], [((0.00, 0.00, 2.25), (2.9, 2.3, 0.1), [234, 226, 206]), ((-1.30, -1.60, 1.00), (0.07, 0.07, 2.2), IRON), ((1.30, -1.60, 1.00), (0.07, 0.07, 2.2), IRON), ((-1.30, 1.60, 1.00), (0.07, 0.07, 2.2), IRON), ((1.30, 1.60, 1.00), (0.07, 0.07, 2.2), IRON)];
+    /// A house for racing pigeons.
+    PigeonLoft = 562, "pigeon loft", 310.0, [173, 188, 181], [((0.00, 0.00, 1.10), (2.2, 1.3, 1.6), [173, 188, 181])];
+    /// A wooden deck with mats.
+    RoofYogaDeck = 563, "wooden deck", 170.0, [184, 153, 118], [((-1.00, -1.30, 0.55), (0.3, 0.3, 1.0), GREEN), ((0.00, 0.00, 0.00), (3.0, 2.4, 0.2), [184, 153, 118])];
+    /// A small bar with a straw roof.
+    RoofBarHut = 564, "bar with a straw roof", 340.0, [188, 158, 111], [((0.50, 0.00, 0.45), (1.9, 0.4, 1.1), [188, 158, 111]), ((0.00, 0.00, 2.40), (2.3, 2.3, 0.6), CRUST), ((-0.55, -0.95, 1.00), (0.09, 0.09, 2.2), TIMBER), ((0.55, -0.95, 1.00), (0.09, 0.09, 2.2), TIMBER), ((-0.55, 0.95, 1.00), (0.09, 0.09, 2.2), TIMBER), ((0.55, 0.95, 1.00), (0.09, 0.09, 2.2), TIMBER)];
+    /// Washing on lines over a roof.
+    RoofWashing = 565, "washing on a roof", 46.0, [188, 189, 192], [((0.00, -1.50, 0.90), (0.06, 0.06, 2.0), IRON), ((0.00, 1.50, 0.90), (0.06, 0.06, 2.0), IRON)];
+    /// Three bee hives on a roof.
+    RoofBeehives = 566, "hives on a roof", 96.0, [236, 229, 203], [((0.00, 0.00, 0.35), (1.9, 0.45, 0.9), [236, 229, 203])];
+    /// Two wedges that hold an aeroplane's wheel.
+    WheelChocks = 567, "wheel chocks", 7.0, [231, 203, 63], [];
+    /// Steps on wheels up to an aeroplane.
+    AircraftStairs = 568, "aircraft stairs", 680.0, [237, 239, 241], [((-1.70, 0.50, 3.00), (0.06, 1.0, 1.0), IRON), ((-1.70, -0.50, 3.00), (0.06, 1.0, 1.0), IRON), ((-0.90, 0.00, 0.35), (1.2, 2.2, 0.7), [237, 239, 241]), ((0.30, 0.00, 1.20), (1.1, 2.6, 0.25), [237, 239, 241]), ((-1.70, 0.00, 2.40), (1.2, 1.0, 0.15), [237, 239, 241])];
+    /// A small tanker of fuel for aeroplanes.
+    FuelBowser = 569, "small fuel tanker", 1700.0, [239, 203, 63], [((0.00, 0.00, 1.10), (1.4, 3.2, 1.3), [239, 203, 63]), ((0.00, 0.00, 0.40), (1.5, 3.4, 0.3), IRON)];
+    /// A cart full of suitcases.
+    LoadedBaggageCart = 570, "baggage cart", 420.0, [149, 162, 177], [((0.00, 0.00, 0.90), (1.4, 2.4, 1.2), [149, 162, 177]), ((0.00, 0.00, 1.75), (1.5, 2.5, 0.1), [149, 162, 177])];
+    /// A small tractor that pulls baggage carts.
+    BaggageTug = 571, "baggage tug", 1900.0, [243, 241, 231], [((0.00, 0.00, 0.50), (1.3, 2.6, 0.7), [243, 241, 231]), ((-0.50, 0.00, 1.80), (1.35, 1.4, 0.15), [243, 241, 231])];
+    /// A cart that gives an aeroplane power.
+    GroundPowerCart = 572, "power cart of an airfield", 980.0, [111, 155, 197], [((0.00, 0.00, 0.80), (1.1, 1.9, 1.1), [111, 155, 197])];
+    /// A long bar that pushes aeroplanes.
+    TowBar = 573, "tow bar", 48.0, [239, 124, 63], [((0.00, 0.00, 0.25), (0.1, 3.6, 0.1), [239, 124, 63])];
+    /// A small aeroplane tied to the ground.
+    AeroplaneTiedDown = 574, "small aeroplane", 640.0, [247, 248, 249], [((0.00, 0.00, 1.20), (1.0, 3.4, 1.0), [247, 248, 249]), ((-2.00, 0.00, 1.25), (0.4, 1.6, 0.4), [247, 248, 249]), ((-2.30, 0.00, 1.90), (0.1, 0.7, 1.0), [247, 248, 249]), ((0.50, 0.00, 1.80), (9.4, 1.3, 0.15), [247, 248, 249]), ((-2.30, 0.00, 1.25), (3.0, 0.8, 0.1), [247, 248, 249])];
+    /// A jet engine on a stand.
+    JetEngineOnStand = 575, "jet engine", 2400.0, [221, 222, 225], [((0.00, 0.00, 1.30), (1.5, 2.9, 1.5), [221, 222, 225]), ((0.00, 0.00, 0.25), (1.3, 2.6, 0.2), YELLOW)];
+    /// A propeller on a wooden stand.
+    PropellerOnAStand = 576, "propeller", 96.0, [89, 89, 93], [((0.00, 0.00, 0.85), (0.15, 0.2, 1.9), IRON), ((0.00, 0.00, 1.20), (1.8, 0.1, 0.18), [89, 89, 93]), ((0.00, 0.00, 0.00), (1.1, 0.7, 0.2), TIMBER)];
+    /// A work platform on wheels for mechanics.
+    MaintenanceSteps = 577, "maintenance steps", 210.0, [239, 203, 63], [((-1.00, 0.00, 2.30), (1.5, 0.05, 0.9), IRON), ((-0.50, 0.00, 1.75), (1.6, 1.1, 0.15), IRON), ((0.70, 0.00, 0.90), (0.9, 1.1, 0.2), IRON)];
+    /// A large extinguisher on wheels.
+    FireBottleOnWheels = 578, "fire bottle on wheels", 88.0, [196, 63, 56], [((0.00, 0.00, 0.69), (0.44, 0.48, 1.58), [196, 63, 56])];
+    /// A bench and a board where pilots wait.
+    PilotsBench = 579, "pilots' bench", 64.0, [188, 155, 124], [((0.10, 0.00, 0.35), (1.9, 0.4, 0.2), [188, 155, 124]), ((-0.25, 0.00, 1.70), (1.9, 0.05, 1.0), [188, 155, 124])];
+    /// A cloth tube that shows the wind.
+    AirfieldWindsock = 580, "windsock", 75.0, [249, 160, 48], [((0.00, 0.75, 4.90), (1.2, 0.4, 0.4), [249, 160, 48]), ((0.00, 0.00, 2.51), (0.1, 0.1, 5.22), IRON)];
+    /// A white arrow that tells pilots the wind.
+    WindTeeAndCircle = 581, "wind tee", 190.0, [246, 247, 248], [((2.10, 0.00, 0.05), (1.6, 0.2, 0.1), WHITE), ((-2.10, 0.00, 0.05), (1.6, 0.2, 0.1), WHITE), ((0.00, 2.15, 0.05), (0.2, 1.6, 0.1), WHITE), ((0.00, -2.15, 0.05), (0.2, 1.6, 0.1), WHITE), ((-0.20, 0.00, 0.75), (0.5, 3.4, 0.2), [246, 247, 248])];
+    /// A lit sign for taxiways.
+    TaxiwaySign = 582, "taxiway sign", 92.0, [249, 221, 48], [((0.00, 0.00, 0.50), (2.0, 0.25, 0.7), [249, 221, 48])];
+    /// A row of small lights by a runway.
+    RunwayEdgeLights = 583, "runway lights", 22.0, [124, 129, 134], [];
+    /// Floodlights on a trailer for the apron.
+    ApronFloodlights = 584, "floodlights on a trailer", 740.0, [188, 191, 194], [((1.10, 0.00, 0.40), (0.1, 0.5, 0.1), IRON), ((0.00, 0.00, 0.60), (1.1, 1.6, 0.8), YELLOW), ((-0.40, 0.00, 2.40), (0.12, 0.12, 3.4), [188, 191, 194]), ((-0.40, 0.00, 4.50), (1.5, 0.2, 0.7), [188, 191, 194])];
+    /// A turning radar on a tower.
+    AirfieldRadar = 585, "turning radar", 2600.0, [243, 149, 63], [((-0.85, -0.85, 1.95), (0.12, 0.12, 4.1), IRON), ((0.85, -0.85, 1.95), (0.12, 0.12, 4.1), IRON), ((-0.85, 0.85, 1.95), (0.12, 0.12, 4.1), IRON), ((0.85, 0.85, 1.95), (0.12, 0.12, 4.1), IRON), ((0.00, 0.00, 4.00), (1.8, 1.8, 0.15), [243, 149, 63]), ((0.20, 0.00, 5.50), (2.9, 0.3, 1.1), [243, 149, 63])];
+    /// A small house of stone for a family's dead.
+    Mausoleum = 586, "mausoleum", 42000.0, [212, 209, 203], [((-0.10, 0.00, 3.55), (2.0, 3.0, 0.6), [212, 209, 203]), ((-0.30, 0.00, 1.40), (2.8, 2.7, 3.0), [212, 209, 203]), ((-0.10, 0.00, 3.10), (3.3, 3.3, 0.5), [212, 209, 203]), ((0.00, 0.00, 0.00), (3.4, 3.6, 0.3), [212, 209, 203])];
+    /// A grave with an angel.
+    PrayingAngelGrave = 587, "grave with an angel", 780.0, [229, 227, 223], [((0.00, 0.00, 0.30), (0.8, 0.6, 0.8), [229, 227, 223]), ((0.00, 0.00, 1.10), (0.4, 0.4, 1.2), [229, 227, 223])];
+    /// A wide polished stone with flowers.
+    FamilyGrave = 588, "family grave", 1300.0, [124, 124, 129], [((-0.20, 0.00, 0.55), (2.0, 0.3, 1.4), [124, 124, 129])];
+    /// An old cross with a ring.
+    CelticCross = 589, "celtic cross", 690.0, [191, 194, 188], [((0.00, 0.00, 0.15), (0.85, 0.55, 0.5), [191, 194, 188]), ((0.00, 0.00, 1.20), (0.25, 0.17, 1.9), [191, 194, 188]), ((0.00, 0.00, 1.50), (0.9, 0.17, 0.3), [191, 194, 188])];
+    /// A small stone with fresh flowers.
+    GraveWithFlowers = 590, "grave with fresh flowers", 240.0, [221, 218, 212], [((-0.30, 0.00, 0.45), (0.7, 0.14, 1.2), [221, 218, 212])];
+    /// A stone bench with a name on it.
+    MemorialBench = 591, "memorial bench", 420.0, [203, 200, 196], [((0.00, 0.00, 0.20), (1.6, 0.5, 0.6), [203, 200, 196])];
+    /// An iron arch over the way in.
+    CemeteryGateway = 592, "gateway of a cemetery", 5200.0, [105, 105, 108], [((0.00, -1.90, 1.20), (0.6, 0.6, 2.7), [105, 105, 108]), ((0.00, 1.90, 1.20), (0.6, 0.6, 2.7), [105, 105, 108]), ((0.00, 0.00, 3.00), (3.2, 0.1, 0.3), IRON)];
+    /// A wall with small doors for ashes.
+    WallOfUrns = 593, "wall of urns", 5400.0, [218, 215, 209], [((0.00, 0.00, 1.07), (2.9, 0.6, 2.34), [218, 215, 209])];
+    /// Three lanterns with candles on a stone.
+    GraveLanterns = 594, "grave lanterns", 46.0, [89, 89, 89], [];
+    /// A long table where a school eats outside.
+    LongLunchTable = 595, "long lunch table", 98.0, [97, 144, 188], [((0.00, 0.00, 0.65), (2.6, 0.75, 0.15), [97, 144, 188]), ((0.00, 0.00, 0.35), (2.6, 1.7, 0.1), [97, 144, 188])];
+    /// A classroom in a wooden hut.
+    PortableClassroom = 596, "portable classroom", 9800.0, [221, 215, 197], [((-0.50, 0.00, 1.50), (7.2, 4.7, 2.9), [221, 215, 197]), ((-0.40, 0.00, 2.85), (7.6, 5.4, 0.2), [221, 215, 197])];
+    /// A cage where pupils lock their bicycles.
+    BikeCage = 597, "cage for bicycles", 520.0, [160, 170, 173], [((0.00, 0.00, 2.10), (4.1, 2.3, 0.15), [160, 170, 173]), ((-1.00, -1.90, 1.00), (0.08, 0.08, 2.2), IRON), ((1.00, -1.90, 1.00), (0.08, 0.08, 2.2), IRON), ((-1.00, 1.90, 1.00), (0.08, 0.08, 2.2), IRON), ((1.00, 1.90, 1.00), (0.08, 0.08, 2.2), IRON)];
+    /// Squares painted for hopping.
+    HopscotchSquares = 598, "painted squares", 1.0, [249, 247, 243], [];
+    /// A tall wall for throwing a ball against.
+    HandballWall = 599, "handball wall", 7600.0, [234, 229, 215], [((0.70, 0.00, 0.00), (4.5, 2.0, 0.04), STONE), ((-0.30, 0.00, 1.80), (4.6, 0.3, 3.8), [234, 229, 215])];
+    /// A school bell on a post.
+    YardSchoolBell = 600, "bell of a school", 140.0, [206, 173, 89], [((0.00, 0.00, 2.00), (0.9, 0.12, 0.2), TIMBER), ((0.00, -0.32, 0.95), (0.1, 0.1, 2.1), TIMBER), ((0.00, 0.32, 0.95), (0.1, 0.1, 2.1), TIMBER)];
+    /// A bed of plants with names made by a class.
+    ClassGarden = 601, "garden of a class", 820.0, [184, 149, 115], [((0.00, 0.00, 0.40), (2.1, 1.0, 0.4), GREEN), ((0.00, 0.00, 0.05), (2.4, 1.25, 0.4), [184, 149, 115])];
+    /// A sign with letters in front of a school.
+    SchoolMarquee = 602, "sign of a school", 2300.0, [188, 111, 89], [((0.00, 0.00, 0.90), (2.9, 0.4, 2.0), [188, 111, 89])];
+    /// Stumps of wood to step along.
+    BalanceStumps = 603, "stumps to walk on", 110.0, [188, 158, 124], [];
+    /// A tall white tank of oxygen.
+    OxygenTank = 604, "oxygen tank", 9800.0, [247, 248, 249], [((0.00, 0.00, 3.00), (1.8, 1.8, 5.2), [247, 248, 249]), ((0.00, 0.00, 0.00), (3.0, 2.4, 0.4), STONE)];
+    /// A lit red sign that shows the emergency door.
+    EmergencySign = 605, "emergency sign", 620.0, [225, 63, 63], [((0.00, 0.00, 1.55), (2.5, 0.3, 0.9), [225, 63, 63]), ((0.00, 0.00, 0.70), (2.1, 0.15, 0.8), WHITE)];
+    /// Wheelchairs waiting in a row.
+    RowOfWheelchairs = 606, "waiting wheelchairs", 36.0, [89, 124, 166], [((-0.20, 0.00, 0.75), (1.4, 0.06, 0.45), [89, 124, 166]), ((0.00, 0.00, 0.40), (1.5, 0.5, 0.3), [89, 124, 166])];
+    /// A sign that keeps a place for ambulances.
+    AmbulanceOnlySign = 607, "ambulance sign", 22.0, [225, 63, 63], [((0.00, 0.00, 1.05), (0.06, 0.06, 2.3), IRON), ((0.00, 0.00, 1.90), (0.6, 0.03, 0.8), WHITE)];
+    /// A roof over the way to a hospital's door.
+    HospitalCanopy = 608, "canopy of a hospital", 2300.0, [234, 236, 237], [((0.00, 0.00, 2.85), (3.8, 3.4, 0.3), [234, 236, 237]), ((-1.30, -1.50, 1.35), (0.16, 0.16, 2.9), IRON), ((1.30, -1.50, 1.35), (0.16, 0.16, 2.9), IRON), ((-1.30, 1.50, 1.35), (0.16, 0.16, 2.9), IRON), ((1.30, 1.50, 1.35), (0.16, 0.16, 2.9), IRON)];
+    /// Red bins for waste of the sick.
+    RedWasteBins = 609, "red waste bins", 54.0, [218, 63, 56], [((0.00, 0.00, 0.37), (1.92, 0.68, 0.94), [218, 63, 56])];
+    /// A sign that asks people not to smoke.
+    SmokeFreeSign = 610, "no smoking sign", 14.0, [249, 249, 248], [((0.00, 0.00, 0.85), (0.05, 0.05, 1.9), IRON), ((0.00, 0.00, 1.50), (0.46, 0.03, 0.6), [249, 249, 248])];
+    /// Flowers and balloons for somebody ill.
+    FlowersAndBalloons = 611, "balloons and flowers", 2.0, [237, 89, 124], [];
+    /// A bowl of water for passing dogs.
+    DogWaterBowl = 612, "water for dogs", 4.0, [124, 179, 206], [];
+    /// A board with today's offers.
+    SaleChalkboard = 613, "board of offers", 11.0, [179, 144, 105], [((0.00, 0.00, 0.42), (0.54, 0.37, 1.03), [179, 144, 105])];
+    /// A rail of cheap clothes on the pavement.
+    SaleRail = 614, "rail of cheap clothes", 31.0, [221, 218, 215], [((0.00, 0.00, 1.05), (1.5, 0.4, 0.9), [221, 218, 215]), ((0.00, 0.00, 1.50), (1.7, 0.05, 0.1), IRON)];
+    /// A wire bin full of bargains.
+    BargainBin = 615, "bin of bargains", 29.0, [221, 63, 56], [((-0.30, 0.00, 1.40), (0.5, 0.04, 0.4), [221, 63, 56]), ((0.00, 0.00, 0.55), (1.0, 0.7, 0.6), [221, 63, 56])];
+    /// Steps full of small plants for sale.
+    PlantsForSale = 616, "plants for sale", 62.0, [179, 149, 118], [((0.00, 0.00, 0.85), (1.4, 0.7, 0.5), GREEN), ((0.00, 0.00, 0.35), (1.5, 0.8, 0.7), [179, 149, 118])];
+    /// Bouquets in buckets on a stand.
+    BucketsOfBouquets = 617, "buckets of bouquets", 44.0, [160, 166, 170], [((0.00, 0.00, 0.30), (1.3, 0.75, 0.7), [160, 166, 170])];
+    /// A painted bench between two pots.
+    ShopBenchAndPots = 618, "bench between pots", 88.0, [124, 173, 177], [((0.00, 1.00, 0.35), (0.35, 0.35, 0.7), [124, 173, 177]), ((0.00, -1.00, 0.35), (0.35, 0.35, 0.7), [124, 173, 177]), ((0.00, 0.00, 0.35), (1.3, 0.45, 0.15), [124, 173, 177]), ((-0.20, 0.00, 0.75), (1.3, 0.05, 0.3), [124, 173, 177])];
+    /// A tall flag that says a shop is open.
+    FeatherFlag = 619, "feather flag", 14.0, [237, 89, 80], [((0.00, 0.00, 1.43), (0.05, 0.05, 3.07), IRON), ((0.00, 0.30, 1.80), (0.6, 0.03, 2.0), [237, 89, 80])];
+    /// A basket of bread by a baker's door.
+    BasketOfLoaves = 620, "basket of bread", 8.0, [203, 173, 124], [];
+    /// A torn bag with its shopping on the ground.
+    SpilledGroceries = 621, "spilled groceries", 6.0, [206, 173, 134], [];
+    /// Broken glass on the ground.
+    BrokenGlass = 622, "broken glass", 1.0, [188, 206, 203], [];
+    /// An ice cream that fell on the ground.
+    DroppedIceCream = 623, "dropped ice cream", 1.0, [250, 231, 236], [];
+    /// One shoe that somebody lost.
+    LostShoe = 624, "lost shoe", 1.0, [124, 160, 203], [];
+    /// Cans that cars have run over.
+    FlattenedCans = 625, "flattened cans", 1.0, [225, 89, 80], [];
+    /// Sheets of newspaper blown about.
+    OldNewspapersBlown = 626, "blown newspapers", 1.0, [236, 234, 229], [];
+    /// A lost glove put on a small post.
+    LostGloveOnPost = 627, "glove on a post", 9.0, [218, 124, 108], [];
+    /// Yellow tape between two cones.
+    PoliceTape = 628, "police tape", 6.0, [249, 231, 63], [];
+    /// An umbrella the wind has broken.
+    LostUmbrella = 629, "broken umbrella", 1.0, [89, 97, 149], [];
+    /// A table of old things for sale at a home.
+    YardSaleTable = 630, "table of old things", 46.0, [239, 239, 236], [((0.00, 0.00, 0.85), (1.5, 0.5, 0.4), WHITE), ((0.00, 0.00, 0.65), (1.8, 0.75, 0.15), [239, 239, 236])];
+    /// A hand written sign for a yard sale.
+    YardSaleSign = 631, "yard sale sign", 4.0, [249, 237, 89], [((0.00, 0.00, 0.80), (0.7, 0.03, 0.5), [249, 237, 89])];
+    /// A poster of a lost cat on a board.
+    LostCatPoster = 632, "lost cat poster", 3.0, [247, 246, 241], [((0.00, 0.00, 1.00), (0.5, 0.04, 0.6), [247, 246, 241])];
+    /// Hire scooters that have fallen over.
+    FallenScooters = 633, "fallen scooters", 34.0, [124, 203, 149], [];
+    /// A bicycle locked to a post.
+    BikeLockedToPost = 634, "locked bicycle", 26.0, [225, 89, 89], [];
+    /// A white bicycle that remembers a rider.
+    WhiteGhostBike = 635, "white bicycle", 15.0, [249, 249, 248], [];
+    /// A small cross with flowers and candles.
+    RoadsideMemorial = 636, "roadside memorial", 12.0, [248, 248, 246], [];
+    /// A ladder with pots of paint left out.
+    LadderAndPaintByWall = 637, "ladder and paint", 19.0, [221, 223, 225], [];
+    /// A lamp, boxes and a chair left at the kerb.
+    PileOfMoveOutStuff = 638, "things of somebody who moved", 37.0, [179, 149, 118], [];
+    /// Towels rolled in a basket by the pool.
+    RolledPoolTowels = 639, "towels by a pool", 8.0, [137, 196, 218], [];
+    /// A net and a brush for a pool on a wall rack.
+    PoolNetOnHooks = 640, "net of a pool", 14.0, [231, 234, 236], [((0.00, 0.00, 0.90), (2.9, 0.05, 0.06), [231, 234, 236]), ((0.00, 0.00, 0.90), (1.7, 0.1, 0.3), TIMBER)];
+    /// A large blown up flamingo.
+    InflatableFlamingo = 641, "inflatable flamingo", 2.0, [249, 170, 196], [];
+    /// Foam noodles and a swim ring.
+    RingAndNoodles = 642, "swim ring and noodles", 7.0, [249, 188, 89], [];
+    /// A board with the rules of a pool.
+    PoolRulesBoard = 643, "rules of a pool", 19.0, [124, 179, 218], [((0.00, 0.00, 1.15), (0.9, 0.05, 0.9), [124, 179, 218])];
+    /// A round bed with a roof by a pool.
+    OutdoorDaybed = 644, "round garden bed", 96.0, [188, 162, 129], [((0.00, 0.00, 1.45), (1.8, 1.7, 0.15), [188, 162, 129]), ((0.00, 0.00, 0.20), (1.8, 1.8, 0.5), [188, 162, 129])];
+    /// A small table with cold drinks and a hat.
+    SideTableWithDrinks = 645, "table with cold drinks", 9.0, [247, 247, 246], [];
 }
 
 /// The colours that some things come in besides their own, as sRGB.

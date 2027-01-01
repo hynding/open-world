@@ -672,3 +672,6 @@ core crate, and any exception to the engineering standards.
 | [1621](1621-goods-come-by-truck-in-the-morning.md) | Goods come to shops by truck in the morning |
 | [1622](1622-two-people-may-fall-out.md) | Two people may fall out, and a player can step in |
 | [1623](1623-what-a-player-has-done-is-kept-with-their-settings.md) | What a player has done is kept with their settings |
+| [1740](1740-an-eighth-library-of-models.md) | An eighth library of models, for bars, roofs, tables and where goods come in |
+| [1741](1741-roofs-and-shop-doors-are-furnished-from-the-tile.md) | Roofs and shop doors are furnished from the tile, not in it |
+| [1742](1742-graves-keep-clear-of-tombs.md) | Graves keep clear of whatever stands among them |

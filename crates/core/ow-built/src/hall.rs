@@ -15,6 +15,7 @@ use crate::mesh::{
     BuiltMesh, FLOOR_LIFT_M, OPEN_DOOR, Site, WALL_THICKNESS_M, door_in_wall, is_reversed, linear,
     local_corners,
 };
+use crate::on_tops::on_top_of;
 use crate::own_walls::add_nave_inside;
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::ruin::is_fallen;
@@ -87,6 +88,8 @@ const STANDS_ROOM_M: f64 = 0.3;
 
 /// Sets the colours in a hall apart from its name, which is made from the same number.
 const COLOR_SEED: u64 = 0x4A11_C010;
+/// The same for what lies on its tables and desks.
+const ON_TOPS_SEED: u64 = 0x4A11_7095;
 
 /// What a building that people walk into is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -781,6 +784,7 @@ impl Room<'_> {
                 if has_door {
                     self.desk();
                 }
+                self.large_piece(hall);
                 self.line_walls(Prop::Bookcase, &WOOD, (1.05, 0.4), 26);
                 let half_m = f64::midpoint(from_m, far_m);
                 let tables = (Prop::TableForTwo, &WOOD[..], true);
@@ -912,6 +916,7 @@ impl Room<'_> {
             }
             Hall::Hotel => {
                 self.desk();
+                self.large_piece(hall);
                 let cloth = self.pick(&CLOTH);
                 let ends = [(left_m, -1.0), (right_m, 1.0)];
                 let mut in_m = from_m + 0.6;
@@ -1380,6 +1385,7 @@ pub fn hall_looks(
     let mut doors = OpenDoors::of(tile, lost_walls);
     let (site, home, within, pieces, _) = laid_out(tile, &mut doors, building)?;
     let mut mesh = BuiltMesh::new(tile);
+    let mut rng = SeededRng::new(u64::from(within.seed) ^ ON_TOPS_SEED);
     for (level, pieces) in home.levels.iter().zip(&pieces) {
         for piece in pieces {
             let place = |[right, up, back]: [f32; 3]| {
@@ -1387,6 +1393,10 @@ pub fn hall_looks(
                 site.world(at.0, at.1, level.floor_m + f64::from(up))
             };
             mesh.model(&piece.prop.solid(linear(piece.color, 1.0)), &place);
+            for (thing, color, [right, up, back]) in on_top_of(piece.prop, &mut rng) {
+                let solid = thing.solid(linear(color, 1.0));
+                mesh.model(&solid, &|[x, y, z]| place([right + x, up + y, back + z]));
+            }
         }
     }
     mesh.bare_from_here();

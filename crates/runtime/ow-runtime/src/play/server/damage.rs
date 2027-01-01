@@ -27,7 +27,7 @@ use crate::{ServerContext, spawn_replicated};
 use ow_built::{
     BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, POST_RADIUS_M,
     Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, dock_things,
-    panels, perch_in, pier_piles, timber_poles, trunk_of,
+    is_on_roof_of, panels, perch_in, pier_piles, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -1092,11 +1092,35 @@ impl Damage {
         (down, self.poles_down > poles_down)
     }
 
-    /// Has a building of a tile, with its windows, be as it was built.
+    /// Brings down something that stands in a tile, whether or not anybody is near.
+    pub(super) fn bring_down(
+        &mut self,
+        tile: TileId,
+        object: ObjectKey,
+        context: &mut ServerContext<'_>,
+    ) {
+        let mut condition = self.book.condition(tile, object);
+        if condition.is_destroyed() {
+            return;
+        }
+        condition.hit(1.0);
+        self.book.set(tile, object, condition);
+        let key = (tile, object);
+        if let Some(trunk) = self.drop_trunk(key, context.ports.physics.as_mut()) {
+            self.fell(key, &trunk, Vec3::ZERO, context);
+        }
+    }
+
+    /// Has a building of a tile, with its windows and what stands on its roof, be as it was
+    /// built.
     pub(super) fn rebuild(&mut self, tile: TileId, building: u32) {
         let of_it = |key: &ObjectKey| match key.as_window() {
             Some((of, _)) => of == building,
-            None => key.kind == ObjectKind::Building && key.index == building,
+            None => match key.kind {
+                ObjectKind::Building => key.index == building,
+                ObjectKind::Prop => is_on_roof_of(building, key.index),
+                _ => false,
+            },
         };
         let damage = self.book.tile(tile);
         let keys = damage.map(|damage| damage.iter().map(|(key, _)| key).filter(of_it));

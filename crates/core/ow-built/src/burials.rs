@@ -27,6 +27,8 @@ const ASKEW_M: f64 = 0.22;
 const FROM_ROADS_M: f64 = 1.6;
 const FROM_PATHS_M: f64 = 1.0;
 const FROM_TREES_M: f64 = 1.3;
+/// How far from anything else that stands there, as a tomb, in metres.
+const FROM_THINGS_M: f64 = 0.7;
 /// How far a stone goes into the ground, in metres.
 const DEEP_M: f64 = 0.25;
 /// Colours, as sRGB.
@@ -88,6 +90,8 @@ pub struct Burials {
     clear: Clear,
     /// The stretches of the paths, and half as wide as each is, in metres.
     paths: Vec<(Plan, Plan, f64)>,
+    /// What else stands there, as tombs and benches, and how far it reaches, in metres.
+    things: Vec<(Plan, f64)>,
 }
 
 impl Burials {
@@ -130,7 +134,12 @@ impl Burials {
                 _ => None,
             }));
         }
+        let things = tile.standing.iter().map(|thing| {
+            let (long, deep, _) = thing.kind.size_m();
+            (local(thing.point), hypot(long, deep) * 0.5)
+        });
         Some(Self {
+            things: things.collect(),
             id: tile.id,
             clear: Clear::new(tile, &local),
             frame,
@@ -189,6 +198,11 @@ impl Burials {
             .iter()
             .filter(|(a, b, half_m)| within_of_stretch(middle, *a, *b, half_m + BURIAL_SQUARE_M))
             .collect();
+        let things: Vec<&(Plan, f64)> = (self.things.iter())
+            .filter(|(at, reach_m)| {
+                hypot(at.0 - middle.0, at.1 - middle.1) < reach_m + BURIAL_SQUARE_M
+            })
+            .collect();
         let mut stones = Vec::new();
         for line in numbers(row, apart_m.1) {
             for place in numbers(column, apart_m.0) {
@@ -206,6 +220,9 @@ impl Burials {
                 let at = ground.place(at.0, at.1);
                 let is_free = ground.outline.holds(at)
                     && self.clear.with_room(at, None, FROM_ROADS_M, FROM_TREES_M)
+                    && (things.iter()).all(|(thing, reach_m)| {
+                        hypot(thing.0 - at.0, thing.1 - at.1) > reach_m + FROM_THINGS_M
+                    })
                     && !paths
                         .iter()
                         .any(|(a, b, half_m)| within_of_stretch(at, *a, *b, half_m + FROM_PATHS_M));
@@ -470,6 +487,25 @@ mod tests {
             assert_eq!(all(&tile).1, stones);
         }
         assert!(Burials::of(&sample()).is_none());
+    }
+
+    #[test]
+    fn no_stone_stands_in_a_tomb() {
+        let mut tile = cemetery(PavedKind::Cemetery);
+        tile.roads.clear();
+        tile.standing.clear();
+        let (_, before) = all(&tile);
+        let point = before[before.len() / 2].point;
+        tile.standing.push(crate::tile::Standing {
+            kind: crate::FittingKind::Outdoor(crate::OutdoorKind::Mausoleum),
+            point,
+            base_m: 30.0,
+            heading_rad: Some(0.0),
+        });
+        let (_, after) = all(&tile);
+        let gone = before.len() - after.len();
+        assert!((1..12).contains(&gone), "{gone}");
+        assert!(after.iter().all(|stone| stone.point != point));
     }
 
     #[test]

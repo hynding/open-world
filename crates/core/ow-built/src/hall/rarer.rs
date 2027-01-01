@@ -12,7 +12,7 @@ const BLACK: [[u8; 3]; 1] = [[56, 58, 62]];
 const MAMMOTH: [[u8; 3]; 1] = [[124, 88, 62]];
 
 /// How many of them one room has at most.
-pub(super) const IN_A_ROOM: usize = 5;
+pub(super) const IN_A_ROOM: usize = 6;
 
 /// What halls of this kind have some of, each against a wall.
 pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
@@ -23,6 +23,9 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::Pigeonholes, &WOOD),
             (Prop::StudyBooth, &WOOD),
             (Prop::ModelTown, &WOOD),
+            (Prop::HomeOfficePrinterStand, &PALE_WOOD),
+            (Prop::AquariumWall, &DARK),
+            (Prop::BranchCoatStand, &WOOD),
         ],
         Hall::Bank => &[
             (Prop::VaultDoor, &METAL),
@@ -33,6 +36,8 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::BossDesk, &WOOD),
             (Prop::TellerWindow, &WOOD),
             (Prop::FileShelves, &METAL),
+            (Prop::QueueNumberStand, &METAL),
+            (Prop::StackOfGold, &BRASS),
         ],
         Hall::Clinic => &[
             (Prop::BodyScanner, &CLEAN),
@@ -44,6 +49,11 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::UltrasoundMachine, &CLEAN),
             (Prop::OperatingLamp, &CLEAN),
             (Prop::Incubator, &CLEAN),
+            (Prop::DialysisChair, &LIGHT_BLUE),
+            (Prop::HearingBooth, &CLEAN),
+            (Prop::GeneSequencer, &CLEAN),
+            (Prop::QueueNumberStand, &CLEAN),
+            (Prop::AquariumWall, &DARK),
         ],
         Hall::Church => &[
             (Prop::Pulpit, &WOOD),
@@ -62,6 +72,10 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::BookReturn, &CLOTH),
             (Prop::FilmReader, &METAL),
             (Prop::StoryMat, &CLOTH),
+            (Prop::RowOfTypewriters, &DARK),
+            (Prop::GlobeOfTheNightSky, &BRASS),
+            (Prop::ModelOfAMountain, &WOOD),
+            (Prop::IronPrintingPress, &BLACK),
         ],
         Hall::Gallery => &[
             (Prop::LargeAbstractCanvas, &CLEAN),
@@ -70,6 +84,15 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::HangingMobile, &RED),
             (Prop::GiantAmmonite, &STONE),
             (Prop::ModelTown, &WOOD),
+            (Prop::SamuraiArmour, &RED),
+            (Prop::StoneTablet, &STONE),
+            (Prop::VikingBoatProw, &WOOD),
+            (Prop::GlobeOfTheNightSky, &BRASS),
+            (Prop::ModelOfAMountain, &WOOD),
+            (Prop::WeavingLoom, &WOOD),
+            (Prop::RowOfTypewriters, &DARK),
+            (Prop::TheatreThrone, &RED),
+            (Prop::IronPrintingPress, &BLACK),
         ],
         Hall::Gym => &[
             (Prop::CableMachine, &DARK),
@@ -80,6 +103,8 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::PushSled, &[[204, 160, 42]]),
             (Prop::IceBath, &WOOD),
             (Prop::VaultingBox, &PALE_WOOD),
+            (Prop::SquatRack, &DARK),
+            (Prop::RowOfLockersAndBench, &CLOTH),
         ],
         Hall::Hotel => &[
             (Prop::BrochureRack, &WOOD),
@@ -89,6 +114,10 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::RoomServiceTable, &CLEAN),
             (Prop::FoldingBed, &CLOTH),
             (Prop::ChaiseLongue, &CLOTH),
+            (Prop::ConciergeDesk, &WOOD),
+            (Prop::AquariumWall, &DARK),
+            (Prop::VelvetArmchair, &CLOTH),
+            (Prop::CurvedSofa, &CLOTH),
         ],
         Hall::School => &[
             (Prop::CoatCubbies, &PALE_WOOD),
@@ -100,6 +129,12 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::LunchTable, &CLEAN),
             (Prop::PotteryKiln, &METAL),
             (Prop::BookBins, &PAPER),
+            (Prop::PottersWheel, &PALE_WOOD),
+            (Prop::ChemistryHood, &CLEAN),
+            (Prop::GlobeOfTheNightSky, &BRASS),
+            (Prop::ModelOfAMountain, &WOOD),
+            (Prop::WeavingLoom, &WOOD),
+            (Prop::PlanetariumProjector, &BLACK),
         ],
         Hall::Salon => &[
             (Prop::PolishRack, &CLEAN),
@@ -109,6 +144,8 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::WigHeads, &WOOD),
             (Prop::TowelWarmer, &CLEAN),
             (Prop::MassageTable, &LIGHT_BLUE),
+            (Prop::TattooChair, &DARK),
+            (Prop::VelvetArmchair, &CLOTH),
         ],
         Hall::FireStation => &[
             (Prop::AirBottleRack, &METAL),
@@ -117,6 +154,8 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::RescueTools, &DARK),
             (Prop::FirePole, &BRASS),
             (Prop::CrewBunk, &RED),
+            (Prop::HandDrawnFirePump, &RED),
+            (Prop::RowOfLockersAndBench, &METAL),
         ],
     }
 }
@@ -129,8 +168,15 @@ pub(super) fn large(hall: Hall) -> &'static [Rarer] {
             (Prop::OldBiplane, &[[176, 60, 48], [74, 100, 128]]),
             (Prop::Mammoth, &MAMMOTH),
             (Prop::FirstMotorCar, &[[46, 82, 62], [120, 36, 34]]),
+            (Prop::WhaleSkeleton, &[[222, 214, 196]]),
+            (Prop::HornedDinosaur, &[[196, 176, 142], [120, 98, 76]]),
+            (Prop::MoonLander, &[[206, 168, 72]]),
+            (Prop::SteamEngine, &[[46, 82, 62], [120, 36, 34]]),
+            (Prop::TotemPole, &WOOD),
         ],
         Hall::Gym => &[(Prop::BoxingRing, &[[52, 84, 132], [150, 52, 46]])],
+        Hall::Hotel => &[(Prop::HotelFountain, &STONE)],
+        Hall::Office => &[(Prop::TallTotemOfScreens, &DARK)],
         _ => &[],
     }
 }
