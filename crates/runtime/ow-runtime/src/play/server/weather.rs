@@ -170,7 +170,8 @@ impl PlayServer {
     /// Reads the weather of this tick and writes each change of its kind
     /// to the log.
     pub(super) fn step_weather(&mut self, context: &mut ServerContext<'_>) {
-        let time = self.world_time(context.clock.simulated_seconds());
+        let seconds = context.clock.simulated_seconds();
+        let time = self.world_time(seconds);
         if self.year.advance(&self.weather_model, time) {
             self.tell_season(context);
         }
@@ -195,6 +196,11 @@ impl PlayServer {
                 self.weather_model
                     .site(place.latitude_rad, place.longitude_rad, place.height_m);
             player.weather = self.weather_model.at(time, site);
+            let over_m = place.height_m - self.config.ocean.level_m();
+            let here = (place.latitude_rad, place.longitude_rad);
+            let spouts = &self.waterspouts;
+            player.weather.swirl =
+                ow_weather::spouts_air_m_s(&spouts.now, here, over_m, seconds, &spouts.rules);
             let is_due = (tick + index as u64).is_multiple_of(HORIZON_EVERY_TICKS);
             player.weather.horizon = match player.horizon.filter(|_| !is_due) {
                 Some(horizon) => horizon,

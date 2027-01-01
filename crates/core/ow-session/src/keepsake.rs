@@ -112,6 +112,7 @@ pub fn read_weather(r: &mut ByteReader<'_>) -> Result<Weather, WireError> {
         },
         land: LandWind::NONE,
         horizon: Horizon::NONE,
+        swirl: (0.0, 0.0, 0.0),
     })
 }
 

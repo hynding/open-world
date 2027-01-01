@@ -51,6 +51,7 @@ mod jet_ski_mesh;
 mod kayak_mesh;
 mod landmarks;
 mod laws;
+mod lifter_mesh;
 mod light_player;
 mod lobby;
 mod loft;

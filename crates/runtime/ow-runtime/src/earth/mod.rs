@@ -117,6 +117,7 @@ mod viewer;
 mod voyages;
 mod waders;
 mod wakes;
+mod waterspouts;
 mod welcome;
 mod wheels;
 mod whirls;

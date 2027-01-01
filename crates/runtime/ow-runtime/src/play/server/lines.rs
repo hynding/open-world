@@ -8,11 +8,12 @@
 
 use super::craft::{GRIP_HEIGHT_M, RAY_STEP_M, frame_under};
 use super::haul::{End, Hold, Shot, TOLD_FOR_S, Tow, stretched};
+use super::lifters::Head;
 use super::{PlayServer, Player, terrain_at};
 use crate::{ServerContext, spawn_replicated};
 use ow_character::{HOLDS_FAST_KG, Line, LineRules, heading_vector};
 use ow_entity::Entity;
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::Effect;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
@@ -36,6 +37,16 @@ const LEAST_M: f64 = 0.3;
 struct Cast {
     end: End,
     entity: Entity,
+}
+
+/// What a hook meets.
+pub(super) struct Met {
+    /// Whose body it is, if it is one.
+    pub(super) body: Option<BodyId>,
+    /// Where, in Earth-centred metres.
+    pub(super) at: DVec3,
+    /// Which way the surface there looks, a unit direction in the world.
+    pub(super) normal: Vec3,
 }
 
 /// The lines that hang from the launchers of players.
@@ -62,6 +73,14 @@ fn drawn(from: DVec3, to: DVec3) -> (Transform, Appearance) {
     (stretched(from, to), look)
 }
 
+/// Which way a player looks, a unit direction in the world.
+pub(super) fn aim_of(player: &Player, input: &PlayerInput) -> DVec3 {
+    let pitch = f64::from(input.pitch_rad);
+    let ahead = heading_vector(f64::from(input.heading_rad));
+    let aim = ahead * pitch.cos() + DVec3::Y * pitch.sin();
+    frame_under(player.place).direction_to_world(aim)
+}
+
 /// Where the hand of a player is, in Earth-centred metres.
 fn hand_of(player: &Player) -> DVec3 {
     let up = DVec3::new(0.0, player.place.height_m + GRIP_HEIGHT_M, 0.0);
@@ -70,7 +89,7 @@ fn hand_of(player: &Player) -> DVec3 {
 
 impl PlayServer {
     /// Whether a player has a launcher ready in the hand.
-    fn has_launcher(&self, player: &Player) -> bool {
+    pub(super) fn has_launcher(&self, player: &Player) -> bool {
         let held = player.inventory.held(&self.town.catalogue);
         self.lines.rules.enabled >= 0.5
             && held.is_some_and(|item| item.effect == Effect::Line)
@@ -90,13 +109,20 @@ impl PlayServer {
 
     /// What can be done with a launcher in the hand.
     pub(super) fn line_prompt(&self, peer: PeerId, name: &str) -> String {
+        if let Some(prompt) = self.lifter_prompt(peer, name) {
+            return prompt;
+        }
         if self.lines.cast.contains_key(&peer) {
             return format!("{name}. R hooks the other end. C with R lets it go");
         }
         let mut own = self.haul.tows.iter().filter_map(|tow| tow.shot);
         let out = own.clone().filter(|shot| shot.by == peer).count();
         if out == 0 {
-            return format!("{name}. R hooks one end of a line where you look");
+            return if self.lifters.rules.enabled >= 0.5 {
+                format!("{name}. R hooks a line where you look. C with Q: balloons and thrusters")
+            } else {
+                format!("{name}. R hooks one end of a line where you look")
+            };
         }
         let reels = own.any(|shot| shot.by == peer && shot.line.reels);
         let winch = if reels {
@@ -107,8 +133,9 @@ impl PlayServer {
         format!("{name}: {out} out. {winch}. C with R lets them go")
     }
 
-    /// The strike control with a launcher in the hand: hooks an end of a line where the player
-    /// looks, or lets go of all their lines when they stoop. Returns whether the press was
+    /// The strike control with a launcher in the hand: hooks an end of a line, or hangs a
+    /// balloon or a thruster, where the player looks, or lets go of all they have out of that
+    /// kind when they stoop. Returns whether the press was
     /// used up.
     pub(super) fn shoot_line(
         &mut self,
@@ -122,10 +149,12 @@ impl PlayServer {
         if !self.has_launcher(player) {
             return false;
         }
-        let said = if input.crouch {
-            self.let_lines_go(peer, context)
-        } else {
-            self.hook_end(peer, input, context)
+        let head = self.lifters.head_of(peer);
+        let said = match (head, input.crouch) {
+            (Head::Line, true) => self.let_lines_go(peer, context),
+            (Head::Line, false) => self.hook_end(peer, input, context),
+            (_, true) => self.let_go_said(peer, head, context),
+            (_, false) => self.hang_lifter(peer, input, context),
         };
         let now = context.clock.simulated_seconds();
         if let Some(player) = self.players.get_mut(&peer)
@@ -192,13 +221,13 @@ impl PlayServer {
     }
 
     /// What a hook that is shot from a hand along `aim`, a unit direction in the world, meets
-    /// first within the length of a line: whose body it is, if it is one, and where.
+    /// first within the length of a line.
     fn hook_meets(
         &self,
         (hand, aim): (DVec3, DVec3),
         own: Option<BodyId>,
         physics: &dyn PhysicsPort,
-    ) -> Option<(Option<BodyId>, DVec3)> {
+    ) -> Option<Met> {
         let range_m = self.lines.rules.range_m;
         let hit = physics.raycast(hand, aim.as_vec3(), range_m, own);
         let until_m = hit.as_ref().map_or(range_m, |hit| hit.distance_m);
@@ -210,16 +239,39 @@ impl PlayServer {
             let is_under = terrain_at(&self.ground, place)
                 .is_some_and(|(height_m, _)| place.height_m < height_m);
             if is_under {
-                return Some((None, at));
+                return Some(Met {
+                    body: None,
+                    at,
+                    normal: LocalFrame::at(place).up.as_vec3(),
+                });
             }
             along_m += RAY_STEP_M;
         }
-        hit.map(|hit| (Some(hit.body), hand + aim * hit.distance_m))
+        hit.map(|hit| Met {
+            body: Some(hit.body),
+            at: hand + aim * hit.distance_m,
+            normal: hit.normal,
+        })
+    }
+
+    /// Turns a player to where they look and shoots a hook that way. Returns what it meets.
+    pub(super) fn hook_along(
+        &mut self,
+        peer: PeerId,
+        input: &PlayerInput,
+        context: &ServerContext<'_>,
+    ) -> Option<Met> {
+        let player = self.players.get_mut(&peer)?;
+        player.character.facing_rad = f64::from(input.heading_rad);
+        let (hand, own) = (hand_of(player), player.body);
+        let aim = aim_of(player, input);
+        self.noise.make(NoiseKind::Hook, hand, 0.0);
+        self.hook_meets((hand, aim), own, context.ports.physics.as_ref())
     }
 
     /// The end of a line that holds a body at a place in the world, and what the law says to it.
     /// None for whoever is alive.
-    fn end_on(
+    pub(super) fn end_on(
         &mut self,
         peer: PeerId,
         body: BodyId,
@@ -270,18 +322,10 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> String {
         let rules = self.lines.rules;
-        let heading_rad = f64::from(input.heading_rad);
-        let Some(player) = self.players.get_mut(&peer) else {
+        let Some(hand) = self.players.get(&peer).map(hand_of) else {
             return String::new();
         };
-        player.character.facing_rad = heading_rad;
-        let (hand, own) = (hand_of(player), player.body);
-        let pitch = f64::from(input.pitch_rad);
-        let aim = heading_vector(heading_rad) * pitch.cos() + DVec3::Y * pitch.sin();
-        let aim = frame_under(player.place).direction_to_world(aim);
-        self.noise.make(NoiseKind::Hook, hand, 0.0);
-        let met = self.hook_meets((hand, aim), own, context.ports.physics.as_ref());
-        let Some((body, at)) = met else {
+        let Some(Met { body, at, .. }) = self.hook_along(peer, input, context) else {
             return format!("Nothing to hook there within {:.0} m.", rules.range_m);
         };
         let ground = End {
