@@ -320,8 +320,8 @@ struct Sent {
     transform: Transform,
     appearance: Appearance,
     guise: Option<Guise>,
-    /// The tick it was last sent in full.
-    refreshed: u64,
+    /// The tick from which it is to be sent in full again.
+    refresh_at: u64,
     /// The tick it was last sent at all.
     told: u64,
     /// Whether it had moved when it was last sent. Where it comes to
@@ -373,6 +373,16 @@ fn turn_rank(waited_ticks: u64, millimetres: u64) -> u64 {
         .saturating_mul(CLOSE_MM)
         / (CLOSE_MM + millimetres);
     u64::MAX - urgency
+}
+
+/// How many ticks after a client was first shown something it is sent in full
+/// again: after that it is every `refresh_ticks`. Each thing has a time of its
+/// own, for what comes into view together would otherwise be sent again
+/// together for good, and a slow line be full for a moment every time.
+fn first_refresh_after(id: NetId, refresh_ticks: u64) -> u64 {
+    // Neighbouring numbers come out far apart (Knuth's multiplicative hash).
+    let mixed = id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 32;
+    1 + ((mixed * refresh_ticks.min(u64::from(u32::MAX))) >> 32)
 }
 
 impl PeerView {
@@ -453,7 +463,7 @@ impl PeerView {
                     let looks = sent.appearance != entity.appearance
                         || sent.guise != entity.guise
                         || sent.transform.scale != entity.transform.scale;
-                    let stale = tick.saturating_sub(sent.refreshed) >= refresh_ticks;
+                    let stale = tick >= sent.refresh_at;
                     let moved = sent.transform != entity.transform
                         && is_seen_to_move(&sent.transform, entity, distance * rules.unseen_rad);
                     let turn = distance <= rules.near_m
@@ -542,10 +552,10 @@ impl PeerView {
             used += bytes;
             let before = self.sent.get(&entry.id);
             let moving = before.is_some_and(|sent| sent.transform != due.entity.transform);
-            let refreshed = if due.full {
-                tick
-            } else {
-                before.map_or(tick, |sent| sent.refreshed)
+            let refresh_at = match before {
+                Some(sent) if !due.full => sent.refresh_at,
+                Some(_) if !due.fresh => tick + refresh_ticks,
+                _ => tick + first_refresh_after(entry.id, refresh_ticks),
             };
             self.sent.insert(
                 entry.id,
@@ -553,7 +563,7 @@ impl PeerView {
                     transform: due.entity.transform,
                     appearance: due.entity.appearance.clone(),
                     guise: due.entity.guise,
-                    refreshed,
+                    refresh_at,
                     told: tick,
                     moving,
                     again: due.fresh && self.own == Some(entry.id),
@@ -1204,6 +1214,33 @@ mod tests {
         }
         assert_eq!(near, 40);
         assert!((10..=16).contains(&far), "{far}");
+    }
+
+    #[test]
+    fn what_came_into_view_together_is_not_sent_again_together() {
+        let things: Vec<_> = (0..60).map(|i| thing(i * 3 + 1, i as f64)).collect();
+        let rules = remote();
+        let mut view = PeerView::new();
+        let mut most = 0;
+        let mut full = BTreeMap::<NetId, Vec<u64>>::new();
+        for tick in (0..600).step_by(3) {
+            let updates = view.updates(&world(tick, things.clone()), None, &rules, HZ, 1_200);
+            // The first two updates show them for the first time, as the budget allows.
+            if tick > 3 {
+                most = most.max(entries(&updates));
+            }
+            for entry in updates.iter().flat_map(|update| &update.entries) {
+                assert!(entry.look.is_some());
+                full.entry(entry.id).or_default().push(tick);
+            }
+        }
+        // Sixty things over twenty updates a second are three in each.
+        assert!(most <= 9, "{most} of 60 in one update");
+        assert_eq!(full.len(), 60);
+        for ticks in full.values() {
+            assert!(ticks.windows(2).all(|two| two[1] - two[0] <= 62));
+            assert!((10..=12).contains(&ticks.len()), "{ticks:?}");
+        }
     }
 
     #[test]
