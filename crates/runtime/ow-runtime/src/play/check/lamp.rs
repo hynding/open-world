@@ -86,7 +86,8 @@ pub fn check_lamp(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LampRepo
     expect(after.lights_down == 1 && after.felled == 0, || {
         format!("one light and nothing else should be down: {after:?}, {report:?}")
     })?;
-    expect(report.pieces == 2, || {
+    // Something light beside it may come down as well, in one piece.
+    expect(report.pieces == 2 + after.fittings_down as usize, || {
         format!("a post and a lamp should lie about: {report:?}")
     })?;
     expect(
@@ -104,7 +105,8 @@ pub fn check_lamp(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<LampRepo
                 .collect()
         })
         .unwrap_or_default();
-    expect(told == [(ObjectKind::Prop, 0)], || {
+    let has_all = told.len() == 1 + after.fittings_down as usize;
+    expect(has_all && told.contains(&(ObjectKind::Prop, 0)), || {
         format!("the player was told that {told:?} is down")
     })?;
     Ok(report)

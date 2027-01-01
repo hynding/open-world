@@ -607,3 +607,6 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1500](1500-a-sixth-library-of-models.md) | A sixth library of models, for gardens, farms, roads and feasts |
+| [1501](1501-tiles-write-kinds-of-things-in-wide-numbers.md) | Tiles write kinds of things in wide numbers |
+| [1502](1502-things-on-docks-come-down-and-move.md) | Things on docks come down and can be moved |
