@@ -618,3 +618,6 @@ core crate, and any exception to the engineering standards.
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |
 | [1440](1440-wheels-fold-and-flaps-come-down.md) | A jet, a heavy helicopter, wheels that fold and flaps |
 | [1441](1441-loads-on-a-line-stay-bodies.md) | What a helicopter lifts stays a body in the physics |
+| [1550](1550-what-goes-on-goes-by-the-weather-there.md) | What goes on at a place goes by the weather there, not by the first player's |
+| [1551](1551-what-was-taken-today-is-kept.md) | Flowers, oranges, drawers and purses taken today stay taken after a restart |
+| [1552](1552-two-at-one-thing.md) | Two players at one tent, purse, question, load or chase |

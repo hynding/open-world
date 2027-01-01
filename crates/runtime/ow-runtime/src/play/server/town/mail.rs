@@ -5,6 +5,7 @@
 //! meets the carrier where they would be by then.
 
 use super::buskers::Music;
+use super::turns::Turns;
 use super::{APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, is_by_a_car};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
@@ -139,14 +140,15 @@ impl Town {
     /// Nobody sees them appear. Returns where somebody came out, if anybody did.
     pub(super) fn set_carriers_out(
         &mut self,
-        come_to: Option<u64>,
+        turns: &Turns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
         world: &mut World,
     ) -> Option<Geodetic> {
         self.mail.retain(|tile, _| self.settled.contains(tile));
-        let come_to = come_to?;
+        // How far the day's mail is goes by the hour alone, and the weather keeps it back.
+        let come_to = turns.find(|turn| turn.mail)?;
         // One tile at a time is taken up.
         let new = ground
             .built_worked()
@@ -183,7 +185,9 @@ impl Town {
             let known = mail.seen;
             mail.seen = away_m < APPEAR_WITHIN_M;
             let id = carrier_of(*tile, stop.road);
-            let comes = away_m < APPEAR_WITHIN_M && (!known || away_m > INDOORS_BEYOND_M);
+            let comes = turns.at(at.to_ecef()).mail.is_some()
+                && away_m < APPEAR_WITHIN_M
+                && (!known || away_m > INDOORS_BEYOND_M);
             if !comes || self.people.iter().any(|person| person.id == id) {
                 continue;
             }

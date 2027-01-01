@@ -298,6 +298,7 @@ impl PlayServer {
             players,
             pets: self.kept_pets(),
             marks: self.mending.marks(),
+            taken: self.takings.kept(self.days(seconds).floor() as i64),
         })
     }
 

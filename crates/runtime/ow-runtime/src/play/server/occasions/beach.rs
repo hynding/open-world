@@ -252,10 +252,16 @@ impl PlayServer {
     /// Puts out what is held on the beach near the players, and takes away what is over.
     pub(super) fn look_at_the_beach(&mut self, players: &[DVec3], context: &mut ServerContext<'_>) {
         let local_hours = self.local_hours(context.clock.simulated_seconds());
-        let outdoors = self.weather.outdoor_share();
         let rules = self.occasions.beach;
-        let clean_up = rules.clean_up_on(local_hours, outdoors);
-        let wedding = rules.wedding_on(local_hours, outdoors);
+        // What is held at a place, by the weather of whoever is nearest to it.
+        let skies = self.skies();
+        let held_at = |at: DVec3| {
+            let outdoors = skies.at(at).outdoor_share();
+            (
+                rules.clean_up_on(local_hours, outdoors),
+                rules.wedding_on(local_hours, outdoors),
+            )
+        };
         let mut near = BTreeSet::new();
         for player in players {
             let (row, column) = cell_of(Geodetic::from_ecef(*player));
@@ -270,6 +276,7 @@ impl PlayServer {
             .sites
             .iter()
             .filter(|(_, site)| {
+                let (clean_up, wedding) = held_at(site.at.to_ecef());
                 let on = match site.kind {
                     Kind::CleanUp => clean_up,
                     Kind::Wedding => wedding,
@@ -284,7 +291,8 @@ impl PlayServer {
                 site.ends(context.ports.physics.as_mut(), context.world);
             }
         }
-        if clean_up.is_none() && wedding.is_none() {
+        let is_held = |at: &DVec3| held_at(*at) != (None, None);
+        if !players.iter().any(is_held) {
             // What is held from here on begins before the eyes of whoever is there.
             held.seen = near;
             return;
@@ -305,7 +313,7 @@ impl PlayServer {
             };
             let away_m = nearest_m(players, at.to_ecef());
             let row = cell.0.rem_euclid(ROWS_EACH as i64) as u64;
-            let held = match (clean_up, wedding) {
+            let held = match held_at(at.to_ecef()) {
                 (Some(day), _) if (row + day).is_multiple_of(ROWS_EACH) => {
                     Some((Kind::CleanUp, day))
                 }

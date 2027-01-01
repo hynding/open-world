@@ -4,8 +4,9 @@
 //! The stalls and the stage are those of markets and concerts on other days. Here is what is
 //! put up besides, over the footpath between them.
 
-use super::buskers::{Stage, is_in_building, is_on_road};
+use super::buskers::{Stage, Turn, is_in_building, is_on_road};
 use super::market::{FROM_PATH_M, LEVEL_WITHIN_M, STALL_EVERY_M, is_by_tree, solid_of};
+use super::turns::Turns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, REACH_HEIGHT_M, Town, VANISH_BEYOND_M, apart, offset,
 };
@@ -75,19 +76,19 @@ impl Town {
     /// that was done, if it was.
     pub(super) fn deck_streets(
         &mut self,
-        held: Option<Held>,
+        turns: &Turns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
         physics: &mut dyn PhysicsPort,
         world: &mut World,
     ) -> Option<(usize, Geodetic)> {
-        if held.is_some() {
+        if turns.any(|turn| turn.festival.is_some()) {
             self.look_for_stages(ceded, ground);
             self.look_what_to_deck(ground);
         }
-        let on = held.map(|held| held.festival);
-        self.street_watch.festival = on;
+        let of = |turn: &Turn| turn.festival.map(|held| held.festival);
+        self.street_watch.festival = turns.find(of);
         let mut hung = None;
         for street in &mut self.decked {
             let places = street.gates.iter().chain(&street.garlands);
@@ -97,6 +98,8 @@ impl Town {
                     players.iter().map(move |player| player.distance(at))
                 })
                 .fold(f64::MAX, f64::min);
+            let first = street.garlands.first().or(street.gates.first());
+            let on = first.and_then(|(at, _)| of(turns.at(at.to_ecef())));
             let first_seen = street.seen.is_none();
             street.seen = (near_m < APPEAR_WITHIN_M).then_some(on);
             let unseen = near_m > INDOORS_BEYOND_M;
@@ -250,10 +253,10 @@ impl Town {
 }
 
 impl PlayServer {
-    /// The festival that is held at a second of play, if one is.
-    pub(super) fn festival_held(&self, seconds: f64) -> Option<Held> {
+    /// The festival that is held at a second of play, if one is, where the weather lets this
+    /// share of people out of doors.
+    pub(super) fn festival_held(&self, seconds: f64, outdoors: f64) -> Option<Held> {
         let hours = self.local_hours(seconds);
-        let outdoors = self.weather.outdoor_share();
         self.town.festival.held(hours, outdoors)
     }
 

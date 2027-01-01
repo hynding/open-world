@@ -7,7 +7,7 @@
 
 mod beach;
 mod finds;
-mod parade;
+pub(super) mod parade;
 mod treats;
 
 use super::town::festive::beside;
@@ -266,9 +266,9 @@ impl PlayServer {
         })
     }
 
-    /// Whether there is a parade at a moment.
-    pub(super) fn has_parade(&self, seconds: f64) -> bool {
-        let outdoors = self.weather.outdoor_share();
+    /// Whether there is a parade at a moment, where the weather lets this share of people out
+    /// of doors.
+    fn has_parade(&self, seconds: f64, outdoors: f64) -> bool {
         self.occasions
             .holiday
             .has_parade(self.local_hours(seconds), outdoors)
@@ -373,14 +373,10 @@ impl PlayServer {
         context.world.insert_resource(self.occasions.watch.clone());
     }
 
-    /// Whether people march through the streets at a moment.
-    pub(super) fn has_march(&self, seconds: f64) -> bool {
-        matches!(self.procession(seconds), Some(parade::Procession::March(_)))
-    }
-
-    /// Whether it is the evening on which children go from door to door.
-    fn has_treats(&self, seconds: f64) -> bool {
-        let outdoors = self.weather.outdoor_share();
+    /// Whether it is the evening on which children go from door to door at a place, in
+    /// Earth-centred metres.
+    fn has_treats(&self, seconds: f64, at: DVec3) -> bool {
+        let outdoors = self.weather_near(at).outdoor_share();
         self.occasions
             .holiday
             .has_treats(self.local_hours(seconds), outdoors)

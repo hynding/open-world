@@ -13,6 +13,7 @@ use super::moving::Moves;
 use super::parties::{Beside, Halt};
 use super::residents::Stay;
 use super::riders::nearest_path;
+use super::turns::Turns;
 use super::visits::Visit;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Premises, REACH_HEIGHT_M, ShopUnit, Stretch, Town,
@@ -22,7 +23,7 @@ use super::{mail, onlook};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use crate::{ServerContext, spawn_replicated};
-use ow_agents::{Composure, Deed, Seen};
+use ow_agents::{Composure, Deed, Seen, share_outdoors};
 use ow_built::{Building, GeoPoint};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -331,7 +332,8 @@ pub struct StreetWatch {
     pub ice_creams: u32,
 }
 
-/// A moment on the streets, as it matters to whoever plays there.
+/// A moment on the streets of one place, as it matters to whoever plays there.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct Turn {
     /// Which turn at playing it is, and whether anyone plays in it.
     pub(super) number: u64,
@@ -350,6 +352,10 @@ pub(super) struct Turn {
     pub(super) has_film: bool,
     /// Whether there is a race.
     pub(super) has_race: bool,
+    /// Whether guides show people round.
+    pub(super) has_tours: bool,
+    /// The share of those who live there who are out and about.
+    pub(super) out_share: f64,
     /// The festival that is held.
     pub(super) festival: Option<ow_agents::Held>,
 }
@@ -460,7 +466,7 @@ impl Town {
     /// turn it is, unless someone is near enough to see them appear.
     pub(super) fn set_buskers_out(
         &mut self,
-        turn: &Turn,
+        turns: &Turns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
@@ -480,6 +486,7 @@ impl Town {
                 unit.busked = None;
                 continue;
             }
+            let turn = turns.at(door);
             if unit.busked == Some(turn.number) || !turn.plays {
                 continue;
             }
@@ -568,7 +575,7 @@ impl Town {
     pub(super) fn step_music(
         &mut self,
         dt: f64,
-        turn: &Turn,
+        turns: &Turns,
         talking: &[u64],
         ground: &GroundTiles,
         world: &mut World,
@@ -585,6 +592,7 @@ impl Town {
             let Some(Music::Plays { turn: theirs, .. }) = person.music else {
                 continue;
             };
+            let turn = turns.at(person.place.to_ecef());
             if calm && turn.plays && theirs == turn.number {
                 continue;
             }
@@ -994,14 +1002,21 @@ impl PlayServer {
     }
 
     /// Which turn at playing on the street it is after so many seconds of
-    /// play.
-    pub(super) fn street_turn(&self, simulated_seconds: f64) -> Turn {
+    /// play, where the weather lets this share of people out of doors.
+    pub(super) fn street_turn(&self, simulated_seconds: f64, outdoors: f64) -> Turn {
         let local_hours = self.local_hours(simulated_seconds);
-        let outdoors = self.weather.outdoor_share();
         let (number, plays) = self.town.street.turn(local_hours, outdoors);
         // The streets without cars are where a parade goes, and people who march.
-        let parade = self.has_parade(simulated_seconds) || self.has_march(simulated_seconds);
-        let festival = self.festival_held(simulated_seconds).filter(|_| !parade);
+        let parade = self.procession(simulated_seconds, outdoors).is_some();
+        let festival = self.festival_held(simulated_seconds, outdoors);
+        let festival = festival.filter(|_| !parade);
+        let hour = local_hours.rem_euclid(24.0);
+        // More are out at the hours when more people are, and in weather that keeps fewer of
+        // them in.
+        let crowds = festival.map_or(1.0, |_| self.town.festival.crowds.max(0.0));
+        let out_share = (share_outdoors(hour) * crowds).min(1.0)
+            * outdoors.clamp(0.0, 1.0)
+            * self.town.groups.alone_share(&self.town.daily);
         Turn {
             number,
             plays,
@@ -1016,6 +1031,8 @@ impl PlayServer {
                 && festival.is_none()
                 && self.town.street.film_is_shot(local_hours, outdoors),
             has_race: self.town.running.race_is_held(local_hours, outdoors),
+            has_tours: self.town.groups.has_tours(hour, outdoors),
+            out_share,
             festival,
         }
     }

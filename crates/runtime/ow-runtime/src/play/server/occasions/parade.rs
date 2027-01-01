@@ -197,7 +197,7 @@ impl Loop {
 
 /// What goes through the street.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum Procession {
+pub(in crate::play::server) enum Procession {
     /// The parade of 4 July.
     Parade,
     /// People who want something.
@@ -306,7 +306,7 @@ fn float_body(physics: &mut dyn PhysicsPort, at: ow_math::Transform) -> Option<B
 impl PlayServer {
     /// Has the parade begin on a street without cars near a player, and end.
     pub(super) fn look_for_parade(&mut self, players: &[DVec3], context: &mut ServerContext<'_>) {
-        let goes = self.procession(context.clock.simulated_seconds());
+        let seconds = context.clock.simulated_seconds();
         let near_m = |along: &[DVec3]| {
             along
                 .iter()
@@ -314,6 +314,11 @@ impl PlayServer {
                 .fold(f64::MAX, f64::min)
         };
         if let Some(parade) = &self.occasions.parade.now {
+            let weather = match parade.along.first() {
+                Some(at) => self.weather_near(*at),
+                None => self.weather,
+            };
+            let goes = self.procession(seconds, weather.outdoor_share());
             let away_m = near_m(&parade.along);
             if away_m < VANISH_BEYOND_M && (goes == Some(parade.kind) || away_m < SEEN_WITHIN_M) {
                 return;
@@ -330,14 +335,19 @@ impl PlayServer {
                 self.occasions.parade.along.clear();
             }
         }
-        let Some(goes) = goes else {
+        // Where nobody is in fair weather nothing goes.
+        let goes_at = |at: &DVec3| self.procession(seconds, self.weather_near(*at).outdoor_share());
+        let fair: Vec<DVec3> = (players.iter().copied())
+            .filter(|at| goes_at(at).is_some())
+            .collect();
+        let Some(goes) = fair.first().and_then(goes_at) else {
             // One that begins later on begins before the eyes of whoever is there.
             self.occasions.parade.seen = true;
             return;
         };
         let route = self
             .town
-            .parade_street(players, APPEAR_WITHIN_M, &self.ground);
+            .parade_street(&fair, APPEAR_WITHIN_M, &self.ground);
         let Some(route) = route else {
             self.occasions.parade.seen = false;
             return;
@@ -466,12 +476,16 @@ impl PlayServer {
         }
     }
 
-    /// What goes through the streets without cars at a moment, if anything.
-    pub(super) fn procession(&self, seconds: f64) -> Option<Procession> {
-        if self.has_parade(seconds) {
+    /// What goes through the streets without cars at a moment, if anything, where the weather
+    /// lets this share of people out of doors.
+    pub(in crate::play::server) fn procession(
+        &self,
+        seconds: f64,
+        outdoors: f64,
+    ) -> Option<Procession> {
+        if self.has_parade(seconds, outdoors) {
             return Some(Procession::Parade);
         }
-        let outdoors = self.weather.outdoor_share();
         let day = self
             .occasions
             .march

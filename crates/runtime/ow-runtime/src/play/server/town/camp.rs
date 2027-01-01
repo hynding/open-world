@@ -27,8 +27,10 @@ const UNEVEN_M: f64 = 0.55;
 /// How near its middle one can use it, in metres.
 const REACH_M: f64 = 2.4;
 /// How far from its middle the feet of whoever sleeps there are, toward its way in, and how far
-/// to its right they lie, in metres.
+/// to either side of it they lie, in metres.
 const FEET_AT_M: (f64, f64) = (0.85, 0.27);
+/// How near to where one lies somebody else who does takes the place, in metres.
+const LIES_THERE_M: f64 = 0.2;
 /// How fast a car may still roll for somebody to go to sleep in it, in metres per second.
 const STANDS_M_S: f32 = 0.2;
 /// From which hour until which a driver is told that they could, 0 to 24.
@@ -75,13 +77,20 @@ impl Tent {
         self.place.to_ecef().distance(place.to_ecef())
     }
 
-    /// Where somebody in it lies: their feet, and the way from their head to them.
-    fn bed(&self) -> Bed {
+    /// Where the two who have room in it lie: their feet.
+    fn places(&self) -> [Geodetic; 2] {
         let ahead = ow_character::heading_vector(self.faces_rad);
         let right = DVec3::new(-ahead.z, 0.0, ahead.x);
-        let out = ahead * FEET_AT_M.0 + right * FEET_AT_M.1;
         let frame = LocalFrame::at(self.place);
-        Bed::Seen(Geodetic::from_ecef(frame.to_world(out)), self.faces_rad)
+        [1.0, -1.0].map(|side| {
+            let out = ahead * FEET_AT_M.0 + right * (side * FEET_AT_M.1);
+            Geodetic::from_ecef(frame.to_world(out))
+        })
+    }
+
+    /// Whether somebody who is seen asleep somewhere is so in this place of it.
+    fn is_there(bed: Bed, place: Geodetic) -> bool {
+        matches!(bed, Bed::Seen(at, _) if at.to_ecef().distance(place.to_ecef()) < LIES_THERE_M)
     }
 
     fn vanish(self, context: &mut ServerContext<'_>) {
@@ -123,8 +132,7 @@ impl PlayServer {
         };
         if let Some(tent) = self.camp.tents.get(&peer) {
             return if tent.away_m(player.place) < REACH_M {
-                self.packs_up(peer, context);
-                "You pack up your tent.".to_owned()
+                self.packs_up_unless_slept_in(peer, context).to_owned()
             } else {
                 "Your tent is up somewhere else. Go there to pack it up.".to_owned()
             };
@@ -193,10 +201,55 @@ impl PlayServer {
         "You pitch your tent. Press E by it to sleep.".to_owned()
     }
 
+    /// Takes a player's tent down, unless somebody sleeps in it. Returns what to say about it.
+    fn packs_up_unless_slept_in(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) -> &'static str {
+        if self.sleep_in_tent(peer).next().is_some() {
+            return "Somebody is asleep in your tent.";
+        }
+        self.packs_up(peer, context);
+        "You pack up your tent."
+    }
+
+    /// Takes a player's tent down. Whoever sleeps in it wakes up.
     fn packs_up(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
+        let woken: Vec<PeerId> = self.sleep_in_tent(peer).collect();
+        let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+        for sleeper in woken {
+            self.wakes(sleeper);
+            if let Some(player) = self.players.get_mut(&sleeper) {
+                player.said = Some(("The tent over you is gone.".to_owned(), until_s));
+            }
+        }
         if let Some(tent) = self.camp.tents.remove(&peer) {
             tent.vanish(context);
         }
+    }
+
+    /// Who sleeps in the tent of a player.
+    fn sleep_in_tent(&self, whose: PeerId) -> impl Iterator<Item = PeerId> + '_ {
+        let places = self.camp.tents.get(&whose).map(Tent::places);
+        let asleep = (self.players.iter())
+            .filter_map(|(peer, player)| Some((*peer, player.asleep.as_ref()?.bed())));
+        asleep.filter_map(move |(peer, bed)| {
+            let mut places = places.iter().flatten();
+            places
+                .any(|place| Tent::is_there(bed, *place))
+                .then_some(peer)
+        })
+    }
+
+    /// Where a player can lie down in a tent, if both places are not taken.
+    fn free_bed(&self, tent: &Tent) -> Option<Bed> {
+        let is_free = |place: &Geodetic| {
+            let mut asleep = self.players.values().filter_map(|it| it.asleep.as_ref());
+            !asleep.any(|it| Tent::is_there(it.bed(), *place))
+        };
+        let place = tent.places().into_iter().find(is_free)?;
+        Some(Bed::Seen(place, tent.faces_rad))
     }
 
     /// Whose tent a player stands by.
@@ -246,14 +299,26 @@ impl PlayServer {
         };
         if crouches {
             if whose == peer {
-                self.packs_up(peer, context);
+                let said = self.packs_up_unless_slept_in(peer, context);
+                self.is_told(peer, said, context);
             }
             return whose == peer;
         }
-        let bed = self.camp.tents.get(&whose).map_or(Bed::None, Tent::bed);
+        let tent = self.camp.tents.get(&whose);
+        let Some(bed) = tent.and_then(|tent| self.free_bed(tent)) else {
+            self.is_told(peer, "There is no more room in this tent.", context);
+            return true;
+        };
         let sleeps = self.lies_down_outside(peer, bed, context);
         self.camp.watch.slept.0 += u32::from(sleeps);
         true
+    }
+
+    fn is_told(&mut self, peer: PeerId, said: &str, context: &ServerContext<'_>) {
+        let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.said = Some((said.to_owned(), until_s));
+        }
     }
 
     /// Whether a player sits at the wheel of a car one can sleep in, and it stands.

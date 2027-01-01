@@ -56,13 +56,14 @@ impl PlayServer {
                 }
             }
         }
+        let skies = self.skies();
         for unit in &mut self.cars {
             // Whoever is in mud is on wet earth, whatever the weather is by then.
             let is_mud = unit.driver.is_some() && self.slides.is_mud(unit.place);
             let weather = unit
                 .driver
                 .and_then(|peer| self.players.get(&peer))
-                .map_or(self.weather, |player| player.weather);
+                .map_or_else(|| *skies.at(unit.place.to_ecef()), |player| player.weather);
             unit.car.footing = self.garage.ground.footing(
                 if is_mud { Ground::Earth } else { unit.ground },
                 if is_mud { 1.0 } else { weather.wetness },

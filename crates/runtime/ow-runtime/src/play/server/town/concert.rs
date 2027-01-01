@@ -7,6 +7,7 @@
 use super::buskers::{Music, Stage, StageKind, is_in_building, is_on_road};
 use super::film::SET_M;
 use super::market::{LEVEL_WITHIN_M, is_by_tree, solid_of};
+use super::turns::Turns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Person, Town, VANISH_BEYOND_M, apart, guises, identity,
     is_by_a_car, offset, on_the_street,
@@ -82,14 +83,14 @@ impl Town {
     /// put up and how many came, if one was.
     pub(super) fn set_concerts_up(
         &mut self,
-        on: Option<StageKind>,
+        turns: &Turns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
         physics: &mut dyn PhysicsPort,
         world: &mut World,
     ) -> Option<(usize, Geodetic)> {
-        if on.is_some() {
+        if turns.any(|turn| turn.on_stage().is_some()) {
             self.look_for_stages(ceded, ground);
         }
         let mut put_up = None;
@@ -102,6 +103,7 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
+            let on = turns.at(at).on_stage();
             let is_up = !concert.entities.is_empty();
             let is_held = on.is_some_and(|kind| !is_up || kind == concert.stage.kind);
             let first_seen = concert.seen.is_none();

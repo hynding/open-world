@@ -188,7 +188,7 @@ impl PlayServer {
     }
 
     fn look_for_snakes(&mut self, players: &[Geodetic], context: &mut ServerContext<'_>) {
-        let air_c = self.weather.temperature_c;
+        let skies = self.skies();
         let rules = self.snakes.rules;
         let nearest_m = |place: Geodetic| {
             players
@@ -222,7 +222,7 @@ impl PlayServer {
             }
             let mut rng = cell_rng((cell.0, cell.1, PLACE));
             let spot = spot_of((cell.0, cell.1, PLACE), &mut rng);
-            if !rules.is_out(rng.next_f64(), air_c) {
+            if !rules.is_out(rng.next_f64(), skies.at(spot.to_ecef()).temperature_c) {
                 continue;
             }
             let Some(place) = self.sunny_spot(spot, &mut rng) else {

@@ -648,8 +648,9 @@ impl PlayServer {
             local_hours.rem_euclid(24.0),
         );
         let rules = self.chess.rules;
-        let is_open = (rules.from_hour..rules.until_hour).contains(&hour)
-            && self.weather.rain_mm_h < RAINED_OFF_MM_H;
+        let is_day = (rules.from_hour..rules.until_hour).contains(&hour);
+        let skies = self.skies();
+        let is_open = |at: Geodetic| is_day && skies.at(at.to_ecef()).rain_mm_h < RAINED_OFF_MM_H;
         let watchers = self.watchers();
         let away_m = |at: Geodetic| {
             let at = at.to_ecef();
@@ -719,6 +720,7 @@ impl PlayServer {
             .collect();
         for (index, table) in &mut self.chess.out {
             let has_sitters = table.sitters.iter().any(Option::is_some);
+            let is_open = is_open(table.foot);
             if !is_open && has_sitters && away_m(table.foot) > STAY_WITHIN_M {
                 for sitter in table.sitters.iter_mut().filter_map(Option::take) {
                     context.world.despawn(sitter.entity);

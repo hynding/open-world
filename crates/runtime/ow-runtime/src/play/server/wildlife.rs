@@ -506,7 +506,7 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let hour = self.hour(seconds);
         let sea_m = self.config.ocean.level_m();
-        let weather = self.weather;
+        let skies = self.skies();
         let density = self.wildlife.rules.density.max(0.0);
         let most = self.wildlife.rules.most_animals.max(0.0) as usize;
         let players: Vec<Geodetic> = self
@@ -530,7 +530,8 @@ impl PlayServer {
                 (species, there_are)
             })
             .collect();
-        let out = |species: Species, share: f64| {
+        let out = |species: Species, share: f64, at: DVec3| {
+            let weather = skies.at(at);
             let there_are = density * plenty.get(&species).copied().unwrap_or(1.0);
             share < species.presence(hour, weather.rain_mm_h, weather.wind_speed_m_s()) * there_are
         };
@@ -542,8 +543,8 @@ impl PlayServer {
             let mut rng = cell_rng(unit.cell);
             let _spot = spot_of(unit.cell, &mut rng);
             let share = rng.next_f64();
-            let stays =
-                nearest(unit.frame.origin) <= VANISH_BEYOND_M && out(unit.group.species, share);
+            let stays = nearest(unit.frame.origin) <= VANISH_BEYOND_M
+                && out(unit.group.species, share, unit.frame.origin);
             if !stays {
                 unit.vanish(physics, world);
             }
@@ -596,7 +597,10 @@ impl PlayServer {
                 .unwrap_or(species);
             // What is about by night leaves its place to others by day.
             let about = [Some(species), species.by_day()].into_iter().flatten();
-            let Some(species) = about.into_iter().find(|species| out(*species, share)) else {
+            let Some(species) = about
+                .into_iter()
+                .find(|species| out(*species, share, spot.to_ecef()))
+            else {
                 continue;
             };
             if species.walks() && habitat == Habitat::Town && is_roofed(physics, spot, surface_m) {
@@ -706,7 +710,7 @@ impl PlayServer {
         }
         let now = context.clock.simulated_seconds();
         let sea_m = self.config.ocean.level_m();
-        let weather = self.weather;
+        let skies = self.skies();
         let rules = self.wildlife.rules;
         let conflict = self.town.conflict;
         let vehicles = self.oncoming(context.ports.physics.as_ref());
@@ -748,7 +752,7 @@ impl PlayServer {
         for unit in &mut self.wildlife.groups {
             let species = unit.group.species;
             let (low, high) = species.height_band_m();
-            let wind = wind_of(&weather, ((low + high) * 0.5).max(1.0));
+            let wind = wind_of(skies.at(unit.frame.origin), ((low + high) * 0.5).max(1.0));
             let grown_plan = plan_of(species, 1.0);
 
             // What frightens them.

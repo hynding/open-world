@@ -7,6 +7,7 @@
 use super::buskers::{Stage, StageKind, is_in_building, is_on_road};
 use super::homes::number_of;
 use super::market::{Pitch, before, is_by_tree, solid_of};
+use super::turns::Turns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, Premises, ShopUnit, Town,
     VANISH_BEYOND_M, offset,
@@ -259,7 +260,7 @@ impl Town {
     /// one was put out, if any was.
     pub(super) fn set_yard_sales_out(
         &mut self,
-        day: Option<u64>,
+        turns: &Turns,
         players: &[DVec3],
         physics: &mut dyn PhysicsPort,
         world: &mut World,
@@ -277,6 +278,7 @@ impl Town {
             let is_there = !unit.entities.is_empty();
             let first_seen = !sale.seen;
             sale.seen = near_m < APPEAR_WITHIN_M;
+            let day = turns.at(at).yard_sales;
             let sold = day.and_then(|day| Some((day, self.street.has_yard_sale(sale.house, day)?)));
             let comes = !is_there
                 && self.stretches.contains_key(&sale.tile)

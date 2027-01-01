@@ -15,6 +15,7 @@ use ow_port_telemetry::Severity;
 use ow_rules::rule_struct;
 use ow_sky::WorldTime;
 use ow_weather::{Weather, civil_date, strikes};
+use std::collections::BTreeMap;
 
 /// The moment a session starts at unless told otherwise: local solar noon
 /// on 21 September 2024 at the Santa Monica coast.
@@ -31,6 +32,9 @@ const STRIKES_LINES_WITHIN_M: f64 = 1_500.0;
 const STRUCK_LINES_OUT_S: f64 = 75.0;
 /// How often it is looked what weather is on its way to a player, in ticks.
 const HORIZON_EVERY_TICKS: u64 = 60;
+/// Whoever is higher than this over the ground has other weather than there is below them, in
+/// metres.
+const ALOFT_M: f32 = 20.0;
 /// Mixed into a stroke's own number to say whether it hits a line.
 const LINES_SALT: u64 = 0x706f_6c65;
 
@@ -56,6 +60,29 @@ pub(crate) fn wind_of(weather: &Weather, above_ground_m: f64) -> DVec3 {
     DVec3::new(east, weather.updraft_m_s(above_ground_m), -north)
 }
 
+/// The weather of one tick on the ground round every player.
+pub(super) struct Skies {
+    /// Where each player is, in Earth-centred metres, and the weather there.
+    each: Vec<(DVec3, Weather)>,
+    /// The weather where nobody is.
+    otherwise: Weather,
+}
+
+impl Skies {
+    /// The weather at a place, in Earth-centred metres, as [`PlayServer::weather_near`] it.
+    pub(super) fn at(&self, place: DVec3) -> &Weather {
+        let away_m = |it: &(DVec3, Weather)| it.0.distance(place);
+        (self.each.iter())
+            .min_by(|a, b| away_m(a).total_cmp(&away_m(b)))
+            .map_or(&self.otherwise, |(_, weather)| weather)
+    }
+
+    /// Whether something is so of the weather round anybody.
+    pub(super) fn any(&self, is_so: impl Fn(&Weather) -> bool) -> bool {
+        self.each.iter().any(|(_, weather)| is_so(weather))
+    }
+}
+
 impl PlayServer {
     /// The moment in the world after `simulated_seconds` of play.
     pub fn world_time(&self, simulated_seconds: f64) -> WorldTime {
@@ -78,8 +105,8 @@ impl PlayServer {
             .local_hour(self.world_time(simulated_seconds))
     }
 
-    /// The weather of this tick on the ground where the first player is, which
-    /// what goes on around all of them goes by.
+    /// The weather of this tick on the ground where the first player is. What goes on at a
+    /// place goes by [`PlayServer::weather_near`] it.
     pub fn weather(&self) -> Weather {
         self.weather
     }
@@ -119,15 +146,23 @@ impl PlayServer {
             .map_or(self.weather, |player| player.weather)
     }
 
-    /// The weather of this tick at a place, in Earth-centred metres, as whichever player is
-    /// nearest to it has it: what goes on there is for their eyes.
+    /// The weather of this tick on the ground at a place, in Earth-centred metres, as there is
+    /// at whichever player is nearest to it: what goes on there is for their eyes.
     pub(super) fn weather_near(&self, at: DVec3) -> Weather {
         let away_m = |player: &super::Player| player.place.to_ecef().distance(at);
-        let nearest = (self.players.values().enumerate())
-            .min_by(|(_, a), (_, b)| away_m(a).total_cmp(&away_m(b)));
-        match nearest {
-            Some((index, player)) if index > 0 => player.weather,
-            _ => self.weather,
+        (self.players.values())
+            .min_by(|a, b| away_m(a).total_cmp(&away_m(b)))
+            .map_or(self.weather, |player| player.below)
+    }
+
+    /// The weather of this tick on the ground round every player, to ask of many places.
+    pub(super) fn skies(&self) -> Skies {
+        let each = self.players.values();
+        Skies {
+            each: each
+                .map(|player| (player.place.to_ecef(), player.below))
+                .collect(),
+            otherwise: self.weather,
         }
     }
 
@@ -140,25 +175,31 @@ impl PlayServer {
         self.weather_model.at(time, site)
     }
 
-    /// Has the lightning of this tick put the power out where it strikes a
-    /// line near the first player.
+    /// Has the lightning of this tick put the power out where it strikes a line near players.
+    /// The mains are one for all, so that a stroke counts by the share of the players it is
+    /// near: a storm is no longer a night in the dark for being seen from more places.
     fn watch_for_strikes(&mut self, context: &mut ServerContext<'_>) {
-        let share = self.weather_model.rules().strike_cuts_power;
-        let Some(place) = self.players.values().next().map(|player| player.place) else {
-            return;
-        };
-        if self.weather.lightning_per_min <= 0.0 || share <= 0.0 {
+        let share = self.weather_model.rules().strike_cuts_power.min(1.0);
+        if share <= 0.0 {
             return;
         }
         let now_s = context.clock.simulated_seconds();
-        let struck = strikes(
-            (place.latitude_rad, place.longitude_rad),
-            STRIKES_LINES_WITHIN_M,
-            self.weather.lightning_per_min,
-            (now_s - context.clock.scaled_step_seconds(), now_s),
-        )
-        .into_iter()
-        .any(|strike| SeededRng::new(strike.seed ^ LINES_SALT).chance(share.min(1.0)));
+        let span_s = (now_s - context.clock.scaled_step_seconds(), now_s);
+        let mut near: BTreeMap<u64, u32> = BTreeMap::new();
+        for player in self.players.values() {
+            let per_min = player.below.lightning_per_min;
+            if per_min <= 0.0 {
+                continue;
+            }
+            let at = (player.place.latitude_rad, player.place.longitude_rad);
+            for strike in strikes(at, STRIKES_LINES_WITHIN_M, per_min, span_s) {
+                *near.entry(strike.seed).or_default() += 1;
+            }
+        }
+        let many = self.players.len().max(1) as f64;
+        let struck = near.into_iter().any(|(seed, by)| {
+            SeededRng::new(seed ^ LINES_SALT).chance(share * f64::from(by) / many)
+        });
         if struck && self.power.ask(STRUCK_LINES_OUT_S) {
             context
                 .ports
@@ -174,20 +215,6 @@ impl PlayServer {
         if self.year.advance(&self.weather_model, time) {
             self.tell_season(context);
         }
-        let on_ground = self
-            .players
-            .values()
-            .next()
-            .map(|player| {
-                let height_m = player.place.height_m - f64::from(player.above_m.max(0.0));
-                Geodetic::new(
-                    player.place.latitude_rad,
-                    player.place.longitude_rad,
-                    height_m,
-                )
-            })
-            .unwrap_or(self.config.start);
-        self.weather = self.weather_at(time, on_ground);
         let tick = context.clock.tick().0;
         for (index, player) in self.players.values_mut().enumerate() {
             let place = player.place;
@@ -195,6 +222,16 @@ impl PlayServer {
                 self.weather_model
                     .site(place.latitude_rad, place.longitude_rad, place.height_m);
             player.weather = self.weather_model.at(time, site);
+            player.below = if player.above_m > ALOFT_M {
+                let height_m = place.height_m - f64::from(player.above_m);
+                let (latitude_rad, longitude_rad) = (place.latitude_rad, place.longitude_rad);
+                let site = self
+                    .weather_model
+                    .site(latitude_rad, longitude_rad, height_m);
+                self.weather_model.at(time, site)
+            } else {
+                player.weather
+            };
             let is_due = (tick + index as u64).is_multiple_of(HORIZON_EVERY_TICKS);
             player.weather.horizon = match player.horizon.filter(|_| !is_due) {
                 Some(horizon) => horizon,
@@ -203,6 +240,11 @@ impl PlayServer {
                     .insert(self.weather_model.horizon(time, site)),
             };
         }
+        // What goes by no place goes by that of the first player.
+        self.weather = match self.players.values().next() {
+            Some(player) => player.below,
+            None => self.weather_at(time, self.config.start),
+        };
         self.step_land_wind(context);
         self.watch_for_strikes(context);
         if self.weather_told == Some(self.weather.kind) {
@@ -253,6 +295,27 @@ mod tests {
             server.hour(0.0)
         );
         assert!((server.hour(3_600.0) - 13.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_place_has_the_weather_of_whoever_is_nearest() {
+        let weather = |rain_mm_h| Weather {
+            rain_mm_h,
+            ..Weather::fair()
+        };
+        let at = |east_m| DVec3::new(east_m, 0.0, 0.0);
+        let skies = Skies {
+            each: vec![(at(0.0), weather(8.0)), (at(1_000.0), weather(0.0))],
+            otherwise: weather(3.0),
+        };
+        let rain = [-50.0, 400.0, 600.0].map(|east_m| skies.at(at(east_m)).rain_mm_h);
+        assert_eq!(rain, [8.0, 8.0, 0.0]);
+        assert!(skies.any(|sky| sky.rain_mm_h > 5.0) && !skies.any(|sky| sky.rain_mm_h > 9.0));
+        let empty = Skies {
+            each: Vec::new(),
+            ..skies
+        };
+        assert_eq!(empty.at(at(0.0)).rain_mm_h, 3.0);
     }
 
     #[test]

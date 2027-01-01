@@ -107,6 +107,7 @@ mod surf;
 mod surge;
 mod surprises;
 mod swell;
+mod takings;
 mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
@@ -615,6 +616,8 @@ struct Player {
     place: Geodetic,
     /// The weather there.
     weather: Weather,
+    /// The weather on the ground under them.
+    below: Weather,
     /// What the land there does to the wind now, and what it is on the way to.
     land_wind: (ow_weather::LandWind, ow_weather::LandWind),
     /// The rain on its way there, as it was when it was last looked for.
@@ -1430,6 +1433,7 @@ pub struct PlayServer {
     holes: dig::Holes,
     castles: sandcastle::Castles,
     orchard: orchard::Orchard,
+    takings: takings::Takings,
     wishes: wishes::Wishes,
     /// The parking meters, and the cars left at them.
     meters: meters::Meters,
@@ -1674,6 +1678,11 @@ impl PlayServer {
             .load
             .as_mut()
             .map(|save| std::mem::take(&mut save.marks))
+            .unwrap_or_default();
+        let kept_taken = config
+            .load
+            .as_mut()
+            .map(|save| std::mem::take(&mut save.taken))
             .unwrap_or_default();
         let mut made = laws::Models::preset(config.arcade);
         let mut cars_due = config
@@ -2055,6 +2064,7 @@ impl PlayServer {
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             castles: sandcastle::Castles::new(castle_rules),
             orchard: orchard::Orchard::default(),
+            takings: takings::Takings::of(kept_taken),
             wishes: wishes::Wishes::default(),
             carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
@@ -2617,6 +2627,7 @@ impl PlayServer {
                 land_wind: Default::default(),
                 horizon: None,
                 weather: Weather::fair(),
+                below: Weather::fair(),
                 body: None,
                 body_m: 0.0,
                 driving: None,
@@ -3460,6 +3471,7 @@ impl PlayServer {
         let mut towed: Vec<(BodyId, CarControls)> = self.hitched_cars().collect();
         towed.extend(self.towed_cars(context.ports.physics.as_ref()));
         let gravity_m_s2 = self.nature().gravity_m_s2;
+        let skies = self.skies();
         let potholes = self.traffic.rules.potholes.max(0.0);
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
@@ -3534,7 +3546,7 @@ impl PlayServer {
             });
             if let Some(energy_j) = unit.underfoot.knocks_j(deepest_m, forward_speed) {
                 self.noise.make(underfoot::KNOCKS_AS, center, energy_j);
-                if self.weather.wetness > underfoot::FULL_FROM {
+                if skies.at(center).wetness > underfoot::FULL_FROM {
                     self.noise.make(ow_sound::NoiseKind::Puddle, center, 0.0);
                 }
             }
@@ -4839,7 +4851,7 @@ impl PlayServer {
             let craft = self.ridden(player);
             let along = player.along.map(|along| along.vehicle);
             let dressed_for = self.dressed_for(seconds);
-            let fireworks = self.fireworks_of(context.clock.simulated_seconds());
+            let fireworks = self.fireworks_of(context.clock.simulated_seconds(), &player.below);
             let status = PlayerStatus {
                 tick,
                 follow: along.or(Some(craft.map_or_else(
@@ -4914,7 +4926,7 @@ impl PlayServer {
                 rigging: craft.and_then(|unit| craft::rigging::told(&unit.craft)),
                 has_fireworks: fireworks.is_some(),
                 fireworks_of: fireworks.unwrap_or_default(),
-                has_air_show: self.has_air_show(context.clock.simulated_seconds()),
+                has_air_show: self.has_air_show(seconds, &player.below),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
                 police: self.police_status(*peer, player),

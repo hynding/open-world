@@ -102,7 +102,7 @@ impl PlayServer {
     ) {
         let physics = &*context.ports.physics;
         let made = self.gear;
-        let on_ground = self.weather;
+        let skies = self.skies();
         let breaking = self.damage.rules;
         let mut shed: Vec<Shed> = Vec::new();
         let mut thrown = Vec::new();
@@ -128,7 +128,7 @@ impl PlayServer {
             let rider = unit.rider;
             let weather = rider
                 .and_then(|peer| self.players.get(&peer))
-                .map_or(on_ground, |player| player.weather);
+                .map_or_else(|| *skies.at(unit.place.to_ecef()), |player| player.weather);
             let frame = frame_under(unit.place);
             let gear = match unit.wear.worn() {
                 Some((build, parts)) => made.worn(build, parts),
