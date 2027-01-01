@@ -4,12 +4,13 @@
 //! carries it through the air and sets it down somewhere else. The light helicopter finds the
 //! same car too heavy.
 
-use super::strike::resource;
+use super::strike::{heard, resource};
 use super::traversal::{drawn_as, walk_to};
 use super::{Coast, Moment, Session, expect};
 use crate::play::{SlingWatch, Yard, YardKind};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
+use ow_sound::NoiseKind;
 
 /// Where it waits, in metres east and north of the start.
 const WAITS_AT_M: (f64, f64) = (60.0, 70.0);
@@ -129,6 +130,11 @@ pub fn check_heavy_helicopter(
         seen.hanging == 0 && seen.parted == 0 && end.health > 0.99 && high_m > 12.0,
         || format!("it did not go well: {seen:?}, {high_m:.1} m up, {end:?}"),
     )?;
+
+    let clanks = heard(&session, NoiseKind::Clank);
+    expect(clanks == 2, || {
+        format!("the hook was heard {clanks} times as it took the car and let it go")
+    })?;
 
     // The light one leaves it where it is.
     let mut session = super::helicopter::aboard(physics(), Coast::new()?, |_| {})?;

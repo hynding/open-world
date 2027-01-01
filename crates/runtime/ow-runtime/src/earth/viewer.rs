@@ -543,6 +543,8 @@ pub struct EarthViewer {
     squirrels: Squirrels,
     kerb_bins: BinLayer,
     holidays: HolidayLayer,
+    /// What is cooked on the grills in gardens near by, in Earth-centred metres.
+    hot_grills: Vec<DVec3>,
     garlands: GarlandLights,
     heavens: HeavensLayer,
     beacons: BeaconLayer,
@@ -1047,6 +1049,7 @@ impl EarthViewer {
             squirrels: Squirrels::default(),
             kerb_bins: BinLayer::default(),
             holidays: HolidayLayer::default(),
+            hot_grills: Vec::new(),
             garlands: GarlandLights::default(),
             heavens: HeavensLayer::default(),
             beacons: BeaconLayer::default(),
@@ -2423,6 +2426,8 @@ impl EarthViewer {
         around.go_by_a_cave(cave);
         around.rip = self.rips.heard(ear.translation);
         around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
+        around.placed.extend_from_slice(self.holidays.heard());
+        around.grills.clone_from(&self.hot_grills);
         if let Some(built) = &self.built {
             around.harbor = self.docks.heard(ear.translation, HARBOR_HEARD_M, built);
         }
@@ -4910,7 +4915,9 @@ impl ClientModule for EarthViewer {
             let rain_mm_h = weather.map_or(0.0, |weather| weather.rain_mm_h);
             let hot = (built.grills_near(eye, grills::COOKING_WITHIN_M).into_iter())
                 .filter(|at| grills::is_hot(*at, local_hours, rain_mm_h));
-            fires.extend(hot.map(grills::over_grill));
+            let hot: Vec<Fire> = hot.map(grills::over_grill).collect();
+            self.hot_grills = hot.iter().map(|fire| fire.crown).collect();
+            fires.extend(hot);
             fires.extend(grills::over_trucks(context.snapshot, eye));
         }
         for noise in context.noises {
