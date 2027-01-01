@@ -2,13 +2,13 @@
 //! players.
 //!
 //! Ada turns her launcher to balloons, makes them as strong as they go, hangs three on the
-//! parked car and fills them: the car must rise, and Bo must see the balloons. She lets the gas
-//! out and it comes down, and lets them go. Bo hangs a thruster on the same car and points it:
+//! parked car, where Bo hangs a thruster, and fills them: the car must rise, and Bo must see the
+//! balloons. She lets the gas out and it comes down, and lets them go. Bo points his thruster:
 //! it must stay until the thruster burns and then be pushed along. When Bo leaves the game
 //! nothing of his is left. An adapter without collisions has nothing to hang them on.
 
 use super::sharing::{ADA, BO, Two};
-use super::{Coast, LAND_M, expect, lock};
+use super::{Coast, expect, lock};
 use crate::play::LifterWatch;
 use ow_port_physics::PhysicsPort;
 
@@ -19,9 +19,6 @@ const HUNG_APART_M: f64 = 1.4;
 /// How high the hand is that shoots, in metres, and how high up the side of the car is hit.
 const HAND_M: f64 = 1.3;
 const SIDE_UP_M: f64 = 0.7;
-/// How far inside its near side the car is aimed at once it has drifted along, in metres: a shot
-/// at the side itself would only graze it.
-const INTO_IT_M: f64 = 0.6;
 /// How long the car is given to rise and to come down, in seconds, and how high it must get,
 /// in metres.
 const RISES_S: f64 = 8.0;
@@ -115,6 +112,17 @@ pub fn check_lifters(physics: Box<dyn PhysicsPort>) -> Result<Option<LiftersRepo
             format!("the balloon found no hold on the car: {told:?}")
         })?;
     }
+    // Bo hangs his on the same car before it goes up: where it comes down is up to the engine.
+    pushes(&mut two, BO, true);
+    two.says(BO, "The launcher shoots")?;
+    two.says(BO, "The launcher shoots")?;
+    two.says(BO, "Thruster strength")?;
+    two.says(BO, "Thruster strength")?;
+    two.choose(BO, 0);
+    let told = shoots(&mut two, BO, CAR_M, SIDE_UP_M);
+    expect(told.contains("The thruster holds"), || {
+        format!("the thruster found no hold on the car: {told:?}")
+    })?;
     let stood = hangs_at(&two)?;
     pushes(&mut two, ADA, false);
     two.run(RISES_S);
@@ -138,24 +146,10 @@ pub fn check_lifters(physics: Box<dyn PhysicsPort>) -> Result<Option<LiftersRepo
     two.run(0.3);
     two.set(ADA, |input| input.crouch = false);
     let left = watch(&two);
-    expect(left.hanging == [0, 0] && left.hung == [3, 0], || {
+    expect(left.hanging == [0, 1] && left.hung == [3, 1], || {
         format!("the balloons were not let go: {left:?}")
     })?;
 
-    // Bo's turn, at the car where it stands now.
-    pushes(&mut two, BO, true);
-    two.says(BO, "The launcher shoots")?;
-    two.says(BO, "The launcher shoots")?;
-    two.says(BO, "Thruster strength")?;
-    two.says(BO, "Thruster strength")?;
-    two.choose(BO, 0);
-    let told = shoots(&mut two, BO, (fell.0 + INTO_IT_M, fell.1), fell.2 - LAND_M);
-    expect(told.contains("The thruster holds"), || {
-        format!(
-            "the thruster found no hold on the car: {told:?}, from {:?} to {fell:?}",
-            two.at(BO)
-        )
-    })?;
     let stood = hangs_at(&two)?;
     // Away from him, and a little up.
     two.set(BO, |input| input.pitch_rad = 0.35);
