@@ -11,6 +11,7 @@ use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M};
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_ocean::Swash;
 use ow_port_render::{MaterialDesc, MaterialHandle, MeshData};
+use ow_props::{Prop, Solid};
 use std::f64::consts::TAU;
 
 /// How far from the eye it is drawn, in metres, and how high over the beach the eye may be.
@@ -56,6 +57,20 @@ const SMALL_COLOR: [[f32; 3]; 5] = [
     [0.2, 0.2, 0.2],
     [0.3, 0.24, 0.18],
 ];
+/// What is whole enough to be looked at: how often a piece of wood, a tangle of kelp or a small
+/// thing is one of these, as a share of them, and its main colour, linear.
+type Find = (Left, f64, Prop, [f32; 3]);
+const FINDS: [Find; 7] = [
+    (Left::Wood, 0.35, Prop::Driftwood, [0.45, 0.38, 0.3]),
+    (Left::Kelp, 0.05, Prop::KelpHeap, [0.16, 0.13, 0.03]),
+    (Left::Small, 0.07, Prop::SeaShells, [0.75, 0.55, 0.42]),
+    (Left::Small, 0.04, Prop::SeaStar, [0.75, 0.25, 0.06]),
+    (Left::Small, 0.025, Prop::Conch, [0.8, 0.5, 0.38]),
+    (Left::Small, 0.006, Prop::GlassFloats, [0.05, 0.4, 0.32]),
+    (Left::Small, 0.004, Prop::BottleMessage, [0.1, 0.3, 0.16]),
+];
+/// The least and the most of its size such a thing has.
+const FIND_SIZE: (f64, f64) = (0.7, 1.05);
 const SALT: u64 = 0x7772_6163_6b00;
 
 /// What lies in a square.
@@ -74,6 +89,39 @@ pub(crate) struct WrackLayer {
     material: Option<MaterialHandle>,
     drawn: Option<Drawn>,
     count: usize,
+    /// The models it has drawn so far, for making one takes a while.
+    models: Vec<(Prop, Solid)>,
+}
+
+/// Which of the finds lies there instead, if one does.
+fn find_in(left: Left, rng: &mut SeededRng) -> Option<(Prop, [f32; 3])> {
+    let mut lot = rng.next_f64();
+    let same = FINDS.iter().filter(|(of, ..)| *of == left);
+    for (_, share, prop, color) in same {
+        if lot < *share {
+            return Some((*prop, *color));
+        }
+        lot -= share;
+    }
+    None
+}
+
+/// Adds a model that lies at `at`, with Y up, turned any way.
+fn push_model(mesh: &mut MeshData, model: &Solid, at: Vec3, slope: Slope, rng: &mut SeededRng) {
+    let (sin, cos) = (rng.range(0.0, TAU) as f32).sin_cos();
+    let size = rng.range(FIND_SIZE.0, FIND_SIZE.1) as f32;
+    let base = mesh.positions.len() as u32;
+    let turned = |[x, y, z]: [f32; 3]| Vec3::new(x * cos + z * sin, y, z * cos - x * sin);
+    for (position, normal) in model.positions.iter().zip(&model.normals) {
+        let mut off = turned(*position) * size;
+        // It lies as the sand does: north is against Z.
+        off.y += slope.0 as f32 * off.x - slope.1 as f32 * off.z;
+        mesh.positions.push((at + off).to_array());
+        mesh.normals.push(turned(*normal).to_array());
+    }
+    mesh.colors.extend(&model.colors);
+    mesh.indices
+        .extend(model.indices.iter().map(|index| base + index));
 }
 
 /// A slope of the sand at a place: metres up for each metre east and north.
@@ -321,12 +369,23 @@ impl WrackLayer {
                     height(0.5, 0.0).unwrap_or(sand_m) - height(-0.5, 0.0).unwrap_or(sand_m),
                 );
                 let local = local.as_vec3();
+                self.count += 1;
+                if let Some((prop, [r, g, b])) = find_in(left, &mut rng) {
+                    if !self.models.iter().any(|(of, _)| *of == prop) {
+                        self.models.push((prop, prop.solid([r, g, b, 1.0])));
+                    }
+                    if let Some((_, model)) = self.models.iter().find(|(of, _)| *of == prop) {
+                        // It is heavy enough to sink in a little.
+                        let foot = local - Vec3::Y * LIES_OVER_M as f32;
+                        push_model(&mut mesh, model, foot, slope, &mut rng);
+                    }
+                    continue;
+                }
                 match left {
                     Left::Kelp => push_kelp(&mut mesh, local, slope, &mut rng),
                     Left::Wood => push_wood(&mut mesh, local, slope, &mut rng),
                     Left::Small => push_small(&mut mesh, local, slope, &mut rng),
                 }
-                self.count += 1;
             }
         }
         mesh
@@ -368,7 +427,8 @@ mod tests {
         assert_eq!(mesh.validate(), Ok(()));
         // Close to the height of the line, all of it.
         let far = mesh.positions.iter().map(|at| at[1].abs());
-        assert!(far.fold(0.0, f32::max) < 0.45);
+        assert!(far.fold(0.0, f32::max) < 0.7);
+        assert!(!layer.models.is_empty(), "nothing worth a look");
         assert_eq!(shown(0.6, &beach).1, mesh);
     }
 

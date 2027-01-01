@@ -553,3 +553,6 @@ core crate, and any exception to the engineering standards.
 | [1210](1210-a-third-library-of-models.md) | A third library of models, and a ninth theme in the editor |
 | [1211](1211-more-kinds-of-goods-homes-and-halls.md) | Shops of one kind differ, and homes and halls hold more |
 | [1212](1212-five-more-things-of-the-street.md) | Solar bins, ticket machines, phone booths, repair posts and dog stations |
+| [1290](1290-a-fourth-library-of-models-and-a-second-page-of-themes.md) | A fourth library of models, and a second page of themes |
+| [1291](1291-yards-have-things-of-their-own.md) | Yards have things of their own |
+| [1292](1292-building-sites-rooms-and-the-tide-line-hold-more.md) | Building sites, rooms and the tide line hold more |

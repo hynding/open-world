@@ -4468,6 +4468,7 @@ mod tests {
                 kind: FittingKind::BusShelter,
                 point: north_of(north_m),
                 base_m: 12.0,
+                heading_rad: None,
             })
             .to_vec();
         let id = tile.id;

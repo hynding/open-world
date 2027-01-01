@@ -1178,6 +1178,7 @@ impl Coast {
             kind: FittingKind::BusStop,
             point: point(beside_m, north_m),
             base_m: coast_height_m(north_m) as f32,
+            heading_rad: None,
         });
         (road, stops)
     }
@@ -1217,6 +1218,7 @@ impl Coast {
                 kind: FittingKind::TramStop,
                 point: point(at),
                 base_m: coast_height_m(south) as f32,
+                heading_rad: None,
             });
         (tracks, stops)
     }
@@ -1298,6 +1300,7 @@ impl Coast {
                     kind: FittingKind::TrainStop,
                     point: point(at, north_m),
                     base_m: height_m,
+                    heading_rad: None,
                 }));
             }
         }
@@ -1311,6 +1314,7 @@ impl Coast {
                     kind: FittingKind::CrossingGate,
                     point: point(along(east_m), north_m),
                     base_m: height_m,
+                    heading_rad: None,
                 });
             }
         }
@@ -1324,6 +1328,7 @@ impl Coast {
             kind: FittingKind::Helipad,
             point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
             base_m: coast_height_m(HELIPADS_NORTH_M) as f32,
+            heading_rad: None,
         }
     }
 
@@ -1908,6 +1913,7 @@ impl Coast {
                         at.latitude_rad.to_degrees(),
                     ),
                     base_m: coast_height_m(north_m) as f32,
+                    heading_rad: None,
                 });
             }
         }

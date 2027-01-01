@@ -92,6 +92,7 @@ mod tests {
             kind: FittingKind::Helipad,
             point,
             base_m: 80.0,
+            heading_rad: None,
         }];
         assert_eq!(buildings_mesh(&tile).positions.len(), solid.positions.len());
         assert!(

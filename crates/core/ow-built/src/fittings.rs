@@ -8,6 +8,7 @@
 use crate::lights::{Clear, lights_of_the_map};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::nearby::Nearby;
+use crate::outdoors::OutdoorKind;
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, RoadMark, pavement};
 use crate::terrace::{CANOPY_M, CHAIR_OUT_M, add_parasol, add_plants, cloth_of, flowers_of};
 use crate::tile::{BuiltTile, GeoPoint, RoadKind};
@@ -130,6 +131,8 @@ pub enum FittingKind {
     RepairPost,
     /// A post with bags for whoever walks a dog, and a bin.
     DogStation,
+    /// Something in a yard, in a park or on a building site.
+    Outdoor(OutdoorKind),
 }
 
 impl FittingKind {
@@ -169,6 +172,7 @@ impl FittingKind {
             Self::PhoneBooth => "phone booth",
             Self::RepairPost => "bicycle repair post",
             Self::DogStation => "dog station",
+            Self::Outdoor(kind) => kind.name(),
         }
     }
 
@@ -179,6 +183,7 @@ impl FittingKind {
             Self::StopSign | Self::GiveWaySign => SIGN_RED,
             Self::BusStop => BLUE,
             Self::FlagPole => STEEL,
+            Self::Outdoor(kind) => kind.color(),
             _ => blocks(self).first().map_or(IRON, |(_, _, color)| *color),
         }
     }
@@ -213,6 +218,7 @@ impl FittingKind {
             Self::PhoneBooth => 320.0,
             Self::RepairPost => 55.0,
             Self::DogStation => 30.0,
+            Self::Outdoor(kind) => kind.mass_kg(),
             Self::TramStop | Self::TrainStop | Self::CrossingGate | Self::Helipad => 0.0,
         }
     }
@@ -251,6 +257,7 @@ impl FittingKind {
             // Its handles are over whoever walks past.
             Self::RepairPost => (0.5, 0.42, 1.39),
             Self::DogStation => (0.36, 0.4, 1.8),
+            Self::Outdoor(kind) => kind.size_m(),
             Self::TramStop | Self::TrainStop | Self::CrossingGate | Self::Helipad => {
                 (0.0, 0.0, 0.0)
             }
@@ -329,6 +336,7 @@ impl FittingKind {
             Self::PhoneBooth => Prop::PhoneBooth,
             Self::RepairPost => Prop::RepairPost,
             Self::DogStation => Prop::DogStation,
+            Self::Outdoor(kind) => kind.model(),
             Self::TramStop
             | Self::TrainStop
             | Self::CrossingGate
@@ -359,6 +367,7 @@ impl FittingKind {
             }
             Self::Planter => (Prop::FlowerTrough, flowers_of(number)),
             Self::CafeTable => (Prop::ParasolTable, cloth_of(number)),
+            Self::Outdoor(kind) => (kind.model(), kind.color_of(number)),
             Self::BookHouse => {
                 let color = DOORS.get(rng.index(DOORS.len()));
                 (Prop::BookHouse, color.copied().unwrap_or(BLUE))
@@ -453,7 +462,7 @@ pub struct Fitting {
 fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
     use FittingKind::{Bench, Bin, BusShelter, Hydrant, LetterBox, Meter, VendingMachine};
     use FittingKind::{BookHouse, NewsBoxes, StreetClock, TwinBin, UtilityBox};
-    use FittingKind::{DogStation, PhoneBooth, RepairPost, SolarBin, TicketMachine};
+    use FittingKind::{DogStation, Outdoor, PhoneBooth, RepairPost, SolarBin, TicketMachine};
     match kind {
         RoadKind::Major => Some((
             13.0,
@@ -473,6 +482,8 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (TicketMachine, 0.025),
                 (RepairPost, 0.012),
                 (PhoneBooth, 0.004),
+                (Outdoor(OutdoorKind::AdvertTotem), 0.012),
+                (Outdoor(OutdoorKind::BikeShare), 0.012),
             ],
         )),
         RoadKind::Minor => Some((
@@ -491,6 +502,7 @@ fn along(kind: RoadKind) -> Option<(f64, &'static [(FittingKind, f64)])> {
                 (DogStation, 0.02),
                 (RepairPost, 0.012),
                 (PhoneBooth, 0.004),
+                (Outdoor(OutdoorKind::BikeShare), 0.01),
             ],
         )),
         RoadKind::Residential => Some((
@@ -715,6 +727,17 @@ fn mapped(
             continue;
         }
         let at = local(thing.point);
+        if let Some(heading_rad) = thing.heading_rad {
+            // Whoever put it there has looked that it has room.
+            found.push(Fitting {
+                number,
+                kind: thing.kind,
+                point: thing.point,
+                base_m: thing.base_m,
+                heading_rad,
+            });
+            continue;
+        }
         let turn = SeededRng::new(u64::from(number)).range(0.0, 2.0 * PI);
         let (mut at, mut base_m, mut heading_rad) = (at, thing.base_m, turn);
         let near = nearest(tile, thing.point, local, FACES_ROAD_M, |kind| {
@@ -864,7 +887,7 @@ pub(crate) fn nearest(
 /// A box by its middle: metres out along the way a thing faces, metres to
 /// the right of it and metres up, with its length across that way, its
 /// depth along it and its height, in metres, and its colour as sRGB.
-type Block = ((f64, f64, f64), (f64, f64, f64), [u8; 3]);
+pub(crate) type Block = ((f64, f64, f64), (f64, f64, f64), [u8; 3]);
 
 const TIMBER: [u8; 3] = [128, 92, 60];
 const IRON: [u8; 3] = [54, 58, 60];
@@ -883,6 +906,7 @@ const TERRACOTTA: [u8; 3] = [158, 124, 98];
 /// The boxes a thing is made of.
 fn blocks(kind: FittingKind) -> &'static [Block] {
     match kind {
+        FittingKind::Outdoor(kind) => kind.blocks(),
         FittingKind::Bench => &[
             ((0.0, 0.0, 0.44), (1.7, 0.45, 0.06), TIMBER),
             ((-0.22, 0.0, 0.7), (1.7, 0.05, 0.3), TIMBER),
@@ -1375,6 +1399,7 @@ mod tests {
             kind,
             point,
             base_m: 12.0,
+            heading_rad: None,
         };
         let mut tile = main_road();
         let made_up = fittings(&tile, &[]);
@@ -1420,6 +1445,7 @@ mod tests {
             kind: FittingKind::Bench,
             point: GeoPoint::new(-118.4970, 34.0086 + (path_north_m + 1.5) / 110_900.0),
             base_m: 12.0,
+            heading_rad: None,
         }];
         let found = fittings(&tile, &[]);
         assert_eq!(found.len(), 1);
