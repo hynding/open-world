@@ -656,3 +656,5 @@ core crate, and any exception to the engineering standards.
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
+| [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
+| [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |

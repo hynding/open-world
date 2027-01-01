@@ -291,16 +291,16 @@ impl PlayServer {
             Head::Balloon => {
                 let up = match (balloons, kit.balloons_up) {
                     (0, _) => "",
-                    (_, false) => ". Q fills them",
-                    (_, true) => ". Q lets the gas out",
+                    (_, false) => ". Press Q to fill them",
+                    (_, true) => ". Press Q to let the gas out",
                 };
                 format!("{name}: {balloons} balloons out. R hangs one{up}. C with Q for more")
             }
             Head::Thruster => {
                 let fire = match (thrusters, self.lifters.is_lit(peer)) {
                     (0, _) => "",
-                    (_, false) => ". Q fires them",
-                    (_, true) => ". Q stops them",
+                    (_, false) => ". Press Q to fire them",
+                    (_, true) => ". Press Q to stop them",
                 };
                 format!("{name}: {thrusters} thrusters out. R hangs one{fire}. C with Q for more")
             }
@@ -312,16 +312,16 @@ impl PlayServer {
         let [balloons, thrusters] = self.lifters.out(peer);
         if thrusters > 0 {
             return Some(if self.lifters.is_lit(peer) {
-                "Q stops your thrusters. C with Q for more"
+                "Press Q to stop your thrusters. C with Q for more"
             } else {
-                "Q fires your thrusters. C with Q for more"
+                "Press Q to fire your thrusters. C with Q for more"
             });
         }
         (balloons > 0).then(|| {
             if self.lifters.kit(peer).balloons_up {
-                "Q lets the gas out of your balloons. C with Q for more"
+                "Press Q to let the gas out of your balloons. C with Q for more"
             } else {
-                "Q fills your balloons. C with Q for more"
+                "Press Q to fill your balloons. C with Q for more"
             }
         })
     }
@@ -811,6 +811,9 @@ impl PlayServer {
     /// One tick of the balloons and the thrusters.
     pub(super) fn step_lifters(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let seconds = context.clock.simulated_seconds();
+        let players = &self.players;
+        let kits = &mut self.lifters.kits;
+        kits.retain(|peer, _| players.contains_key(peer));
         let world = &mut *context.world;
         self.lifters.loose.retain(|(entity, until_s)| {
             let Some(at) = world
@@ -855,10 +858,6 @@ impl PlayServer {
             true
         });
         self.lifters.hung = hung;
-        let players = &self.players;
-        self.lifters
-            .kits
-            .retain(|peer, _| players.contains_key(peer));
         self.watch_lifters(context);
     }
 

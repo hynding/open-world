@@ -8,7 +8,7 @@
 //! nothing of his is left. An adapter without collisions has nothing to hang them on.
 
 use super::sharing::{ADA, BO, Two};
-use super::{Coast, expect, lock};
+use super::{Coast, LAND_M, expect, lock};
 use crate::play::LifterWatch;
 use ow_port_physics::PhysicsPort;
 
@@ -145,7 +145,7 @@ pub fn check_lifters(physics: Box<dyn PhysicsPort>) -> Result<Option<LiftersRepo
     two.says(BO, "Thruster strength")?;
     two.says(BO, "Thruster strength")?;
     two.choose(BO, 0);
-    let told = shoots(&mut two, BO, (fell.0, fell.1), SIDE_UP_M);
+    let told = shoots(&mut two, BO, (fell.0, fell.1), fell.2 - LAND_M);
     expect(told.contains("The thruster holds"), || {
         format!("the thruster found no hold on the car: {told:?}")
     })?;

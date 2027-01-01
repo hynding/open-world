@@ -153,11 +153,13 @@ pub enum Happening {
     Sinkhole,
     /// A driver comes along a street the wrong way.
     WrongWay,
+    /// A waterspout comes down over the sea.
+    Waterspout,
 }
 
 impl Happening {
     /// One of each kind, as strong as it is offered.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Quake(6.0),
         Self::Surge(2.0),
         Self::Tsunami(3.0),
@@ -171,6 +173,7 @@ impl Happening {
         Self::Ditching,
         Self::Sinkhole,
         Self::WrongWay,
+        Self::Waterspout,
     ];
 
     /// The kind as a scenario file writes it.
@@ -189,6 +192,7 @@ impl Happening {
             Self::Ditching => "ditching",
             Self::Sinkhole => "sinkhole",
             Self::WrongWay => "wrong-way",
+            Self::Waterspout => "waterspout",
         }
     }
 

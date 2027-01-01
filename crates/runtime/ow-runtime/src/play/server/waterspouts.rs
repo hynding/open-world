@@ -286,7 +286,8 @@ impl PlayServer {
                 let far_m = great_circle_distance_m(player.place, foot);
                 let told = waterspouts.told.entry((*peer, spout.number)).or_default();
                 // What is said already is read first.
-                if player.said.is_some() || !player.world_known || player.is_below() {
+                let is_told = (player.said.as_ref()).is_some_and(|(_, until_s)| seconds < *until_s);
+                if is_told || !player.world_known || player.is_below() {
                     continue;
                 }
                 let words = if far_m < NEAR_M && !told.comes && spout.landed_s.is_none() {

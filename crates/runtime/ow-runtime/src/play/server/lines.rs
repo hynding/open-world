@@ -119,7 +119,7 @@ impl PlayServer {
         let out = own.clone().filter(|shot| shot.by == peer).count();
         if out == 0 {
             return if self.lifters.rules.enabled >= 0.5 {
-                format!("{name}. R hooks a line where you look. C with Q: balloons and thrusters")
+                format!("{name}. R hooks a line where you look. Q with C: balloons and thrusters")
             } else {
                 format!("{name}. R hooks one end of a line where you look")
             };

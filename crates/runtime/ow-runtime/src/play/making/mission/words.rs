@@ -125,6 +125,7 @@ pub(super) fn event_words(happening: Happening) -> String {
         Happening::Landslide => "A slope slides down".to_owned(),
         Happening::WaterMain => "A water main bursts".to_owned(),
         Happening::GasLeak => "Gas leaks in a street".to_owned(),
+        Happening::Waterspout => "A waterspout comes down over the sea".to_owned(),
         Happening::LostHiker => "A walker is missing".to_owned(),
         Happening::Bees => "Bees settle in a tree".to_owned(),
         Happening::Landing => "An aeroplane comes down on a beach".to_owned(),
