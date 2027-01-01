@@ -29,6 +29,7 @@ mod look;
 mod mission;
 mod modded;
 mod moderators;
+mod offered;
 mod opinion;
 mod places;
 mod play;
@@ -87,6 +88,7 @@ pub use modded::{
     MODDED_MAGIC, MOST_WORLD_FILES, ModAsk, ModShown, Modded, ModdedError, PutUp,
 };
 pub use moderators::{ModeratorError, ModeratorList};
+pub use offered::{Offered, OfferedPlace};
 pub use places::{
     MOST_PUT_BYTES, MOST_PUT_UP, PLACE_ASK_MAGIC, PlaceAsk, PlaceList, PlaceListError,
     StandingPlace, place_from,

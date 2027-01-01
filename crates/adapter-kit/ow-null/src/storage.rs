@@ -1,7 +1,8 @@
 //! A blob store held in memory.
 
 use ow_port_storage::{
-    StorageCapabilities, StorageError, StoragePort, StorageRequestId, StorageResponse, is_safe_path,
+    StorageCapabilities, StorageError, StoragePort, StorageRequestId, StorageResponse,
+    StorageSpace, is_safe_path,
 };
 use std::collections::BTreeMap;
 
@@ -14,6 +15,8 @@ pub struct MemoryStorage {
     blobs: BTreeMap<String, Vec<u8>>,
     finished: Vec<StorageResponse>,
     read_only: bool,
+    /// The most bytes there is room for, if there is a most.
+    room_bytes: Option<u64>,
 }
 
 impl MemoryStorage {
@@ -34,6 +37,19 @@ impl MemoryStorage {
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
         self
+    }
+
+    /// The same store with room for so many bytes in all.
+    pub fn with_room(mut self, bytes: u64) -> Self {
+        self.room_bytes = Some(bytes);
+        self
+    }
+
+    /// How many bytes are left for the blob at `path` beside all others, if there is a most.
+    fn room_for(&self, path: &str) -> Option<u64> {
+        let others = self.blobs.iter().filter(|(name, _)| *name != path);
+        let taken: u64 = others.map(|(_, blob)| blob.len() as u64).sum();
+        Some(self.room_bytes?.saturating_sub(taken))
     }
 
     /// Reads a blob directly, for tests.
@@ -91,6 +107,11 @@ impl StoragePort for MemoryStorage {
             Err(StorageError::ReadOnly)
         } else if !is_safe_path(path) {
             Err(StorageError::InvalidPath(path.to_owned()))
+        } else if self
+            .room_for(path)
+            .is_some_and(|room| room < bytes.len() as u64)
+        {
+            Err(StorageError::Full)
         } else {
             self.blobs.insert(path.to_owned(), bytes);
             Ok(Vec::new())
@@ -102,6 +123,15 @@ impl StoragePort for MemoryStorage {
         if let Some(response) = self.finished.iter_mut().find(|response| response.id == id) {
             response.result = Err(StorageError::Cancelled);
         }
+    }
+
+    fn space(&mut self) -> Option<StorageSpace> {
+        let total_bytes = self.room_bytes.filter(|_| !self.read_only)?;
+        Some(StorageSpace {
+            // No blob is called so, and all are in its way.
+            left_bytes: self.room_for("")?,
+            total_bytes,
+        })
     }
 
     fn poll(&mut self) -> Vec<StorageResponse> {

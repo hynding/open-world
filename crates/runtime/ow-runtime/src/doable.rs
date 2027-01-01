@@ -48,6 +48,7 @@ const ON_FOOT: &[Doing] = &[
     ("Push", &[Key::Q], Use::Press),
     HOOK,
     ("Wings and packs", &[Key::F], Use::Press),
+    ("Wheel of what you can hold", &[Key::Tab], Use::Press),
 ];
 
 /// What can be done whatever else is.

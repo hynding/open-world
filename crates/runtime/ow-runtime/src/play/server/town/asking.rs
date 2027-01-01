@@ -12,6 +12,7 @@ use super::onlook::seen_from;
 use super::{MAX_SPEECH, PANEL_REACH_M, Panel, Premises, Town, apart, given};
 use crate::ServerContext;
 use crate::dates::clock_text;
+use crate::play::server::offered::{SITTING_M, Sight};
 use crate::play::server::{PlayServer, Player};
 use ow_agents::{
     Answer, Goal, Happening, Identity, Impression, Outlook, Question, Seen, Stance, Standing,
@@ -812,6 +813,13 @@ impl PlayServer {
     pub(super) fn sitter_prompt(&self, player: &Player) -> Option<String> {
         let (_, who) = self.sitter_before(player)?;
         Some(format!("Press E to talk to {}", given(&who)))
+    }
+
+    /// Whoever sits there.
+    pub(in crate::play::server) fn sitter_sight(&self, player: &Player) -> Option<Sight> {
+        let (whom, _) = self.sitter_before(player)?;
+        let at = self.town.whereabouts_of(whom)?;
+        Some(Sight::spot(at, 0.0, SITTING_M))
     }
 
     /// Who sits next to a player who sits: at the same table, on the same bench or beside them.

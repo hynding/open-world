@@ -442,6 +442,65 @@ mod tests {
     use super::*;
     use ow_null::NullPhysics;
 
+    /// The wheel lets a player take up what they carry and put it away, in any order.
+    #[test]
+    fn what_is_carried_is_taken_up_from_the_wheel() {
+        let mut session = Session::start(
+            Box::new(NullPhysics::new()),
+            Coast::with_town().unwrap(),
+            |config| {
+                config.load = Some(SaveGame {
+                    latitude_rad: config.start.latitude_rad,
+                    longitude_rad: config.start.longitude_rad,
+                    health: 1.0,
+                    state: config.state.clone(),
+                    belongings: ["tennis-ball", "camera", "water", "axe"]
+                        .map(|item| (item.to_owned(), 1))
+                        .to_vec(),
+                    ..SaveGame::default()
+                });
+            },
+        )
+        .unwrap();
+        session
+            .until("standing on the ground", 20.0, |m| {
+                m.activity == PlayerActivity::OnFoot
+            })
+            .unwrap();
+        let in_hand = |session: &Session| resource::<SaveGame>(session).in_use;
+        let turn = |session: &mut Session| {
+            session.set(|input| input.wheel_presses += 1);
+            session.run("turning the wheel", 0.2).unwrap();
+            session.status().panel
+        };
+        let wheel = turn(&mut session);
+        assert!(
+            wheel[0] == crate::play::WHEEL_HEADING && wheel.len() >= 5,
+            "{wheel:?}"
+        );
+        assert!(
+            wheel.iter().all(|line| !line.contains("water")),
+            "{wheel:?}"
+        );
+        choose(&mut session, 1).unwrap();
+        session.run("taking it up", 1.1).unwrap();
+        let first = in_hand(&session);
+        assert_eq!(first.len(), 1, "{first:?}");
+        assert!(session.status().panel.is_empty());
+        turn(&mut session);
+        choose(&mut session, 2).unwrap();
+        session.run("taking up another", 1.1).unwrap();
+        let second = in_hand(&session);
+        assert!(second.len() == 1 && second != first, "{second:?}");
+        turn(&mut session);
+        choose(&mut session, 9).unwrap();
+        session.run("putting it away", 1.1).unwrap();
+        assert!(in_hand(&session).is_empty());
+        // The same press closes it again.
+        turn(&mut session);
+        assert!(turn(&mut session).is_empty());
+    }
+
     #[test]
     fn tools_shots_nets_and_holds_do_what_they_should() {
         let report = check_equipment(|| Box::new(NullPhysics::new())).unwrap();

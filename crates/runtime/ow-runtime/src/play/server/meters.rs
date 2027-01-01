@@ -6,6 +6,7 @@
 //! much it costs and when is in the `meter` rules.
 
 use super::medics::Medic;
+use super::offered::Sight;
 use super::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_built::FittingKind;
@@ -161,6 +162,16 @@ impl PlayServer {
             car.by == peer && car.is_owed(seconds) && car.meter.to_ecef().distance(here) <= REACH_M
         });
         found.filter(|_| self.meters.take_money(self.hour(seconds)))
+    }
+
+    /// The meter a player could pay at.
+    pub(super) fn meter_sight(&self, peer: PeerId, player: &Player, seconds: f64) -> Option<Sight> {
+        let car = self
+            .meters
+            .parked
+            .get(self.at_meter(peer, player, seconds)?)?;
+        let (long_m, deep_m, high_m) = FittingKind::Meter.size_m();
+        Some(Sight::spot(car.meter, 0.0, (long_m, high_m, deep_m)))
     }
 
     /// What the use control would do at a meter.

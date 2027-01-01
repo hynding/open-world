@@ -49,10 +49,12 @@ pub enum Lasting {
 }
 
 /// How a player is, as it is kept.
-fn bearing_of(injuries: &Injuries, heat: f64) -> KeptBearing {
+fn bearing_of(injuries: &Injuries, heat: f64, (somebody, is_over): (u64, bool)) -> KeptBearing {
     KeptBearing {
         hurt: Region::ALL.map(|region| injuries.of(region).clamp(0.0, 1.0) as f32),
         heat: heat.max(0.0) as f32,
+        somebody,
+        is_over,
     }
 }
 
@@ -109,7 +111,11 @@ impl PlayServer {
             height_m: player.world_known.then_some(place.height_m),
             facing_rad: player.character.facing_rad,
             health: self.health_share(player.character.health),
-            bearing: bearing_of(&player.fighter.injuries, player.attention.heat()),
+            bearing: bearing_of(
+                &player.fighter.injuries,
+                player.attention.heat(),
+                (player.somebody, player.is_over),
+            ),
             money_cents: player.inventory.money_cents,
             belongings: player.inventory.everything(),
             in_use: player.inventory.in_use().map(str::to_owned).collect(),
@@ -132,7 +138,7 @@ impl PlayServer {
             height_m: parked.deck_m,
             facing_rad: parked.facing_rad,
             health: self.health_share(parked.health),
-            bearing: bearing_of(&parked.injuries, parked.heat),
+            bearing: bearing_of(&parked.injuries, parked.heat, parked.fate),
             money_cents: parked.inventory.money_cents,
             belongings: parked.inventory.everything(),
             in_use: parked.inventory.in_use().map(str::to_owned).collect(),
@@ -157,9 +163,9 @@ impl PlayServer {
         );
         inventory.capacity_kg = self.starting_inventory().capacity_kg;
         inventory.take_up(kept.in_use.iter().map(String::as_str), &self.town.catalogue);
-        // Nobody is kept down for good.
+        // Nobody is kept down for good, but whose life has ended.
         let full = self.character_rules.health;
-        let health = if kept.health > 0.0 {
+        let health = if kept.health > 0.0 || kept.bearing.is_over {
             f64::from(kept.health) * full
         } else {
             full
@@ -173,6 +179,7 @@ impl PlayServer {
                 facing_rad: kept.facing_rad,
                 health,
                 injuries: injuries_of(&kept.bearing),
+                fate: (kept.bearing.somebody, kept.bearing.is_over),
                 heat: kept.bearing.heat.into(),
                 inventory,
                 errand: kept
@@ -294,6 +301,8 @@ impl PlayServer {
             players,
             pets: self.kept_pets(),
             marks: self.mending.marks(),
+            life: self.life_number,
+            ended_lives: Vec::new(),
         })
     }
 

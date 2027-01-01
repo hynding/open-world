@@ -328,7 +328,7 @@ pub use helicopter::{HelicopterReport, check_helicopter};
 pub use hitch::{HitchReport, check_hitch};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
-pub use hurt::{HurtReport, check_hurt};
+pub use hurt::{DeathReport, HurtReport, check_death, check_hurt};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
 pub use indoors::{IndoorsReport, check_indoors};

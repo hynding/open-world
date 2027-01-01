@@ -11,6 +11,7 @@ mod hiker;
 mod landing;
 mod sinkhole;
 
+use super::offered::Sight;
 use super::{PlayServer, Player};
 use crate::ServerContext;
 use ow_agents::{LostHikerRules, WrongWayRules};
@@ -264,6 +265,18 @@ impl PlayServer {
             }
             .to_owned(),
         )
+    }
+
+    /// Whom those words are about.
+    pub(super) fn surprise_sight(&self, player: &Player) -> Option<Sight> {
+        let now = &self.surprises;
+        let entity = match self.surprise_offer(player)? {
+            Offer::AskFriend => now.search.now.as_ref()?.friend.entity,
+            Offer::HelpHiker => now.search.now.as_ref()?.hiker.entity,
+            Offer::AskPilot => now.landing.now.as_ref()?.pilot.as_ref()?.entity,
+            Offer::CallKeeper => return None,
+        };
+        Some(Sight::Entity(entity))
     }
 
     /// The use control about one of these. Returns whether the press was used up.

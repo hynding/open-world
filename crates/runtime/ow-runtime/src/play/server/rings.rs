@@ -1,6 +1,7 @@
 //! Rows of rings on the beach, to be swung along by hand: anybody may take hold of one and
 //! go on from ring to ring, and by day people of the town do.
 
+use super::offered::Sight;
 use super::town::market::solid_of;
 use super::{PlayServer, Player};
 use crate::ring_mesh::{BEAM_UP_M, HAND_RING_M, HAND_UP_M, RING_FRAME_M, ring_frame_solids};
@@ -193,6 +194,13 @@ impl PlayServer {
             }
         }
         nearest.map(|(_, ring)| ring)
+    }
+
+    /// The ring a player could take hold of.
+    pub(super) fn ring_sight(&self, player: &Player) -> Option<Sight> {
+        let (index, ring) = self.ring_near(player)?;
+        let (entity, _) = self.rings.out.get(&index)?.rings.get(ring)?;
+        Some(Sight::Entity(*entity))
     }
 
     /// Whether somebody but `but` holds a ring.

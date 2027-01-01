@@ -1297,7 +1297,11 @@ impl Hud {
     }
 
     /// The widgets of an open list: a heading, what was said, and the choices.
+    /// The wheel of what can be held is none: [`super::Ring`] lays that out.
     pub fn list_widgets(&self, lines: &[String]) -> Vec<PlacedWidget> {
+        if super::is_wheel(lines) {
+            return Vec::new();
+        }
         let top_px = panel_top_px(self.crowded, lines.len());
         // What somebody says may go on for more than a line, up to what can be chosen.
         let is_choice = |line: &String| {

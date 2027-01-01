@@ -66,6 +66,12 @@ rule_struct! {
         /// How long a player lies there before they are brought to a
         /// hospital whether an ambulance got through or not, in seconds.
         player_waits_s: 75.0,
+        /// What becomes of a player whom nobody has helped in time, or who gives up: 0 has them
+        /// wake in a hospital, 1 has them go on as somebody else who is near, without what was
+        /// theirs, and 2 ends their life for good.
+        death: 0.0,
+        /// What somebody they go on as has in their pocket, in dollars.
+        somebody_dollars: 80.0,
         /// What a hospital charges, in dollars.
         hospital_dollars: 400.0,
         /// The most it takes of what somebody has, 0 to 1: a player who is hurt

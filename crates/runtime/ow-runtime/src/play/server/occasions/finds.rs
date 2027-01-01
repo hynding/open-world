@@ -6,6 +6,7 @@ use super::super::{PlayServer, Player};
 use super::{Figure, Offer, SEEN_WITHIN_M, VANISH_BEYOND_M, is_in_reach, nearest_m};
 use crate::ServerContext;
 use crate::occasion_mesh::WALLET_M;
+use crate::play::server::offered::Sight;
 use ow_agents::{Deed, compass_words, identity};
 use ow_character::Mode;
 use ow_geo::Geodetic;
@@ -402,6 +403,19 @@ impl PlayServer {
         }
         let lost = near.dog.as_ref().filter(|lost| !lost.follows)?;
         is_in_reach(player, lost.dog.place, DOG_REACH_M).then_some(Offer::TakeDog)
+    }
+
+    /// What was lost, or whoever lost it.
+    pub(super) fn find_sight(&self, peer: PeerId, offer: &Offer) -> Option<Sight> {
+        let near = self.occasions.lost.near.get(&peer)?;
+        match offer {
+            Offer::TakeWallet => {
+                let lies = near.wallet.as_ref()?.lies.as_ref()?;
+                Some(Sight::Entity(lies.entity))
+            }
+            Offer::GiveWallet => self.town.person_sight(near.wallet.as_ref()?.owner),
+            _ => Some(Sight::Entity(near.dog.as_ref()?.dog.entity)),
+        }
     }
 
     pub(super) fn wallet_prompt(&self, peer: PeerId) -> Option<String> {

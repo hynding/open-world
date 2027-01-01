@@ -7,6 +7,7 @@
 //! pulled here too: how they are shot is in [`super::lines`].
 
 use super::kerb::PlaceKey;
+use super::offered::Sight;
 use super::{CAR_REACH_M, KICK_REACH_M, PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_character::{HandlingRules, Line, heading_vector};
@@ -238,6 +239,13 @@ impl PlayServer {
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map(|(body, mass_kg, _)| (body, mass_kg))
+    }
+
+    /// The loose thing a player could kick or lift.
+    pub(super) fn loose_sight(&self, physics: &dyn PhysicsPort, player: &Player) -> Option<Sight> {
+        let (body, _) = self.loose_near(physics, player, KICK_REACH_M)?;
+        let prop = self.props.iter().find(|prop| prop.body == body)?;
+        Some(Sight::Entity(prop.entity))
     }
 
     /// The use control where it concerns a load: puts down what is carried,

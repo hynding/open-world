@@ -7,7 +7,8 @@ use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{
     KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_PLAYERS, read_bearing, read_dog,
-    read_marks, read_pets, read_players, write_bearing, write_marks, write_pets, write_players,
+    read_fate, read_marks, read_pets, read_players, write_bearing, write_fate, write_marks,
+    write_pets, write_players,
 };
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
@@ -19,7 +20,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 16;
+pub const SAVE_FORMAT_VERSION: u32 = 24;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -31,6 +32,10 @@ pub const MAX_OTHER_CARS: usize = 128;
 const LEAST_CAR_BYTES: usize = 37;
 /// The least bytes one kind of belonging takes.
 const LEAST_STACK_BYTES: usize = 2;
+/// The most lives a save says have ended, the last ones.
+pub const MAX_ENDED_LIVES: usize = 1_024;
+/// The bytes the number of a life takes.
+const LIFE_BYTES: usize = 4;
 /// The least bytes the name of one thing in use takes.
 const LEAST_NAME_BYTES: usize = 1;
 
@@ -140,6 +145,11 @@ pub struct SaveGame {
     /// The orders they take round and the shops they own. None in a save from before those were
     /// kept.
     pub work: KeptWork,
+    /// The number of the life it is of among those kept in one place, from 1. 0 in a save from
+    /// before lives were told apart.
+    pub life: u32,
+    /// The lives that have ended for good, of which no save is gone back to.
+    pub ended_lives: Vec<u32>,
 }
 
 /// Why a save could not be read.
@@ -246,6 +256,17 @@ impl SaveGame {
         write_work(&mut to, &self.work);
         for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
             write_work(&mut to, &player.work);
+        }
+        write_fate(&mut to, &self.bearing);
+        for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
+            write_fate(&mut to, &player.bearing);
+        }
+        to.u32(self.life);
+        let over = self.ended_lives.len().saturating_sub(MAX_ENDED_LIVES);
+        let ended = self.ended_lives.get(over..).unwrap_or_default();
+        to.varint(ended.len() as u64);
+        for life in ended {
+            to.u32(*life);
         }
         to.into_bytes()
     }
@@ -417,6 +438,21 @@ impl SaveGame {
                 player.work = read_work(&mut from)?.ok_or(CANNOT_BE)?;
             }
         }
+        let (mut life, mut ended_lives) = (0, Vec::new());
+        if version >= 24 {
+            read_fate(&mut from, &mut bearing)?;
+            for player in &mut players {
+                read_fate(&mut from, &mut player.bearing)?;
+            }
+            life = from.u32()?;
+            let count = from.count(LIFE_BYTES)?;
+            if count > MAX_ENDED_LIVES {
+                return Err(SaveError::BadValue("more lives than are told apart"));
+            }
+            for _ in 0..count {
+                ended_lives.push(from.u32()?);
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -456,6 +492,8 @@ impl SaveGame {
             pets,
             marks,
             work,
+            life,
+            ended_lives,
         })
     }
 }

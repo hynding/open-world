@@ -5,6 +5,7 @@
 //! can be read and mended by hand, and lines that mean nothing are passed over.
 
 mod buttons;
+mod ease;
 mod keys;
 mod language;
 mod look;
@@ -16,15 +17,16 @@ mod world;
 
 pub use buttons::ButtonMap;
 pub(crate) use buttons::{BUTTONS, button_name};
+pub use ease::{Framing, Steadiness};
 pub use keys::{ACTIONS, KeyMap};
 pub(crate) use language::Interpreter;
 pub use language::Language;
 pub use menu::{Menu, Pressed};
 pub(crate) use menu::{OUTINGS_FIRST, Stands, Todo, Whereabouts};
-pub use pads::{Curve, PadProfile, Pads};
+pub use pads::{Curve, PadHand, PadProfile, Pads};
 pub use touch::{Tilting, TouchProfile};
 pub use units::Units;
-pub use world::OwnWorld;
+pub use world::{Fate, OwnWorld};
 
 use crate::devices::{Rig, Rigs};
 use crate::first_steps::FirstSteps;
@@ -96,8 +98,10 @@ pub struct Settings {
     pub easy_colors: bool,
     /// Lights that flash glow instead, and there are no fireworks to be seen.
     pub calm_lights: bool,
-    /// Keeps the camera still when the ground shakes.
-    pub steady: bool,
+    /// How still the view is kept.
+    pub steady: Steadiness,
+    /// When corners are drawn round what can be used.
+    pub framing: Framing,
     /// How much is seen from top to bottom, in degrees.
     pub view_deg: u32,
     /// The language the game is read in.
@@ -162,7 +166,8 @@ impl Default for Settings {
             contrast: false,
             easy_colors: false,
             calm_lights: false,
-            steady: false,
+            steady: Steadiness::Moves,
+            framing: Framing::Learning,
             view_deg: 55,
             language: Language::English,
             units: Units::Metric,
@@ -261,7 +266,8 @@ impl Settings {
             ("contrast", bit(self.contrast)),
             ("easy_colors", bit(self.easy_colors)),
             ("calm_lights", bit(self.calm_lights)),
-            ("steady_camera", bit(self.steady)),
+            ("steady_camera", self.steady as u32),
+            ("outlines", self.framing as u32),
             ("view_degrees", self.view_deg),
             ("imperial_units", bit(self.units == Units::Imperial)),
             ("look_percent", self.look_percent),
@@ -372,7 +378,10 @@ impl Settings {
                 "contrast" => self.contrast = on,
                 "easy_colors" => self.easy_colors = on,
                 "calm_lights" => self.calm_lights = on,
-                "steady_camera" => self.steady = on,
+                "steady_camera" => {
+                    self.steady = Steadiness::numbered(number).unwrap_or(self.steady);
+                }
+                "outlines" => self.framing = Framing::numbered(number).unwrap_or(self.framing),
                 "view_degrees" => self.view_deg = number.clamp(40, 100),
                 "imperial_units" => {
                     self.units = if on { Units::Imperial } else { Units::Metric };

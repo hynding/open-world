@@ -19,8 +19,10 @@ mod ground;
 mod hud;
 pub(crate) mod lamps;
 pub(crate) mod lead;
+mod level;
 pub(crate) mod making;
 mod replay;
+mod ring;
 pub mod runs;
 mod server;
 pub(crate) mod treads;
@@ -37,7 +39,9 @@ pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 pub(crate) use hud::panel_line_middle_px;
 pub use hud::{Hud, MapShape, MapSign, Minimap};
 pub(crate) use hud::{MAP_ENDS_PX, TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
+pub(crate) use level::horizon;
 pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
+pub(crate) use ring::{Ring, is_wheel, on_ring, reach_px, toward};
 pub(crate) use server::town::inside as inside_footprint;
 pub use server::{
     AdriftWatch, AskingWatch, BayWatch, BellKind, BellWatch, BenchWatch, Blackout, BlastWatch,
@@ -61,8 +65,10 @@ pub use server::{
     WheelWatch, WildlifeWatch, WindowCleanerWatch, WishWatch, WorksWatch, Yard, YardKind,
     YardWatch, look_over_mod, permission_for,
 };
-pub(crate) use server::{CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, own_color};
-pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk};
+pub(crate) use server::{
+    CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, look_of, own_color,
+};
+pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

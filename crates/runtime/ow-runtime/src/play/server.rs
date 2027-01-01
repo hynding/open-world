@@ -136,6 +136,7 @@ mod gas;
 mod golf;
 mod laps;
 mod occasions;
+mod offered;
 mod orchard;
 mod sandcastle;
 mod set_down;
@@ -187,7 +188,7 @@ pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lasting::Lasting;
 pub use lifts::LiftWatch;
-pub(crate) use looks::{is_own_color, own_color};
+pub(crate) use looks::{is_own_color, look_of, own_color};
 pub use pier::PierWatch;
 pub use places::PlaceWatch;
 pub use yards::{Yard, YardKind, YardWatch};
@@ -246,7 +247,7 @@ pub use town::{
     MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, SleepWatch,
     StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
 };
-pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk};
+pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 use town::{Panel, Town};
 pub use traffic::{BreakdownWatch, RefuelWatch, TrafficWatch, WorksWatch};
 pub use trains::TrainWatch;
@@ -630,6 +631,7 @@ struct Player {
     grapple_presses: u32,
     choice_presses: u32,
     bag_presses: u32,
+    wheel_presses: u32,
     push_presses: u32,
     phone_presses: u32,
     phone: phone::Phone,
@@ -669,6 +671,12 @@ struct Player {
     brings: Vec<ow_session::KeptCompanion>,
     /// How they asked to look.
     guise: Option<ow_session::Guise>,
+    /// The number of the person whom they go on as since they died, or 0 for themselves.
+    somebody: u64,
+    /// Whether they have asked to look some way since they came.
+    has_asked_look: bool,
+    /// Whether their life has ended for good.
+    is_over: bool,
     /// Paint on them: its colour, and the second of play it comes off.
     painted: Option<([f32; 4], f64)>,
     /// How they lie there with no health left, while they do.
@@ -799,6 +807,7 @@ impl Player {
         self.grapple_presses = input.grapple_presses;
         self.choice_presses = input.choice_presses;
         self.bag_presses = input.bag_presses;
+        self.wheel_presses = input.wheel_presses;
         self.push_presses = input.push_presses;
         self.phone_presses = input.phone_presses;
         self.strike_presses = input.strike_presses;
@@ -969,6 +978,8 @@ struct Parked {
     health: f64,
     /// What hurt. A player from a neighbouring server arrives sound.
     injuries: ow_bodies::Injuries,
+    /// The number of the person whom they went on as, and whether their life has ended.
+    fate: (u64, bool),
     /// How much attention of the law they had drawn.
     heat: f64,
     inventory: Inventory,
@@ -1421,6 +1432,8 @@ pub struct PlayServer {
     carpentry: carpentry::Carpentry,
     detectors: detector::Detectors,
     medics: medics::Medics,
+    /// The number of the life of the player whose game it is, or 0 for one that is not kept yet.
+    life_number: u32,
     /// What has come of players who were badly hurt.
     hurt_watch: hurt::HurtWatch,
     sleep_watch: SleepWatch,
@@ -1967,6 +1980,7 @@ impl PlayServer {
                 ground.change(map_changes::changes_of(config.mods.iter()));
                 ground
             },
+            life_number: config.load.as_ref().map_or(0, |save| save.life),
             config,
             character_rules: here.character,
             car_rules: here.car,
@@ -2508,8 +2522,10 @@ impl PlayServer {
         }
         let own = self.config.load.as_ref().filter(|save| !save.is_a_servers);
         let mut fighter = town::Fighter::default();
+        let mut fate = (0, false);
         if let Some(save) = own.filter(|_| is_the_hosts) {
             fighter.injuries = lasting::injuries_of(&save.bearing);
+            fate = (save.bearing.somebody, save.bearing.is_over);
             heat = save.bearing.heat.into();
             character.health = f64::from(save.health) * self.character_rules.health;
             // It may be more than there is room for until whoever helps carry
@@ -2575,6 +2591,7 @@ impl PlayServer {
             character.facing_rad = parked.facing_rad;
             character.health = parked.health;
             fighter.injuries = parked.injuries;
+            fate = parked.fate;
             heat = parked.heat;
             inventory = parked.inventory;
             errand = parked.errand;
@@ -2627,6 +2644,7 @@ impl PlayServer {
                 grapple_presses: 0,
                 choice_presses: 0,
                 bag_presses: 0,
+                wheel_presses: 0,
                 push_presses: 0,
                 phone_presses: 0,
                 phone: phone::Phone::default(),
@@ -2647,6 +2665,9 @@ impl PlayServer {
                 homes,
                 brings,
                 guise: None,
+                somebody: fate.0,
+                has_asked_look: false,
+                is_over: fate.1,
                 painted: None,
                 attention: lasting::attention_of(heat, &self.town.law),
                 hurt: None,
@@ -2794,6 +2815,7 @@ impl PlayServer {
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
                     injuries: player.fighter.injuries,
+                    fate: (player.somebody, player.is_over),
                     heat: player.attention.heat(),
                     left_s: context.clock.simulated_seconds(),
                     last_here_s,
@@ -3588,8 +3610,9 @@ impl PlayServer {
 
     /// Acts on a press of the use control: into or out of a car, or a kick.
     fn use_pressed(&mut self, peer: PeerId, context: &mut ServerContext<'_>) {
-        if self.is_hurt(peer) {
-            self.wakes_in_hospital(peer, context);
+        let is_over = self.players.get(&peer).is_some_and(|player| player.is_over);
+        if is_over || self.is_hurt(peer) {
+            self.gives_up(peer, context);
             return;
         }
         if self.leave_friend(peer, context) {
@@ -4040,7 +4063,7 @@ impl PlayServer {
         hour: f64,
         seconds: f64,
     ) -> String {
-        if let Some(prompt) = hurt::prompt(player) {
+        if let Some(prompt) = hurt::prompt(player, hurt::Death::of(self.medics.rules.death)) {
             return prompt;
         }
         if let Some(prompt) = town::sleep_prompt(player, self.rest_rules.falls_asleep_s) {
@@ -4825,6 +4848,10 @@ impl PlayServer {
             let craft = self.ridden(player);
             let along = player.along.map(|along| along.vehicle);
             let dressed_for = self.dressed_for(seconds);
+            let physics = context.ports.physics.as_ref();
+            let prompt = self.prompt(physics, *peer, player, hour, seconds);
+            let about = (&*context.world, physics);
+            let offered = self.offered(about, (*peer, player), (hour, seconds), &prompt);
             let status = PlayerStatus {
                 tick,
                 follow: along.or(Some(craft.map_or_else(
@@ -4852,8 +4879,6 @@ impl PlayServer {
                 landings: player.landings,
                 splashes: player.splashes,
                 prompt: {
-                    let prompt =
-                        self.prompt(context.ports.physics.as_ref(), *peer, player, hour, seconds);
                     // Something just said is shown before what the use
                     // control would do; it gives way after a few seconds.
                     // The marks of a throw that is being timed are not hidden by it.
@@ -4922,6 +4947,8 @@ impl PlayServer {
                     .iter()
                     .find(|(from, _)| from == peer)
                     .map_or(0, |(_, sequence)| *sequence),
+                offered,
+                somebody: player.somebody,
             };
             // A status that is lost is replaced by the next.
             let _ = context
@@ -5143,6 +5170,13 @@ impl ServerModule for PlayServer {
             if input.bag_presses != player.bag_presses {
                 player.bag_presses = input.bag_presses;
                 self.bag_pressed(peer);
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.wheel_presses != player.wheel_presses {
+                player.wheel_presses = input.wheel_presses;
+                self.wheel_pressed(peer);
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;

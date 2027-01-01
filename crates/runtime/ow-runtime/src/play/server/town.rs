@@ -62,6 +62,7 @@ mod trade;
 mod treats;
 mod trucks;
 mod visits;
+mod wheel;
 mod work;
 mod yard_sales;
 
@@ -107,8 +108,10 @@ pub use tenancy::TurnoverWatch;
 pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
+pub(crate) use wheel::WHEEL_HEADING;
 pub(super) use work::Errand;
 
+use super::offered::{PERSON_M, Sight};
 use super::open_ground::from_side_m;
 use super::ragdoll::{Fall, Ragdoll};
 use super::traffic::{Stop, stops_of};
@@ -291,6 +294,8 @@ pub(super) enum Panel {
         /// Whether what is chosen is put down rather than used.
         putting_down: bool,
     },
+    /// The wheel of what they can hold, and which page of it.
+    Wheel { page: usize },
     /// A talk with someone on the street, and what they last said.
     Talk { person: u64, said: String },
     /// Asking somebody of the town about this and that, and what they last said.
@@ -1979,6 +1984,12 @@ impl Town {
             .map(|(person, _)| person)
     }
 
+    /// Somebody of the town as a client is shown them.
+    pub(super) fn person_sight(&self, id: u64) -> Option<Sight> {
+        let person = self.people.iter().find(|person| person.id == id)?;
+        Some(Sight::Entity(person.entity))
+    }
+
     /// What somebody says to a player who has such a panel open, and where they stand.
     pub(super) fn told<'a>(&self, panel: &'a Panel) -> Option<(Geodetic, &'a str)> {
         let told = match panel {
@@ -2515,7 +2526,9 @@ impl PlayServer {
             .collect();
         for (peer, player) in &mut self.players {
             let near = match &player.panel {
-                Panel::Closed | Panel::Bag { .. } | Panel::Phone { .. } => true,
+                Panel::Closed | Panel::Bag { .. } | Panel::Wheel { .. } | Panel::Phone { .. } => {
+                    true
+                }
                 Panel::Job => talking.contains(peer),
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
                 Panel::Friend { .. } => by_friend.contains(peer),
@@ -2741,6 +2754,7 @@ impl PlayServer {
             Panel::Shop { .. } => self.choose_at_counter(peer, line, context),
             Panel::Till { .. } => self.choose_at_till(peer, line),
             Panel::Bag { .. } => self.choose_in_bag(peer, line, context),
+            Panel::Wheel { page } => self.choose_on_wheel(peer, page, line, context),
             Panel::Phone { page, .. } => self.choose_on_phone(peer, page, line, context),
             Panel::Pet { pet, .. } => self.choose_for_pet(peer, pet, line, context),
             Panel::Talk { person, .. } => self.ask(peer, person, line, context),
@@ -3063,6 +3077,36 @@ impl PlayServer {
             .or_else(|| self.house_prompt(player))
     }
 
+    /// What or whom those words are about.
+    pub(super) fn town_sight(&self, peer: PeerId, player: &Player, prompt: &str) -> Option<Sight> {
+        let keeper = self.town.keeper_near(player.place, KEEPER_REACH_M);
+        if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
+            return Some(Sight::spot(
+                self.town.shops.get(index)?.counter,
+                0.0,
+                PERSON_M,
+            ));
+        }
+        let is_said = |words: Option<String>| words.is_some_and(|words| words == prompt);
+        if is_said(self.bag_prompt(player))
+            || is_said(self.help_prompt(player))
+            || is_said(self.order_prompt(peer, player))
+        {
+            return None;
+        }
+        if is_said(self.hall_prompt(player)) {
+            return self.town.halls.desk_sight(player.place);
+        }
+        if is_said(self.sitter_prompt(player)) {
+            return self.sitter_sight(player);
+        }
+        match self.town.person_near(player.place, TALK_REACH_M) {
+            Some(person) => self.town.person_sight(person.id),
+            None if is_said(self.house_prompt(player)) => self.house_sight(player),
+            None => None,
+        }
+    }
+
     /// The lines of the panel a player has open: a heading, what was last
     /// said, then the choices.
     pub(super) fn panel_lines(&self, player: &Player, seconds: f64) -> Vec<String> {
@@ -3091,6 +3135,7 @@ impl PlayServer {
                 page,
                 putting_down,
             } => self.bag_lines(player, said, *page, *putting_down),
+            Panel::Wheel { page } => self.wheel_lines(player, *page),
             Panel::Talk { person, said } => {
                 let name = self
                     .town

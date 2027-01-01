@@ -8,14 +8,17 @@
 
 mod board;
 mod list;
+mod one_hand;
 mod pad;
 mod rig;
+mod ring;
 mod rumble;
 mod tilt;
 mod touch;
 mod words;
 
 use crate::play::OWN_WORDS;
+use crate::settings::PadHand;
 use crate::{DoorStands, Settings};
 use board::Board;
 use list::Marker;
@@ -28,6 +31,7 @@ use pad::Pad;
 use rig::Levers;
 pub(crate) use rig::{Learner, Learns};
 pub use rig::{Lever, Part, Rig, Rigs};
+use ring::Ring;
 pub(crate) use rumble::Rumbler;
 use std::collections::{BTreeMap, BTreeSet};
 use tilt::Tilt;
@@ -244,6 +248,12 @@ impl<'a> Moment<'a> {
         }
     }
 
+    /// Whether the player is at nothing but playing, with no list open.
+    fn plays(&self) -> bool {
+        let is_aside = self.picturing || self.watching || self.building;
+        self.activity.is_some() && self.panel.is_empty() && !is_aside
+    }
+
     /// The same moment with lists drawn larger.
     pub(crate) fn scaled(self, text_scale: f32) -> Self {
         Self { text_scale, ..self }
@@ -378,6 +388,8 @@ pub struct Devices {
     board: Board,
     /// Where a keyboard or a mouse is in an open list.
     marker: Marker,
+    /// Where whatever is used is on the wheel of what can be held.
+    ring: Ring,
     /// The keys that are down on behalf of a gamepad or a touch screen.
     down: Vec<Key>,
     /// The keys that are down on the keyboard, with what each was pressed as:
@@ -508,7 +520,7 @@ impl Devices {
                         spelt.extend(self.board.touch((x, y), screen, spelling));
                     }
                     self.touches
-                        .touch(id, phase, (x, y), moment, settings.touch.left_handed);
+                        .touch(id, phase, (x, y), moment, &settings.touch);
                 }
                 other => {
                     match other {
@@ -522,13 +534,20 @@ impl Devices {
                             self.touches.let_go();
                             self.held.clear();
                             self.going.clear();
+                            self.ring.let_go();
                         }
                         _ => {}
                     }
                     // Not while a key is being chosen, or a word is spelt over the list.
                     if !raw_keys && moment.spelling.is_none() {
                         let from_right = settings.language.is_from_the_right();
-                        let (taken, chosen) = self.marker.take(&other, moment, from_right);
+                        let opens = settings.keys.key_for(Key::Tab);
+                        let (taken, chosen) = match self.ring.take(&other, moment, opens) {
+                            (false, None) if !Ring::is_open(moment) => {
+                                self.marker.take(&other, moment, from_right)
+                            }
+                            did => did,
+                        };
                         if let Some(key) = chosen {
                             for pressed in [true, false] {
                                 out.push(InputEvent::Key { key, pressed });
@@ -566,14 +585,14 @@ impl Devices {
         let (mut wanted, mut steering) = if moment.spelling.is_some() {
             Default::default()
         } else {
-            self.pad.read(moment, seconds)
+            self.pad.read(moment, seconds, &mut self.ring)
         };
         if let Some(activity) = moment.activity.filter(|_| moment.panel.is_empty()) {
             let at = (Way::of(activity), seconds);
             self.levers
                 .steer(&settings.rigs, at, &mut wanted, &mut steering);
         }
-        let (touched, dragged, pinch) = self.touches.read(moment);
+        let (touched, dragged, pinch) = self.touches.read(moment, seconds, &mut self.ring);
         wanted.extend(touched);
         if let Some(scale) = pinch {
             out.push(InputEvent::Pinch { scale });
@@ -595,7 +614,12 @@ impl Devices {
         steering.turn_rad += dragged.turn_rad * touch_turn;
         steering.tilt_rad += dragged.tilt_rad * touch_tilt;
         steering.pulled = dragged.pulled;
-        if settings.sides_turn && on_foot {
+        let is_alone = match self.using {
+            Device::Keyboard => false,
+            Device::Gamepad => settings.pads.of(self.pad.make()).hand != PadHand::Both,
+            Device::Touch => settings.touch.one_thumb,
+        };
+        if (settings.sides_turn || is_alone) && on_foot {
             // As the keys do, a stick held to a side turns whoever has only the one.
             let percent = match self.using {
                 Device::Gamepad => settings.pads.of(self.pad.make()).look_percent,
@@ -607,7 +631,8 @@ impl Devices {
         }
         self.press(wanted, &mut out);
         // A tap that began and ended within the frame is still a press.
-        for key in self.touches.take_taps().into_iter().chain(spelt) {
+        let taps = self.pad.take_taps().into_iter();
+        for key in taps.chain(self.touches.take_taps()).chain(spelt) {
             for pressed in [true, false] {
                 out.push(InputEvent::Key { key, pressed });
             }
@@ -776,6 +801,9 @@ impl Devices {
 
     /// The line of an open list that the mark is at, if there is one.
     pub(crate) fn at_line(&self, moment: &Moment<'_>) -> Option<usize> {
+        if Ring::is_open(moment) {
+            return self.ring.at_line(moment);
+        }
         match self.using {
             Device::Gamepad => self.pad.at_line(moment),
             Device::Keyboard => self.marker.at_line(moment),

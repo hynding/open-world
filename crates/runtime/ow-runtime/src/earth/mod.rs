@@ -10,6 +10,7 @@
 mod aim;
 mod air_show;
 mod airliners;
+mod almanac;
 mod atlas;
 mod bathers;
 mod bay;
@@ -70,6 +71,7 @@ mod litter;
 mod low_deck;
 mod maker_layer;
 mod marks;
+mod outlines;
 mod perchers;
 mod photo;
 mod pigeons;
@@ -102,6 +104,7 @@ mod squirrels;
 mod standing;
 mod studio;
 mod surprises;
+mod survey;
 mod swash;
 mod terrain;
 mod tide_pools;
@@ -123,6 +126,8 @@ mod wrack;
 pub const BASE_STATE: &str = "base";
 
 pub use air_show::ShowSite;
+#[cfg(test)]
+pub(crate) use almanac::almanac_lines;
 pub use atlas::AtlasLayer;
 pub use built::{BUILT_LAYER, BuiltLayer};
 pub(crate) use built::{put_cleared, read_cleared, street_things, town_errand};
@@ -137,6 +142,8 @@ pub use landmarks::{LandmarkLayer, Moment};
 pub use pins::{Pinned, Pins};
 pub use rain::RainLayer;
 pub use sky::SkyLayer;
+#[cfg(test)]
+pub(crate) use survey::survey_lines;
 pub(crate) use terrain::ground_errand;
 pub use terrain::{TerrainLayer, TerrainStats};
 pub use tiles::{LayerStats, TileInbox};

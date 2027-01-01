@@ -5,6 +5,7 @@
 //! A move is picked with four choices: the column and the row of the piece, and then those
 //! of where it goes.
 
+use super::offered::Sight;
 use super::town::market::solid_of;
 use super::town::{Panel, given};
 use super::{PlayServer, Player};
@@ -237,6 +238,12 @@ impl PlayServer {
             }
         }
         nearest.map(|(_, stool)| stool)
+    }
+
+    /// The chess table a player could sit down at.
+    pub(super) fn chess_sight(&self, player: &Player) -> Option<Sight> {
+        let (index, _) = self.stool_near(player)?;
+        Some(Sight::Entity(self.chess.out.get(&index)?.entity))
     }
 
     /// What whoever sits opposite somebody is called, if anybody does.

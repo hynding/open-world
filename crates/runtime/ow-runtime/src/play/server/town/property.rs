@@ -12,6 +12,7 @@ use super::{Panel, REACH_HEIGHT_M, apart};
 use crate::ServerContext;
 use crate::play::ground::{Open, Opened};
 use crate::play::server::breach::BuildingKey;
+use crate::play::server::offered::Sight;
 use crate::play::server::{PlayServer, Player};
 use ow_agents::compass_words;
 use ow_built::{
@@ -809,6 +810,12 @@ impl PlayServer {
         } else {
             "Press E to look this house over".to_owned()
         })
+    }
+
+    /// The front door those words are about.
+    pub(in crate::play::server) fn house_sight(&self, player: &Player) -> Option<Sight> {
+        let house = self.house_near(player)?;
+        Some(Sight::door(house.door, house.outward_rad))
     }
 
     /// Whether a player stands at the front door of a flat whose people can be rung for.

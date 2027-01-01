@@ -15,11 +15,17 @@
 use ow_port_storage::{StorageError, StoragePort, StorageRequestId};
 use ow_session::{SaveError, SaveGame};
 use ow_wire::WireError;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 /// The name of the save the player asks for.
 pub const REQUESTED_SAVE: &str = "saved.owsv";
+/// How often it is looked how much room is left for saves, in seconds.
+const LOOKS_FOR_ROOM_EVERY_S: f64 = 30.0;
+/// Less room than this is too little to go on without a word, in bytes, or this share of all
+/// there is where that is less, as in a browser.
+const LITTLE_ROOM_BYTES: u64 = 200 << 20;
+const LITTLE_ROOM_SHARE: u64 = 10;
 /// How many saves made by themselves are kept.
 pub const AUTOSAVES: u32 = 3;
 /// How many saves the player can have kept apart.
@@ -133,6 +139,8 @@ struct Writing {
     why: Why,
     size_bytes: usize,
     game: StoredGame,
+    /// The number of the life it is of.
+    life: u32,
 }
 
 /// What became of a save, for whoever tells the player.
@@ -250,6 +258,17 @@ pub struct SaveKeeper {
     /// Where a save is kept ready between those that are stored, and how old it is,
     /// in seconds.
     at_hand: Option<(SaveAtHand, f64)>,
+    /// The life each of the saved games is of.
+    lives: BTreeMap<SaveSlot, u32>,
+    /// The number given to the life that is being played and was not saved before.
+    fresh: Option<u32>,
+    /// The lives that have ended for good, and whether the last end is still to be saved.
+    ended: BTreeSet<u32>,
+    end_is_due: bool,
+    /// How long ago it was looked how much room there is, in seconds, and whether the player
+    /// knows that it is little.
+    room_looked_s: f64,
+    told_of_room: bool,
 }
 
 impl SaveKeeper {
@@ -272,6 +291,12 @@ impl SaveKeeper {
             stored: None,
             own: BTreeSet::new(),
             at_hand: None,
+            lives: BTreeMap::new(),
+            fresh: None,
+            ended: BTreeSet::new(),
+            end_is_due: false,
+            room_looked_s: LOOKS_FOR_ROOM_EVERY_S,
+            told_of_room: false,
         }
     }
 
@@ -317,12 +342,16 @@ impl SaveKeeper {
         }
         self.gather();
         let store = self.store.as_mut();
-        let mut games: Vec<StoredGame> = SaveSlot::all()
-            .filter_map(|slot| {
-                let bytes = read_now(store, &slot.name()).ok()?;
-                Some(StoredGame::of(slot, &SaveGame::decode(&bytes).ok()?))
-            })
-            .collect();
+        let mut games: Vec<StoredGame> = Vec::new();
+        for slot in SaveSlot::all() {
+            let bytes = read_now(store, &slot.name()).ok();
+            let Some(game) = bytes.and_then(|bytes| SaveGame::decode(&bytes).ok()) else {
+                continue;
+            };
+            games.push(StoredGame::of(slot, &game));
+            self.lives.insert(slot, game.life);
+            self.ended.extend(&game.ended_lives);
+        }
         // The newest goes before the others: it is the one to go on with.
         if let Some((newest, _)) = read_note(store) {
             games.sort_by_key(|game| game.slot.name() != newest);
@@ -335,7 +364,13 @@ impl SaveKeeper {
     pub fn changed_games(&mut self) -> Option<Vec<StoredGame>> {
         self.look();
         let (games, is_changed) = self.stored.as_mut()?;
-        std::mem::take(is_changed).then(|| games.clone())
+        // Nobody goes back to a life that has ended for good.
+        let (lives, ended) = (&self.lives, &self.ended);
+        let goes_on = |game: &&StoredGame| {
+            let life = lives.get(&game.slot);
+            life.is_none_or(|life| !ended.contains(life))
+        };
+        std::mem::take(is_changed).then(|| games.iter().filter(goes_on).copied().collect())
     }
 
     /// The saved games there are, the one that was the newest when this began first.
@@ -347,11 +382,67 @@ impl SaveKeeper {
     /// Reads one of the saved games, or gives the words for why it cannot be read.
     pub fn read(&mut self, slot: SaveSlot) -> Result<SaveGame, String> {
         self.gather();
+        self.look();
         let bytes = read_now(self.store.as_mut(), &slot.name());
         let game = bytes.map(|bytes| SaveGame::decode(&bytes));
         match game {
-            Ok(Ok(game)) => Ok(game),
+            Ok(Ok(game)) if self.ended.contains(&game.life) => {
+                Err("That life has ended for good".to_owned())
+            }
+            Ok(Ok(game)) => {
+                if game.life == 0 {
+                    // It is not the one that is being played.
+                    self.fresh = None;
+                }
+                Ok(game)
+            }
             _ => Err("That saved game cannot be read".to_owned()),
+        }
+    }
+
+    /// The number of the life of a game: its own, or the next there has not been yet for one
+    /// that was not saved before.
+    fn number_of(&mut self, life: u32) -> u32 {
+        if life != 0 {
+            return life;
+        }
+        self.look();
+        let known = self.lives.values().chain(&self.ended);
+        let next = known.max().map_or(1, |last| last.saturating_add(1));
+        *self.fresh.get_or_insert(next)
+    }
+
+    /// Notes that the life that is being played has ended for good, by its number in the game as
+    /// it would be saved now. It is saved as soon as may be, and no save of that life is gone
+    /// back to from here on.
+    pub fn life_has_ended(&mut self, life: u32) {
+        if life != 0 && self.ended.contains(&life) {
+            return;
+        }
+        let life = self.number_of(life);
+        if self.ended.insert(life) {
+            self.end_is_due = true;
+            if let Some((_, is_changed)) = &mut self.stored {
+                *is_changed = true;
+            }
+        }
+    }
+
+    /// Notes that the life that is being played goes on, so that one that is not numbered yet
+    /// and comes after one that has ended gets a number of its own.
+    pub fn life_goes_on(&mut self) {
+        if self.fresh.is_some_and(|life| self.ended.contains(&life)) {
+            self.fresh = None;
+        }
+    }
+
+    /// The game with the number of its life and those that have ended, as it is written.
+    fn stamped(&mut self, game: SaveGame) -> SaveGame {
+        let life = self.number_of(game.life);
+        SaveGame {
+            life,
+            ended_lives: self.ended.iter().copied().collect(),
+            ..game
         }
     }
 
@@ -378,12 +469,12 @@ impl SaveKeeper {
                 *age_s += elapsed_s.max(0.0);
             }
         }
-        let news = self.collect();
+        let news = self.collect().or_else(|| self.look_for_room(elapsed_s));
         if self.writing.is_some() {
             // One save at a time; what was asked for meanwhile waits.
             return news;
         }
-        let due = self.every_s > 0.0 && self.since_s >= self.every_s;
+        let due = self.end_is_due || self.every_s > 0.0 && self.since_s >= self.every_s;
         let why = match (self.asked, due) {
             (Some(slot), _) => Why::Asked(slot),
             (None, true) => Why::Due,
@@ -396,9 +487,10 @@ impl SaveKeeper {
         match game() {
             // Nobody is stood up again at the moment they went down by a
             // save they did not ask for.
-            Some(game) if why != Why::Due || game.health > 0.0 => {
+            Some(game) if why != Why::Due || may_be_kept(&game) => {
                 self.since_s = 0.0;
-                self.write(&game, why);
+                self.end_is_due = false;
+                self.write(game, why);
                 news
             }
             None if why != Why::Due => Some(SaveNews {
@@ -414,18 +506,44 @@ impl SaveKeeper {
     pub fn finish(&mut self, game: Option<SaveGame>) -> Option<SaveNews> {
         self.store.settle();
         let mut news = self.collect();
-        let last = game.filter(|game| self.asked.is_some() || game.health > 0.0);
+        let last = game.filter(|game| self.asked.is_some() || may_be_kept(game));
         if let Some(game) = last
             && self.writing.is_none()
         {
             let why = self.asked.take().map_or(Why::Due, Why::Asked);
-            self.write(&game, why);
+            self.write(game, why);
             self.store.settle();
             news = self.collect().or(news);
             // The note goes out once the save is in, and is waited for too.
             self.store.settle();
         }
         news
+    }
+
+    /// Looks now and then how much room there is, and says so once when it is little: again only
+    /// after there was enough.
+    fn look_for_room(&mut self, elapsed_s: f64) -> Option<SaveNews> {
+        if elapsed_s.is_finite() {
+            self.room_looked_s += elapsed_s.max(0.0);
+        }
+        if self.room_looked_s < LOOKS_FOR_ROOM_EVERY_S {
+            return None;
+        }
+        self.room_looked_s = 0.0;
+        let space = self.store.space()?;
+        let little = LITTLE_ROOM_BYTES.min(space.total_bytes / LITTLE_ROOM_SHARE);
+        if space.left_bytes >= little {
+            // A little more than enough, so that it is not told over and over at the edge.
+            self.told_of_room &= space.left_bytes < little.saturating_add(little / 2);
+            return None;
+        }
+        (!std::mem::replace(&mut self.told_of_room, true)).then(|| SaveNews {
+            words: format!(
+                "Only {} are left to save to. Make room soon, or the game cannot be saved",
+                room_words(space.left_bytes)
+            ),
+            failed: true,
+        })
     }
 
     fn slot_for(&self, why: Why) -> SaveSlot {
@@ -463,9 +581,10 @@ impl SaveKeeper {
         if let Some((_, age_s)) = &mut self.at_hand {
             *age_s = 0.0;
         }
-        if game.health <= 0.0 {
+        if !may_be_kept(&game) {
             return;
         }
+        let game = self.stamped(game);
         let name = self.next_name(Why::Due);
         let note = format!("{name} {}", slot_after(self.next_slot));
         hand.fill(vec![
@@ -474,7 +593,8 @@ impl SaveKeeper {
         ]);
     }
 
-    fn write(&mut self, game: &SaveGame, why: Why) {
+    fn write(&mut self, game: SaveGame, why: Why) {
+        let game = self.stamped(game);
         let name = self.next_name(why);
         if let Some((hand, age_s)) = &mut self.at_hand {
             // This one is newer.
@@ -489,7 +609,8 @@ impl SaveKeeper {
             name,
             why,
             size_bytes,
-            game: StoredGame::of(self.slot_for(why), game),
+            game: StoredGame::of(self.slot_for(why), &game),
+            life: game.life,
         });
     }
 
@@ -513,6 +634,7 @@ impl SaveKeeper {
                     }
                     if let Some((games, is_changed)) = &mut self.stored {
                         games.retain(|game| game.slot != writing.game.slot);
+                        self.lives.insert(writing.game.slot, writing.life);
                         games.push(writing.game);
                         games.sort_by_key(|game| game.slot);
                         *is_changed = true;
@@ -528,6 +650,12 @@ impl SaveKeeper {
                         failed: false,
                     }
                 }
+                Err(StorageError::Full) => SaveNews {
+                    words: "There is no room left, so the game was not saved. Make room and save \
+                            it again"
+                        .to_owned(),
+                    failed: true,
+                },
                 Err(error) => SaveNews {
                     words: format!("The game could not be saved: {error}"),
                     failed: true,
@@ -536,6 +664,21 @@ impl SaveKeeper {
         }
         news
     }
+}
+
+/// So many bytes in words, as disks are told of.
+fn room_words(bytes: u64) -> String {
+    if bytes >= 1_000_000 {
+        format!("{} MB", bytes / 1_000_000)
+    } else {
+        format!("{} kB", bytes / 1_000)
+    }
+}
+
+/// Whether a game is saved without being asked for: not while the player lies there badly hurt,
+/// unless their life has ended.
+fn may_be_kept(game: &SaveGame) -> bool {
+    game.health > 0.0 || game.bearing.is_over
 }
 
 /// Reads one blob and waits for it as far as the store can be waited for.
@@ -670,6 +813,9 @@ mod tests {
         fn poll(&mut self) -> Vec<StorageResponse> {
             self.with(StoragePort::poll)
         }
+        fn space(&mut self) -> Option<ow_port_storage::StorageSpace> {
+            self.with(StoragePort::space)
+        }
     }
 
     #[test]
@@ -739,6 +885,82 @@ mod tests {
     }
 
     #[test]
+    fn a_life_that_has_ended_for_good_is_not_gone_back_to() {
+        let store = Shared::default();
+        let mut keeper = SaveKeeper::new(Box::new(store.clone()), 30.0);
+        keeper.ask();
+        keeper.step(0.1, || game(1.0, 1.0));
+        keeper.step(0.1, || None);
+        keeper.ask_apart().unwrap();
+        keeper.step(0.1, || game(2.0, 1.0));
+        keeper.step(0.1, || None);
+        assert_eq!(keeper.changed_games().unwrap().len(), 2);
+        // The end is saved at once, though it is not time and they have no health left.
+        let over = |life| {
+            let mut over = game(3.0, 0.0)?;
+            over.bearing.is_over = true;
+            over.life = life;
+            Some(over)
+        };
+        keeper.life_has_ended(0);
+        keeper.step(0.1, || over(0));
+        keeper.step(0.1, || None);
+        keeper.life_has_ended(1);
+        assert!(keeper.changed_games().unwrap().is_empty());
+        assert!(keeper.read(SaveSlot::Apart(1)).is_err());
+        // Whoever comes back finds that it is over.
+        let newest = saved_games(&mut store.clone()).newest.unwrap().save;
+        assert!(newest.bearing.is_over && newest.life == 1, "{newest:?}");
+
+        // Another life has saves of its own, and the old ones stay shut for every later keeper.
+        let mut later = SaveKeeper::new(Box::new(store.clone()), 30.0);
+        later.life_goes_on();
+        for second in 0..200 {
+            later.step(1.0, || game(f64::from(second) + 10.0, 1.0));
+        }
+        let games = later.changed_games().unwrap();
+        assert!(
+            games.iter().all(|game| game.world_seconds >= 10.0),
+            "{games:?}"
+        );
+        assert_eq!(games.len(), 3, "{games:?}");
+        let mut last = SaveKeeper::new(Box::new(store), 30.0);
+        assert!(last.read(SaveSlot::Asked).is_err());
+        assert_eq!(last.read(SaveSlot::ByItself(1)).unwrap().life, 2);
+    }
+
+    #[test]
+    fn a_store_that_is_nearly_full_is_told_of_once_and_a_full_one_each_time() {
+        let bytes = game(1.0, 1.0).unwrap().encode().len() as u64;
+        let store = Shared::default();
+        store.with(|store| *store = std::mem::take(store).with_room(bytes * 3 / 2));
+        let mut keeper = SaveKeeper::new(Box::new(store.clone()), 0.0);
+        let mut told = Vec::new();
+        let mut step = |keeper: &mut SaveKeeper| {
+            told.extend(keeper.step(1.0, || game(1.0, 1.0)).map(|news| news.words));
+        };
+        step(&mut keeper);
+        keeper.ask();
+        for _ in 0..100 {
+            step(&mut keeper);
+        }
+        keeper.ask_apart().unwrap();
+        for _ in 0..100 {
+            step(&mut keeper);
+        }
+        assert_eq!(told.len(), 2, "{told:?}");
+        assert!(told[0].starts_with("Game saved"), "{told:?}");
+        assert!(told[1].starts_with("There is no room left"), "{told:?}");
+        store.with(|store| *store = std::mem::take(store).with_room(bytes * 21 / 20));
+        let mut told = Vec::new();
+        for _ in 0..100 {
+            told.extend(keeper.step(1.0, || None));
+        }
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].words.starts_with("Only 0 kB are left"), "{told:?}");
+    }
+
+    #[test]
     fn a_game_kept_apart_is_written_over_only_when_asked() {
         let mut store = Shared::default();
         let mut keeper = SaveKeeper::new(Box::new(store.clone()), 0.0);
@@ -781,7 +1003,9 @@ mod tests {
         let found = saved_games(&mut store).newest.unwrap();
         assert_eq!(found.name, REQUESTED_SAVE);
         assert_eq!(saved_games(&mut store).words(), None);
-        assert_eq!(Some(found.save), game(5.0, 0.4));
+        // It is the first life that is saved here.
+        let first = game(5.0, 0.4).map(|game| SaveGame { life: 1, ..game });
+        assert_eq!(Some(found.save), first);
     }
 
     #[test]

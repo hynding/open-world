@@ -596,9 +596,11 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
             let mut settings = Settings::default();
             let mut menu = Menu::new().at_game(whereabouts);
             menu.lines(&settings).iter().for_each(|line| known(line));
-            let more = menu.press(Key::Digit9, &mut settings);
-            assert_eq!(more, Pressed::Open);
-            menu.lines(&settings).iter().for_each(|line| known(line));
+            if plays {
+                let more = menu.press(Key::Digit9, &mut settings);
+                assert_eq!(more, Pressed::Open);
+                menu.lines(&settings).iter().for_each(|line| known(line));
+            }
             // The saved games and one of them.
             let keys = if plays {
                 [Key::Digit4, Key::Digit2]
@@ -933,4 +935,47 @@ fn what_somebody_types_stays_as_it_is_in_a_line_of_their_language() {
         })
         .collect();
     assert_eq!(texts, ["قل: Sound_", "مفتاح Alt الأيسر: abc"]);
+}
+
+#[test]
+fn the_lists_of_the_globe_the_wheel_and_the_end_of_a_life_are_in_every_book() {
+    use crate::earth::{almanac_lines, survey_lines};
+    let mut lines = almanac_lines();
+    lines.extend(survey_lines());
+    lines.extend(
+        [
+            crate::play::WHEEL_HEADING,
+            "You carry nothing to hold",
+            "9 Empty hands",
+            "D-pad up, held",
+            "You are badly hurt. Wait for help, or press E to go on as somebody else",
+            "You are badly hurt. Wait for help, or press E to let go of life",
+            "Your life has ended. Press E to begin another from the start",
+            "This was your life.",
+            "Another life begins.",
+            "You died. You go on as Maria Lopez.",
+            "That life has ended for good",
+            "Only 120 MB are left to save to. Make room soon, or the game cannot be saved",
+            "There is no room left, so the game was not saved. Make room and save it again",
+            "There is no ground there",
+            "D-pad up",
+        ]
+        .map(str::to_owned),
+    );
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in &lines {
+            // A date reads the same everywhere.
+            let words = line.trim_start_matches(|it: char| it.is_ascii_digit() || it == ' ');
+            let said = language.line(line);
+            assert!(said != *line, "{language:?}: {line}");
+            for part in words.split(['.', ':']).map(str::trim) {
+                let is_word = part.len() > 4 && part.chars().any(|it| it.is_lowercase());
+                let is_name = part.contains("Maria");
+                assert!(
+                    !is_word || is_name || !said.contains(part),
+                    "{language:?}: {line} is said {said}"
+                );
+            }
+        }
+    }
 }

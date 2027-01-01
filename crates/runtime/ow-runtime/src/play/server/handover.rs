@@ -603,6 +603,7 @@ impl PlayServer {
                     facing_rad: handover.facing_rad,
                     health: f64::from(handover.health) * self.character_rules.health,
                     injuries: ow_bodies::Injuries::default(),
+                    fate: (0, false),
                     heat: 0.0,
                     left_s: seconds,
                     last_here_s: 0.0,

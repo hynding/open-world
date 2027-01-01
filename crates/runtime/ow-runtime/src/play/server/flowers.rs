@@ -5,6 +5,7 @@
 //! at the bed of some houses and cuts flowers, and has a word for whoever picks theirs. What
 //! was picked is forgotten with the session.
 
+use super::offered::{FLOWERS_M, Sight};
 use super::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::Deed;
@@ -382,6 +383,12 @@ impl PlayServer {
             && reach_m(*foot, player.place.to_ecef()).is_some_and(|away_m| away_m < REACH_M);
         let (_, offer) = KINDS.get(*kind).filter(|_| is_there)?;
         Some((*offer).to_owned())
+    }
+
+    /// The flowers those words are about.
+    pub(super) fn flower_sight(&self, peer: PeerId) -> Option<Sight> {
+        let (_, _, foot) = self.flowers.in_reach.get(&peer)?;
+        Some(Sight::spot(Geodetic::from_ecef(*foot), 0.0, FLOWERS_M))
     }
 
     /// Whether a player stands at a plant they could pick a flower of.

@@ -4,6 +4,7 @@
 //! What stands still of them is part of the mesh of the tile. The seats of the swings and the
 //! planks of the seesaws are things of the world, set up near players and moved here.
 
+use super::offered::{BARS_M, DOME_M, SEESAW_M, SLIDE_M, SWINGS_M, Sight};
 use super::{PlayServer, Player};
 use crate::ring_mesh::HAND_UP_M;
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
@@ -505,6 +506,24 @@ impl PlayServer {
             }
         }
         nearest.map(|(_, on)| on)
+    }
+
+    /// What a player could play on.
+    pub(super) fn playground_sight(&self, player: &Player) -> Option<Sight> {
+        let key = match self.to_play_on(player)? {
+            On::Swing(key, _) | On::Slide(key, _) | On::Seesaw(key, _) => key,
+            On::Bars(key, _) | On::Dome(key, _) => key,
+            _ => return None,
+        };
+        let thing = self.playgrounds.out.get(&key)?;
+        let size_m = match thing.laid.kind {
+            PlaythingKind::Swings => SWINGS_M,
+            PlaythingKind::Slide => SLIDE_M,
+            PlaythingKind::Seesaw => SEESAW_M,
+            PlaythingKind::Bars => BARS_M,
+            PlaythingKind::Dome => DOME_M,
+        };
+        Some(Sight::spot(thing.foot(), thing.laid.heading_rad, size_m))
     }
 
     /// Whether a player stands at a swing, a seesaw or the top of a slide with room for them.

@@ -7,6 +7,7 @@
 //! water are, so it behaves the same on every adapter.
 
 use super::decks::{beside_the_helm, bumps_up_to_m, craft_body, is_solid};
+use super::offered::Sight;
 use super::open_ground::Room;
 use super::parts::{Shed, Wear, in_words, show_parts};
 use super::scooters::OnHire;
@@ -1441,6 +1442,19 @@ impl PlayServer {
             return Some(self.hire_prompt(kind, player));
         }
         Some(format!("Press E to {}", self.crafts[index].craft.name()))
+    }
+
+    /// What the words above are about.
+    pub(super) fn craft_sight(&self, player: &Player) -> Option<Sight> {
+        if let Some((index, _)) = self.craft_in_reach(player) {
+            return Some(Sight::Net(self.crafts.get(index)?.net_id));
+        }
+        let (_, boat) = self.berth_in_reach(player)?;
+        let mut foot = boat.at;
+        foot.height_m = self.tide_level_m();
+        let rules = &self.gear.boat;
+        let size_m = (rules.width_m, rules.height_m, rules.length_m);
+        Some(Sight::spot(foot, boat.heading_rad, size_m))
     }
 
     /// How fast what a player rides goes, in metres a second, if they ride something.

@@ -1475,6 +1475,16 @@ impl Client {
     /// How the player looks: as they chose, or else always the same for their name. Whoever
     /// plays by themselves has none, and goes by the one that a player gets who gives none.
     pub(crate) fn own_look(&self) -> Guise {
+        // Whoever died goes on as somebody else.
+        let somebody = self.status.as_ref().map_or(0, |status| status.somebody);
+        if somebody != 0 {
+            return crate::play::look_of(somebody);
+        }
+        self.chosen_look()
+    }
+
+    /// How the player chose to look, or looks without having chosen.
+    fn chosen_look(&self) -> Guise {
         let own = self.settings.look.unwrap_or_else(|| {
             // By their name, which others may know. The number of the device is theirs alone.
             let name = self
@@ -1536,7 +1546,7 @@ impl Client {
     /// Asks to look so, where that has not been asked for yet.
     fn ask_look(&mut self) {
         let is_in = self.session.welcome.is_some() || self.status.is_some();
-        let wanted = self.own_look();
+        let wanted = self.chosen_look();
         if is_in && self.look_asked != Some(wanted) {
             let ask = GuiseAsk {
                 guise: Some(wanted),

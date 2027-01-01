@@ -131,6 +131,16 @@ impl Pins {
         Pinned::In(number)
     }
 
+    /// Takes the last pin out, and gives its number.
+    pub fn take_last(&mut self) -> Option<Pinned> {
+        self.pins.pop().map(|pin| Pinned::Out(pin.number))
+    }
+
+    /// Takes all pins out.
+    pub fn clear(&mut self) {
+        self.pins.clear();
+    }
+
     /// Follows the pointer. A click on a pin takes it out, and one anywhere
     /// else on the ground puts one in, while `open` says that the map is
     /// what is clicked on.

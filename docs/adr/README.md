@@ -607,3 +607,11 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1510](1510-what-can-be-used-is-told-with-the-status.md) | What can be used is told with the player's status |
+| [1511](1511-what-is-held-is-chosen-from-a-wheel.md) | What is held is chosen from a wheel |
+| [1512](1512-a-steady-view-is-a-setting-of-four-steps.md) | A steady view is a setting of four steps |
+| [1513](1513-one-hand-plays-with-any-device.md) | One hand plays with any device |
+| [1514](1514-the-globe-has-its-season-and-weather-in-a-list.md) | The globe has its season and weather in a list |
+| [1515](1515-heights-are-measured-between-pins.md) | Heights are measured between pins |
+| [1516](1516-what-death-is-follows-from-a-rule.md) | What death is follows from a rule |
+| [1517](1517-the-storage-port-says-how-much-room-is-left.md) | The storage port says how much room is left |

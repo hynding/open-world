@@ -16,6 +16,7 @@ pub(super) use keep::AtPet;
 
 use super::PlayServer;
 use super::beast::{Downed, Hurt, beast_transform, in_its_way};
+use super::offered::Sight;
 use super::struck::Oncoming;
 use crate::{ServerContext, spawn_replicated};
 use ball::Thrown;
@@ -237,6 +238,11 @@ impl PetUnit {
     /// Its size as it is drawn, in metres.
     fn size_m(&self) -> Vec3 {
         size_of(self.coat())
+    }
+
+    /// This pet as a client is shown it.
+    pub(super) fn sight(&self) -> Option<Sight> {
+        Some(Sight::Entity(self.entity))
     }
 
     /// How high its middle is over the ground, in metres.

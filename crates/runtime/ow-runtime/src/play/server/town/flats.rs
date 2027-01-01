@@ -14,6 +14,7 @@ use super::shelves::{NEXT_PAGE, PER_PAGE, page_after, page_of};
 use super::{Panel, apart, offset};
 use crate::play::server::breach::BuildingKey;
 use crate::play::server::noise::is_said_anew;
+use crate::play::server::offered::Sight;
 use crate::play::server::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
 use ow_assembly::lift_share;
@@ -894,6 +895,15 @@ impl PlayServer {
             CALL
         };
         Some(words.to_owned())
+    }
+
+    /// The doors of the lift those words are about.
+    pub(in crate::play::server) fn block_lift_sight(&self, player: &Player) -> Option<Sight> {
+        let (_, block, storey, is_in) = self.lift_by(player)?;
+        let [leaf, _] = block.lift.doors.get(storey).filter(|_| !is_in)?;
+        let door = Geodetic::from_ecef(Block::lift_door(block.inside.storeys.get(storey)?));
+        let size_m = (leaf.part.size_m.0 * 2.0, leaf.part.size_m.1, DOOR_THICK_M);
+        Some(Sight::spot(door, leaf.part.shut.heading_rad, size_m))
     }
 
     /// The use control in the lift of a building of flats, or before its doors. Returns whether

@@ -1,8 +1,11 @@
 //! A gamepad: which button stands for which key, and what its sticks and
 //! triggers ask for.
 
+use super::one_hand;
+use super::ring::{HELD_S, Ring};
 use super::{Moment, Steering, Way};
-use crate::settings::{Curve, PadProfile, Pads, button_name};
+use crate::DoorStands;
+use crate::settings::{Curve, PadHand, PadProfile, Pads, button_name};
 use ow_port_platform::{GamepadAxis, GamepadButton, Key};
 
 /// How far a trigger is pulled at least by somebody who takes the gamepad up, in percent.
@@ -67,9 +70,15 @@ fn key_for(button: GamepadButton, way: Way) -> Option<Key> {
 
 /// What a gamepad's owner calls what stands for a key just now.
 pub(super) fn name_of(key: Key, moment: &Moment<'_>, held: &PadProfile) -> Option<String> {
+    let way = Way::of(moment.activity?);
+    if held.hand != PadHand::Both {
+        return name_in_one_hand(key, moment, held, way);
+    }
     let name = |usual: GamepadButton| button_name(held.buttons.button_for(usual)).to_owned();
     let pedals = [GamepadButton::RightTrigger, GamepadButton::LeftTrigger];
-    let way = Way::of(moment.activity?);
+    if key == Key::Tab {
+        return Some(format!("{}, held", name(GamepadButton::DpadUp)));
+    }
     match key {
         Key::W | Key::S if matches!(way, Way::Wheels | Way::Plane) => {
             let as_usual = pedals.map(|usual| held.buttons.meant(usual)) == pedals;
@@ -96,6 +105,39 @@ pub(super) fn name_of(key: Key, moment: &Moment<'_>, held: &PadProfile) -> Optio
         .into_iter()
         .find(|button| key_for(*button, way) == Some(key))
         .map(name)
+}
+
+/// The same for somebody who plays with one hand.
+fn name_in_one_hand(key: Key, moment: &Moment<'_>, held: &PadProfile, way: Way) -> Option<String> {
+    let is_flown = way == Way::Plane;
+    let steers = match key {
+        Key::W | Key::S => !is_flown,
+        Key::A | Key::D => true,
+        _ => false,
+    };
+    if steers {
+        let is_left = held.hand == PadHand::Left;
+        let stick = if is_left {
+            "the left stick"
+        } else {
+            "the right stick"
+        };
+        return Some(stick.to_owned());
+    }
+    let usual = match key {
+        Key::W => GamepadButton::RightTrigger,
+        Key::S => GamepadButton::LeftTrigger,
+        Key::Tab => GamepadButton::DpadUp,
+        _ if moment.offered() == Some(key) => GamepadButton::DpadRight,
+        _ => BUTTONS
+            .into_iter()
+            .find(|button| key_for(*button, way) == Some(key))?,
+    };
+    let (trigger, button) = one_hand::place_of(held.hand, held.buttons.button_for(usual), way)?;
+    Some(match trigger {
+        Some(trigger) => format!("{} + {}", button_name(trigger), button_name(button)),
+        None => button_name(button).to_owned(),
+    })
 }
 
 /// A button that is down.
@@ -131,6 +173,18 @@ pub(super) struct Pad {
     at: usize,
     /// The heading of the list the mark is in.
     list: String,
+    /// For how long the button is down that shows the belongings when it is tapped and the
+    /// wheel of what can be held when it is held, in seconds, if it is.
+    bag_s: Option<f64>,
+    /// Keys pressed and let go since last read.
+    taps: Vec<Key>,
+    /// Whether the trigger is pulled that gives the buttons of one hand their other work.
+    with_trigger: bool,
+    /// Whether the stick of one hand was up or down when a list was last read: it goes one
+    /// line for each push.
+    has_stepped: bool,
+    /// Whether a list was open when last read, and what was being done.
+    was: (bool, Option<Way>),
 }
 
 /// A percentage as a share.
@@ -237,15 +291,32 @@ impl Pad {
         self.right = (0.0, 0.0);
         self.triggers = (0.0, 0.0);
         self.sprinting = false;
+        self.bag_s = None;
+        self.with_trigger = false;
+    }
+
+    /// Keys pressed and let go since the last time this was called.
+    pub(super) fn take_taps(&mut self) -> Vec<Key> {
+        std::mem::take(&mut self.taps)
     }
 
     pub(super) fn button(&mut self, number: u8, button: GamepadButton, pressed: bool, pads: &Pads) {
+        let hand = self.held.hand;
+        if one_hand::is_trigger(hand, button) {
+            if pressed {
+                self.take_up(number, pads);
+            }
+            self.with_trigger = pressed;
+            return;
+        }
         if pressed {
             self.take_up(number, pads);
+            let (in_a_list, way) = self.was;
+            let button_meant = one_hand::meant(hand, button, (self.with_trigger, in_a_list), way);
             if !self.down.iter().any(|held| held.button == button) {
                 self.down.push(Down {
                     button,
-                    meant: self.held.buttons.meant(button),
+                    meant: self.held.buttons.meant(button_meant),
                     key: None,
                 });
             }
@@ -313,6 +384,18 @@ impl Pad {
 
     /// Where the stick that moves is, and the one that looks around.
     fn sticks(&self) -> ((f32, f32), (f32, f32)) {
+        let only = match self.held.hand {
+            PadHand::Left => Some(self.left),
+            PadHand::Right => Some(self.right),
+            PadHand::Both => None,
+        };
+        if let Some(only) = only {
+            return if self.with_trigger {
+                ((0.0, 0.0), only)
+            } else {
+                (only, (0.0, 0.0))
+            };
+        }
         if self.held.swapped {
             (self.right, self.left)
         } else {
@@ -323,7 +406,10 @@ impl Pad {
     /// How far what is usually a trigger is pulled, 0 to 1. Some gamepads only say that
     /// it is pressed, and so does any other button that does its work.
     fn pulled(&self, usual: GamepadButton) -> f32 {
+        let is_in_one = self.held.hand != PadHand::Both;
         let axis = match self.held.buttons.button_for(usual) {
+            // What would be a trigger is a button to one hand.
+            _ if is_in_one => 0.0,
             GamepadButton::LeftTrigger => self.triggers.0,
             GamepadButton::RightTrigger => self.triggers.1,
             _ => 0.0,
@@ -344,7 +430,27 @@ impl Pad {
 
     /// The key for a button just pressed with a list open, which it may
     /// move the mark in.
-    fn through_list(&mut self, button: GamepadButton, moment: &Moment<'_>) -> Option<Key> {
+    fn through_list(
+        &mut self,
+        button: GamepadButton,
+        moment: &Moment<'_>,
+        ring: &mut Ring,
+    ) -> Option<Key> {
+        if Ring::is_open(moment) {
+            return match button {
+                GamepadButton::DpadUp | GamepadButton::DpadLeft => {
+                    ring.step(true, moment);
+                    None
+                }
+                GamepadButton::DpadDown | GamepadButton::DpadRight => {
+                    ring.step(false, moment);
+                    None
+                }
+                GamepadButton::South | GamepadButton::West => ring.chosen(moment),
+                GamepadButton::East | GamepadButton::Start => Some(Key::Digit0),
+                _ => None,
+            };
+        }
         let choices = moment.choices();
         let count = choices.len().max(1);
         self.at = self.at.min(count - 1);
@@ -365,8 +471,37 @@ impl Pad {
         }
     }
 
+    /// Goes on with the button that is tapped for the belongings and held for the wheel.
+    /// Returns whether the key that opens the wheel is down for it.
+    fn hold_for_wheel(&mut self, moment: &Moment<'_>, seconds: f64, ring: &mut Ring) -> bool {
+        let Some(held_s) = self.bag_s else {
+            return false;
+        };
+        let is_down = self.down.iter().any(|it| it.meant == GamepadButton::DpadUp);
+        if is_down {
+            self.bag_s = Some(held_s + seconds);
+            if held_s < HELD_S && held_s + seconds >= HELD_S {
+                ring.hold();
+            }
+            return held_s + seconds >= HELD_S;
+        }
+        self.bag_s = None;
+        if held_s < HELD_S {
+            self.taps.push(Key::I);
+        } else {
+            self.taps.extend(ring.release(moment));
+        }
+        false
+    }
+
     /// The keys that are down and what the sticks ask for.
-    pub(super) fn read(&mut self, moment: &Moment<'_>, seconds: f64) -> (Vec<Key>, Steering) {
+    pub(super) fn read(
+        &mut self,
+        moment: &Moment<'_>,
+        seconds: f64,
+        ring: &mut Ring,
+    ) -> (Vec<Key>, Steering) {
+        ring.follow(moment);
         let listed = !moment.panel.is_empty();
         let heading = moment.panel.first().map_or("", String::as_str);
         if self.list != heading {
@@ -374,6 +509,7 @@ impl Pad {
             self.at = 0;
         }
         let way = moment.activity.map(Way::of);
+        self.was = (listed, way);
         for slot in 0..self.down.len() {
             let Some(Down {
                 meant: button,
@@ -384,7 +520,11 @@ impl Pad {
                 continue;
             };
             let key = match way {
-                Some(_) if listed => self.through_list(button, moment),
+                Some(_) if listed => self.through_list(button, moment, ring),
+                Some(_) if button == GamepadButton::DpadUp && moment.plays() => {
+                    self.bag_s = Some(0.0);
+                    None
+                }
                 Some(_) if button == GamepadButton::DpadRight && moment.offered().is_some() => {
                     moment.offered()
                 }
@@ -397,9 +537,14 @@ impl Pad {
                 Some(_) if button == GamepadButton::Select && moment.building => Some(Key::Z),
                 Some(way) => key_for(button, way),
                 // Only a camera: the buttons that show things still do.
-                None => {
-                    key_for(button, Way::Plane).filter(|key| matches!(key, Key::M | Key::Escape))
-                }
+                None if listed => self.through_list(button, moment, ring),
+                None => match button {
+                    GamepadButton::DpadUp => Some(Key::Y),
+                    GamepadButton::DpadRight => Some(Key::P),
+                    GamepadButton::South if moment.door == DoorStands::Outside => Some(Key::Enter),
+                    _ => key_for(button, Way::Plane)
+                        .filter(|key| matches!(key, Key::M | Key::Escape)),
+                },
             };
             if button == GamepadButton::LeftStick {
                 self.sprinting = true;
@@ -409,6 +554,9 @@ impl Pad {
             }
         }
         let mut keys: Vec<Key> = self.down.iter().filter_map(|held| held.key?).collect();
+        if self.hold_for_wheel(moment, seconds, ring) {
+            keys.push(Key::Tab);
+        }
 
         let (moves, looks) = self.sticks();
         let held = &self.held;
@@ -418,6 +566,31 @@ impl Pad {
             share(held.look_rest_percent),
             share(held.full_percent),
         );
+        let is_in_one = held.hand != PadHand::Both;
+        // On the wheel a direction chooses, and on one half of a gamepad the stick goes
+        // through the lines of a list.
+        let (look_x, look_y) = if Ring::is_open(moment) {
+            let aims = if is_in_one { (x, y) } else { (look_x, look_y) };
+            if aims.0.hypot(aims.1) > PRESSED_FROM {
+                ring.point((aims.0, -aims.1), moment);
+            }
+            (0.0, 0.0)
+        } else {
+            (look_x, look_y)
+        };
+        let goes = listed && is_in_one && y.abs() > PRESSED_FROM;
+        if goes && !self.has_stepped && !Ring::is_open(moment) {
+            let count = moment.choices().len().max(1);
+            let by = if y > 0.0 { count - 1 } else { 1 };
+            self.at = (self.at.min(count - 1) + by) % count;
+        }
+        self.has_stepped = goes;
+        let held = &self.held;
+        let (x, y) = if listed && is_in_one {
+            (0.0, 0.0)
+        } else {
+            (x, y)
+        };
         // Each way by itself, so that a view turned to the side stays level.
         let turn = f64::from(held.look_percent) / 100.0;
         let tilt = if held.inverted { -turn } else { turn };
@@ -441,6 +614,8 @@ impl Pad {
         };
         match way {
             None => steering.rise = throttle - brake,
+            // One hand has the stick for the throttle and the brake as well.
+            Some(Way::Wheels) if is_in_one => {}
             Some(Way::Wheels) => steering.forward = throttle - brake,
             Some(Way::Plane) => {
                 steering.forward = throttle - brake;
