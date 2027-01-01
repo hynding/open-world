@@ -25,8 +25,8 @@ use crate::play::sound::{HouseWork, is_heard};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
-    Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials, Changed,
-    Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, Escalator, FLAGPOLE_M, Fitting,
+    Awning, Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials,
+    Changed, Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, Escalator, FLAGPOLE_M, Fitting,
     FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U,
     PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
     SpeedSign, Stocking, StreetLight, StreetLightMeshes, StreetRoom, StreetSign, Tree, TreeLook,
@@ -2280,6 +2280,8 @@ struct Making {
     meshes: Vec<(Part, BuiltMesh)>,
     doors: Vec<HouseDoor>,
     found: Found,
+    /// The awnings over its shops, until all else that hangs over a street is known.
+    hung: Vec<Awning>,
     /// The size of the tile's file, in bytes.
     file_bytes: u64,
 }
@@ -2386,7 +2388,7 @@ const DRAWING: [Act<Making>; 6 + BUILDING_PARTS] = [
 ];
 
 /// Last comes what there is about its shops and houses.
-const FINDING: [Act<Making>; 8] = [
+const FINDING: [Act<Making>; 9] = [
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
@@ -2403,7 +2405,10 @@ const FINDING: [Act<Making>; 8] = [
         found.escalators = escalators(tile);
     },
     |making| {
-        let mut awnings = shop_awnings(&making.tile);
+        making.hung = shop_awnings(&making.tile);
+    },
+    |making| {
+        let mut awnings = std::mem::take(&mut making.hung);
         awnings.extend(balconies(&making.tile));
         awnings.extend(parasols(&making.things));
         making.found.awnings = Awnings::new(awnings);
@@ -2539,6 +2544,7 @@ fn begin(
         meshes: Vec::new(),
         doors: Vec::new(),
         found: Found::default(),
+        hung: Vec::new(),
         file_bytes: bytes.len() as u64,
     })
 }

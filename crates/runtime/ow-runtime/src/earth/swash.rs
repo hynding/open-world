@@ -8,7 +8,7 @@ use crate::ClientPorts;
 use crate::earth::kelp::{Drawn, GroundM, erase, show};
 use crate::sea::sea_map;
 use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M};
-use ow_math::{DVec3, SeededRng, Vec3, smoothstep};
+use ow_math::{DVec3, SeededRng, Vec3, sin_of_turns, smoothstep};
 use ow_ocean::{Strand, SurfRules, Swash};
 use ow_port_render::{MaterialDesc, MaterialHandle, MeshData, RenderPort, TextureData};
 use ow_port_render::{TextureFormat, TextureHandle};
@@ -403,7 +403,7 @@ fn patchy(map: (f64, f64)) -> ((f64, f64), f64) {
             .enumerate()
             .map(|(at, (east_m, north_m))| {
                 let turns = map.0 / east_m + map.1 / north_m;
-                (std::f64::consts::TAU * turns + ((at + 1) * from) as f64).sin()
+                sin_of_turns(turns, ((at + 1) * from) as f64)
             })
             .sum();
         sum / SWELLS_M.len() as f64

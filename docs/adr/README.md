@@ -662,3 +662,5 @@ core crate, and any exception to the engineering standards.
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
 | [1530](1530-no-aircraft-stands-in-a-market.md) | No aircraft is parked where a market is held |
+| [1630](1630-the-longest-frames-are-kept-with-what-took-them.md) | The longest frames are kept with what took them |
+| [1631](1631-a-step-of-a-job-takes-a-page-a-few-milliseconds.md) | A step of a job takes a page a few milliseconds |
