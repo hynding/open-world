@@ -217,10 +217,19 @@ fn swings(kit: &mut Kit<'_>, one: [f32; 4]) {
     }
 }
 
+/// The rings of a dome of bars from the ground up: how far out each is and how high, in metres.
+pub const DOME_RINGS_M: [(f64, f64); 4] = [(1.7, 0.0), (1.5, 0.75), (1.0, 1.3), (0.35, 1.6)];
+/// How far the bars to swing along reach to each side of their middle, in metres.
+pub const BARS_HALF_M: f64 = 1.8;
+/// How far they reach to the left and to the right, in metres.
+pub const BARS_ASIDE_M: f64 = 0.45;
+/// How high they are, in metres.
+pub const BARS_UP_M: f64 = 2.1;
+
 /// A dome of bars.
 fn climbing_dome(kit: &mut Kit<'_>, one: [f32; 4]) {
     let sides = 8_u32;
-    let rings = [(1.7, 0.0), (1.5, 0.75), (1.0, 1.3), (0.35, 1.6)];
+    let rings = DOME_RINGS_M;
     let on = |ring: (f64, f64), step: u32| {
         let (sin, cos) = (f64::from(step % sides) / f64::from(sides) * TAU).sin_cos();
         (ring.0 * cos, ring.0 * sin, ring.1)
@@ -248,7 +257,7 @@ fn trestle(kit: &mut Kit<'_>) {
 
 /// A ladder that lies on posts, to swing along.
 fn bars(kit: &mut Kit<'_>, one: [f32; 4]) {
-    let (long, half, high) = (1.8, 0.45, 2.1);
+    let (long, half, high) = (BARS_HALF_M, BARS_ASIDE_M, BARS_UP_M);
     for along in [-long, long] {
         for left in [-half, half] {
             kit.post((along, left), high, 0.08, one);

@@ -27,6 +27,7 @@ mod covering;
 mod display;
 mod dock_things;
 mod docks;
+mod drains;
 mod dressing;
 mod entrance;
 mod escalator;
@@ -54,6 +55,7 @@ mod lettering;
 mod letting;
 mod lights;
 mod machines;
+mod manholes;
 mod mesh;
 mod mural;
 mod nearby;
@@ -73,6 +75,7 @@ mod ruin;
 mod runoff;
 mod shopfront;
 mod solar;
+mod solar_tables;
 mod solid;
 mod species;
 mod speed_sign;
@@ -119,6 +122,9 @@ pub use docks::{
     BerthedBoat, BoatPiece, OpenBoat, berthed_boats, boat_under_way, dock_piles, docks_mesh,
     docks_solid, has_docks, is_a_boat, open_boat, open_boat_in_pieces,
 };
+pub use drains::{
+    CHAMBER_HIGH_M, CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, Leg, Shaft, WALKS_OFF_WALL_M,
+};
 pub use entrance::{
     HouseDoor, Lift, add_entrances, door_steps, door_treads, flat_doors, home_deep_m, house_doors,
     lifts,
@@ -163,6 +169,7 @@ pub use lights::{
     street_lights_in, street_lights_meshes,
 };
 pub use machines::{Machine, machines};
+pub use manholes::{MANHOLE_M, MOST_LINKS, Manhole, drains_between, manholes};
 pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
@@ -187,9 +194,9 @@ pub use parking::{
 };
 pub use piles::{Pile, is_a_pile, lost_piles, pier_piles};
 pub use playground::{
-    Plaything, PlaythingKind, SEESAW_PIVOT_M, SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M,
-    SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M, SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M,
-    playthings,
+    BARS_ASIDE_M, BARS_HALF_M, BARS_UP_M, DOME_RINGS_M, Plaything, PlaythingKind, SEESAW_PIVOT_M,
+    SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M, SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M,
+    SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M, playthings,
 };
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};

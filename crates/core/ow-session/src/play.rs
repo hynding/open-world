@@ -470,11 +470,17 @@ pub enum PlayerActivity {
     OnSeesaw,
     /// Sitting on a branch in the crown of a tree.
     InTree,
+    /// In a storm drain under a street, or on the rungs down to it.
+    InDrain,
+    /// Hand over hand along the bars of a playground.
+    OnBars,
+    /// On top of the climbing dome of a playground.
+    OnDome,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 39] = [
+    pub const ALL: [Self; 42] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -514,6 +520,9 @@ impl PlayerActivity {
         Self::OnSlide,
         Self::OnSeesaw,
         Self::InTree,
+        Self::InDrain,
+        Self::OnBars,
+        Self::OnDome,
     ];
 
     /// The activity's code on the wire.
@@ -571,6 +580,9 @@ impl PlayerActivity {
             Self::OnSlide => "on a slide",
             Self::OnSeesaw => "on a seesaw",
             Self::InTree => "up a tree",
+            Self::InDrain => "in a storm drain",
+            Self::OnBars => "on the bars",
+            Self::OnDome => "on the climbing dome",
         }
     }
 

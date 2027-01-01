@@ -103,6 +103,14 @@ rule_struct! {
         pulls_over_s: 1.5,
         /// How near the officer must come to stop the player, in metres.
         reach_m: 2.5,
+        /// How long an officer holds somebody on foot whom they have stopped, in seconds; 0 for
+        /// not at all.
+        holds_s: 4.0,
+        /// How many times whoever is held has to jump to break free; 0 has nobody break free.
+        struggles: 9.0,
+        /// How long an officer somebody broke free of needs to come after them again, in
+        /// seconds.
+        shaken_off_s: 2.5,
         /// What being stopped costs whatever it is for, in dollars.
         penalty_dollars: 100.0,
         /// What each push and each time taking hold of somebody adds, in dollars.

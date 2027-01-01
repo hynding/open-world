@@ -594,6 +594,8 @@ impl PlayServer {
                 ));
             }
         }
+        // Whoever an officer holds cannot answer, and the officer lets nobody at them.
+        blows.retain(|(peer, ..)| !self.is_held_by_police(*peer));
         for (peer, name, from, heading_rad, strength) in blows {
             let blow = Blow {
                 from,

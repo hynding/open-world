@@ -75,6 +75,9 @@ impl PlayServer {
         player: &Player,
         physics: &dyn PhysicsPort,
     ) -> bool {
+        if player.is_below() {
+            return false;
+        }
         let is_among_leaves = player.at_play.is_some_and(|play| match play.on {
             On::Branch(seat) => seat.is_hidden,
             _ => false,

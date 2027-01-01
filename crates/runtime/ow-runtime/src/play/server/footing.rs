@@ -73,7 +73,7 @@ impl PlayServer {
 
     /// What there is under something at `place`. Where the map has no roads,
     /// nobody knows where it is not paved, and it is taken to be.
-    fn ground_under(&self, place: Geodetic) -> Ground {
+    pub(super) fn ground_under(&self, place: Geodetic) -> Ground {
         if self.slides.is_mud(place) {
             return Ground::Earth;
         }

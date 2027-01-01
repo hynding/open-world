@@ -142,6 +142,10 @@ const MOST_FIRES: usize = 4;
 const CREEK_STAGE_DB: f32 = 5.0;
 /// How much louder a fountain is than a creek at its lowest, in decibels.
 const FOUNTAIN_DB: f32 = 9.0;
+/// How much louder a dust devil rushes than sand that is blown about, and how much quieter it
+/// howls than a gale, in decibels.
+const WHIRL_GRIT_DB: f32 = 12.0;
+const WHIRL_WIND_DB: f32 = 2.0;
 /// The hours that the bells of churches strike, from the first to the last of a day, and how
 /// long after one stroke the next comes, in seconds.
 const STRIKES_FROM_TO_H: (f64, f64) = (8.0, 20.0);
@@ -674,6 +678,20 @@ fn near_things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
                 ..Sounding::at(Recipe::Brook, *fountain).louder(FOUNTAIN_DB)
             },
         );
+    }
+    for (index, whirl) in scene.around.whirls.iter().enumerate() {
+        for (name, recipe, more_db) in [
+            ("whirl", Recipe::Grit, WHIRL_GRIT_DB),
+            ("whirls", Recipe::Gale, WHIRL_WIND_DB),
+        ] {
+            mixer.hold(
+                (name, index as u64),
+                Sounding {
+                    bus: AudioBus::Ambience,
+                    ..Sounding::at(recipe, *whirl).louder(more_db)
+                },
+            );
+        }
     }
     for (index, fixed) in scene.fixed.iter().enumerate() {
         let is_open = (fixed.hours.0..fixed.hours.1).contains(&scene.hour);

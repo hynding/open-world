@@ -590,3 +590,10 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1330](1330-storm-drains-are-worked-out-from-the-covers.md) | Storm drains are worked out from the covers in the streets |
+| [1331](1331-a-tent-stays-in-the-bag-that-it-came-from.md) | A tent stays in the bag it came from, and dreams are of the day |
+| [1332](1332-a-driver-who-goes-the-wrong-way-is-not-traffic.md) | A driver who goes the wrong way is a surprise and not traffic |
+| [1333](1333-an-officer-holds-whom-they-have-stopped.md) | An officer holds whom they have stopped |
+| [1334](1334-a-phone-has-no-signal-under-the-ground.md) | A phone has no signal under the ground or in a storm |
+| [1335](1335-dust-devils-are-the-same-for-the-server.md) | Dust devils are worked out by the server as well |
+| [1336](1336-solar-tables-lie-on-wide-flat-roofs.md) | Solar tables lie on wide flat roofs |

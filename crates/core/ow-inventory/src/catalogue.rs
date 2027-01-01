@@ -103,6 +103,8 @@ pub enum Effect {
     Look,
     /// Shoots lines that hold two things together while it is in the hand.
     Line,
+    /// Is pitched on open ground and slept in, and is kept.
+    Tent,
     /// Is stood on and ridden, and is kept.
     Skateboard,
     /// Are worn on the feet to roll along on, and are kept.
@@ -807,6 +809,14 @@ held
 fires folded-net 19 2.5
 sold-by sport
 
+item tent
+name Tent
+mass 1.9
+price 89.00
+look box 0.17 0.17 0.46 0.62 0.24 0.08
+effect tent
+sold-by sport yard-sale
+
 item skateboard
 name Skateboard
 mass 2.6
@@ -1292,6 +1302,7 @@ fn effect(words: &str) -> Result<Effect, String> {
         "fell" => Effect::Fell,
         "look" => Effect::Look,
         "line" => Effect::Line,
+        "tent" => Effect::Tent,
         "skateboard" => Effect::Skateboard,
         "skates" => Effect::Skates,
         "mend" => Effect::Mend {
@@ -1351,7 +1362,7 @@ impl Catalogue {
     /// `mass KILOGRAMS`, `price DOLLARS`, `effect ...` and `sold-by KIND
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
     /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
-    /// `light METRES`, `cut`, `spikes`, `dig`, `skateboard`, `skates`, `mend SHARE`, `paint RED
+    /// `light METRES`, `cut`, `spikes`, `dig`, `tent`, `skateboard`, `skates`, `mend SHARE`, `paint RED
     /// GREEN BLUE`, `petrol LITRES`, `tune engine|brakes|tyres`, `pet dog|cat|rabbit|parrot`, `treat`
     /// and `whistle`.
     ///
@@ -1529,7 +1540,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 90);
+        assert_eq!(catalogue.len(), 91);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1628,7 +1639,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 91);
+        assert_eq!(catalogue.len(), 92);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

@@ -17,6 +17,7 @@ use crate::roof::{Wings, add_slopes};
 use crate::room::{ASIDE_M, Behind, DEEP_M};
 use crate::ruin::{add_bays, add_fallen, clear_ruins, is_fallen};
 use crate::shopfront::{add_shopfronts, broken_windows};
+use crate::solar_tables::add_solar_tables;
 use crate::species::Habit;
 use crate::tree::add_near_tree;
 use crate::trim::add_balconies;
@@ -1419,6 +1420,7 @@ fn whole_mesh<'a>(tile: &BuiltTile, lost: Broken<'_, 'a>, with_piles: bool) -> B
     add_escalators(&mut mesh, tile);
     add_grounds(&mut mesh, tile);
     add_billboards(&mut mesh, tile, false);
+    add_solar_tables(&mut mesh, tile, lost_walls, false);
     mesh.bare_from_here();
     clear_ruins(&mut mesh, from_index, tile, lost_walls);
     mesh

@@ -15,10 +15,11 @@ use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins,
-    Lift, MailStop, ParkingRoom, Pothole, ShopWindow, StreetLight, StreetRoom, barriers_mesh,
-    begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps, flat_doors, forecourts,
-    front_paths_of_houses, halls, has_docks, house_doors, is_fallen, kerb_bins_in, lifts, potholes,
-    reach_of, shop_windows, solid_as, street_lights_in,
+    Lift, MailStop, Manhole, ParkingRoom, Pothole, ShopWindow, StreetLight, StreetRoom,
+    barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
+    drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks, house_doors,
+    is_fallen, kerb_bins_in, lifts, manholes, potholes, reach_of, shop_windows, solid_as,
+    street_lights_in,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -152,6 +153,8 @@ pub(super) struct BuiltWork {
     pub(super) forecourts: Vec<Forecourt>,
     /// The holes in its streets.
     pub(super) potholes: Vec<Pothole>,
+    /// The iron covers in its streets, and between which of them a drain can be walked.
+    pub(super) manholes: (Vec<Manhole>, Vec<(usize, usize)>),
 }
 
 impl Collidable for BuiltTile {
@@ -183,6 +186,11 @@ impl Collidable for BuiltTile {
         |tile, work| work.mail = mail_on_foot(tile, &work.doors, &work.bins),
         |tile, work| work.paths = front_paths_of_houses(tile),
         |tile, work| work.potholes = potholes(tile),
+        |tile, work| {
+            let covers = manholes(tile);
+            let links = drains_between(tile, &covers);
+            work.manholes = (covers, links);
+        },
         |tile, work| {
             work.windows = shop_windows(tile);
             work.lifts = lifts(tile);

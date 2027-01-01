@@ -296,7 +296,26 @@ fn up_on_a_line(coast: &Coast, physics: Box<dyn PhysicsPort>) -> Result<(f64, u3
     let up_s = two.until("Bo being wound in", BO, 30.0, |told| {
         told.activity == Passenger
     })?;
-    two.uses(BO, "Press E to jump out")?;
+    let over = "Press E to go down on the line, or C with E to jump out";
+    let before = two.status(BO).health;
+    two.uses(BO, over)?;
+    two.doing("Bo going down on the line", BO, 3.0, Rescued)?;
+    two.run(0.5);
+    let told = two.status(ADA).prompt;
+    expect(told.contains("Bo is going down on the line"), || {
+        format!("with Bo on the way down Ada is told {told:?}")
+    })?;
+    two.doing("Bo stepping off the line", BO, 30.0, OnFoot)?;
+    let health = two.status(BO).health;
+    expect(health >= before, || format!("Bo came down hurt: {health}"))?;
+    two.run(1.0);
+    two.uses(BO, "Press E to go up on the line to Ada")?;
+    two.until("Bo being wound in again", BO, 30.0, |told| {
+        told.activity == Passenger
+    })?;
+    two.set(BO, |input| input.crouch = true);
+    two.run(0.2);
+    two.uses(BO, over)?;
     two.doing("Bo falling", BO, 3.0, Freefall)?;
     Ok((up_s, two.table.frames))
 }

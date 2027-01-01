@@ -29,10 +29,10 @@ const DRAINS_EVERY_M: (f64, f64) = (70.0, 120.0);
 const COVERS_EVERY_M: (f64, f64) = (35.0, 90.0);
 const TRENCHES_EVERY_M: (f64, f64) = (30.0, 110.0);
 /// How far a cover reaches from its middle, and how many strips it is drawn as.
-const COVER_M: f64 = 0.35;
+pub(crate) const COVER_M: f64 = 0.35;
 const COVER_STRIPS: usize = 9;
 /// How far the asphalt that was laid round a cover reaches, in metres.
-const ROUND_COVER_M: f64 = 0.55;
+pub(crate) const ROUND_COVER_M: f64 = 0.55;
 /// How long and how wide a filled trench is, in metres.
 const TRENCH_LONG_M: (f64, f64) = (1.5, 14.0);
 const TRENCH_WIDE_M: (f64, f64) = (0.6, 1.7);
@@ -94,6 +94,49 @@ pub(crate) fn drains_along(first: f32, length_m: f64) -> Vec<f64> {
     drains(&SeededRng::new(seed_of(first)), length_m)
 }
 
+/// How far to the left of a road's line the middle of some lane is, in metres.
+fn lane_m(rng: &mut SeededRng, half_m: f64, (lanes, one_way): (usize, bool)) -> f64 {
+    let lane = rng.index(lanes.max(1)) as f64 + 0.5;
+    let share = lane / lanes.max(1) as f64;
+    if one_way {
+        half_m * (share * 2.0 - 1.0)
+    } else if rng.next_f64() < 0.5 {
+        half_m * share
+    } else {
+        -half_m * share
+    }
+}
+
+/// Where the iron covers of a street are: how far along it and to the left of its line, in
+/// metres.
+fn covers(
+    rng: &SeededRng,
+    (half_m, length_m): (f64, f64),
+    lanes: (usize, bool),
+) -> Vec<(f64, f64)> {
+    let mut rng = rng.fork(3);
+    let places = along(&mut rng, COVERS_EVERY_M, length_m);
+    let out = |along_m| (along_m, lane_m(&mut rng, half_m, lanes));
+    places.into_iter().map(out).collect()
+}
+
+/// The same for the street whose first point makes the number `seed` ([`seed_of`]): only those
+/// that lie on it with all of the asphalt round them, as [`worn`] draws them.
+pub(crate) fn covers_along(
+    (kind, seed): (RoadKind, u64),
+    (half_m, length_m): (f64, f64),
+    lanes: (usize, bool),
+) -> Vec<(f64, f64)> {
+    if !is_town_street(kind) {
+        return Vec::new();
+    }
+    let mut found = covers(&SeededRng::new(seed), (half_m, length_m), lanes);
+    found.retain(|(along_m, _)| {
+        *along_m - ROUND_COVER_M > 0.0 && *along_m + ROUND_COVER_M < length_m
+    });
+    found
+}
+
 /// The drains, covers and filled trenches of a road `length_m` metres long with `lanes` lanes
 /// each way, each strip with the stretch of the road it lies along. `kerb_m` is as for
 /// [`gutters`] and `kerb_wide_m` is how wide the kerb is.
@@ -120,18 +163,7 @@ pub(crate) fn worn(
         found.push(vec![(mouth, piece)]);
         found.push(vec![(mouth.across(), piece)]);
     }
-    // The middle of some lane.
-    let lane_m = |rng: &mut SeededRng| {
-        let lane = rng.index(lanes.max(1)) as f64 + 0.5;
-        let share = lane / lanes.max(1) as f64;
-        if one_way {
-            half_m * (share * 2.0 - 1.0)
-        } else if rng.next_f64() < 0.5 {
-            half_m * share
-        } else {
-            -half_m * share
-        }
-    };
+    let lane_m = |rng: &mut SeededRng| lane_m(rng, half_m, (lanes, one_way));
     let mut trenches = rng.fork(2);
     for from_m in along(&mut trenches, TRENCHES_EVERY_M, length_m) {
         let middle_m = lane_m(&mut trenches);
@@ -145,9 +177,7 @@ pub(crate) fn worn(
         );
         found.push(vec![(filled, (from_m, from_m + long_m))]);
     }
-    let mut covers = rng.fork(3);
-    for middle_m in along(&mut covers, COVERS_EVERY_M, length_m) {
-        let out_m = lane_m(&mut covers);
+    for (middle_m, out_m) in covers(&rng, (half_m, length_m), (lanes, one_way)) {
         let around = Strip::slab(
             out_m - ROUND_COVER_M,
             out_m + ROUND_COVER_M,

@@ -1,19 +1,16 @@
-//! Dust devils over beaches and bare earth, as [`ow_weather::whirl_in`] has them.
+//! Dust devils over beaches and bare earth, as [`ow_weather::whirls_near`] has them.
 
 use super::flames::{Piece, as_one, puff};
 use crate::ClientPorts;
-use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M};
+use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderPort,
 };
 use ow_terrain::Ground;
-use ow_weather::{Whirl, whirl_in};
+use ow_weather::{Whirl, whirls_near};
 use std::f32::consts::TAU;
 
-/// The sides of the squares of land each of which has one or none, in radians of latitude and
-/// of longitude: some 190 metres.
-const SQUARE_RAD: f64 = 3.0e-5;
 /// How far off they are seen, in metres, and over how much of the end of that they fade.
 const SEEN_WITHIN_M: f64 = 420.0;
 const FADES_OVER_M: f64 = 90.0;
@@ -32,6 +29,11 @@ const HANGS: f32 = 0.16;
 /// thickest it hides.
 const PUFF_SHARE: f32 = 0.85;
 const HIDES: f32 = 0.55;
+/// How many bits of paper and dry leaves one carries, how large each is, in metres, and their
+/// colours, linear.
+const BITS: usize = 14;
+const BIT_M: (f32, f32) = (0.05, 0.11);
+const BIT_COLORS: [[f32; 3]; 3] = [[0.85, 0.84, 0.78], [0.42, 0.26, 0.1], [0.5, 0.42, 0.16]];
 /// How much thicker the skirt of dust about its foot is, and up to which share of its height.
 const SKIRT: f32 = 1.7;
 const SKIRT_UP_TO: f32 = 0.12;
@@ -73,7 +75,7 @@ fn pieces_of(whirl: &Whirl, foot: Vec3, eye: Vec3, color: [f32; 4], age_s: f32) 
     let winds = WINDS * TAU * whirl.turned_rad.signum() as f32;
     let [red, green, blue, hides] = color;
     let mut rng = SeededRng::new(whirl.seed);
-    (0..PUFFS)
+    let mut pieces: Vec<Piece> = (0..PUFFS)
         .map(|_| {
             let mut share = || rng.next_f64() as f32;
             let (from, aside, off) = (share(), share() * TAU, share());
@@ -96,7 +98,28 @@ fn pieces_of(whirl: &Whirl, foot: Vec3, eye: Vec3, color: [f32; 4], age_s: f32) 
             }
             piece
         })
-        .collect()
+        .collect();
+    let lit = (red / DUST[0]).min(1.0);
+    for index in 0..BITS {
+        let mut share = || rng.next_f64() as f32;
+        let (from, aside, off, size) = (share(), share() * TAU, share(), share());
+        let up = (from + age_s / CLIMBS_S).fract();
+        let out_m = radius_m * (0.9 + 1.3 * up) * (0.7 + 0.6 * off);
+        let angle = turned + aside - winds * up;
+        let at =
+            foot + Vec3::new(
+                angle.cos() * out_m,
+                0.15 + up * tall_m * 0.6,
+                angle.sin() * out_m,
+            ) + hangs * (up * up);
+        let color = BIT_COLORS[index % BIT_COLORS.len()];
+        // They are let go of at the top, where they are too small to be missed.
+        let shows = (hides / HIDES).min(1.0) * ((1.0 - up) * 6.0).min(1.0) * (up * 9.0).min(1.0);
+        let color = [color[0] * lit, color[1] * lit, color[2] * lit, shows];
+        let size_m = BIT_M.0 + (BIT_M.1 - BIT_M.0) * size;
+        pieces.push(puff(at, eye, size_m, color, &mut share));
+    }
+    pieces
 }
 
 impl WhirlLayer {
@@ -119,20 +142,11 @@ impl WhirlLayer {
         ground: &dyn Fn(Geodetic) -> Option<(f64, Ground)>,
     ) -> Vec<(Whirl, Geodetic, Ground, f64)> {
         let here = Geodetic::from_ecef(eye);
-        let rows = (SEEN_WITHIN_M / (SQUARE_RAD * MEAN_RADIUS_M)).ceil() as i64;
-        let narrows = here.latitude_rad.cos().max(0.1);
-        let columns = (rows as f64 / narrows).ceil() as i64;
-        let square = |rad: f64| (rad / SQUARE_RAD).floor() as i64;
-        let (row, column) = (square(here.latitude_rad), square(here.longitude_rad));
-        (row - rows..=row + rows)
-            .flat_map(|row| (column - columns..=column + columns).map(move |east| (row, east)))
-            .filter_map(|(row, column)| {
-                let whirl = whirl_in((row, column), now.seconds, now.wavers, now.wind_m_s)?;
-                let (east, north) = whirl.begins_at;
-                let latitude_rad =
-                    (row as f64 + north) * SQUARE_RAD + whirl.gone_m.1 / MEAN_RADIUS_M;
-                let longitude_rad = (column as f64 + east) * SQUARE_RAD
-                    + whirl.gone_m.0 / (MEAN_RADIUS_M * narrows);
+        let middle = (here.latitude_rad, here.longitude_rad);
+        let when = (now.seconds, now.wavers);
+        whirls_near(middle, SEEN_WITHIN_M, when, now.wind_m_s)
+            .into_iter()
+            .filter_map(|(whirl, (latitude_rad, longitude_rad))| {
                 let at = Geodetic::new(latitude_rad, longitude_rad, here.height_m);
                 let away_m = at.to_ecef().distance(eye);
                 if away_m > SEEN_WITHIN_M {

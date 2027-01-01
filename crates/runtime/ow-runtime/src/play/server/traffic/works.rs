@@ -261,7 +261,7 @@ impl Traffic {
 
 /// The place so far from where a lane starts and so far to the right of its
 /// middle, on the road, and the compass direction of travel there.
-fn on_lane(lane: &Lane, gone_m: f64, aside_m: f64) -> Option<(Geodetic, f64)> {
+pub(super) fn on_lane(lane: &Lane, gone_m: f64, aside_m: f64) -> Option<(Geodetic, f64)> {
     let along_m = lane.gone_m(gone_m);
     let (at, heading_rad) = lane.place(along_m, lane.height_m(along_m))?;
     Some((moved_aside(at, heading_rad, aside_m), heading_rad))

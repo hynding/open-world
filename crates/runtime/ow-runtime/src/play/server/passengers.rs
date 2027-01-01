@@ -206,7 +206,12 @@ impl PlayServer {
                     | Craft::Helicopter {
                         on_ground: false, ..
                     },
-                ) => "Press E to jump out".to_owned(),
+                ) => if self.could_go_down(peer).is_some() {
+                    "Press E to go down on the line, or C with E to jump out"
+                } else {
+                    "Press E to jump out"
+                }
+                .to_owned(),
                 Some(Craft::Sub(sub)) if !sub.surfaced => String::new(),
                 Some(Craft::Bike(_) | Craft::JetSki(_)) if self.is_slow(&vehicle) => {
                     "Press E to get off".to_owned()
@@ -277,12 +282,29 @@ impl PlayServer {
             .log(Severity::Info, "play", "a player rides along with a friend");
     }
 
-    /// The use control of whoever rides along: out, if it goes slowly enough, or into the air.
+    /// Has whoever could go down on the line jump out instead. Returns whether they did.
+    pub(super) fn jumps_out(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
+        if self.could_go_down(peer).is_none() {
+            return false;
+        }
+        let along = self.players.get(&peer).and_then(|player| player.along);
+        let Some(vehicle) = along.and_then(|along| self.vehicle(along.vehicle)) else {
+            return false;
+        };
+        self.get_out_of(peer, &vehicle, context);
+        true
+    }
+
+    /// The use control of whoever rides along: out, if it goes slowly enough, down on the
+    /// line of a helicopter that hangs still, or into the air.
     /// Returns whether they rode along.
     pub(super) fn leave_friend(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
         let Some(along) = self.players.get(&peer).and_then(|player| player.along) else {
             return false;
         };
+        if self.goes_down(peer, context) {
+            return true;
+        }
         match self.vehicle(along.vehicle) {
             Some(vehicle) => self.get_out_of(peer, &vehicle, context),
             None => self.is_put_out(peer),

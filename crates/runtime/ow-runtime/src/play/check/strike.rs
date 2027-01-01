@@ -239,6 +239,8 @@ pub fn check_strike(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Strike
         config.load = Some(save);
         let _ = config.rules.set("strike.stands_ground_above", -1.0);
         let _ = config.rules.set("strike.cools_after_s", BOLD_FOR_S);
+        // Officers come to such a fight, and nobody strikes whoever is in their hands.
+        let _ = config.rules.set("law.holds_s", 0.0);
     })?;
     session.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
     session.run("the town waking", 3.0)?;
