@@ -15,7 +15,7 @@ use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
 
 /// A place, in metres east and north of the start.
-type Spot = (f64, f64);
+pub(super) type Spot = (f64, f64);
 
 /// How far from the cover a helicopter stands, in metres.
 const HELICOPTER_OFF_M: f64 = 5.5;
@@ -35,9 +35,9 @@ pub struct DrainReport {
 
 /// The covers in the street of the made-up town, each with its place in metres east and north
 /// of the start, and the drains between them.
-type Drained = (Vec<(Manhole, Spot)>, Vec<(usize, usize)>);
+pub(super) type Drained = (Vec<(Manhole, Spot)>, Vec<(usize, usize)>);
 
-fn covers(coast: &Coast) -> Result<Drained, String> {
+pub(super) fn covers(coast: &Coast) -> Result<Drained, String> {
     let start = coast.start;
     let id = TileId::containing(LEVEL, start.latitude_rad, start.longitude_rad);
     let mut tile = BuiltTile::empty(id);

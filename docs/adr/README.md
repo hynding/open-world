@@ -662,12 +662,27 @@ core crate, and any exception to the engineering standards.
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
 | [1530](1530-no-aircraft-stands-in-a-market.md) | No aircraft is parked where a market is held |
+| [1550](1550-what-goes-on-goes-by-the-weather-there.md) | What goes on at a place goes by the weather there, not by the first player's |
+| [1551](1551-what-was-taken-today-is-kept.md) | Flowers, oranges, drawers and purses taken today stay taken after a restart |
+| [1552](1552-two-at-one-thing.md) | Two players at one tent, purse, question, load or chase |
 | [1560](1560-light-from-all-around-has-a-direction.md) | Light from all around has a direction, and corners are darker |
 | [1561](1561-fingers-close-round-what-is-held.md) | Fingers bend, and close round what is held |
 | [1562](1562-light-aircraft-are-round-and-shops-in-brick-have-painted-fronts.md) | Light aircraft are round, and shops in brick have painted fronts |
 | [1570](1570-a-seventh-library-of-models.md) | A seventh library of models, for the unkept and the working parts of a town |
 | [1571](1571-rubbish-stands-behind-the-building-it-is-from.md) | Rubbish stands behind the building it is from |
+| [1580](1580-a-new-player-is-told-where-they-stand.md) | What is new is told where it is used, until it was done once |
+| [1581](1581-a-rider-can-push-a-bike-back.md) | A rider can push a bike back |
+| [1582](1582-builders-are-known-by-what-they-wear.md) | Builders are known by the colours they wear |
 | [1590](1590-what-happens-is-told-and-what-goes-on-is-seen.md) | What happens at once is told by the server, and what goes on is worked out from what is shown |
+| [1600](1600-the-letter-board-types-whole-sentences.md) | The letter board types whole sentences |
+| [1601](1601-what-is-told-keeps-off-lists-map-and-bars.md) | What is told keeps off lists, the map and the bars |
+| [1610](1610-what-a-third-physics-engine-found.md) | What a third physics engine found: the port says how surfaces meet, what sides a mesh has and what a sweep finds from inside |
+| [1620](1620-bars-are-shops-that-open-late.md) | Bars are shops that open when the others shut |
+| [1621](1621-goods-come-by-truck-in-the-morning.md) | Goods come to shops by truck in the morning |
+| [1622](1622-two-people-may-fall-out.md) | Two people may fall out, and a player can step in |
+| [1623](1623-what-a-player-has-done-is-kept-with-their-settings.md) | What a player has done is kept with their settings |
+| [1630](1630-the-longest-frames-are-kept-with-what-took-them.md) | The longest frames are kept with what took them |
+| [1631](1631-a-step-of-a-job-takes-a-page-a-few-milliseconds.md) | A step of a job takes a page a few milliseconds |
 | [1650](1650-a-mission-has-things-to-do-side-by-side.md) | A mission has things to do side by side |
 | [1651](1651-who-is-followed-looks-round-and-has-to-see-you.md) | Somebody who is followed looks round, and has to see you |
 | [1652](1652-the-server-says-what-a-picture-is-of.md) | The server says what a picture is of |

@@ -405,6 +405,15 @@ impl Player {
         let deeds = self.choose(choice);
         assert!(matches!(deeds[..], [Deed::Write | Deed::Name]), "{deeds:?}");
         assert!(!self.workshop.is_open());
+        let question = self.workshop.question();
+        for language in [Language::Spanish, Language::Arabic] {
+            for asked in ["Type it and press Enter", "Zzz_"] {
+                let line = format!("{question} {asked}");
+                let said = language.line(&line);
+                assert!(!said.contains("What") && !said.contains("How"), "{said}");
+                assert!(!said.contains("Type it"), "{said}");
+            }
+        }
         self.with(|workshop, around, store| workshop.named(text, around.here.as_ref(), store));
     }
 

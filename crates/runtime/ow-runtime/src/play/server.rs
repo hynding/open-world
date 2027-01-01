@@ -110,6 +110,7 @@ mod surf;
 mod surge;
 mod surprises;
 mod swell;
+mod takings;
 mod thicket;
 pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
@@ -160,6 +161,7 @@ mod warmth;
 mod warnings;
 mod water_mains;
 pub(crate) mod weather;
+mod whats_on;
 mod whirls;
 mod wildlife;
 mod window_cleaners;
@@ -253,14 +255,16 @@ pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use surprises::{Surprise, SurpriseWatch};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
+/// The colours of the tops of whoever works on a building site.
+pub(crate) use town::BUILDER_COLORS;
 pub use town::CampWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
-    AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, FareWatch,
-    FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom, MissionState,
-    MissionWatch, OpenFlats, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, ShutterWatch,
-    SiteWatch, SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch,
-    VisitWatch, VisitedHome,
+    AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, DeliveryWatch,
+    FareWatch, FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom,
+    MissionState, MissionWatch, NightWatch, OpenFlats, QuarrelWatch, RiderWatch, RoundWatch,
+    RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch, SleepWatch, StreetWatch, StrikeWatch,
+    TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 use town::{Panel, Town};
@@ -629,6 +633,8 @@ struct Player {
     place: Geodetic,
     /// The weather there.
     weather: Weather,
+    /// The weather on the ground under them.
+    below: Weather,
     /// What the land there does to the wind now, and what it is on the way to.
     land_wind: (ow_weather::LandWind, ow_weather::LandWind),
     /// The rain on its way there, as it was when it was last looked for.
@@ -780,6 +786,8 @@ struct Player {
     at_chess: Option<(usize, usize)>,
     /// The game of a pier they play, and what they do there.
     at_pier: Option<pier::AtPier>,
+    /// The number of the shop the box of goods is for that they carry.
+    brings_goods_to: Option<u64>,
     /// How they hang from a row of rings.
     on_rings: Option<rings::OnRings>,
     /// The swing, slide, seesaw or branch they are on.
@@ -1078,7 +1086,7 @@ struct Around<'a> {
     carried_m_s: DVec3,
     /// The bodies of the cars in traffic and of trams, which come up to people of themselves.
     traffic: &'a [BodyId],
-    /// The bodies of the players, behind whom nobody hides.
+    /// The bodies of the players, behind whom nobody hides and whom nobody rises through.
     others: &'a [BodyId],
 }
 
@@ -1098,6 +1106,18 @@ impl Around<'_> {
             .physics
             .raycast(from, self.frame.up.as_vec3(), reach_m, self.ignore)?;
         (hit.distance_m > FOOTING_INSIDE_M).then_some(hit.distance_m)
+    }
+
+    /// The height at which the player stands who is the first thing under `below_m` over the
+    /// frame's middle, in metres, if it is a player.
+    fn stands_by_m(&self, below_m: f64) -> Option<f64> {
+        if !self.physics.capabilities().collisions {
+            return None;
+        }
+        let from = self.frame.to_world(DVec3::new(0.0, below_m, 0.0));
+        let down = (self.frame.up * -1.0).as_vec3();
+        let hit = (self.physics).raycast(from, down, FOOTING_REACH_M, self.ignore)?;
+        (self.others.contains(&hit.body)).then_some(below_m - hit.distance_m - self.rules.height_m)
     }
 
     /// What the physics adapter has in the way of a move.
@@ -1282,8 +1302,10 @@ impl Surroundings for Around<'_> {
             let from = self.frame.to_world(DVec3::new(east_m, below_m, south_m));
             let down = (self.frame.up * -1.0).as_vec3();
             if let Some(hit) = self.physics.raycast(from, down, drop, self.ignore) {
-                // Whoever a car in traffic has come over is not to rise through it.
-                let is_inside = hit.distance_m < INSIDE_M && self.traffic.contains(&hit.body);
+                // Whoever a car in traffic has come over is not to rise through it, and two
+                // people in one place are not to climb each other into the sky.
+                let gives_way = self.traffic.contains(&hit.body) || self.others.contains(&hit.body);
+                let is_inside = hit.distance_m < INSIDE_M && gives_way;
                 let height_m = if is_inside {
                     below_m - self.rules.step_height_m
                 } else {
@@ -1461,6 +1483,7 @@ pub struct PlayServer {
     holes: dig::Holes,
     castles: sandcastle::Castles,
     orchard: orchard::Orchard,
+    takings: takings::Takings,
     wishes: wishes::Wishes,
     /// The parking meters, and the cars left at them.
     meters: meters::Meters,
@@ -1718,6 +1741,11 @@ impl PlayServer {
             .as_mut()
             .map(|save| std::mem::take(&mut save.marks))
             .unwrap_or_default();
+        let kept_taken = config
+            .load
+            .as_mut()
+            .map(|save| std::mem::take(&mut save.taken))
+            .unwrap_or_default();
         let mut made = laws::Models::preset(config.arcade);
         let mut cars_due = config
             .load
@@ -1762,6 +1790,9 @@ impl PlayServer {
         let mut run_rules = ow_agents::RunRules::default();
         let mut daily_rules = ow_agents::DailyRules::default();
         let mut group_rules = ow_agents::GroupRules::default();
+        let mut night_rules = ow_agents::NightRules::default();
+        let mut quarrel_rules = ow_agents::QuarrelRules::default();
+        let mut delivery_rules = ow_economy::DeliveryRules::default();
         let mut life_rules = ow_agents::LifeRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
         let mut holiday_rules = ow_agents::HolidayRules::default();
@@ -1898,6 +1929,9 @@ impl PlayServer {
             .and_then(|()| run_rules.apply(&rules))
             .and_then(|()| daily_rules.apply(&rules))
             .and_then(|()| group_rules.apply(&rules))
+            .and_then(|()| night_rules.apply(&rules))
+            .and_then(|()| quarrel_rules.apply(&rules))
+            .and_then(|()| delivery_rules.apply(&rules))
             .and_then(|()| life_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| holiday_rules.apply(&rules))
@@ -2079,6 +2113,7 @@ impl PlayServer {
                 ),
             )
             .with_halls(hall_rules)
+            .with_street_life(night_rules, delivery_rules, quarrel_rules)
             .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
             traffic: {
                 let mut traffic = traffic::Traffic::new(
@@ -2108,6 +2143,7 @@ impl PlayServer {
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
             castles: sandcastle::Castles::new(castle_rules),
             orchard: orchard::Orchard::default(),
+            takings: takings::Takings::of(kept_taken),
             wishes: wishes::Wishes::default(),
             carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
@@ -2359,6 +2395,7 @@ impl PlayServer {
         ]
         .into_iter()
         .chain(self.town.turnover_rules())
+        .chain(self.town.street_life_rules())
         {
             rules.overlay(&part);
         }
@@ -2679,6 +2716,7 @@ impl PlayServer {
                 land_wind: Default::default(),
                 horizon: None,
                 weather: Weather::fair(),
+                below: Weather::fair(),
                 body: None,
                 body_m: 0.0,
                 driving: None,
@@ -2757,6 +2795,7 @@ impl PlayServer {
                 looks: None,
                 at_chess: None,
                 at_pier: None,
+                brings_goods_to: None,
                 on_rings: None,
                 at_play: None,
                 bus: None,
@@ -3533,6 +3572,7 @@ impl PlayServer {
         let mut towed: Vec<(BodyId, CarControls)> = self.hitched_cars().collect();
         towed.extend(self.towed_cars(context.ports.physics.as_ref()));
         let gravity_m_s2 = self.nature().gravity_m_s2;
+        let skies = self.skies();
         let potholes = self.traffic.rules.potholes.max(0.0);
         let physics = context.ports.physics.as_mut();
         for unit in &mut self.cars {
@@ -3607,7 +3647,7 @@ impl PlayServer {
             });
             if let Some(energy_j) = unit.underfoot.knocks_j(deepest_m, forward_speed) {
                 self.noise.make(underfoot::KNOCKS_AS, center, energy_j);
-                if self.weather.wetness > underfoot::FULL_FROM {
+                if skies.at(center).wetness > underfoot::FULL_FROM {
                     self.noise.make(ow_sound::NoiseKind::Puddle, center, 0.0);
                 }
             }
@@ -4346,6 +4386,7 @@ impl PlayServer {
                 .or_else(|| Self::errand_prompt(player))
                 .or_else(|| self.bus_stop_prompt(player))
                 .or_else(|| self.climbing_hint(player))
+                .or_else(|| self.fallen_tree_words(player))
                 .or_else(|| self.own_pet_prompt(player, peer, false))
                 .unwrap_or_default()
         }
@@ -4362,7 +4403,7 @@ impl PlayServer {
             .chain(self.trams.bodies())
             .chain(self.railway.bodies())
             .collect();
-        let others_bodies: Vec<BodyId> = self.players.values().filter_map(|p| p.body).collect();
+        let mut others_bodies: Vec<BodyId> = self.players.values().filter_map(|p| p.body).collect();
         let nudging = self.nudging();
         let stems: Vec<ladders::Stem> = self.damage.stems().collect();
         let conflict = self.town.conflict;
@@ -4384,6 +4425,10 @@ impl PlayServer {
                 .players
                 .get(&peer)
                 .is_some_and(|player| !player.world_known);
+            if is_new {
+                // Whoever came in before them this tick has a body since.
+                others_bodies = self.players.values().filter_map(|p| p.body).collect();
+            }
             let deck_wait_ticks = if is_new
                 && (self.is_in_a_home(peer)
                     || self.is_in_open_flats(peer)
@@ -4532,9 +4577,16 @@ impl PlayServer {
                         {
                             floor
                         } else {
+                            // Beside somebody, not on their head.
                             around
-                                .ground(0.0, 0.0, terrain + FOOTING_REACH_M)
-                                .map_or(terrain, |g| g.height_m)
+                                .stands_by_m(terrain + FOOTING_REACH_M)
+                                .map(|by_m| by_m.max(floor))
+                                .or_else(|| {
+                                    let highest =
+                                        around.ground(0.0, 0.0, terrain + FOOTING_REACH_M)?;
+                                    Some(highest.height_m)
+                                })
+                                .unwrap_or(terrain)
                         };
                         // Out at sea that is the water, and not the ground under it.
                         player.place.height_m = top.max(sea_level - rules.swim_depth_m);
@@ -4939,7 +4991,7 @@ impl PlayServer {
             let prompt = self.prompt(physics, *peer, player, hour, seconds);
             let about = (&*context.world, physics);
             let offered = self.offered(about, (*peer, player), (hour, seconds), &prompt);
-            let fireworks = self.fireworks_of(context.clock.simulated_seconds());
+            let fireworks = self.fireworks_of(context.clock.simulated_seconds(), &player.below);
             let status = PlayerStatus {
                 tick,
                 follow: along.or(Some(craft.map_or_else(
@@ -5013,7 +5065,7 @@ impl PlayServer {
                 watches: String::new(),
                 has_fireworks: fireworks.is_some(),
                 fireworks_of: fireworks.unwrap_or_default(),
-                has_air_show: self.has_air_show(context.clock.simulated_seconds()),
+                has_air_show: self.has_air_show(seconds, &player.below),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),
                 police: self.police_status(*peer, player),
@@ -5495,6 +5547,9 @@ impl ServerModule for PlayServer {
         self.after_tick(&inputs, &peers, context);
     }
 }
+
+#[cfg(test)]
+pub(crate) use whats_on::everything_on as whats_on_told;
 
 #[cfg(test)]
 mod tests {

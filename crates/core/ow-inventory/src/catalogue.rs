@@ -386,7 +386,31 @@ mass 0.5
 price 2.00
 effect eat 0 20
 look bottle 0.066 0.23 0.066 0.05 0.22 0.6
-sold-by food cafe grocery fuel general
+sold-by food cafe grocery fuel general bar
+
+item ginger-beer
+name Ginger beer
+mass 0.4
+price 6.00
+effect eat 0 30
+look bottle 0.066 0.23 0.066 0.55 0.3 0.05
+sold-by bar
+
+item fruit-punch
+name Fruit punch
+mass 0.35
+price 9.00
+effect eat 0.05 40
+look cup 0.09 0.14 0.09 0.8 0.15 0.12
+sold-by bar
+
+item peanuts
+name Bag of peanuts
+mass 0.1
+price 4.00
+effect eat 0.1 10
+look fruit-bag 0.1 0.14 0.07 0.7 0.45 0.16
+sold-by bar grocery fuel
 
 item coffee
 name Cup of coffee
@@ -402,7 +426,7 @@ mass 0.25
 price 9.00
 effect eat 0.25 15
 look sandwich 0.13 0.06 0.13 0.75 0.55 0.3
-sold-by cafe food grocery
+sold-by cafe food grocery bar
 
 item fruit
 name Bag of fruit
@@ -629,6 +653,13 @@ mass 3
 price 0
 effect none
 look carton 0.34 0.24 0.26 0.5 0.36 0.2
+
+item goods-box
+name Box of goods
+mass 8
+price 0
+effect none
+look carton 0.5 0.36 0.4 0.45 0.31 0.17
 
 item order
 name Bag with an order
@@ -1641,7 +1672,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 103);
+        assert_eq!(catalogue.len(), 107);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1740,7 +1771,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 104);
+        assert_eq!(catalogue.len(), 108);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }

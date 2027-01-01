@@ -349,9 +349,9 @@ mod tests {
         let expected = [
             "The sea",
             "Rides",
+            "Horses",
             "Chess",
             "Shops",
-            "Horses",
             "Rings",
             "Aeroplane",
         ];

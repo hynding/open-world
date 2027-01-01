@@ -1,5 +1,6 @@
 //! How values were spread over all the times they were seen.
 
+use crate::LongestFrames;
 use std::collections::BTreeMap;
 
 /// Each bucket of a [`Spread`] begins this many times further out than the
@@ -109,6 +110,8 @@ pub struct Measured {
     pub gauges: BTreeMap<String, Spread>,
     /// The running totals, by their names.
     pub totals: BTreeMap<String, u64>,
+    /// The frames that took longest, and what took them.
+    pub longest: LongestFrames,
 }
 
 fn add_to(spreads: &mut BTreeMap<String, Spread>, name: &str, value: f64, at_s: f64) {
@@ -145,7 +148,8 @@ impl Measured {
 
     /// What was measured as a table: for every span and gauge how many times it was seen,
     /// its mean, the values that half, 95 % and 99 % of the times were no larger than, the
-    /// largest, and how many seconds after measuring began the largest was seen.
+    /// largest, and how many seconds after measuring began the largest was seen. Below it stand
+    /// the longest frames and what took them.
     pub fn table(&self, title: &str) -> String {
         let mut text = format!(
             "{title:<34}{:>9}{:>10}{:>10}{:>10}{:>10}{:>10}{:>8}\n",
@@ -171,6 +175,9 @@ impl Measured {
         }
         for (name, total) in &self.totals {
             text.push_str(&format!("{:<34}{total:>9}\n", format!("  {name}")));
+        }
+        for frame in self.longest.iter() {
+            text.push_str(&format!("  longest {frame}\n"));
         }
         text
     }

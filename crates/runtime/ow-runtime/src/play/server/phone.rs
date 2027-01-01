@@ -89,6 +89,8 @@ pub(super) enum Page {
     Stunts,
     /// What the player was told of late.
     Told,
+    /// What goes on in the town today and in the days to come.
+    WhatsOn,
 }
 
 /// Where a cab goes.
@@ -116,7 +118,7 @@ pub(super) enum Cab {
 /// How many things a phone keeps that its owner was told on the screen.
 const MOST_TOLD: usize = 8;
 /// The line that leads to the messages.
-const MESSAGES_LINE: &str = "4 Messages";
+const MESSAGES_LINE: &str = "4 Messages, and what is on in town";
 
 /// A player's phone.
 #[derive(Debug, Clone, Default)]
@@ -381,8 +383,14 @@ impl PlayServer {
                 let told = player.phone.told.iter().rev();
                 lines.extend(told.map(|(at, words)| format!("{at}  {words}")));
             }
+            Page::WhatsOn if !has_signal => lines.push(NO_SIGNAL.to_owned()),
+            Page::WhatsOn => {
+                lines.extend(self.whats_on_lines(seconds));
+                lines.push("People in the street tell you the way once it is on.".to_owned());
+            }
             Page::Messages => {
                 lines.push("1 What I was told".to_owned());
+                lines.push("2 What is on in town".to_owned());
                 if player.phone.messages.is_empty() {
                     lines.push("No messages.".to_owned());
                 }
@@ -465,7 +473,8 @@ impl PlayServer {
             (Page::Home, 7) if self.missions.has_any() => (Page::Jobs, String::new()),
             (Page::Home | Page::Jobs, 7) => (Page::Stunts, String::new()),
             (Page::Messages, 0) => (Page::Told, String::new()),
-            (Page::Told, 8) => (Page::Messages, String::new()),
+            (Page::Messages, 1) => (Page::WhatsOn, String::new()),
+            (Page::Told | Page::WhatsOn, 8) => (Page::Messages, String::new()),
             (_, 8) => (Page::Home, String::new()),
             (Page::Jobs, _) => {
                 self.choose_job(peer, line, context);
@@ -499,7 +508,10 @@ impl PlayServer {
     pub(super) fn step_phones(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         self.masts.step(dt, self.power.is_on());
         let seconds = context.clock.simulated_seconds();
-        self.masts.blown(self.weather.gust_m_s, &self.signal_rules);
+        // The masts are one for all: a gust counts by the share of the players it blows round.
+        let gusts = self.players.values().map(|player| player.below.gust_m_s);
+        let gust_m_s = gusts.sum::<f64>() / self.players.len().max(1) as f64;
+        self.masts.blown(gust_m_s, &self.signal_rules);
         if ow_assembly::Masts::fails_at(seconds, self.config.weather_seed, &self.signal_rules) {
             self.masts.failed();
         }

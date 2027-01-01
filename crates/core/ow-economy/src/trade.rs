@@ -34,11 +34,12 @@ const ROUND_TO_CENTS: f64 = 1_000.0;
 /// `hours` that follow the hour `from`.
 pub fn hours_open((opens, shuts): (f64, f64), from: f64, hours: f64) -> f64 {
     let a_day = (shuts - opens).clamp(0.0, DAY_H);
-    // Hours open since the midnight before.
+    // Hours open since it opened on the first day. A day begins when it opens, as it may shut
+    // after midnight.
     let since = |hour: f64| {
-        let days = (hour / DAY_H).floor();
-        let of_day = hour - days * DAY_H;
-        days * a_day + (of_day - opens).clamp(0.0, a_day)
+        let days = ((hour - opens) / DAY_H).floor();
+        let of_day = hour - opens - days * DAY_H;
+        days * a_day + of_day.min(a_day)
     };
     let from = from.rem_euclid(DAY_H);
     (since(from + hours.max(0.0)) - since(from)).max(0.0)
@@ -56,6 +57,7 @@ fn takes_dollars_an_hour(kind: ShopKind) -> f64 {
         ShopKind::Fuel => 270.0,
         ShopKind::General => 180.0,
         ShopKind::YardSale => 0.0,
+        ShopKind::Bar => 260.0,
     }
 }
 
@@ -98,6 +100,10 @@ mod tests {
         assert_eq!(hours_open(cafe, 12.0, 24.0), 12.0);
         assert_eq!(hours_open(cafe, 12.0, 240.0), 120.0);
         assert_eq!(hours_open((0.0, 24.0), 23.0, 5.0), 5.0);
+        let bar = ShopKind::Bar.opening_hours();
+        assert_eq!(hours_open(bar, 23.0, 5.0), 3.0);
+        assert_eq!(hours_open(bar, 1.0, 17.0), 2.0);
+        assert_eq!(hours_open(bar, 12.0, 24.0), 9.0);
         assert_eq!(hours_open(cafe, 12.0, -5.0), 0.0);
     }
 

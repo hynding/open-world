@@ -11,7 +11,7 @@ use super::scene::SoundScene;
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_audio::{AudioPort, PlayDesc, VoiceHandle};
 use ow_props::Prop;
-use ow_session::{Appearance, NetId, PlayerActivity, StandIn};
+use ow_session::{Appearance, NetId, PlayerActivity, PrimitiveShape, StandIn};
 use ow_sound::{OnAir, RADIO_HZ, Radio, Station};
 use std::collections::BTreeMap;
 
@@ -51,6 +51,9 @@ const DRUMS_WITHIN_M: f64 = 160.0;
 /// The same for a jukebox.
 const JUKEBOX_DB: f32 = 78.0;
 const JUKEBOX_WITHIN_M: f64 = 30.0;
+/// The same for that of a bar, which is turned up for the room and heard out in the street.
+const BAR_DB: f32 = 90.0;
+const BAR_WITHIN_M: f64 = 60.0;
 /// A car that has lost this share of its strength has no power.
 const DEAD_FROM: f32 = 0.995;
 /// How long the station is shown after it is tuned to, in seconds.
@@ -200,17 +203,37 @@ pub(super) struct Passing {
     pub(super) away_m: f64,
 }
 
-/// The nearest jukebox, if one stands near by and there is power. Each has the records of one
-/// station and goes from one to the next.
-fn jukebox(scene: &SoundScene<'_>, air: OnAir, mixer: &mut Mixer) -> bool {
+/// The nearest jukebox, if one stands near by and there is power: how far off it is, where, and
+/// how loud a metre away. The server stands those of bars there while they are open.
+fn nearest_jukebox(scene: &SoundScene<'_>) -> Option<(f64, DVec3, f32)> {
     let ear = scene.ear.translation;
     let around = scene.around;
-    let nearest = (around.machines.iter().chain(&around.placed))
-        .filter(|(prop, _)| *prop == Prop::Jukebox && scene.status.power_on)
-        .map(|(_, at)| (at.distance(ear), *at))
-        .filter(|(away_m, _)| *away_m < JUKEBOX_WITHIN_M)
-        .min_by(|a, b| a.0.total_cmp(&b.0));
-    let Some((_, at)) = nearest else {
+    let of_places = (around.machines.iter().chain(&around.placed))
+        .filter(|(prop, _)| *prop == Prop::Jukebox)
+        .map(|(_, at)| (at.distance(ear), *at, JUKEBOX_DB))
+        .filter(|(away_m, ..)| *away_m < JUKEBOX_WITHIN_M);
+    let of_bars = (scene.snapshot.entities.iter())
+        .filter(|entity| {
+            matches!(
+                entity.appearance,
+                Appearance::Primitive {
+                    shape: PrimitiveShape::Prop(Prop::Jukebox),
+                    ..
+                }
+            )
+        })
+        .map(|entity| entity.transform.translation)
+        .map(|at| (at.distance(ear), at, BAR_DB))
+        .filter(|(away_m, ..)| *away_m < BAR_WITHIN_M);
+    of_places
+        .chain(of_bars)
+        .filter(|_| scene.status.power_on)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+}
+
+/// Has a jukebox play. Each has the records of one station and goes from one to the next.
+fn jukebox(scene: &SoundScene<'_>, air: OnAir, mixer: &mut Mixer) -> bool {
+    let Some((_, at, level_db)) = nearest_jukebox(scene) else {
         return false;
     };
     let which = at.x.to_bits() ^ at.y.to_bits().rotate_left(17) ^ at.z.to_bits();
@@ -222,7 +245,7 @@ fn jukebox(scene: &SoundScene<'_>, air: OnAir, mixer: &mut Mixer) -> bool {
     mixer.on_air(Playing {
         set: Set::At(which),
         station,
-        level_db: JUKEBOX_DB,
+        level_db,
         clear_below_hz: f32::INFINITY,
         from: Some((at, Vec3::ZERO)),
         seconds: scene.seconds,
@@ -332,7 +355,9 @@ impl Radios {
                 .map(|(id, at, _)| (id, at, Station::Drums, DRUMS_DB))
         };
         let found = band.or_else(drums).or_else(|| {
-            nearest(StandIn::Strumming, GUITAR_WITHIN_M)
+            // Who plays farther off than a jukebox is not heard over it.
+            let within_m = nearest_jukebox(scene).map_or(GUITAR_WITHIN_M, |(away_m, ..)| away_m);
+            nearest(StandIn::Strumming, within_m.min(GUITAR_WITHIN_M))
                 .map(|(id, at, _)| (id, at, Station::Street, GUITAR_DB))
         });
         let Some((id, at, station, level_db)) = found else {

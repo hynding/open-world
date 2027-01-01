@@ -196,6 +196,24 @@ enum Typed {
     Note(NoteFor),
 }
 
+impl Typed {
+    /// What the player is asked while they type this.
+    fn question(self) -> &'static str {
+        match self {
+            Self::Title => "What is it called?",
+            Self::Scene(_) => "What is the player told to do?",
+            Self::NewLine(_) | Self::Line(..) => "What do they say?",
+            Self::NewAnswer(_) | Self::Answer(..) => "What can the player answer?",
+            Self::Person(_) | Self::NewPerson(_) => "What is their name?",
+            Self::Thing(_) => "What is the thing called?",
+            Self::NewEnding | Self::Ending(_) => "How does it end?",
+            Self::NewFailure | Self::Failure(_) => "What went wrong?",
+            Self::Tell(_) => "What is the player told?",
+            Self::Note(_) => "What is to be remembered?",
+        }
+    }
+}
+
 /// What stands or lies somewhere.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Placed {
@@ -836,6 +854,11 @@ impl Desk {
         self.leave_choices();
         self.sheets.extend(sheet);
         Ok(())
+    }
+
+    /// What the player is asked while something is typed for the mission.
+    pub(super) fn question(&self) -> Option<&'static str> {
+        self.awaits.map(Typed::question)
     }
 
     /// Takes what was typed. Nothing leaves it as it was.

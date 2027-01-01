@@ -547,8 +547,9 @@ impl PlayServer {
     /// Lets people come to courts near players, and go from those nobody is near to.
     fn open_and_close(&mut self, context: &mut ServerContext<'_>) {
         let hour = self.hour(context.clock.simulated_seconds());
-        let is_open =
-            (HOURS.0..HOURS.1).contains(&hour) && self.weather.rain_mm_h < RAINED_OFF_MM_H;
+        let is_day = (HOURS.0..HOURS.1).contains(&hour);
+        let skies = self.skies();
+        let is_open = |at: DVec3| is_day && skies.at(at).rain_mm_h < RAINED_OFF_MM_H;
         let players: Vec<DVec3> = self
             .players
             .values()
@@ -561,7 +562,9 @@ impl PlayServer {
         let mut playing = std::mem::take(&mut self.sports.playing);
         playing.retain(|one| {
             let (enabled, _) = self.sports.rules_of(one.court.kind);
-            let stays = is_open && enabled >= 0.5 && nearest_m(one.middle()) < OUT_WITHIN_M * 1.5;
+            let stays = is_open(one.middle())
+                && enabled >= 0.5
+                && nearest_m(one.middle()) < OUT_WITHIN_M * 1.5;
             if !stays {
                 one.clear(context.world);
             }
@@ -578,7 +581,7 @@ impl PlayServer {
         self.sports
             .empty
             .retain(|court| stands_at(court).is_some_and(|at| nearest_m(at) < OUT_WITHIN_M * 1.5));
-        if !is_open {
+        if !is_day {
             return;
         }
         // One a tick, the nearest first.
@@ -591,7 +594,10 @@ impl PlayServer {
             }
             let Some(at) = stands_at(court) else { continue };
             let away_m = nearest_m(at);
-            if away_m < OUT_WITHIN_M && next.is_none_or(|(nearest_m, _)| away_m < nearest_m) {
+            if away_m < OUT_WITHIN_M
+                && is_open(at)
+                && next.is_none_or(|(nearest_m, _)| away_m < nearest_m)
+            {
                 next = Some((away_m, *court));
             }
         }

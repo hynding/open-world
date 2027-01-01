@@ -123,7 +123,8 @@ impl Town {
     /// of one now and then. `dt` is how long ago that was last seen to, in seconds.
     pub(super) fn look_for_homes(
         &mut self,
-        (dt, hour, outdoor_share): (f64, f64, f64),
+        (dt, hour): (f64, f64),
+        outdoor_share: impl Fn(DVec3) -> f64,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
@@ -172,12 +173,16 @@ impl Town {
         self.come_home_with(&come_home);
         self.looks += 1;
         let mut rng = SeededRng::new(self.looks ^ OUT_SALT);
-        if near.is_empty() || rng.next_f64() >= rules.sets_out(dt, hour, outdoor_share) {
+        if near.is_empty() {
             return;
         }
-        let Some((home, _, _)) = near.get(rng.index(near.len())).copied() else {
+        let lot = rng.next_f64();
+        let Some((home, gate, _)) = near.get(rng.index(near.len())).copied() else {
             return;
         };
+        if lot >= rules.sets_out(dt, hour, outdoor_share(gate)) {
+            return;
+        }
         let door = home.door().to_ecef();
         let id = rng.next_u64();
         if nearest_m(door) < DOOR_CLEAR_M
@@ -230,9 +235,11 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) {
         let busy = self.talked_to();
-        let outdoor_share = self.weather.outdoor_share();
+        let skies = self.skies();
+        let outdoor_share = |at: DVec3| skies.at(at).outdoor_share();
         self.town.look_for_homes(
-            (dt, hour, outdoor_share),
+            (dt, hour),
+            outdoor_share,
             players,
             &self.ceded,
             &self.ground,
@@ -240,6 +247,11 @@ impl PlayServer {
         );
         self.town.look_for_shoppers(hour, &self.ground);
         self.town.look_for_chats(&busy, &self.ground);
+        if let Some(at) = (self.town).look_for_quarrels(dt, &busy, players, &self.ground) {
+            let (latitude_deg, longitude_deg) = (at.latitude_deg(), at.longitude_deg());
+            let line = format!("two people quarrel at {latitude_deg:.6}, {longitude_deg:.6}");
+            context.ports.telemetry.log(Severity::Info, "play", &line);
+        }
         self.town
             .look_after_parties(&busy, &self.ground, context.world);
         self.town.find_room_beside(&self.ground);

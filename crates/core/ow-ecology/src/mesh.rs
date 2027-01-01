@@ -675,6 +675,10 @@ fn add_stump(mesh: &mut PlantMesh, plant: &Plant, foot: DVec3) {
     );
 }
 
+/// How far up into its crown the trunk of a tree far away goes, as a share of how high the crown
+/// is.
+const INTO_LEAVES: f64 = 0.35;
+
 fn add_tree(
     mesh: &mut PlantMesh,
     plant: &Plant,
@@ -701,9 +705,15 @@ fn add_tree(
     let lean = DVec3::new(rng.range(-1.0, 1.0), 0.0, rng.range(-1.0, 1.0)) * (height * 0.05);
     let fork = foot + lean + DVec3::Y * fork_m;
     let sides = if detail == Detail::Near { 7 } else { 3 };
+    // From far away no limbs are drawn, so the trunk itself goes up into the leaves.
+    let trunk_top = if detail == Detail::Far {
+        fork + DVec3::Y * ((height - fork_m) * INTO_LEAVES)
+    } else {
+        fork
+    };
     mesh.limb(
         foot - DVec3::Y * ROOTED_M * 2.0,
-        fork,
+        trunk_top,
         (trunk_m * 1.25, trunk_m * 0.85),
         bark,
         sides,
@@ -717,7 +727,8 @@ fn add_tree(
     };
     let crown_foot = foot.y + fork_m * 0.8;
     let turn = rng.range(0.0, TAU);
-    // Limbs are drawn near by, and wherever there is no leaf to hide them.
+    // Limbs are drawn but from far away, where the trunk does for them: without any, the leaves
+    // would hang in the air. They are drawn there too where there is no leaf.
     let limbs = if detail == Detail::Far { 3 } else { lobes };
     for limb in 0..limbs.max(lobes) {
         let around =
@@ -735,7 +746,7 @@ fn add_tree(
         let crown_m = height - fork_m;
         let spread = if lobes == 1 { 0.5 } else { out_share };
         let end = fork + out * (radius * spread) + DVec3::Y * crown_m * up_share.max(0.45);
-        if (detail == Detail::Near || bare) && limb < limbs {
+        if (detail != Detail::Far || bare) && limb < limbs {
             mesh.limb(
                 fork - DVec3::Y * 0.1,
                 end,
@@ -900,6 +911,37 @@ mod tests {
                         "{kind:?} {detail:?} on day {day} stands {tall} of its height"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_crown_of_a_tree_never_hangs_in_the_air() {
+        let trees = PlantKind::ALL
+            .into_iter()
+            .filter(|kind| kind.form() == PlantForm::Tree);
+        for kind in trees {
+            for (detail, number) in DETAILS
+                .into_iter()
+                .flat_map(|it| (0..20).map(move |n| (it, n)))
+            {
+                let plant = Plant {
+                    own: f64::from(number) / 20.0,
+                    ..one(kind)
+                };
+                let mesh = plants_mesh(&frame(), &[plant], detail, &Season::SPRING);
+                // Wood does not sway, and leaves do.
+                let heights = |leaves: bool| {
+                    (mesh.positions.iter().zip(&mesh.colors))
+                        .filter(move |(_, color)| (color[3] > 0.0) == leaves)
+                        .map(|(at, _)| at[1])
+                };
+                let wood_m = heights(false).fold(f32::MIN, f32::max);
+                let leaves_m = heights(true).fold(f32::MAX, f32::min);
+                assert!(
+                    wood_m > leaves_m,
+                    "{kind:?} {detail:?}: {wood_m} {leaves_m}"
+                );
             }
         }
     }

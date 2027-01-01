@@ -151,8 +151,40 @@ pub fn add_stock(
     lost_walls: &dyn Fn(u32) -> u64,
     sells: Sells<'_>,
 ) {
+    add_stands(mesh, tile, lost_walls, sells, None);
+}
+
+/// How far the stands of a shop have been added, see [`add_next_stand`].
+#[derive(Default)]
+pub struct Stocking {
+    next: usize,
+    /// The stands draw lots one after the other.
+    rng: Option<SeededRng>,
+}
+
+/// The same for a tile with one shop, a stand at a time: one full of models takes a page some
+/// milliseconds. Gives whether there are more.
+pub fn add_next_stand(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    lost_walls: &dyn Fn(u32) -> u64,
+    sells: Sells<'_>,
+    so_far: &mut Stocking,
+) -> bool {
+    add_stands(mesh, tile, lost_walls, sells, Some(so_far))
+}
+
+/// Adds all stands, or the next one of a shop. Gives whether there are more.
+fn add_stands(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    lost_walls: &dyn Fn(u32) -> u64,
+    sells: Sells<'_>,
+    mut so_far: Option<&mut Stocking>,
+) -> bool {
+    let mut has_more = false;
     if tile.id.level < PAINT_FROM_LEVEL {
-        return;
+        return has_more;
     }
     each_front_over(
         LEAST_HIGH_M,
@@ -175,8 +207,15 @@ pub fn add_stock(
             };
             let (street, stands) = stands_in(building, site, layout);
             let mut rng = SeededRng::new(u64::from(place.seed) ^ STOCK_SEED);
+            let mut now = 0..stands.len();
+            if let Some(so_far) = &mut so_far {
+                rng = so_far.rng.take().unwrap_or(rng);
+                now = so_far.next..so_far.next + 1;
+                has_more = now.end < stands.len();
+            }
             let (wares, is_near) = sells(place);
-            for (number, (at, along, wide)) in stands.into_iter().enumerate() {
+            let stands = stands.into_iter().enumerate();
+            for (number, (at, along, wide)) in stands.filter(|(number, _)| now.contains(number)) {
                 let inward = (-along.1, along.0);
                 let middle = (
                     at.0 + inward.0 * WALL_THICKNESS_M,
@@ -219,9 +258,16 @@ pub fn add_stock(
                     add_goods(mesh, &wall, inside, wares.from_afar(), &mut rng);
                 }
             }
+            if let Some(so_far) = &mut so_far {
+                **so_far = Stocking {
+                    next: now.end,
+                    rng: Some(rng),
+                };
+            }
         },
     );
     mesh.bare_from_here();
+    has_more
 }
 
 #[cfg(test)]
@@ -254,6 +300,23 @@ mod tests {
         assert!((found[0].0.1 - 8.0).abs() < 1e-9);
         let cupboard = [(0.0, 0.0), (2.0, 0.0), (2.0, 2.0), (0.0, 2.0)];
         assert!(stands(&cupboard, DOOR).is_empty());
+    }
+
+    #[test]
+    fn a_shop_stocked_a_stand_at_a_time_is_the_same() {
+        let tile = crate::tile::tests::sample();
+        for is_near in [false, true] {
+            let sells = |_: &Place| (Wares::Groceries, is_near);
+            let mut whole = BuiltMesh::new(&tile);
+            add_stock(&mut whole, &tile, &|_| 0, &sells);
+            let (mut mesh, mut so_far) = (BuiltMesh::new(&tile), Stocking::default());
+            let mut steps = 1;
+            while add_next_stand(&mut mesh, &tile, &|_| 0, &sells, &mut so_far) {
+                steps += 1;
+            }
+            assert!(steps > 1 && !whole.is_empty());
+            assert_eq!(mesh, whole);
+        }
     }
 
     #[test]

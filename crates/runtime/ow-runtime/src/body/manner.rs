@@ -253,6 +253,12 @@ impl Manner {
         }
     }
 
+    /// How far into a sway they are when others begin one, in radians, so that a crowd does not
+    /// dance as one.
+    pub(super) fn beat_rad(&self) -> f32 {
+        share_of(self.number, 23) * TAU
+    }
+
     /// Where they glance at a time, to the left and up, in radians.
     pub(super) fn glances(&self, seconds: f64, walks: bool) -> (f32, f32) {
         let begins_s = f64::from(share_of(self.number, 9)) * GLANCE_S;

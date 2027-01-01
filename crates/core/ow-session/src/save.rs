@@ -14,13 +14,14 @@ use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
 use crate::structure::{KeptStructure, read_structures, write_structures};
+use crate::taken::{KeptTaken, read_taken, write_taken};
 use crate::trade::{KeptWork, read_work, write_work};
 use ow_destruction::{DamageBook, DamageError};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 18;
+pub const SAVE_FORMAT_VERSION: u32 = 19;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -152,6 +153,9 @@ pub struct SaveGame {
     pub life: u32,
     /// The lives that have ended for good, of which no save is gone back to.
     pub ended_lives: Vec<u32>,
+    /// What was taken lately from places that have more another day. Empty in a save from
+    /// before that was kept.
+    pub taken: Vec<KeptTaken>,
 }
 
 /// Why a save could not be read.
@@ -274,6 +278,7 @@ impl SaveGame {
         for life in ended {
             to.u32(*life);
         }
+        write_taken(&mut to, &self.taken);
         to.into_bytes()
     }
 
@@ -467,6 +472,11 @@ impl SaveGame {
                 ended_lives.push(from.u32()?);
             }
         }
+        let taken = if version >= 19 {
+            read_taken(&mut from)?.ok_or(SaveError::BadValue("something taken from nowhere"))?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -509,6 +519,7 @@ impl SaveGame {
             life,
             ended_lives,
             stunts,
+            taken,
         })
     }
 }
@@ -690,6 +701,7 @@ mod tests {
             pets: Vec::new(),
             marks: Vec::new(),
             work: KeptWork::default(),
+            taken: Vec::new(),
             crafts: vec![KeptCraft {
                 kind: RideKind::Motorcycle,
                 latitude_rad: 0.5937,
@@ -784,6 +796,11 @@ mod tests {
         save.is_a_servers = true;
         save.work = crate::trade::example();
         save.bearing.heat = 1.5;
+        save.taken = vec![KeptTaken {
+            place: crate::TakenPlace::in_tile(crate::TakenFrom::Plant, tile, 3),
+            day: 19_758,
+            count: 2,
+        }];
         let dog = KeptPet {
             owner: 99,
             kind: 0,
@@ -864,14 +881,16 @@ mod tests {
         before.players[0].bearing.somebody = 0;
         before.players[0].bearing.is_over = false;
         (before.life, before.ended_lives) = (0, Vec::new());
+        // Nor of what was taken, which came later still.
+        before.taken.clear();
         let mut bytes = before.encode();
-        bytes.truncate(bytes.len() - FATE_BYTES * 2 - LIVES_BYTES);
+        bytes.truncate(bytes.len() - FATE_BYTES * 2 - LIVES_BYTES - TAKEN_BYTES);
         bytes[4..8].copy_from_slice(&17_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
         // One of version 16 says nothing of stunts either.
         before.players[0].stunts = crate::KeptStunts::default();
         let mut bytes = before.encode();
-        bytes.truncate(bytes.len() - (STUNT_BYTES + FATE_BYTES) * 2 - LIVES_BYTES);
+        bytes.truncate(bytes.len() - (STUNT_BYTES + FATE_BYTES) * 2 - LIVES_BYTES - TAKEN_BYTES);
         bytes[4..8].copy_from_slice(&16_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
         // One of version 15 knows of one dog, and has no look, name or trust of it.
@@ -882,13 +901,15 @@ mod tests {
         let without = without.encode();
         let count_at = (8..).find(|at| bytes[*at] != without[*at]).unwrap();
         bytes.drain(count_at + 1..count_at + 8);
-        bytes.truncate(bytes.len() - (STUNT_BYTES + FATE_BYTES) * 2 - LIVES_BYTES);
+        bytes.truncate(bytes.len() - (STUNT_BYTES + FATE_BYTES) * 2 - LIVES_BYTES - TAKEN_BYTES);
         bytes[4..8].copy_from_slice(&15_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // One of version 13 says nothing of anybody's work.
         let before = sample();
         let mut bytes = before.encode();
-        bytes.truncate(bytes.len() - WORK_BYTES - STUNT_BYTES - FATE_BYTES - LIVES_BYTES);
+        bytes.truncate(
+            bytes.len() - WORK_BYTES - STUNT_BYTES - FATE_BYTES - LIVES_BYTES - TAKEN_BYTES,
+        );
         bytes[4..8].copy_from_slice(&13_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // Without all that, it is one of version 12.
@@ -928,7 +949,9 @@ mod tests {
     /// The bytes that nobody else, no pets and nothing known of what is broken take, which came
     /// with version 13, and all that has come since.
     const LASTING_BYTES: usize =
-        1 + 5 * 4 + 1 + 1 + 1 + WORK_BYTES + STUNT_BYTES + FATE_BYTES + LIVES_BYTES;
+        1 + 5 * 4 + 1 + 1 + 1 + WORK_BYTES + STUNT_BYTES + FATE_BYTES + LIVES_BYTES + TAKEN_BYTES;
+    /// The bytes it takes to say that nothing was taken, which came with version 19.
+    const TAKEN_BYTES: usize = 1;
     /// The bytes the best stunts of one player take, which came with version 17.
     const STUNT_BYTES: usize = crate::KEPT_STUNTS * 4;
     /// The bytes what has become of one player takes, and the number of a life with none that

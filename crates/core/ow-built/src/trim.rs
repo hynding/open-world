@@ -16,7 +16,9 @@ use crate::mural::mural_on;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::shopfront::AWNING_M;
 use crate::style::Style;
-use crate::tile::{Building, BuiltTile, Place, Road, RoadKind, RoadPoint, Roof};
+use crate::tile::{
+    Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Road, RoadKind, RoadPoint, Roof,
+};
 use ow_math::hypot;
 use ow_math::polygon::{holds_origin, signed_area_m2};
 
@@ -488,6 +490,26 @@ fn each_balcony(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64, take: &mut Ta
     }
 }
 
+/// Whether a stretch of a street may come as near to `at` as a street before balconies does.
+/// It is quick, for most streets of a tile are far from most of its buildings, and where it
+/// says no there is none.
+fn may_be_near(at: GeoPoint, (a, b): (GeoPoint, GeoPoint)) -> bool {
+    // Half as much again leaves room for how round the Earth is.
+    let reach_deg = 1.5 * STREET_WITHIN_M / METRES_PER_DEGREE;
+    let meets =
+        |at: f64, a: f64, b: f64, reach: f64| a.min(b) - reach < at && at < a.max(b) + reach;
+    meets(at.latitude_deg, a.latitude_deg, b.latitude_deg, reach_deg) && {
+        let narrow = at.latitude_deg.to_radians().cos().max(0.01);
+        let reach_deg = reach_deg / narrow;
+        meets(
+            at.longitude_deg,
+            a.longitude_deg,
+            b.longitude_deg,
+            reach_deg,
+        )
+    }
+}
+
 /// Gives `take` the balconies of a building, if it is a block that has any. `tile`
 /// tells what stands before them. None hangs over a hole, nor before the wall with a mural.
 fn balconies_of(
@@ -531,7 +553,10 @@ fn balconies_of(
     };
     let has_street = tile.roads.iter().filter(is_street).any(|road| {
         road.points.windows(2).any(|pair| match pair {
-            [a, b] => from_origin_m(local(a), local(b)) < STREET_WITHIN_M,
+            [a, b] => {
+                may_be_near(first, (a.point, b.point))
+                    && from_origin_m(local(a), local(b)) < STREET_WITHIN_M
+            }
             _ => false,
         })
     });

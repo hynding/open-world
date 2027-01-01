@@ -5,6 +5,7 @@ use super::globe_clouds::GlobeClouds;
 use crate::airliners::AirRoute;
 use crate::body::Fineness;
 use crate::dates::moment_text;
+use crate::deeds::Tally;
 use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::air_show::{AirShowLayer, ShowSite};
 use crate::earth::airliners::AirlinerLayer;
@@ -423,6 +424,10 @@ pub struct EarthViewer {
     friends: FriendLayer,
     /// Receiving the player, if they have just come.
     welcome: Welcome,
+    /// What the player does, until it is put with what they have done before.
+    tally: Tally,
+    /// Whether the menu was open in the frame before.
+    reads_menu: bool,
     config: EarthViewerConfig,
     camera: FlyCamera,
     /// The units the player reads.
@@ -963,6 +968,8 @@ impl EarthViewer {
             menu: None,
             hints: Hints::default(),
             welcome: Welcome::default(),
+            tally: Tally::default(),
+            reads_menu: false,
             credits_aside: false,
             spells: None,
             camera: FlyCamera::new(config.start),
@@ -1337,6 +1344,10 @@ impl EarthViewer {
                 Vec::new()
             };
             let mut notice = session.standing();
+            if self.credits_aside && session.is_only_slow() {
+                // On a phone it would lie over the open list.
+                notice.clear();
+            }
             if notice.is_empty() && CUT_OFF_TOLD_S.contains(&self.cut_off_s) {
                 notice.push_str(CUT_OFF);
             }
@@ -1509,7 +1520,7 @@ impl EarthViewer {
             // What is being typed to say stands where the way does.
             let guidance = match (play.controls.saying(), play.controls.naming()) {
                 (None, None) if play.controls.writing().is_some() => {
-                    format!("Words: {}_", play.controls.writing().unwrap_or_default())
+                    self.maker.asks(play.controls.writing().unwrap_or_default())
                 }
                 (Some(_), _) => String::new(),
                 (None, Some(name)) => format!("Name: {name}_"),
@@ -3502,10 +3513,36 @@ impl EarthViewer {
         self.enter_world(context, entry);
     }
 
+    /// Counts what the player does, puts it with what they have done before now and then and as
+    /// they open the menu, and tells them of a milestone they have come to.
+    fn count_deeds(&mut self, context: &mut ClientContext<'_>) {
+        let reads = std::mem::replace(&mut self.reads_menu, self.menu.is_some());
+        let opens = self.menu.is_some() && !reads;
+        let Some(play) = &mut self.play else {
+            self.tally.keep(&mut context.settings.deeds);
+            return;
+        };
+        if let Some(status) = context.status {
+            self.tally.look(context.elapsed_seconds, status);
+        }
+        if !self.tally.is_due() && !opens {
+            return;
+        }
+        if let Some(reached) = self.tally.keep(&mut context.settings.deeds).pop() {
+            play.notice = (format!("Milestone: {reached}"), NOTICE_S);
+            let line = format!("play: milestone: {reached}");
+            context
+                .ports
+                .telemetry
+                .log(Severity::Info, "earth_viewer", &line);
+        }
+    }
+
     /// Watches the player take their first steps, and shows them the way where one has to go
     /// somewhere for them.
     fn step_welcome(&mut self, context: &mut ClientContext<'_>) {
         let menu_open = self.menu.as_ref().is_some_and(Menu::is_at_game);
+        self.count_deeds(context);
         let Some(play) = &mut self.play else {
             return;
         };
@@ -4621,8 +4658,13 @@ impl ClientModule for EarthViewer {
                     .map_or(0, |status| status.panel.len());
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
-            Hud::fit_lines(&mut own, wide_px);
+            Hud::fit_lines(&mut own, (wide_px, high_px));
             Hud::clear_bars(&mut own, wide_px, text_scale);
+            let is_spelling =
+                (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
+            if is_spelling && !context.on_screen.is_empty() {
+                Hud::leave_to_board(&mut own);
+            }
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
             } else {
@@ -4630,6 +4672,7 @@ impl ClientModule for EarthViewer {
                 let buttons = taken_by(context.on_screen, mirrored);
                 Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
             }
+            Hud::clear_talk(&mut own, wide_px);
             Hud::clear_task(&mut own, wide_px);
             // On a touch screen it goes by the hand, for the buttons are in the way.
             let turned_round = if context.on_screen.is_empty() {

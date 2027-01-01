@@ -5,6 +5,7 @@
 //! back through the arch, against the clock. The first three are paid.
 
 use super::market::{is_by_tree, solid_of};
+use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, Stretch, Town, VANISH_BEYOND_M, apart, buskers, offset,
 };
@@ -291,6 +292,7 @@ impl Town {
     /// Nobody sees either happen. Returns where one was put up, if one was.
     pub(super) fn set_arches_up(
         &mut self,
+        turns: &StreetTurns,
         players: &[DVec3],
         ceded: &[ServerArea],
         ground: &GroundTiles,
@@ -298,8 +300,7 @@ impl Town {
         world: &mut World,
     ) -> Option<Geodetic> {
         // It stands from when people gather there.
-        let is_on = self.race_morning.is_some();
-        if is_on {
+        if self.race_morning.is_some() {
             self.look_for_arches(ceded, ground);
         }
         let mut put_up = None;
@@ -309,6 +310,7 @@ impl Town {
                 .iter()
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
+            let is_on = turns.at(at).race.is_some();
             let first_seen = arch.seen.is_none();
             arch.seen = (near_m < APPEAR_WITHIN_M).then_some(is_on);
             let unseen = near_m > INDOORS_BEYOND_M;

@@ -6,6 +6,7 @@
 
 use super::booths::Booths;
 use super::buskers::{Music, Stage, StageKind, is_in_one, is_looked_at, number_of};
+use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, POPULATE_EVERY_TICKS, Person,
     Premises, ShopUnit, Stretch, Town, VANISH_BEYOND_M, apart, offset,
@@ -189,8 +190,7 @@ impl Town {
     /// its crowd is. At a festival they sell its food, and some places are left to booths.
     pub(super) fn set_markets_out(
         &mut self,
-        is_held: bool,
-        festival: Option<Festival>,
+        turns: &StreetTurns,
         stages: &[Stage],
         players: &[DVec3],
         physics: &mut dyn PhysicsPort,
@@ -202,6 +202,9 @@ impl Town {
                 continue;
             };
             let stalls = market.stalls.clone();
+            let first = self.shops.get(stalls.start).map(|unit| unit.counter);
+            let turn = first.map(|at| *turns.at(at.to_ecef())).unwrap_or_default();
+            let (is_held, festival) = (turn.has_market, turn.festival.map(|held| held.festival));
             let near_m = self
                 .shops
                 .get(stalls.clone())
@@ -231,7 +234,6 @@ impl Town {
                 market.seen = (near_m < APPEAR_WITHIN_M).then_some(is_held);
             }
             if puts_out {
-                let first = self.shops.get(stalls.start).map(|unit| unit.counter);
                 put_out = first.map(|at| (stalls.len(), at));
                 self.stock_for(index, festival);
                 let solid = self.put_stalls_out(stalls, (stages, festival), physics, world);

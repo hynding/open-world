@@ -3,7 +3,7 @@
 //!
 //! A plant has so many to pick in a day, and as many again the next day. By day somebody kneels
 //! at the bed of some houses and cuts flowers, and has a word for whoever picks theirs. What
-//! was picked is forgotten with the session.
+//! was picked is kept with the world.
 
 use super::offered::{FLOWERS_M, Sight};
 use super::{PlayServer, Player};
@@ -16,7 +16,7 @@ use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, StandIn};
+use ow_session::{Appearance, StandIn, TakenFrom, TakenPlace};
 use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 
@@ -162,19 +162,14 @@ pub(super) struct Flowers {
     /// What each player has in reach: the plant, its kind as a number among [`KINDS`], and
     /// where it is.
     in_reach: BTreeMap<PeerId, (PlantKey, usize, DVec3)>,
-    /// By plant: the day of the last one, counted from 1970, and how many that day.
-    picked: BTreeMap<PlantKey, (i64, u32)>,
     gardeners: BTreeMap<(TileId, u32), Gardener>,
     watch: FlowerWatch,
 }
 
-impl Flowers {
-    fn picked_on(&self, plant: PlantKey, day: i64) -> u32 {
-        match self.picked.get(&plant) {
-            Some((last, count)) if *last == day => *count,
-            _ => 0,
-        }
-    }
+/// A plant as a place that flowers are taken from.
+fn place_of((tile, building, number): PlantKey) -> TakenPlace {
+    let building = building.map_or(0, |building| u64::from(building) + 1);
+    TakenPlace::in_tile(TakenFrom::Plant, tile, building << 32 | u64::from(number))
 }
 
 /// Chances that hang on some numbers alone.
@@ -220,7 +215,7 @@ impl PlayServer {
                 if let Some(away_m) = reach_m(foot, here)
                     && away_m < REACH_M
                     && nearest.is_none_or(|(least, _)| away_m < least)
-                    && self.flowers.picked_on(plant, day) < most
+                    && self.takings.on(place_of(plant), day) < most
                 {
                     nearest = Some((away_m, (plant, kind, foot)));
                 }
@@ -422,8 +417,7 @@ impl PlayServer {
         if added.is_err() {
             return true;
         }
-        let count = self.flowers.picked_on(plant, day) + 1;
-        self.flowers.picked.insert(plant, (day, count));
+        self.takings.take(place_of(plant), day);
         self.flowers.in_reach.remove(&peer);
         self.flowers.watch.picked += 1;
         self.noise.make(NoiseKind::Snip, foot, 0.0);

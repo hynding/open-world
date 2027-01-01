@@ -1104,6 +1104,22 @@ mod tests {
     }
 
     #[test]
+    fn whoever_builds_wears_a_hard_hat_trousers_and_boots() {
+        for shirt in crate::play::BUILDER_COLORS {
+            for looks in (0..60).map(|id| Looks::of(id).dressed_in(shirt)) {
+                assert_eq!(looks.hat(), Hat::Cap);
+                let hat = looks.color(Cloth::Helmet, shirt);
+                assert!(hat[0] > 0.7, "{hat:?}");
+                assert_eq!(looks.bottom(), Bottom::Trousers);
+                assert_eq!(looks.footwear(), Footwear::Boots);
+                assert!(!Part::all(looks).any(|(worn, _)| worn == Part::Skirt));
+            }
+        }
+        let others = (0..60).map(|id| Looks::of(id).dressed_in([0.7, 0.2, 0.2, 1.0]));
+        assert!(others.filter(|looks| looks.hat() == Hat::Bare).count() > 20);
+    }
+
+    #[test]
     fn people_look_different_and_always_the_same() {
         assert_eq!(Looks::of(17), Looks::of(17));
         let mut seen: Vec<Looks> = (0..40).map(Looks::of).collect();

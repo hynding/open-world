@@ -420,7 +420,7 @@ impl PlayServer {
                     ),
                 );
                 if let Some(player) = owner.and_then(|owner| self.players.get_mut(&owner)) {
-                    let words = format!("There is no room for the {} here", prop.kind.word());
+                    let words = format!("There is no room for the {} here", prop.kind.name());
                     let until = context.clock.simulated_seconds() + TOLD_FOR_S;
                     player.said = Some((words, until));
                 }
