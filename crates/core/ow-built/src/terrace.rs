@@ -5,7 +5,7 @@ use crate::fittings::{Fitting, FittingKind, nearest};
 use crate::lights::{Clear, ON_FOOT_LIGHTS_M, ON_FOOT_OUT_M};
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, linear, ring};
 use crate::paint::{PAINT_FROM_LEVEL, PAVEMENT_DROP_M, Plan, is_street_on_foot};
-use crate::shopfront::{AWNING_M, each_front};
+use crate::shopfront::{AWNING_M, Awning, each_front};
 use crate::street_room::StreetRoom;
 use crate::tile::{BuiltTile, GeoPoint, Place, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -297,6 +297,28 @@ pub(crate) fn flowers_of(number: u32) -> [u8; 3] {
     FLOWERS.get(kind).copied().unwrap_or(LEAVES)
 }
 
+/// The room the parasols over the tables among some `fittings` take up, for whatever must not
+/// look through their cloth.
+pub fn parasols(fittings: &[Fitting]) -> impl Iterator<Item = Awning> {
+    let tables = fittings
+        .iter()
+        .filter(|fitting| fitting.kind == FittingKind::CafeTable);
+    tables.map(|table| {
+        let site = Site::at(table.point, f64::from(table.base_m));
+        let (low_m, high_m, wide_m) = CANOPY_M;
+        let middle_m = f64::midpoint(low_m, high_m);
+        let middle = site.world(0.0, 0.0, middle_m);
+        Awning {
+            middle,
+            half: [
+                site.world(wide_m, 0.0, middle_m) - middle,
+                site.world(0.0, 0.0, high_m) - middle,
+                site.world(0.0, wide_m, middle_m) - middle,
+            ],
+        }
+    })
+}
+
 /// The parasol over a table with a number, seen from over and from under it.
 pub(crate) fn add_parasol(mesh: &mut BuiltMesh, site: &Site, number: u32, turn: f64) {
     let color = cloth_of(number);
@@ -415,6 +437,13 @@ mod tests {
         let mut numbers: Vec<u32> = tables.iter().map(|table| table.number).collect();
         numbers.dedup();
         assert_eq!(numbers.len(), tables.len());
+        // A look from a head under a parasol to a place behind and above is stopped by it.
+        let cloths: Vec<Awning> = parasols(&tables).collect();
+        assert_eq!(cloths.len(), tables.len());
+        let site = Site::at(tables[0].point, f64::from(tables[0].base_m));
+        let (head, above) = (site.world(0.4, 0.0, 1.6), site.world(0.9, 0.0, 3.0));
+        assert!(cloths[0].met(head, above).is_some());
+        assert!(cloths[0].met(head, site.world(4.0, 0.0, 1.9)).is_none());
         // None in the way, and none before a shop that sells something else.
         let near = before_a_cafe(8.0);
         assert!(street_tables(&near, &fittings(&near, &[]), &serves).is_empty());

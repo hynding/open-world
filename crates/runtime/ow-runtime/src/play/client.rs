@@ -67,7 +67,15 @@ const BACK_OUT_PER_S: f64 = 1.5;
 /// Nearer than this behind somebody who climbs the camera has no room, in metres, and how fast
 /// it goes round to the other side of them then, in radians per second.
 const CRAMPED_M: f64 = 1.6;
+/// In a storm drain the camera follows from this much lower, in metres, and looks down from
+/// behind no more steeply than this, in radians: the vault is a hand over their head.
+const DRAIN_LOWER_M: f64 = 0.35;
+const DRAIN_STEEPEST_RAD: f64 = 0.04;
 const ROUND_RAD_S: f64 = 3.0;
+/// Under a floating dock it follows from this much lower, in metres, and looks down no more
+/// steeply than this, in radians, or it would be over the planks that hide them.
+const DOCK_LOWER_M: f64 = 0.5;
+const DOCK_STEEPEST_RAD: f64 = 0.0;
 /// How far right of the player the camera looks past them while they talk to somebody or have
 /// something to throw in the hand, in metres, how quickly it goes there and back, in metres
 /// per second, and which share of its distance it keeps.
@@ -324,6 +332,8 @@ pub struct CameraRoom<'a> {
     /// How they lean out from behind something: more than 0 to the right of the view, less to
     /// its left and 0 while they do not.
     pub leans: f64,
+    /// Whether a floating dock is right over their head, in the water.
+    pub is_beneath: bool,
 }
 
 impl PlayControls {
@@ -844,6 +854,14 @@ impl PlayControls {
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,
         };
+        if activity == PlayerActivity::InDrain && rig.kind == CameraKind::ThirdPerson {
+            at.height_m -= DRAIN_LOWER_M;
+            rig.pitch_rad = rig.pitch_rad.max(-DRAIN_STEEPEST_RAD);
+        }
+        if room.is_beneath && !driving && rig.kind == CameraKind::ThirdPerson {
+            at.height_m -= DOCK_LOWER_M;
+            rig.pitch_rad = rig.pitch_rad.max(-DOCK_STEEPEST_RAD);
+        }
         // Far enough back to see where it goes, above all when it is backed.
         let step_m = TOW_M_S * room.elapsed_s.max(0.0);
         self.towed_m += (room.towed_m - self.towed_m).clamp(-step_m, step_m);
@@ -934,7 +952,8 @@ impl PlayControls {
         } else {
             CLOSE_M
         };
-        self.is_close = !free && activity == PlayerActivity::OnFoot && near_m < limit_m;
+        let on_foot = matches!(activity, PlayerActivity::OnFoot | PlayerActivity::InDrain);
+        self.is_close = !free && on_foot && near_m < limit_m;
         if !free {
             rig.distance_m *= self.drawn_out;
         }
@@ -987,6 +1006,7 @@ mod tests {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         }
     }
 
@@ -1032,6 +1052,7 @@ mod tests {
                 low_m: 0.0,
                 towed_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
             };
             let (eye, _, _) = controls.view(&followed, activity, &room);
             (place.latitude_rad - eye.latitude_rad) * 6_371_000.0
@@ -1068,11 +1089,38 @@ mod tests {
             low_m: 0.0,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
         };
         let followed = Transform::from_translation(place.to_ecef());
         let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
         let over_m = eye.height_m - place.height_m;
         assert!((1.5..2.15).contains(&over_m), "{over_m} m over the floor");
+    }
+
+    #[test]
+    fn whoever_walks_in_a_storm_drain_is_seen_from_behind() {
+        let mut controls = PlayControls::new(0.0);
+        controls.rig.pitch_rad = -0.5;
+        let feet = Geodetic::from_degrees(34.0, -118.5, 20.0);
+        let followed = Transform::from_translation(feet.to_ecef());
+        // A vault 2.15 m over the floor, which the camera keeps clear of by 0.24 m.
+        let vault = |from: Geodetic, to: Geodetic| {
+            let room_m = 21.91 - from.height_m;
+            let rises_m = to.height_m - from.height_m;
+            (rises_m > room_m)
+                .then(|| from.to_ecef().distance(to.to_ecef()) * (room_m / rises_m).max(0.0))
+        };
+        let room = CameraRoom {
+            wall_m: &vault,
+            ..open(&|_, _| Some(20.0))
+        };
+        let mut away_m = 0.0;
+        for _ in 0..40 {
+            let (eye, ..) = controls.view(&followed, PlayerActivity::InDrain, &room);
+            away_m = eye.to_ecef().distance(feet.to_ecef());
+            assert!(eye.height_m < 21.91);
+        }
+        assert!(away_m > 3.0, "{away_m}");
     }
 
     #[test]
@@ -1089,6 +1137,7 @@ mod tests {
                 looks_past: false,
                 low_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
                 towed_m,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &room);
@@ -1123,6 +1172,7 @@ mod tests {
                 low_m: 0.0,
                 towed_m: 0.0,
                 leans: 0.0,
+                is_beneath: false,
             };
             let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
             frame.to_local(eye.to_ecef()).x
@@ -1363,11 +1413,19 @@ mod tests {
             low_m: 0.6,
             towed_m: 0.0,
             leans: 0.0,
+            is_beneath: false,
             ..open(&ground)
         };
         let (crouched, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &low);
         let (upright, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &open(&ground));
         assert!((upright.height_m - crouched.height_m - 0.6).abs() < 0.01);
+        // Under a dock the camera stays in the water with them, below their head.
+        let beneath = CameraRoom {
+            is_beneath: true,
+            ..open(&ground)
+        };
+        let (under, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &beneath);
+        assert!(under.height_m < 30.0 + PERSON_FOCUS_M, "{}", under.height_m);
         let (eye, _, _) = controls.view(&followed, PlayerActivity::Driving, &open(&ground));
         assert!(behind(eye) > on_foot * 1.5);
 

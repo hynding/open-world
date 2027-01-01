@@ -212,7 +212,8 @@ impl PlayServer {
             return None;
         }
         let depth = self.sea_depth_m(player.place)?;
-        (depth <= rules.catch_depth_m && depth > rules.end_depth_m)
+        let is_surf = depth <= rules.catch_depth_m && depth > rules.end_depth_m;
+        (is_surf && self.has_surf_at(player.place))
             .then(|| "Paddle for the beach as a wave reaches you".to_owned())
     }
 
@@ -247,7 +248,7 @@ impl PlayServer {
                     continue;
                 };
                 let face = rules.face_m(depth);
-                if face < RIDGE_FROM_M {
+                if face < RIDGE_FROM_M || !self.has_surf_at(at) {
                     continue;
                 }
                 tallest = tallest.max(face);
@@ -317,7 +318,7 @@ impl PlayServer {
             let last = player.surfed;
             if let Some(ride) = rules
                 .catches(east, north, depth, heading, seconds)
-                .filter(|ride| Some(ride.number) != last)
+                .filter(|ride| Some(ride.number) != last && self.has_surf_at(player.place))
             {
                 self.surf.watch.rides += 1;
                 self.surf.watch.last_caught_depth_m = depth;

@@ -1151,6 +1151,13 @@ impl PlayServer {
         grip.left_s -= dt;
         if has_broken || (grip.left_s <= 0.0 && !officer.takes_in) {
             officer.grip = None;
+            // Or the word that they are held would stay when they no longer are.
+            if let Some(player) = self.players.get_mut(&officer.peer)
+                && let Some((told, _)) = player.said.as_mut()
+                && !has_broken
+            {
+                "The officer lets you go.".clone_into(told);
+            }
             return has_broken;
         }
         // An arm's length off, face to face.

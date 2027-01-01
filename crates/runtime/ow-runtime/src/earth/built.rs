@@ -35,10 +35,10 @@ use ow_built::{
     add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
     cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings_in,
     gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
-    is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, paved_areas,
-    paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts, street_lights_in,
-    street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
-    trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, parasols,
+    paved_areas, paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts,
+    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
+    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{InnerWall, Stage};
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
@@ -332,7 +332,7 @@ pub(crate) struct DrawnBuilt {
     /// Those of its shops that are being fitted out to open soon: a place in the doorway of each,
     /// in Earth-centred metres.
     fitted_out: Vec<DVec3>,
-    /// The awnings over its shops, and its balconies.
+    /// The awnings over its shops, its balconies, and the parasols over its tables.
     awnings: Awnings,
     /// The rooms of its shops.
     rooms: Vec<Room>,
@@ -2294,6 +2294,7 @@ const FINDING: [Act<Making>; 8] = [
     |making| {
         let mut awnings = shop_awnings(&making.tile);
         awnings.extend(balconies(&making.tile));
+        awnings.extend(parasols(&making.things));
         making.found.awnings = Awnings::new(awnings);
     },
     |making| making.doors = house_doors(&making.tile),
@@ -3592,6 +3593,16 @@ impl BuiltLayer {
                 )
             })
             .max_by(f64::total_cmp)
+    }
+
+    /// Whether a floating dock that is being drawn is over the water at a latitude and
+    /// longitude, in radians.
+    pub(crate) fn has_dock_over(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        self.tiles.held().any(|(id, drawn, shown)| {
+            shown
+                && id.bounds().contains(latitude_rad, longitude_rad)
+                && ow_built::is_under_dock(&drawn.areas, latitude_rad, longitude_rad)
+        })
     }
 
     /// How far from one place towards another the first wall, roof or awning

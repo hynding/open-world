@@ -613,6 +613,9 @@ core crate, and any exception to the engineering standards.
 | [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
 | [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
 | [1390](1390-names-give-way-to-what-a-player-is-told.md) | The names of streets and shops give way to what a player is told |
+| [1400](1400-the-camera-keeps-to-the-middle-of-a-storm-drain.md) | The camera keeps to the middle of a storm drain |
+| [1401](1401-waves-and-rips-are-for-open-shores.md) | Waves and rip currents are for open shores |
+| [1402](1402-nobody-swims-up-through-what-floats-over-them.md) | Nobody swims up through what floats over them |
 | [1410](1410-stunts-come-from-how-a-thing-rides.md) | Stunts come from how a thing rides, and are measured beside it |
 | [1411](1411-trouble-in-the-streets-uses-what-is-there.md) | Trouble in the streets uses the drivers, crews and figures that are there |
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |

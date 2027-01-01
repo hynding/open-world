@@ -44,6 +44,8 @@ const TAKEN_AWAY_M: f64 = 4.0;
 const WAYS: u32 = 24;
 /// How long somebody reads what they have found, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
+/// What is said of a cover that cannot be lifted.
+const HEAVY: &str = "Something heavy stands on the cover.";
 /// How many degrees of latitude are a metre, about, for a first look at what is near.
 const DEGREES_A_M: f64 = 1.0 / 110_000.0;
 const SECONDS_PER_DAY: f64 = 86_400.0;
@@ -431,7 +433,13 @@ impl PlayServer {
         let (Some(top), Some(player)) = (top.map(|it| it.top), self.players.get(&peer)) else {
             return false;
         };
-        if is_flooded || self.is_under_something(top, player, physics) {
+        if is_flooded {
+            return true;
+        }
+        if self.is_under_something(top, player, physics) {
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.said = Some((HEAVY.to_owned(), seconds + TOLD_FOR_S));
+            }
             return true;
         }
         let below = Below {
@@ -519,8 +527,7 @@ impl PlayServer {
         };
         if self.is_under_something(top, player, context.ports.physics.as_ref()) {
             if let Some(player) = self.players.get_mut(&peer) {
-                let said = "Something heavy stands on the cover.".to_owned();
-                player.said = Some((said, seconds + TOLD_FOR_S));
+                player.said = Some((HEAVY.to_owned(), seconds + TOLD_FOR_S));
             }
             return;
         }

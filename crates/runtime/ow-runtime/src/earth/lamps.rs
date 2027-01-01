@@ -58,6 +58,10 @@ const DRAIN_LUMENS: f32 = 2_200.0;
 /// How many times as much they give by day, to an eye that is used to daylight.
 const DRAIN_DAY_TIMES: f32 = 400.0;
 const DRAIN_REACH_M: f32 = 22.0;
+/// What whoever is down there carries to see by between the lamps: its light as a share of
+/// that of a lamp, and how far it reaches, in metres.
+const CARRIED_SHARE: f32 = 1.2;
+const CARRIED_REACH_M: f32 = 16.0;
 const TUNNEL_COLOR: [f32; 3] = [1.0, 0.88, 0.7];
 /// How far under a lamp of a tunnel its light starts, in metres.
 const UNDER_CEILING_M: f64 = 0.5;
@@ -291,19 +295,24 @@ impl StreetLamps {
             });
         // The lamps in the storm drains burn as weakly by day as by night, and the eye is used
         // to the one or the other.
-        let in_drains = (drains
-            .lamps_near(eye, DRAINS_WITHIN_M, DRAIN_LIGHTS)
-            .into_iter())
-        .map(|lamp| LightDesc {
-            kind: LightKind::Point {
-                power_lumens: DRAIN_LUMENS * (1.0 + (DRAIN_DAY_TIMES - 1.0) * bright(sky)),
-                range_m: DRAIN_REACH_M,
-            },
-            color: TUNNEL_COLOR,
-            transform: Transform::from_translation(lamp),
-            shadows_to_m: 0.0,
-            mask: None,
-        });
+        let lamps_below = drains.lamps_near(eye, DRAINS_WITHIN_M, DRAIN_LIGHTS);
+        let carried = drains
+            .holds(eye)
+            .then_some((eye, CARRIED_SHARE, CARRIED_REACH_M));
+        let in_drains = (lamps_below.into_iter().map(|at| (at, 1.0, DRAIN_REACH_M)))
+            .chain(carried)
+            .map(|(lamp, share, range_m)| LightDesc {
+                kind: LightKind::Point {
+                    power_lumens: share
+                        * DRAIN_LUMENS
+                        * (1.0 + (DRAIN_DAY_TIMES - 1.0) * bright(sky)),
+                    range_m,
+                },
+                color: TUNNEL_COLOR,
+                transform: Transform::from_translation(lamp),
+                shadows_to_m: 0.0,
+                mask: None,
+            });
         // The lamps among what players and mods put down.
         let most = if on { PLACED_LIGHTS } else { 0 };
         let placed = landmarks

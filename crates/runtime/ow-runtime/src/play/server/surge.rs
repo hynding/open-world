@@ -190,9 +190,9 @@ const LOOKS_M: f64 = 40.0;
 /// Ground that climbs less than this lies level: water has no way to run
 /// over it, in metres up for each metre along.
 const LEVEL_BELOW: f64 = 0.002;
-/// How far out to sea there has to be water for the current of the tide to run at a place, in
-/// metres: none does in a harbour.
-const OPEN_FOR_M: [f64; 2] = [150.0, 400.0];
+/// How far out to sea there has to be water for the waves of the sea and its currents to come to
+/// a place, in metres: none do in a harbour.
+const OPEN_FOR_M: [f64; 3] = [150.0, 400.0, 800.0];
 /// Where the sea is shallower than this the current of the tide follows the shore, in metres.
 const FOLLOWS_SHORE_M: f64 = 12.0;
 
@@ -203,8 +203,12 @@ impl Inflow {
         let Some(depth_m) = sea_depth_m(place, ground, level_m) else {
             return DVec3::ZERO;
         };
-        let drift = self.drift(place, depth_m);
-        let floods_m_s = self.stream.floods_m_s(&self.tide, depth_m);
+        let (drift, floods_m_s) = if self.is_open(place, ground, level_m) {
+            let floods_m_s = self.stream.floods_m_s(&self.tide, depth_m);
+            (self.drift(place, depth_m), floods_m_s)
+        } else {
+            (Drift::default(), 0.0)
+        };
         if self.rises_m_s == 0.0 && drift == Drift::default() && floods_m_s == 0.0 {
             return DVec3::ZERO;
         }
@@ -226,14 +230,9 @@ impl Inflow {
         let stream = if floods_m_s == 0.0 {
             DVec3::ZERO
         } else {
-            // The open sea is to the left of the way the tide floods.
             let (east, north) = self.stream.floods_toward();
-            let is_open = OPEN_FOR_M.iter().all(|far_m| {
-                height_m(-north * far_m, -east * far_m).is_none_or(|bed_m| bed_m < level_m)
-            });
             let along = DVec3::new(east, 0.0, -north) * floods_m_s;
             match ashore {
-                _ if !is_open => DVec3::ZERO,
                 // Water does not run into a beach.
                 Some(ashore) => {
                     let near = (1.0 - depth_m / FOLLOWS_SHORE_M).clamp(0.0, 1.0);
@@ -248,6 +247,13 @@ impl Inflow {
         let runs_m_s = self.rules.inflow_m_s(self.rises_m_s, climb, depth_m);
         let right = DVec3::new(-ashore.z, 0.0, ashore.x);
         stream + ashore * (runs_m_s - drift.out_m_s) + right * drift.along_m_s
+    }
+
+    /// Whether the open sea lies before a place, with the sea at `level_m`: the way the waves
+    /// come from there is water. What is not known counts as water.
+    pub(super) fn is_open(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> bool {
+        let bed_m = |latitude_rad, longitude_rad| ground.height_m(latitude_rad, longitude_rad);
+        lies_open(place, self.surf.toward(), level_m, &bed_m)
     }
 
     /// What the breaking waves make of the water at a place where the sea is `depth_m` metres
@@ -278,6 +284,9 @@ impl Inflow {
     /// How fast the breaking waves carry the water at a place out to sea, in metres per second,
     /// with the sea at `level_m`.
     pub(super) fn out_m_s(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> f64 {
+        if !self.is_open(place, ground, level_m) {
+            return 0.0;
+        }
         sea_depth_m(place, ground, level_m).map_or(0.0, |m| self.drift(place, m).out_m_s)
     }
 
@@ -286,6 +295,23 @@ impl Inflow {
     pub(super) fn pulls_out(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> bool {
         self.out_m_s(place, ground, level_m) >= self.rips.tells_from_m_s
     }
+}
+
+/// Whether there is water before a place as far as [`OPEN_FOR_M`], with the sea at `level_m`.
+/// `toward` is the way the waves run, as shares of a metre east and north, and `bed_m` how high
+/// the ground is at a latitude and longitude in radians, in metres, where that is known.
+fn lies_open(
+    place: Geodetic,
+    (east, north): (f64, f64),
+    level_m: f64,
+    bed_m: &dyn Fn(f64, f64) -> Option<f64>,
+) -> bool {
+    let frame = LocalFrame::at(place);
+    OPEN_FOR_M.iter().all(|far_m| {
+        let out = DVec3::new(-east * far_m, 0.0, north * far_m);
+        let to = Geodetic::from_ecef(frame.to_world(out));
+        bed_m(to.latitude_rad, to.longitude_rad).is_none_or(|bed_m| bed_m < level_m)
+    })
 }
 
 /// How deep the sea is at a place with its surface at `level_m`, in metres, if the ground is
@@ -302,6 +328,12 @@ impl PlayServer {
     pub(super) fn sea_runs_m_s(&self, place: Geodetic) -> DVec3 {
         let level_m = self.config.ocean.level_m();
         self.surges.inflow.at(place, &self.ground, level_m)
+    }
+
+    /// Whether waves come in from the open sea to a place: none do in a harbour.
+    pub(super) fn has_surf_at(&self, place: Geodetic) -> bool {
+        let level_m = self.config.ocean.level_m();
+        self.surges.inflow.is_open(place, &self.ground, level_m)
     }
 
     /// How fast a rip current runs out to sea at a place, in metres per second.
@@ -529,5 +561,28 @@ impl PlayServer {
             "Tsunami advisory: leave the beach and the water, and get to higher ground.",
             seconds + TOLD_FOR_S * 2.0,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn waves_come_to_an_open_beach_and_not_into_a_harbour() {
+        // Waves run east, to a shore that lies north and south. A harbour south of the
+        // beach has a mole 120 to 200 m out.
+        let beach = Geodetic::from_degrees(34.01, -118.49, 0.0);
+        let harbour = Geodetic::from_degrees(33.99, -118.49, 0.0);
+        let bed_m = |latitude_rad: f64, longitude_rad: f64| {
+            let out_m = (beach.longitude_rad - longitude_rad) * 5_290_000.0;
+            let is_mole = latitude_rad < 34.0_f64.to_radians() && (120.0..200.0).contains(&out_m);
+            Some(if is_mole || out_m < -5.0 { 3.0 } else { -4.0 })
+        };
+        assert!(lies_open(beach, (1.0, 0.0), 0.0, &bed_m));
+        assert!(!lies_open(harbour, (1.0, 0.0), 0.0, &bed_m));
+        // With the mole under water the sea comes in.
+        assert!(lies_open(harbour, (1.0, 0.0), 3.5, &bed_m));
+        assert!(lies_open(harbour, (1.0, 0.0), 0.0, &|_, _| None));
     }
 }

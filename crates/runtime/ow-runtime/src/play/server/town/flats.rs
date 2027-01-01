@@ -879,7 +879,12 @@ impl PlayServer {
             let waits = lift.at == storey
                 && !lift.called.is_empty()
                 && (self.players.values()).any(|other| block.is_in_way(other.place));
-            return Some(if waits { IN_WAY } else { CHOOSE }.to_owned());
+            return Some(if waits {
+                IN_WAY.to_owned()
+            } else {
+                // In the lift there is nothing to see of where it has come to.
+                format!("{}. {CHOOSE}", name_of(Stop::Storey(storey)))
+            });
         }
         if is_there && lift.open > 0.5 {
             return None;
