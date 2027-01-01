@@ -144,6 +144,91 @@ pub(crate) fn push_hole(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32
     }
 }
 
+/// How far over a hole lies what shows in it, and how far the edges of rock stand out more, as
+/// shares of its rim, and how much more light both get than the earth there.
+const FLOOR_OVER: f32 = 0.1;
+const ROCK_JUTS: f32 = 0.35;
+const FLOOR_LIT: (f32, f32) = (1.5, 2.6);
+/// The rings of the floor of a hole, as shares of how far across it is.
+const FLOOR: [f32; 4] = [1.0, 0.94, 0.55, 0.0];
+
+/// How high a hole is and how much light reaches it at a place, as shares; see [`BOWL`].
+fn bowl_at(out: f32) -> (f32, f32) {
+    for pair in BOWL.windows(2) {
+        let [outer, inner] = pair else { continue };
+        if out >= inner.0 {
+            let along = ((outer.0 - out) / (outer.0 - inner.0)).clamp(0.0, 1.0);
+            let of = |from: f32, to: f32| from + (to - from) * along;
+            return (of(outer.1, inner.1), of(outer.2, inner.2));
+        }
+    }
+    (0.0, 1.0)
+}
+
+/// Adds another soil, or rock, that shows lower down in a hole: `size.x` is how far across the
+/// hole is, `size.y` how high its rim stands and `size.z` how far across this is, in metres.
+pub(crate) fn push_hole_floor(
+    mesh: &mut MeshData,
+    size: Vec3,
+    (floor, is_rock): (f32, bool),
+    color: [f32; 4],
+) {
+    let share = (size.z / size.x.max(1e-3)).clamp(0.0, 1.0);
+    let mut rng = SeededRng::new(0x66_6c6f_6f72);
+    let (juts, lit) = if is_rock {
+        (ROCK_JUTS, FLOOR_LIT.1)
+    } else {
+        (0.0, FLOOR_LIT.0)
+    };
+    let rings: Vec<Vec<(Vec3, [f32; 4])>> = FLOOR
+        .into_iter()
+        .enumerate()
+        .map(|(ring, out)| {
+            let middle = rng.next_f64() as f32;
+            (0..HOLE_SIDES)
+                .map(|side| {
+                    let turn = side as f32 / HOLE_SIDES as f32 * std::f32::consts::TAU;
+                    let uneven = 1.0 - (rng.next_f64() * HOLE_UNEVEN * 2.0) as f32;
+                    let reach = if ring < 2 {
+                        out * share * uneven
+                    } else {
+                        out * share
+                    };
+                    let (up, light) = bowl_at(reach);
+                    let jut = if out > 0.0 {
+                        rng.next_f64() as f32
+                    } else {
+                        middle
+                    };
+                    // Its edge goes into the earth round it.
+                    let up = if ring == 0 {
+                        0.0
+                    } else {
+                        up + FLOOR_OVER + jut * juts
+                    };
+                    let at = Vec3::new(
+                        turn.sin() * reach * size.x * 0.5,
+                        floor + up * size.y,
+                        turn.cos() * reach * size.x * 0.5,
+                    );
+                    (at, shade(color, (light * lit).min(1.0)))
+                })
+                .collect()
+        })
+        .collect();
+    for pair in rings.windows(2) {
+        let [outer, inner] = pair else { continue };
+        let along = outer.iter().zip(outer.iter().cycle().skip(1));
+        let above = inner.iter().zip(inner.iter().cycle().skip(1));
+        for ((a, b), (c, d)) in along.zip(above) {
+            facet(mesh, [a.0, b.0, d.0], [a.1, b.1, d.1]);
+            if c.0 != d.0 {
+                facet(mesh, [a.0, d.0, c.0], [a.1, d.1, c.1]);
+            }
+        }
+    }
+}
+
 /// The rings of a round pile from its foot to its top: how far out each is and how high,
 /// as shares of its radius and its height. Loose sand keeps one slope, and only the top is
 /// blunt.
