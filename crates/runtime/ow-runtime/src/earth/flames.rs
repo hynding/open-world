@@ -70,7 +70,7 @@ const WISPS: usize = 16;
 const WISP_S: f32 = 2.6;
 const WISP_M: f32 = 0.55;
 /// The same of the smoke of food that cooks.
-const COOKING_HIDES: f32 = 1.5;
+const COOKING_HIDES: f32 = 2.4;
 /// How much more of what is behind it steam hides than gas does.
 const STEAM_HIDES: f32 = 2.8;
 
