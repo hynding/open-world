@@ -88,6 +88,7 @@ pub use camp::CampWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
 pub use deliveries::DeliveryWatch;
+pub(super) use deliveries::GOODS;
 pub use doings::DailyWatch;
 pub use fares::FareWatch;
 pub(super) use fares::Shift;
@@ -109,10 +110,12 @@ pub use nights::NightWatch;
 pub use parties::GroupWatch;
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
+pub(super) use quarrels::PROMPT as QUARREL_PROMPT;
 pub use quarrels::QuarrelWatch;
 pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
+pub(super) use rounds::ORDER;
 pub use rounds::RoundWatch;
 pub use shutters::ShutterWatch;
 pub(crate) use sites::BUILDER_COLORS;
@@ -124,7 +127,7 @@ pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
 pub(crate) use wheel::WHEEL_HEADING;
-pub(super) use work::Errand;
+pub(super) use work::{Errand, PARCEL};
 
 use self::street_turns::StreetTurns;
 use super::offered::{PERSON_M, Sight};
@@ -168,7 +171,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
-use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
+use ow_session::{Appearance, PlayerInput, PrimitiveShape, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use parties::Party;
 use riders::{AtStop, Rider};
@@ -292,6 +295,8 @@ const KEEPER_SALT: u64 = 0x6b65_6570_6572;
 pub(super) enum Panel {
     /// Nothing.
     Closed,
+    /// What the player's launcher hangs on things, and what was last said about it.
+    Lifters { said: String },
     /// The shelves of a shop, and what its keeper last said.
     Shop {
         shop: usize,
@@ -712,6 +717,9 @@ pub(super) struct Town {
     /// The numbers of the people who are in a shop to be served by a player.
     customers: Vec<u64>,
     thieves: thieves::Thieves,
+    /// Those whom nobody is blamed for stopping, by their numbers: they are after something
+    /// that a mission has players keep whole.
+    fair_game: std::collections::BTreeSet<u64>,
     /// How people remember what was done to them.
     regard: RegardRules,
     /// How music is played on the streets.
@@ -790,9 +798,9 @@ pub(super) struct Town {
     /// The stages that can be put up.
     concerts: Vec<Concert>,
     /// The bars that are open late, the goods that are brought to shops, and who quarrels.
-    nights: nights::Nights,
-    deliveries: deliveries::Deliveries,
-    quarrels: quarrels::Quarrels,
+    pub(super) nights: nights::Nights,
+    pub(super) deliveries: deliveries::Deliveries,
+    pub(super) quarrels: quarrels::Quarrels,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
     /// The footpaths that are being looked over for where one can be.
@@ -1109,6 +1117,7 @@ impl Town {
             trade,
             customers: Vec::new(),
             thieves: thieves::Thieves::new(theft),
+            fair_game: std::collections::BTreeSet::new(),
             regard,
             street,
             street_watch: StreetWatch::default(),
@@ -2667,6 +2676,10 @@ impl PlayServer {
             .filter(|(_, player)| player.panel == Panel::Job && self.is_in_talk(player))
             .map(|(peer, _)| *peer)
             .collect();
+        let with_lifters: Vec<PeerId> = (self.players.iter())
+            .filter(|(peer, player)| self.minds_lifters(**peer, player))
+            .map(|(peer, _)| *peer)
+            .collect();
         let by_friend: Vec<PeerId> = (self.players.iter())
             .filter(|(peer, player)| self.is_by_friend(**peer, player))
             .map(|(peer, _)| *peer)
@@ -2691,6 +2704,7 @@ impl PlayServer {
                     true
                 }
                 Panel::Job => talking.contains(peer),
+                Panel::Lifters { .. } => with_lifters.contains(peer),
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
                 Panel::Friend { .. } => by_friend.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
@@ -2896,7 +2910,13 @@ impl PlayServer {
     }
 
     /// Acts on a line chosen from the open panel: 0 closes it.
-    pub(super) fn choose(&mut self, peer: PeerId, choice: u8, context: &mut ServerContext<'_>) {
+    pub(super) fn choose(
+        &mut self,
+        peer: PeerId,
+        input: &PlayerInput,
+        context: &mut ServerContext<'_>,
+    ) {
+        let choice = input.choice;
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -2916,6 +2936,7 @@ impl PlayServer {
             }
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Job => self.answer_job(peer, line, context),
+            Panel::Lifters { .. } => self.choose_lifters(peer, line, input, context),
             Panel::Friend { friend, page, .. } => {
                 self.hand_to_friend(peer, (friend, page), line, context);
             }
@@ -3257,7 +3278,7 @@ impl PlayServer {
         if let Some(prompt) = self.shutter_prompt(player.place) {
             return Some(prompt);
         }
-        if let Some(prompt) = self.quarrel_prompt(player) {
+        if let Some(prompt) = self.quarrel_prompt(player, seconds) {
             return Some(prompt);
         }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
@@ -3300,7 +3321,7 @@ impl PlayServer {
             ));
         }
         let is_said = |words: Option<String>| words.is_some_and(|words| words == prompt);
-        if is_said(self.quarrel_prompt(player)) {
+        if prompt == QUARREL_PROMPT {
             return self.quarrel_sight(player);
         }
         if is_said(self.shutter_prompt(player.place))
@@ -3330,6 +3351,7 @@ impl PlayServer {
             Panel::OfMod { index, panel } => self.mod_panel_lines(peer, (*index, *panel)),
             Panel::Closed => Vec::new(),
             Panel::Job => self.job_lines(player),
+            Panel::Lifters { said } => self.lifter_lines(peer, said),
             Panel::Friend { friend, said, page } => self.friend_lines(player, *friend, said, *page),
             Panel::Ask { whom, page, said } => self.asking_lines_of(*whom, *page, said),
             Panel::Car { car } => self.car_panel_lines(player, *car),

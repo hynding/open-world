@@ -141,6 +141,8 @@ pub struct Around {
     pub fountains: Vec<DVec3>,
     /// The dust devils near by, in Earth-centred metres.
     pub whirls: Vec<DVec3>,
+    /// The feet of the waterspouts about, in Earth-centred metres.
+    pub waterspouts: Vec<DVec3>,
     /// The bells of the churches about, in Earth-centred metres.
     pub bells: Vec<DVec3>,
     /// The shops near by that are being fitted out to open soon, in Earth-centred metres.
@@ -188,6 +190,7 @@ impl Default for Around {
             run_up: None,
             fountains: Vec::new(),
             whirls: Vec::new(),
+            waterspouts: Vec::new(),
             bells: Vec::new(),
             fitted_out: Vec::new(),
             works: Vec::new(),

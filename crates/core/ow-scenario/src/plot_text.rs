@@ -2,9 +2,10 @@
 
 use crate::parse::{at_end, deck, deck_words, goal, goal_words, number, positive, spot};
 use crate::plot::LEAVE;
+use crate::plot_goals::object;
 use crate::{
-    Answer, Effect, Ending, Failure, Happening, Member, Need, Next, Plot, Pose, Scenario, Step,
-    Talk, Thing, Way, When,
+    Answer, Effect, Ending, Failure, Happening, Member, Need, Next, Object, Plot, Pose, Scenario,
+    Sight, Step, Talk, Task, Team, Thing, Way, When,
 };
 use ow_weather::WeatherKind;
 
@@ -14,6 +15,7 @@ enum Last {
     Step(usize),
     Answer(usize, usize),
     Way(usize, usize),
+    Task(usize, usize),
     When(usize),
     End(usize),
 }
@@ -55,7 +57,7 @@ fn halves(rest: &str) -> Result<(&str, String), String> {
 }
 
 /// How many of something, 1 if it does not say.
-fn count(word: Option<&str>) -> Result<u32, String> {
+pub(crate) fn count(word: Option<&str>) -> Result<u32, String> {
     match word {
         None => Ok(1),
         Some(word) => match word.parse::<u32>() {
@@ -164,6 +166,13 @@ fn effect(plot: &Plot, rest: &str) -> Result<Effect, String> {
             Effect::Hour(hour)
         }
         "event" => Effect::Happen(happening(&mut words)?),
+        "score" => {
+            let word = words.next().ok_or("the number of points is missing")?;
+            let points = word.parse::<i64>();
+            Effect::Score(points.map_err(|_| format!("{word:?} is not how many points"))?)
+        }
+        "raid" => Effect::Raid(member(plot, words.next())?, object(plot, words.next())?),
+        "break" => Effect::Break(object(plot, words.next())?),
         other => return Err(format!("nothing is known of doing {other:?}")),
     };
     at_end(&mut words)?;
@@ -257,6 +266,18 @@ impl PlotReader {
                     like,
                 });
             }
+            "sight" => self.sight(rest)?,
+            "object" => self.object(rest)?,
+            "team" => {
+                let (words, text) = halves(rest)?;
+                let mut words = words.split_whitespace();
+                let id = name(words.next(), "the word the team goes by")?;
+                at_end(&mut words)?;
+                if self.plot.teams.iter().any(|team| team.id == id) {
+                    return Err(format!("there are two called {id:?}"));
+                }
+                self.plot.teams.push(Team { id, name: text });
+            }
             "hail" => rest.clone_into(&mut self.plot.hail),
             "from" => {
                 let mut words = rest.split_whitespace();
@@ -318,6 +339,26 @@ impl PlotReader {
                 self.leads.push((last, to, line));
                 self.last = Some(last);
             }
+            "task" => {
+                let index = steps.len().wrapping_sub(1);
+                let (words, text) = halves(rest)?;
+                let (goal, function) = goal(words, &self.plot)?;
+                if matches!(
+                    goal,
+                    crate::Goal::Talk(_) | crate::Goal::Script | crate::Goal::Tasks(_)
+                ) {
+                    return Err("a task cannot be a talk, a script or tasks".to_owned());
+                }
+                let step = self.step_before(steps)?;
+                step.tasks.push(Task {
+                    text,
+                    goal,
+                    function,
+                    needs: Vec::new(),
+                    effects: Vec::new(),
+                });
+                self.last = Some(Last::Task(index, step.tasks.len() - 1));
+            }
             "when" => {
                 if !steps.is_empty() {
                     return Err("a `when` stands before the first step".to_owned());
@@ -360,6 +401,10 @@ impl PlotReader {
                         .get_mut(step)
                         .and_then(|step| step.ways.get_mut(way))
                         .map(|way| &mut way.effects),
+                    Some(Last::Task(step, task)) => steps
+                        .get_mut(step)
+                        .and_then(|step| step.tasks.get_mut(task))
+                        .map(|task| &mut task.effects),
                     Some(Last::When(when)) => {
                         (self.plot.whens.get_mut(when)).map(|when| &mut when.effects)
                     }
@@ -382,10 +427,14 @@ impl PlotReader {
                     Some(Last::When(when)) => {
                         (self.plot.whens.get_mut(when)).map(|when| &mut when.needs)
                     }
+                    Some(Last::Task(step, task)) => steps
+                        .get_mut(step)
+                        .and_then(|step| step.tasks.get_mut(task))
+                        .map(|task| &mut task.needs),
                     _ => None,
                 };
                 needs
-                    .ok_or("only an answer or a `when` needs something")?
+                    .ok_or("only an answer, a `task` or a `when` needs something")?
                     .push(need);
             }
             "end" | "fail" => {
@@ -408,6 +457,75 @@ impl PlotReader {
             _ => return Ok(false),
         }
         Ok(true)
+    }
+
+    /// Reads the rest of a `sight` line.
+    fn sight(&mut self, rest: &str) -> Result<(), String> {
+        let (words, text) = halves(rest)?;
+        let mut words = words.split_whitespace();
+        let id = self.new_name(words.next())?;
+        let latitude_deg = number(words.next(), "the latitude in degrees")?;
+        let longitude_deg = number(words.next(), "the longitude in degrees")?;
+        let up_m = number(words.next(), "how high it is in metres")?;
+        let size_m = positive(words.next(), "how large it is in metres")?;
+        at_end(&mut words)?;
+        self.plot.sights.push(Sight {
+            id,
+            name: text,
+            latitude_deg,
+            longitude_deg,
+            up_m,
+            size_m,
+        });
+        Ok(())
+    }
+
+    /// Reads the rest of an `object` line.
+    fn object(&mut self, rest: &str) -> Result<(), String> {
+        let (words, text) = halves(rest)?;
+        let mut words = words.split_whitespace();
+        let id = self.new_name(words.next())?;
+        let model = name(words.next(), "the model it is")?;
+        let (latitude_deg, longitude_deg, heading_deg) = spot(&mut words)?;
+        let mut ahead = words.clone();
+        let broken = ahead.next() == Some("broken");
+        if broken {
+            words = ahead;
+        }
+        let mut ahead = words.clone();
+        let needs = if ahead.next() == Some("needs") {
+            words = ahead;
+            let item = words.next().ok_or("the item it takes is missing")?;
+            Some(item.to_owned())
+        } else {
+            None
+        };
+        self.plot.objects.push(Object {
+            id,
+            name: text,
+            model,
+            latitude_deg,
+            longitude_deg,
+            heading_deg,
+            deck_m: deck(&mut words)?,
+            broken,
+            needs,
+        });
+        Ok(())
+    }
+
+    /// A word for a sight or an object that nothing and nobody else goes by: a picture can be
+    /// of any of them.
+    fn new_name(&self, word: Option<&str>) -> Result<String, String> {
+        let id = name(word, "the word it goes by")?;
+        let plot = &self.plot;
+        let mut others = (plot.cast.iter().map(|it| &it.id))
+            .chain(plot.sights.iter().map(|it| &it.id))
+            .chain(plot.objects.iter().map(|it| &it.id));
+        if others.any(|other| *other == id) {
+            return Err(format!("there are two called {id:?}"));
+        }
+        Ok(id)
     }
 
     /// The step the lines after it belong to.
@@ -478,7 +596,7 @@ impl PlotReader {
                     }
                 }
                 Last::When(when) => led.push((when, next)),
-                Last::End(_) => {}
+                Last::End(_) | Last::Task(..) => {}
             }
         }
         self.plot.taken_up = taken_up;
@@ -509,6 +627,7 @@ impl Scenario {
 
     fn effect_words(&self, effect: &Effect) -> String {
         let who = |member: &usize| self.plot.cast.get(*member).map_or("", |member| &member.id);
+        let what = |object: &usize| self.plot.objects.get(*object).map_or("", |it| &it.id);
         match effect {
             Effect::Pay(cents) => format!("pay {cents}"),
             Effect::Give(item, count) => format!("give {item} {count}"),
@@ -536,6 +655,9 @@ impl Scenario {
                 let size = size.map_or(String::new(), |size| format!(" {size}"));
                 format!("event {}{size}", happening.word())
             }
+            Effect::Score(points) => format!("score {points}"),
+            Effect::Raid(member, object) => format!("raid {} {}", who(member), what(object)),
+            Effect::Break(object) => format!("break {}", what(object)),
         }
     }
 
@@ -569,6 +691,34 @@ impl Scenario {
                 deck_words(thing.deck_m),
                 thing.name
             ));
+        }
+        for sight in &self.plot.sights {
+            text.push_str(&format!(
+                "sight {} {} {} {} {} | {}\n",
+                sight.id,
+                sight.latitude_deg,
+                sight.longitude_deg,
+                sight.up_m,
+                sight.size_m,
+                sight.name
+            ));
+        }
+        for object in &self.plot.objects {
+            text.push_str(&format!(
+                "object {} {} {} {} {}{}{}{} | {}\n",
+                object.id,
+                object.model,
+                object.latitude_deg,
+                object.longitude_deg,
+                object.heading_deg,
+                if object.broken { " broken" } else { "" },
+                (object.needs.as_ref()).map_or(String::new(), |item| format!(" needs {item}")),
+                deck_words(object.deck_m),
+                object.name
+            ));
+        }
+        for team in &self.plot.teams {
+            text.push_str(&format!("team {} | {}\n", team.id, team.name));
         }
         if !self.plot.hail.is_empty() {
             text.push_str(&format!("hail {}\n", self.plot.hail));
@@ -614,6 +764,15 @@ impl Scenario {
                 }
             }
         }
+        for task in &step.tasks {
+            text.push_str(&format!(
+                "task {} | {}\n",
+                goal_words(task.goal, &task.function, &self.plot),
+                task.text
+            ));
+            needs_text(&task.needs, text);
+            self.effects_text(&task.effects, text);
+        }
         for way in &step.ways {
             text.push_str(&format!(
                 "way {} {}\n",
@@ -647,74 +806,4 @@ fn needs_text(needs: &[Need], text: &mut String) {
         };
         text.push_str(&format!("need {words}\n"));
     }
-}
-
-/// The goals that only a mission has, from the words after the first.
-pub(crate) fn mission_goal(
-    kind: &str,
-    words: &mut std::str::SplitWhitespace<'_>,
-    plot: &Plot,
-) -> Result<Option<(crate::Goal, String)>, String> {
-    use crate::Goal;
-    let mut item = String::new();
-    let goal = match kind {
-        "talk" => Goal::Talk(member(plot, words.next())?),
-        "harm" => Goal::Harm(member(plot, words.next())?),
-        "take" => Goal::Take(thing(plot, words.next())?),
-        "arrive" => Goal::Arrive {
-            member: member(plot, words.next())?,
-            latitude_deg: number(words.next(), "the latitude in degrees")?,
-            longitude_deg: number(words.next(), "the longitude in degrees")?,
-            within_m: positive(words.next(), "the distance in metres")?,
-        },
-        "near" => Goal::Near {
-            member: member(plot, words.next())?,
-            within_m: positive(words.next(), "the distance in metres")?,
-            for_s: positive(words.next(), "the time in seconds")?,
-        },
-        "far" => Goal::Far {
-            member: member(plot, words.next())?,
-            beyond_m: positive(words.next(), "the distance in metres")?,
-        },
-        "have" => {
-            words
-                .next()
-                .ok_or("the item is missing")?
-                .clone_into(&mut item);
-            Goal::Have(f64::from(count(words.next())?))
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some((goal, item)))
-}
-
-/// The words of a goal that only a mission has.
-pub(crate) fn mission_goal_words(goal: crate::Goal, item: &str, plot: &Plot) -> Option<String> {
-    use crate::Goal;
-    let who = |member: usize| plot.cast.get(member).map_or("", |member| &member.id);
-    Some(match goal {
-        Goal::Talk(member) => format!("talk {}", who(member)),
-        Goal::Harm(member) => format!("harm {}", who(member)),
-        Goal::Take(thing) => {
-            let id = plot.things.get(thing).map_or("", |thing| &thing.id);
-            format!("take {id}")
-        }
-        Goal::Arrive {
-            member,
-            latitude_deg,
-            longitude_deg,
-            within_m,
-        } => format!(
-            "arrive {} {latitude_deg} {longitude_deg} {within_m}",
-            who(member)
-        ),
-        Goal::Near {
-            member,
-            within_m,
-            for_s,
-        } => format!("near {} {within_m} {for_s}", who(member)),
-        Goal::Far { member, beyond_m } => format!("far {} {beyond_m}", who(member)),
-        Goal::Have(count) => format!("have {item} {count}"),
-        _ => return None,
-    })
 }

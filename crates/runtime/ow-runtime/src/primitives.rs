@@ -1204,6 +1204,7 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Strumming
         | StandIn::Dancing
         | StandIn::Filming
+        | StandIn::Directing
         | StandIn::Climbing
         | StandIn::Vaulting
         | StandIn::Crouching
@@ -1369,6 +1370,9 @@ pub(crate) fn figure_mesh_of(
             crate::drain_mesh::push_open_manhole(&mut mesh, size, floor, color);
         }
         StandIn::Tent => crate::drain_mesh::push_tent(&mut mesh, size, floor, color),
+        StandIn::LiftBalloon => crate::lifter_mesh::push_balloon(&mut mesh, size, color),
+        StandIn::GasThruster => crate::lifter_mesh::push_thruster(&mut mesh, size, color),
+        StandIn::GasPlume => crate::lifter_mesh::push_plume(&mut mesh, size, color),
         StandIn::Sagging => push_sagging(&mut mesh, size, floor),
         StandIn::Sinkhole => push_sinkhole(&mut mesh, size, floor),
         StandIn::Flier | StandIn::Wingsuit => {
@@ -1742,6 +1746,7 @@ mod figure_tests {
             (StandIn::Bike, Vec3::new(0.46, 1.15, 1.15), 0.0, 1.0),
             (StandIn::Dancing, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Filming, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
+            (StandIn::Directing, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.0),
             (StandIn::Stone, Vec3::new(1.2, 0.9, 1.0), 0.45, 1.0),
             (StandIn::Cone, Vec3::new(0.38, 0.74, 0.38), 0.37, 1.0),
             (StandIn::Barrier, Vec3::new(1.9, 1.15, 0.6), 0.575, 1.0),

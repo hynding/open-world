@@ -37,6 +37,14 @@ const MAX_ALOFT_M: f64 = 6_000.0;
 pub const MAX_CAST: usize = 12;
 /// The most things to find in one.
 pub const MAX_THINGS: usize = 12;
+/// The most sights to take pictures of in one.
+pub const MAX_SIGHTS: usize = 12;
+/// The most objects to mend or to keep whole in one.
+pub const MAX_OBJECTS: usize = 12;
+/// The most teams of one.
+pub const MAX_TEAMS: usize = 4;
+/// The most tasks side by side in one of its scenes.
+pub const MAX_TASKS: usize = 12;
 /// The most vehicles that stand ready in one.
 pub const MAX_MISSION_VEHICLES: usize = 6;
 /// The most scenes of one.
@@ -57,6 +65,12 @@ pub const MAX_NEEDS: usize = 3;
 const MAX_PAY_CENTS: i64 = 100_000;
 /// The most of an item that it gives, takes or asks for at once.
 const MAX_COUNT: u32 = 50;
+/// The most points scored at once, and the most to reach.
+const MAX_POINTS: i64 = 1_000;
+/// The most cars to see through a junction.
+const MAX_CARS: f64 = 200.0;
+/// How large a sight may be and how high above the ground its middle, in metres.
+const MAX_SIGHT_M: f64 = 400.0;
 /// The longest anything in one waits, in seconds.
 const MAX_WAIT_S: f64 = 7_200.0;
 /// How far from its start a vehicle of one may stand, in metres: the ground there is asked for
@@ -151,6 +165,9 @@ impl Scenario {
         let plot = &self.plot;
         if plot.cast.len() > MAX_CAST
             || plot.things.len() > MAX_THINGS
+            || plot.sights.len() > MAX_SIGHTS
+            || plot.objects.len() > MAX_OBJECTS
+            || plot.teams.len() > MAX_TEAMS
             || plot.endings.len() > MAX_ENDINGS
             || plot.failures.len() > MAX_ENDINGS
             || plot.whens.len() > MAX_WHENS
@@ -168,10 +185,19 @@ impl Scenario {
         let too_long = |text: &str, most: usize| {
             text.chars().count() > most || text.chars().any(char::is_control)
         };
-        let names =
-            (plot.cast.iter().map(|it| &it.name)).chain(plot.things.iter().map(|it| &it.name));
+        let names = (plot.cast.iter().map(|it| &it.name))
+            .chain(plot.things.iter().map(|it| &it.name))
+            .chain(plot.sights.iter().map(|it| &it.name))
+            .chain(plot.objects.iter().map(|it| &it.name))
+            .chain(plot.teams.iter().map(|it| &it.name));
         let told = (plot.endings.iter().map(|it| &it.text))
             .chain(plot.failures.iter().map(|it| &it.text))
+            .chain(
+                self.steps
+                    .iter()
+                    .flat_map(|it| &it.tasks)
+                    .map(|it| &it.text),
+            )
             .chain(std::iter::once(&plot.hail));
         if names
             .into_iter()
@@ -197,9 +223,17 @@ impl Scenario {
                 within_m,
                 ..
             } => is_near((latitude_deg, longitude_deg)) && PLACE_M.contains(&within_m),
-            Goal::Wait(seconds) | Goal::Sprint(seconds) | Goal::Near { for_s: seconds, .. } => {
-                seconds <= MAX_WAIT_S
-            }
+            Goal::Wait(seconds)
+            | Goal::Sprint(seconds)
+            | Goal::Near { for_s: seconds, .. }
+            | Goal::Seen { for_s: seconds, .. }
+            | Goal::Defend { for_s: seconds, .. } => seconds <= MAX_WAIT_S,
+            Goal::Direct {
+                latitude_deg,
+                longitude_deg,
+                cars,
+            } => is_near((latitude_deg, longitude_deg)) && cars <= MAX_CARS,
+            Goal::Score(points) => points <= MAX_POINTS as f64,
             _ => true,
         };
         let effect_fits = |effect: &Effect| match effect {
@@ -208,6 +242,7 @@ impl Scenario {
             Effect::Send(_, latitude_deg, longitude_deg) => {
                 is_near((*latitude_deg, *longitude_deg))
             }
+            Effect::Score(points) => points.abs() <= MAX_POINTS,
             Effect::Tell(line) => !too_long(line, MAX_TALK_CHARS),
             _ => true,
         };
@@ -223,6 +258,10 @@ impl Scenario {
             goal_fits(step.goal)
                 && do_fit(&step.effects)
                 && step.ways.len() <= MAX_WAYS
+                && step.tasks.len() <= MAX_TASKS
+                && (step.tasks.iter()).all(|task| {
+                    goal_fits(task.goal) && do_fit(&task.effects) && task.needs.len() <= MAX_NEEDS
+                })
                 && (step.ways.iter()).all(|way| goal_fits(way.goal) && do_fit(&way.effects))
                 && answers.all(|answer| {
                     do_fit(&answer.effects)
@@ -240,9 +279,16 @@ impl Scenario {
             .cast
             .iter()
             .map(|it| (it.latitude_deg, it.longitude_deg)))
-        .chain((plot.things.iter()).map(|it| (it.latitude_deg, it.longitude_deg)));
+        .chain((plot.things.iter()).map(|it| (it.latitude_deg, it.longitude_deg)))
+        .chain((plot.sights.iter()).map(|it| (it.latitude_deg, it.longitude_deg)))
+        .chain((plot.objects.iter()).map(|it| (it.latitude_deg, it.longitude_deg)));
         if !stands.into_iter().all(is_near) {
             return Some("Somebody or something of the mission is too far from its start");
+        }
+        let sight_fits =
+            |it: &crate::Sight| it.size_m <= MAX_SIGHT_M && it.up_m.abs() <= MAX_SIGHT_M;
+        if !plot.sights.iter().all(sight_fits) {
+            return Some("A sight of the mission is too large or too high up");
         }
         let far_m = |prop: &crate::Prop| distance_m(from, (prop.latitude_deg, prop.longitude_deg));
         if self
@@ -284,6 +330,9 @@ impl Scenario {
             }
             for way in &mut step.ways {
                 thin(&mut way.effects, false);
+            }
+            for task in &mut step.tasks {
+                thin(&mut task.effects, false);
             }
         }
         for when in &mut self.plot.whens {

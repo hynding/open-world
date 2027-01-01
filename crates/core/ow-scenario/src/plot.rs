@@ -45,6 +45,27 @@
 //! when harm rosa
 //! then sorry
 //! ```
+//!
+//! A mission may also have sights to take pictures of, objects to mend or to
+//! keep whole, and teams that score. A `step tasks` has several things to do
+//! side by side, each in a `task` line after it, so that friends can share
+//! them out:
+//!
+//! ```text
+//! sight arch 34.0101 -118.4960 9 6 | the old arch
+//! object pump water-pump 34.0103 -118.4961 90 broken needs wrench | the pump
+//! team red | Red
+//! team blue | Blue
+//! step tasks | See to the square.
+//! task photo arch | Take a picture of the arch.
+//! do score 1
+//! task repair pump | Mend the pump.
+//! do score 2
+//! step wait 1 | Time to count.
+//! then level
+//! way red-wins leads red
+//! way blue-wins leads blue
+//! ```
 
 use crate::{Goal, Scenario, Step};
 use ow_weather::WeatherKind;
@@ -100,6 +121,71 @@ pub struct Thing {
     pub like: Option<String>,
 }
 
+/// Something to take a picture of that is there without the mission.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sight {
+    /// The word the mission knows it by.
+    pub id: String,
+    /// What it is called, with its article, such as "the arch".
+    pub name: String,
+    /// Latitude in degrees.
+    pub latitude_deg: f64,
+    /// Longitude in degrees.
+    pub longitude_deg: f64,
+    /// How high its middle is above the ground, in metres.
+    pub up_m: f64,
+    /// How large it is, in metres from side to side or from top to bottom, whichever is less.
+    pub size_m: f64,
+}
+
+/// Something that a mission puts up, which can be mended and broken.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Object {
+    /// The word the mission knows it by.
+    pub id: String,
+    /// What it is called, with its article, such as "the pump".
+    pub name: String,
+    /// Which model it is, by its name in the model library.
+    pub model: String,
+    /// Latitude in degrees.
+    pub latitude_deg: f64,
+    /// Longitude in degrees.
+    pub longitude_deg: f64,
+    /// The compass direction it faces, in degrees clockwise from north.
+    pub heading_deg: f64,
+    /// About how high what it stands on is, in metres above the ellipsoid; `None` for the
+    /// ground.
+    pub deck_m: Option<f64>,
+    /// Whether it is broken from the start.
+    pub broken: bool,
+    /// The item it takes to mend it, if it takes any. It is not used up.
+    pub needs: Option<String>,
+}
+
+/// One of the sides of a mission that keeps a score.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Team {
+    /// The word the mission knows it by.
+    pub id: String,
+    /// What it is called.
+    pub name: String,
+}
+
+/// One of the things to do side by side in a step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Task {
+    /// What the player is told.
+    pub text: String,
+    /// When it is done.
+    pub goal: Goal,
+    /// The item the goal names, if it names one.
+    pub function: String,
+    /// What has to have been noted, or not, for it to be there to do.
+    pub needs: Vec<Need>,
+    /// What it does.
+    pub effects: Vec<Effect>,
+}
+
 /// Where a mission goes on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Next {
@@ -153,11 +239,13 @@ pub enum Happening {
     Sinkhole,
     /// A driver comes along a street the wrong way.
     WrongWay,
+    /// A waterspout comes down over the sea.
+    Waterspout,
 }
 
 impl Happening {
     /// One of each kind, as strong as it is offered.
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::Quake(6.0),
         Self::Surge(2.0),
         Self::Tsunami(3.0),
@@ -171,6 +259,7 @@ impl Happening {
         Self::Ditching,
         Self::Sinkhole,
         Self::WrongWay,
+        Self::Waterspout,
     ];
 
     /// The kind as a scenario file writes it.
@@ -189,6 +278,7 @@ impl Happening {
             Self::Ditching => "ditching",
             Self::Sinkhole => "sinkhole",
             Self::WrongWay => "wrong-way",
+            Self::Waterspout => "waterspout",
         }
     }
 
@@ -266,6 +356,12 @@ pub enum Effect {
     Hour(f64),
     /// Something happens around the player.
     Happen(Happening),
+    /// The team of whoever did it scores so many points; below 0 they lose them.
+    Score(i64),
+    /// A member of the cast goes for an object and breaks it if nobody stops them.
+    Raid(usize, usize),
+    /// An object is broken from now on.
+    Break(usize),
 }
 
 /// What an answer asks for before it can be given.
@@ -365,6 +461,12 @@ pub struct Plot {
     pub cast: Vec<Member>,
     /// What there is to find.
     pub things: Vec<Thing>,
+    /// What there is to take pictures of.
+    pub sights: Vec<Sight>,
+    /// What there is to mend or to keep whole.
+    pub objects: Vec<Object>,
+    /// The sides that score; none where everybody is on one side.
+    pub teams: Vec<Team>,
     /// How it can end.
     pub endings: Vec<Ending>,
     /// How it can go wrong.
@@ -402,6 +504,9 @@ struct Walked {
     to_step: Option<Vec<(usize, Leaves)>>,
 }
 
+/// A way out of a step: how it is left, where that leads, what it needs and what it does.
+type Exit<'a> = (Leaves, Next, &'a [Need], Vec<&'a Effect>);
+
 /// What of a mission something leads to, each in the order it stands in there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Reached {
@@ -434,37 +539,45 @@ impl Scenario {
 
     /// Every way a step can be left: how, where that leads, what it needs and
     /// what it does.
-    fn exits(&self, index: usize) -> Vec<(Leaves, Next, &[Need], &[Effect])> {
+    fn exits(&self, index: usize) -> Vec<Exit<'_>> {
         let Some(step) = self.steps.get(index) else {
             return Vec::new();
         };
-        let mut exits: Vec<(Leaves, Next, &[Need], &[Effect])> = Vec::new();
+        let mut exits: Vec<Exit<'_>> = Vec::new();
         match &step.talk {
             Some(talk) => exits.extend(talk.answers.iter().enumerate().map(|(number, answer)| {
                 (
                     Leaves::Answer(number),
                     answer.next.unwrap_or(self.after(index)),
                     answer.needs.as_slice(),
-                    answer.effects.as_slice(),
+                    answer.effects.iter().collect(),
                 )
             })),
             None => exits.push((
                 Leaves::Done,
                 step.next.unwrap_or(self.after(index)),
                 &[],
-                step.effects.as_slice(),
+                // Every task is taken to have been done by then.
+                (step.tasks.iter().flat_map(|task| &task.effects))
+                    .chain(&step.effects)
+                    .collect(),
             )),
         }
         exits.extend(step.ways.iter().enumerate().map(|(number, way)| {
             let none: &[Need] = &[];
-            (Leaves::Way(number), way.next, none, way.effects.as_slice())
+            (
+                Leaves::Way(number),
+                way.next,
+                none,
+                way.effects.iter().collect(),
+            )
         }));
         exits.extend(self.plot.whens.iter().enumerate().map(|(number, when)| {
             (
                 Leaves::When(number),
                 when.next.unwrap_or(Next::Step(index)),
                 when.needs.as_slice(),
-                when.effects.as_slice(),
+                when.effects.iter().collect(),
             )
         }));
         exits
@@ -495,7 +608,8 @@ impl Scenario {
         let done = route.iter().flat_map(|(step, leaves)| {
             let exits = self.exits(*step);
             let exit = exits.into_iter().find(|(by, ..)| by == leaves);
-            exit.map_or(&[][..], |(.., effects)| effects).to_vec()
+            let effects = exit.map_or(Vec::new(), |(.., effects)| effects);
+            effects.into_iter().cloned().collect::<Vec<Effect>>()
         });
         done.collect()
     }
@@ -585,11 +699,15 @@ impl Scenario {
                 || !step.effects.is_empty()
                 || step.next.is_some()
                 || step.stage.is_some()
+                || !step.tasks.is_empty()
         };
         if !self.is_mission() {
             let plot = &self.plot;
             let is_plain = plot.cast.is_empty()
                 && plot.things.is_empty()
+                && plot.sights.is_empty()
+                && plot.objects.is_empty()
+                && plot.teams.is_empty()
                 && plot.failures.is_empty()
                 && plot.hail.is_empty()
                 && plot.whens.is_empty()
@@ -616,6 +734,9 @@ impl Scenario {
             if when.needs.iter().any(|need| !need.is_noted()) {
                 return Some("a `when` needs only what was noted".to_owned());
             }
+        }
+        if let Some(problem) = self.goals_problem() {
+            return Some(problem);
         }
         for (index, step) in self.steps.iter().enumerate() {
             let text = &step.text;
@@ -666,46 +787,54 @@ impl Scenario {
             .map(|id| format!("nothing leads to {id:?}"))
     }
 
+    /// Every goal of the mission and the item it names: of its steps, their other ways on and
+    /// their tasks, and of what comes about whatever step the player is at.
+    pub(crate) fn goals(&self) -> impl Iterator<Item = (Goal, &str)> {
+        let of_steps = self.steps.iter().flat_map(|step| {
+            let ways = step.ways.iter().map(|it| (it.goal, it.function.as_str()));
+            let tasks = step.tasks.iter().map(|it| (it.goal, it.function.as_str()));
+            std::iter::once((step.goal, step.function.as_str()))
+                .chain(ways)
+                .chain(tasks)
+        });
+        let whens = self.plot.whens.iter();
+        of_steps.chain(whens.map(|it| (it.goal, it.function.as_str())))
+    }
+
+    /// Everything the mission does, wherever it does it.
+    pub(crate) fn effects(&self) -> impl Iterator<Item = &Effect> {
+        let of_steps = self.steps.iter().flat_map(|step| {
+            let answers = step.talk.iter().flat_map(|talk| &talk.answers);
+            (step.effects.iter())
+                .chain(answers.flat_map(|it| &it.effects))
+                .chain(step.ways.iter().flat_map(|it| &it.effects))
+                .chain(step.tasks.iter().flat_map(|it| &it.effects))
+        });
+        of_steps
+            .chain(self.plot.whens.iter().flat_map(|it| &it.effects))
+            .chain(self.plot.endings.iter().flat_map(|it| &it.effects))
+    }
+
     /// The items the mission asks about, gives, takes or has something look like, each once.
     pub fn items_named(&self) -> BTreeSet<&str> {
         let mut named = BTreeSet::new();
         named.extend(self.plot.things.iter().filter_map(|it| it.like.as_deref()));
-        let mut effects: Vec<&[Effect]> = Vec::new();
+        named.extend((self.plot.objects.iter()).filter_map(|it| it.needs.as_deref()));
+        let asked = self.goals();
+        named
+            .extend(asked.filter_map(|(goal, item)| matches!(goal, Goal::Have(_)).then_some(item)));
         for step in &self.steps {
-            effects.push(&step.effects);
-            if matches!(step.goal, Goal::Have(_)) {
-                named.insert(step.function.as_str());
-            }
-            for way in &step.ways {
-                effects.push(&way.effects);
-                if matches!(way.goal, Goal::Have(_)) {
-                    named.insert(way.function.as_str());
-                }
-            }
             for answer in step.talk.iter().flat_map(|talk| &talk.answers) {
-                effects.push(&answer.effects);
                 named.extend(answer.needs.iter().filter_map(|need| match need {
                     Need::Item(item, _) => Some(item.as_str()),
                     _ => None,
                 }));
             }
         }
-        for when in &self.plot.whens {
-            effects.push(&when.effects);
-            if matches!(when.goal, Goal::Have(_)) {
-                named.insert(when.function.as_str());
-            }
-        }
-        effects.extend(self.plot.endings.iter().map(|end| end.effects.as_slice()));
-        named.extend(
-            effects
-                .into_iter()
-                .flatten()
-                .filter_map(|effect| match effect {
-                    Effect::Give(item, _) | Effect::Take(item, _) => Some(item.as_str()),
-                    _ => None,
-                }),
-        );
+        named.extend(self.effects().filter_map(|effect| match effect {
+            Effect::Give(item, _) | Effect::Take(item, _) => Some(item.as_str()),
+            _ => None,
+        }));
         named
     }
 }

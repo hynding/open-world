@@ -22,12 +22,13 @@ const WALKS_S: f64 = 60.0;
 pub(super) const ADA: usize = 0;
 pub(super) const BO: usize = 1;
 
+fn ask(table: &mut Table, seat: usize, ask: &GroupAsk) {
+    let net = &mut table.seats[seat].client.ports_mut().net;
+    let _ = net.broadcast(Delivery::ReliableOrdered, ask.encode());
+}
+
 /// Has whoever sits first ask whoever sits second, Bo, into their group, and Bo go in.
 pub(super) fn befriend(table: &mut Table) -> Result<(), String> {
-    let ask = |table: &mut Table, seat: usize, ask: &GroupAsk| {
-        let net = &mut table.seats[seat].client.ports_mut().net;
-        let _ = net.broadcast(Delivery::ReliableOrdered, ask.encode());
-    };
     ask(table, ADA, &GroupAsk::Invite("Bo".to_owned()));
     table.until("Bo being asked", ANSWER_S, |table| {
         table.seats[BO].client.session().group.asked_by == ["Ada"]
@@ -84,6 +85,21 @@ impl Two {
     /// Has Ada ask Bo into her group, and Bo go in.
     pub(super) fn make_friends(&mut self) -> Result<(), String> {
         befriend(&mut self.table)
+    }
+
+    /// Has Ada ask somebody else into her group, by their name, and them go in.
+    pub(super) fn comes_into_the_group(&mut self, seat: usize, name: &str) -> Result<(), String> {
+        ask(&mut self.table, ADA, &GroupAsk::Invite(name.to_owned()));
+        self.table
+            .until("somebody being asked", ANSWER_S, |table| {
+                table.seats[seat].client.session().group.asked_by == ["Ada"]
+            })?;
+        ask(&mut self.table, seat, &GroupAsk::Join("Ada".to_owned()));
+        self.table
+            .until("their being a friend", ANSWER_S, |table| {
+                !table.seats[seat].client.session().group.members.is_empty()
+            })?;
+        Ok(())
     }
 
     pub(super) fn status(&self, seat: usize) -> PlayerStatus {

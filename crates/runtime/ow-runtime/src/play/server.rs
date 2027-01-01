@@ -78,6 +78,7 @@ mod land_wind;
 mod landmarks;
 mod lasting;
 pub(crate) mod laws;
+mod lifters;
 mod lifts;
 mod lines;
 mod looks;
@@ -165,6 +166,7 @@ mod voyages;
 mod warmth;
 mod warnings;
 mod water_mains;
+mod waterspouts;
 pub(crate) mod weather;
 mod whats_on;
 mod whirls;
@@ -206,6 +208,7 @@ pub use kerb::KerbWatch;
 pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lasting::Lasting;
+pub use lifters::LifterWatch;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, look_of, own_color};
 pub use pier::PierWatch;
@@ -284,6 +287,7 @@ pub use treetops::TreetopWatch;
 pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
 pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
+pub use waterspouts::{RaiseSpout, SpoutWatch};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
 pub use whirls::{RaiseWhirl, WhirlWatch};
@@ -681,6 +685,7 @@ struct Player {
     /// The stunts they do and the best they did.
     stunts: stunts::Stunts,
     strike_presses: u32,
+    picture_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
     /// What their lumber goes up as, and the second of play from which they can put up the
@@ -856,6 +861,7 @@ impl Player {
         self.push_presses = input.push_presses;
         self.phone_presses = input.phone_presses;
         self.strike_presses = input.strike_presses;
+        self.picture_presses = input.picture_presses;
     }
 
     /// The share of their usual speed they can move at, 0 to 1: taking
@@ -1583,6 +1589,10 @@ pub struct PlayServer {
     camp: town::Camp,
     /// The dust devils near players.
     whirls: whirls::Whirls,
+    /// The waterspouts over the sea.
+    waterspouts: waterspouts::Waterspouts,
+    /// What hangs on things by balloons and is pushed by thrusters.
+    lifters: lifters::Lifters,
     flowers: flowers::Flowers,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
@@ -1883,6 +1893,8 @@ impl PlayServer {
         let mut march_rules = ow_agents::MarchRules::default();
         let mut surprise_rules = surprises::Rules::default();
         let mut whirl_rules = whirls::WhirlRules::default();
+        let mut spout_rules = ow_weather::SpoutRules::default();
+        let mut lifter_rules = ow_character::LifterRules::default();
         let mut time_rules = TimeRules::default();
         let mut inspect_rules = ow_inspect::InspectRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
@@ -2028,6 +2040,8 @@ impl PlayServer {
             .and_then(|()| surprise_rules.landing.apply(&rules))
             .and_then(|()| surprise_rules.sinkhole.apply(&rules))
             .and_then(|()| whirl_rules.apply(&rules))
+            .and_then(|()| spout_rules.apply(&rules))
+            .and_then(|()| lifter_rules.apply(&rules))
             .and_then(|()| surprise_rules.wrong_way.apply(&rules))
             .and_then(|()| surprise_rules.windfall.apply(&rules))
             .and_then(|()| surprise_rules.signals.apply(&rules))
@@ -2256,6 +2270,8 @@ impl PlayServer {
             underground: drains::Underground::new(drain_rules),
             camp: town::Camp::default(),
             whirls: whirls::Whirls::new(whirl_rules),
+            waterspouts: waterspouts::Waterspouts::new(spout_rules),
+            lifters: lifters::Lifters::new(lifter_rules),
             flowers: flowers::Flowers::default(),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
@@ -2474,6 +2490,8 @@ impl PlayServer {
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
             self.surges.inflow.rules.rule_set(),
+            self.waterspouts.rules.rule_set(),
+            self.lifters.rules.rule_set(),
             self.surges.inflow.rips.rule_set(),
             self.surges.inflow.stream.rule_set(),
             self.warmth_rules.rule_set(),
@@ -2829,6 +2847,7 @@ impl PlayServer {
                 stuck: stuck::Stuck::default(),
                 stunts: stunts::Stunts::new(bests),
                 strike_presses: 0,
+                picture_presses: 0,
                 digs_from_s: 0.0,
                 builds: ow_carpentry::PieceKind::Floor,
                 builds_from_s: 0.0,
@@ -3668,6 +3687,7 @@ impl PlayServer {
         let (aboard, winching) = (self.cars_aboard(), self.winching());
         let mut towed: Vec<(BodyId, CarControls)> = self.hitched_cars().collect();
         towed.extend(self.towed_cars(context.ports.physics.as_ref()));
+        towed.extend(self.lifters.moved_cars());
         let gravity_m_s2 = self.nature().gravity_m_s2;
         let skies = self.skies();
         let potholes = self.traffic.rules.potholes.max(0.0);
@@ -3928,10 +3948,6 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !panel_open && self.use_fixture(peer, context) {
-            return;
-        }
-        // Two who quarrel and boxes by a truck are soon gone: they come before a vehicle beside them.
-        if !panel_open && self.use_what_will_not_wait(peer, context) {
             return;
         }
         if !in_a_car && self.use_craft(peer, context) {
@@ -4290,6 +4306,9 @@ impl PlayServer {
             return prompt;
         }
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+            if let Some(prompt) = self.lifter_seat_prompt(peer) {
+                return prompt.to_owned();
+            }
             // Only offered while it can be done: nobody gets out at speed.
             if let Some(words) = unit.water_words() {
                 return words.to_owned();
@@ -4317,6 +4336,9 @@ impl PlayServer {
             };
         }
         if player.along.is_some() {
+            if let Some(prompt) = self.lifter_seat_prompt(peer) {
+                return prompt.to_owned();
+            }
             let prompt = self.along_prompt(peer, player);
             return prompt
                 .filter(|prompt| !prompt.is_empty())
@@ -4408,9 +4430,6 @@ impl PlayServer {
             return prompt;
         }
         if let Some(prompt) = self.fixture_prompt(player, hour) {
-            return prompt;
-        }
-        if let Some(prompt) = self.what_will_not_wait(player) {
             return prompt;
         }
         if let Some(prompt) = self.craft_prompt(physics, player) {
@@ -4506,8 +4525,8 @@ impl PlayServer {
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
                 .or_else(|| self.way_besides(peer, player, seconds))
+                .or_else(|| self.goods_way_prompt(player))
                 .or_else(|| Self::errand_prompt(player))
-                .or_else(|| self.goods_way(player))
                 .or_else(|| self.supply_way(player))
                 .or_else(|| self.bus_stop_prompt(player))
                 .or_else(|| self.climbing_hint(player))
@@ -4949,7 +4968,8 @@ impl PlayServer {
                         if self.golf.is_striking(peer) {
                             StandIn::Striking
                         } else {
-                            player.fighter.figure(&strike)
+                            let at_work = Self::figure_at_work(player);
+                            at_work.unwrap_or_else(|| player.fighter.figure(&strike))
                         }
                     };
                     *color = self.color_of(player, seconds);
@@ -5151,6 +5171,12 @@ impl PlayServer {
                     // The marks of a throw that is being timed are not hidden by it.
                     let is_timing = self.times_a_throw(player) || self.times_a_swing(*peer);
                     match &player.said {
+                        // Who can step in between two who shout is told so all the while.
+                        Some((said, until))
+                            if seconds < *until && !is_timing && prompt == town::QUARREL_PROMPT =>
+                        {
+                            format!("{said} {prompt}")
+                        }
                         Some((said, until)) if seconds < *until && !is_timing => said.clone(),
                         _ if self.is_pulled_out(player) => {
                             "A rip current pulls you out. Swim along the shore to leave it"
@@ -5194,6 +5220,7 @@ impl PlayServer {
                 fireworks_of: fireworks.unwrap_or_default(),
                 has_air_show: self.has_air_show(seconds, &player.below),
                 line: Self::line(player),
+                spouts: self.waterspouts.now.clone(),
                 injuries: player.fighter.injuries.to_bytes(),
                 police: self.police_status(*peer, player),
                 slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))
@@ -5487,11 +5514,19 @@ impl ServerModule for PlayServer {
                     && !self.skip_ride(peer)
                     && !self.change_ends(peer)
                     && !self.change_panel(peer)
+                    && !self.lifters_pressed(peer, input.crouch, context)
                     && !self.turn_winches(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
                 {
                     self.push_pressed(peer, input.seen_tick, context);
                 }
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.picture_presses != player.picture_presses {
+                player.picture_presses = input.picture_presses;
+                self.take_picture(peer, &input, context);
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -5519,7 +5554,7 @@ impl ServerModule for PlayServer {
             };
             if input.choice_presses != player.choice_presses {
                 player.choice_presses = input.choice_presses;
-                self.choose(peer, input.choice, context);
+                self.choose(peer, &input, context);
             }
         }
 
@@ -5592,6 +5627,7 @@ impl ServerModule for PlayServer {
             self.step_carpentry(context);
             self.step_detectors(context);
             self.step_surge(context);
+            self.step_waterspouts(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });
         context.timed("play.town", |context| {
@@ -5602,6 +5638,7 @@ impl ServerModule for PlayServer {
             self.step_equipment(dt, context);
             self.step_lines(context);
             self.step_haul(&inputs, dt, context);
+            self.step_lifters(dt, context);
             self.step_slings(dt, context);
             self.step_machines(dt, context);
         });

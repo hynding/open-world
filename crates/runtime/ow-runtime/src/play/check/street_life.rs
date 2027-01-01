@@ -12,7 +12,7 @@ use super::traversal::walk_to;
 use super::{
     BACK_PATH_NORTH_M, Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, expect,
 };
-use crate::play::{DeliveryWatch, NightWatch, QuarrelWatch};
+use crate::play::{DeliveryWatch, EquipmentWatch, NightWatch, QuarrelWatch};
 use ow_economy::ShopKind;
 use ow_port_physics::PhysicsPort;
 use ow_props::Prop;
@@ -206,12 +206,17 @@ fn brings_goods(
     session.run("taking one", 0.3)?;
     let before = session.status().money_cents;
     let front_m = SHOP_NORTH_M - HOUSE_HALF_DEPTH_M;
+    let aside = (SHOP_EAST_M + LOOKS_FROM_M.0, front_m + LOOKS_FROM_M.1);
+    walk_to(&mut session, "going aside with it", aside, 1.0, 30.0)?;
+    let (told, carried) = (
+        session.status().prompt,
+        resource::<EquipmentWatch>(&session).shown,
+    );
+    expect(told.contains("Box for") && carried == 1, || {
+        format!("whoever has a box is not told where to, or it is not seen: {told:?}, {carried}")
+    })?;
     let door = (SHOP_EAST_M, front_m - 1.0);
     walk_to(&mut session, "going to the door", door, 0.6, 30.0)?;
-    let told = session.status().prompt;
-    expect(told.contains("Take the box to the counter of"), || {
-        format!("nobody says where the box goes: {told:?}")
-    })?;
     walk_to(&mut session, "going in", counter, COUNTER_WITHIN_M, 20.0)?;
     session.run("standing at the counter", 0.3)?;
     let offered = session.status().prompt;

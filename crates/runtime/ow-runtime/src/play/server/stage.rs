@@ -669,6 +669,7 @@ impl PlayServer {
                 ScenarioEvent::StepDone(_)
                 | ScenarioEvent::Does(_)
                 | ScenarioEvent::Ended(_)
+                | ScenarioEvent::By(_)
                 | ScenarioEvent::Left => continue,
                 ScenarioEvent::Finished(None) => format!("a player finished \"{title}\""),
                 ScenarioEvent::Finished(Some(outcome)) => format!(

@@ -432,7 +432,13 @@ impl PlayServer {
             Severity::Info,
             "play",
             &format!(
-                "somebody digs in the {} at {:.5}, {:.5}",
+                "a {} digs in the {} at {:.5}, {:.5}",
+                // A digger leaves its heap elsewhere.
+                if beside.is_some() {
+                    "player"
+                } else {
+                    "machine"
+                },
                 if color == SAND { "sand" } else { "earth" },
                 at.latitude_deg(),
                 at.longitude_deg()

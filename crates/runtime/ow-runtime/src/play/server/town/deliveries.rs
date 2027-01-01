@@ -7,13 +7,12 @@ use super::buskers::{Music, is_in_building, is_on_road, number_of};
 use super::moving::{Moves, Truck};
 use super::treats::{BOX_COLOR, BOX_M};
 use super::visits::is_clear_way;
-use super::work::roughly;
+use super::work::{roughly, way};
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_REACH_M, Player, REACH_HEIGHT_M, ShopUnit, Stage,
     Town, VANISH_BEYOND_M, apart, offset,
 };
 use crate::play::server::PlayServer;
-use crate::play::server::far_rescue::spots::direction_words;
 use crate::play::server::offered::Sight;
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::Deed;
@@ -32,7 +31,7 @@ use ow_vehicles::BOX_TRUCK_PAINTS;
 use std::collections::BTreeSet;
 
 /// The item a player carries who takes a box in.
-const GOODS: &str = "goods-box";
+pub(in crate::play::server) const GOODS: &str = "goods-box";
 /// How far from the middle of the truck towards its back and out from it the boxes stand, in
 /// metres, and how far beyond them the driver does.
 const AT_THE_BACK_M: f64 = 2.6;
@@ -90,8 +89,8 @@ struct Delivery {
 
 /// The goods that are brought to shops near the players.
 #[derive(Default)]
-pub(super) struct Deliveries {
-    pub(super) rules: DeliveryRules,
+pub(in crate::play::server) struct Deliveries {
+    pub(in crate::play::server) rules: DeliveryRules,
     now: Vec<Delivery>,
     /// The shops that were near a player at the last look.
     looked_at: BTreeSet<u64>,
@@ -354,7 +353,7 @@ impl PlayServer {
     }
 
     /// The boxes a player with their hands free stands by.
-    fn goods_by(&self, player: &Player) -> Option<usize> {
+    pub(super) fn goods_by(&self, player: &Player) -> Option<usize> {
         if player.inventory.count(GOODS) > 0 {
             return None;
         }
@@ -385,33 +384,21 @@ impl PlayServer {
         Some(format!("Press E to take a box in to {name}"))
     }
 
-    /// The way to the counter that a player brings a box to, when they stand at neither.
-    pub(in crate::play::server) fn goods_way(&self, player: &Player) -> Option<String> {
+    /// Where a player with a box has to take it.
+    pub(in crate::play::server) fn goods_way_prompt(&self, player: &Player) -> Option<String> {
         let shop = player.brings_goods_to?;
         if player.inventory.count(GOODS) == 0 {
             return None;
         }
-        let unit = (self.town.shops.iter()).find(|unit| number_of(unit) == shop)?;
-        // From outside the way is to the door: it may be round the corner from the counter.
-        let (counter_m, deep_m) = (
-            apart(player.place, unit.counter).0,
-            apart(unit.door, unit.counter).0,
-        );
-        let goal = match counter_m > deep_m + 1.0 {
-            true => unit.door,
-            false => unit.counter,
-        };
-        let far = roughly(apart(player.place, goal).0);
-        let to = LocalFrame::at(player.place).to_local(goal.to_ecef());
-        let way = direction_words(to.x.atan2(-to.z));
+        let mut shops = self.town.shops.iter();
+        let unit = shops.find(|unit| number_of(unit) == shop)?;
+        let (far_m, direction) = way(player.place, unit.door);
         let name = &unit.shop.name;
-        Some(format!(
-            "Take the box to the counter of {name}: {far} {way}"
-        ))
+        Some(format!("Box for {name}: {} {direction}", roughly(far_m)))
     }
 
     /// What those words are about.
-    pub(in crate::play::server) fn goods_sight(&self, player: &Player) -> Option<Sight> {
+    pub(super) fn goods_sight(&self, player: &Player) -> Option<Sight> {
         if self.goods_due(player).is_some() {
             return None;
         }

@@ -5,7 +5,7 @@ use ow_assembly::{PartyChange, WheelParties, WheelState};
 use ow_ecology::Growth;
 use ow_math::{Quat, Vec3};
 use ow_terrain::Ground;
-use ow_weather::{LandWind, LowCloud, Weather, WeatherKind};
+use ow_weather::{LandWind, LowCloud, MOST_SPOUTS, Spout, Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const INPUT_MAGIC: [u8; 4] = *b"OWPI";
@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 126;
+pub const PLAY_FORMAT_VERSION: u32 = 127;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -289,6 +289,10 @@ pub struct PlayerInput {
     /// How many times the strike control has been pressed: on foot, each
     /// strikes whoever stands just in front; at the legs when crouching.
     pub strike_presses: u32,
+    /// How many pictures the player has taken with their phone of what is before them.
+    pub picture_presses: u32,
+    /// How much such a picture shows from top to bottom, in radians: a long lens shows less.
+    pub lens_rad: f32,
     /// Hold a guard up against blows.
     pub guard: bool,
     /// The server's tick that the player was shown the others at when
@@ -338,6 +342,8 @@ impl PlayerInput {
         w.varint(u64::from(self.push_presses));
         w.varint(u64::from(self.phone_presses));
         w.varint(u64::from(self.strike_presses));
+        w.varint(u64::from(self.picture_presses));
+        w.f32(self.lens_rad);
         w.varint(self.seen_tick);
         w.into_bytes()
     }
@@ -377,6 +383,8 @@ impl PlayerInput {
         let push_presses = presses()?;
         let phone_presses = presses()?;
         let strike_presses = presses()?;
+        let picture_presses = presses()?;
+        let lens_rad = angle(r.f32()?).clamp(0.0, std::f32::consts::PI);
         Ok(Self {
             sequence,
             forward,
@@ -397,6 +405,8 @@ impl PlayerInput {
             push_presses,
             phone_presses,
             strike_presses,
+            picture_presses,
+            lens_rad,
             guard: flags & 8 != 0,
             seen_tick: r.varint()?,
         })
@@ -787,6 +797,8 @@ pub struct PlayerStatus {
     pub fireworks_of: u8,
     /// Whether aeroplanes show figures over the sea now.
     pub has_air_show: bool,
+    /// The waterspouts that are there, at most [`MOST_SPOUTS`]. They go by the seconds of play.
+    pub spouts: Vec<Spout>,
     /// Whether the player looks through a telescope.
     pub looks_through: bool,
     /// The grappling line the player hangs on, if they do.
@@ -907,6 +919,48 @@ fn weather_numbers(weather: &Weather) -> [f64; 18] {
     ]
 }
 
+/// Writes what a waterspout is told by.
+fn write_spout(w: &mut ByteWriter, spout: &Spout) {
+    w.varint(u64::from(spout.number));
+    w.f64(spout.begins.0);
+    w.f64(spout.begins.1);
+    w.f64(spout.began_s);
+    let (east, north) = spout.goes_m_s;
+    for number in [spout.lasts_s, east, north, spout.radius_m, spout.tall_m] {
+        w.f32(number as f32);
+    }
+    // How long after it began it came ashore.
+    let landed_s = spout.landed_s.map_or(-1.0, |at_s| at_s - spout.began_s);
+    w.f32(landed_s as f32);
+}
+
+/// Reads what [`write_spout`] wrote.
+fn read_spout(r: &mut ByteReader<'_>) -> Result<Spout, WireError> {
+    let number = r.varint()?.min(u64::from(u32::MAX)) as u32;
+    let mut exact = || match r.f64()? {
+        number if number.is_finite() => Ok(number),
+        _ => Err(WireError::WrongMagic),
+    };
+    let (latitude_rad, longitude_rad, began_s) = (exact()?, exact()?, exact()?);
+    let mut next = || match r.f32()? {
+        number if number.is_finite() => Ok(f64::from(number)),
+        _ => Err(WireError::WrongMagic),
+    };
+    let lasts_s = next()?;
+    let goes_m_s = (next()?, next()?);
+    let (radius_m, tall_m, after_s) = (next()?, next()?, next()?);
+    Ok(Spout {
+        number,
+        begins: (latitude_rad, longitude_rad),
+        began_s,
+        lasts_s,
+        goes_m_s,
+        radius_m: radius_m.clamp(1.0, 200.0),
+        tall_m: tall_m.clamp(10.0, 3_000.0),
+        landed_s: (after_s >= 0.0).then_some(began_s + after_s),
+    })
+}
+
 fn read_header(r: &mut ByteReader<'_>, magic: [u8; 4]) -> Result<(), WireError> {
     for expected in magic {
         if r.u8()? != expected {
@@ -1011,7 +1065,17 @@ impl PlayerStatus {
         w.u8(self.holiday & 3 | dressed << 2);
         w.u8(u8::from(self.line.is_some())
             | u8::from(self.has_air_show) << 1
-            | (self.fireworks_of & 7) << 2);
+            | (self.fireworks_of & 7) << 2
+            | (self.spouts.len().min(MOST_SPOUTS) as u8) << 5);
+        for spout in self.spouts.iter().take(MOST_SPOUTS) {
+            write_spout(&mut w, spout);
+        }
+        if !self.spouts.is_empty() {
+            let (east, up, north) = self.weather.swirl;
+            for number in [east, up, north] {
+                w.short_f32(number as f32);
+            }
+        }
         if let Some(line) = self.line {
             w.f32(line.to_hook_m.x);
             w.f32(line.to_hook_m.y);
@@ -1131,6 +1195,7 @@ impl PlayerStatus {
             has_fireworks: false,
             fireworks_of: 0,
             has_air_show: false,
+            spouts: Vec::new(),
             looks_through: false,
             line: None,
             injuries: [0; 4],
@@ -1219,6 +1284,7 @@ impl PlayerStatus {
                 shelter_m,
             },
             horizon: read_horizon(&mut r)?,
+            swirl: (0.0, 0.0, 0.0),
         };
         status.input_sequence = small(r.varint()?);
         let wheels = r.varint()?;
@@ -1267,6 +1333,13 @@ impl PlayerStatus {
         let flags = r.u8()?;
         status.has_air_show = flags & 2 != 0;
         status.fireworks_of = flags >> 2 & 7;
+        for _ in 0..flags >> 5 & 3 {
+            status.spouts.push(read_spout(&mut r)?);
+        }
+        if !status.spouts.is_empty() {
+            let mut next = || r.short_f32().map(finite);
+            status.weather.swirl = (next()?, next()?, next()?);
+        }
         if flags & 1 != 0 {
             let line = HeldLine {
                 to_hook_m: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
@@ -1360,6 +1433,8 @@ mod tests {
             push_presses: 5,
             phone_presses: 3,
             strike_presses: 7,
+            picture_presses: 8,
+            lens_rad: 0.5,
             guard: true,
             seen_tick: 7_200_123,
         };
@@ -1442,6 +1517,16 @@ mod tests {
             has_fireworks: true,
             fireworks_of: 3,
             has_air_show: true,
+            spouts: vec![Spout {
+                number: 70,
+                begins: (0.593_25, -2.068_5),
+                began_s: 812.25,
+                lasts_s: 300.0,
+                goes_m_s: (2.5, 4.25),
+                radius_m: 11.5,
+                tall_m: 480.0,
+                landed_s: Some(990.5),
+            }],
             looks_through: true,
             line: Some(HeldLine {
                 to_hook_m: Vec3::new(3.5, -12.0, 20.25),
@@ -1518,6 +1603,7 @@ mod tests {
             }],
             shaking_m_s: 0.25,
             weather: Weather {
+                swirl: (4.0, 2.0, -3.0),
                 kind: WeatherKind::Rain,
                 cloud_cover: 1.0,
                 rain_mm_h: 4.5,

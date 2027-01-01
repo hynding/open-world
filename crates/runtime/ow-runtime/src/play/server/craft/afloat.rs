@@ -10,7 +10,7 @@ use crate::play::server::surf::{SurfMap, thick_m};
 use crate::play::server::weather::wind_of;
 use ow_character::Surroundings;
 use ow_character::heading_vector;
-use ow_math::DVec3;
+use ow_math::{DVec3, Vec3};
 use ow_ocean::SurfRules;
 use ow_session::{Appearance, StandIn};
 use ow_vehicles::{Boat, BoatControls, Dinghy, DinghyControls, Sub, SubControls};
@@ -24,6 +24,15 @@ const SAIL_AT_SHARE: f64 = 0.45;
 const HULL_BUMP_M_S: f64 = 3.0;
 /// From how far to either side of level on the engine of a boat counts as tilted.
 const TRIMMED_FROM: f64 = 0.3;
+
+/// How fast the middle of the strongest waterspout turns a hull, in radians a second.
+const SPOUT_TURNS_RAD_S: f64 = 2.2;
+/// How often it deals a hull a blow, in seconds, and how hard, in metres per second lost at
+/// once.
+const SPOUT_BLOWS_S: f64 = 0.8;
+const SPOUT_BLOW_M_S: f64 = 6.0;
+/// How hard whoever is thrown off a light craft by one meets the sea, in metres per second.
+const SPOUT_THROWS_M_S: f64 = 4.0;
 
 /// What a helmsman is told about the tilt of the engine.
 fn trim_words(trim: f64) -> &'static str {
@@ -81,6 +90,7 @@ pub(super) fn step(
             .water_m(0.0, 0.0)
             .unwrap_or_else(|| around.ocean.level_m());
     let faced_rad = craft.heading_rad();
+    let is_light = !matches!(craft, Craft::Boat(_));
     let Afloat {
         boat,
         heel_rad,
@@ -91,6 +101,9 @@ pub(super) fn step(
     // An empty one lies to its anchor in a current.
     if tick.input.is_some() {
         boat.position += around.current_m_s(0.0, 0.0) * tick.dt;
+    }
+    if let Some(share) = around.inflow.in_spout(at) {
+        in_a_spout(boat, tick, (share, is_light), toll);
     }
     // The middle of the hull, which sits its draught deep.
     let raised_m = hull.height_m * 0.5 - draught_m;
@@ -129,6 +142,35 @@ pub(super) fn step(
         boat.position,
         attitude(&around.frame, boat.heading_rad, pitch, bank + heel_rad),
     ))
+}
+
+/// What the middle of a waterspout does to a hull in a tick, as strong as `share` of the
+/// strongest: turns it round, batters it and throws the rider off a light one.
+fn in_a_spout(boat: &mut Boat, tick: &Tick<'_>, (share, is_light): (f64, bool), toll: &mut Toll) {
+    boat.heading_rad += SPOUT_TURNS_RAD_S * share * tick.dt;
+    // Once in so many seconds.
+    let blows = |at_s: f64| (at_s / SPOUT_BLOWS_S).floor();
+    if blows(tick.around.seconds) <= blows(tick.around.seconds - tick.dt) {
+        return;
+    }
+    let side = if blows(tick.around.seconds) % 2.0 == 0.0 {
+        1.0
+    } else {
+        -1.0
+    };
+    let blow = tick.crash(SPOUT_BLOW_M_S * share);
+    toll.blows.push((Vec3::new(side, 0.0, 0.3), blow));
+    let Some(peer) = tick.rider else {
+        return;
+    };
+    if is_light {
+        toll.thrown.push((peer, tick.index, SPOUT_THROWS_M_S));
+        toll.told
+            .push("a waterspout threw a rider off a craft".to_owned());
+    } else {
+        toll.said
+            .push((peer, "The waterspout has the boat! Steer out of it"));
+    }
 }
 
 /// Moves a hull through the water by its own rules and whoever steers it.

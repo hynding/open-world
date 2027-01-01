@@ -60,6 +60,8 @@ const THUMB: [(f32, f32, f32); 8] = [
 /// Where a number or a letter goes that a prompt asks for and that has no button: the last of
 /// them.
 const OFFERED: usize = 7;
+/// How many of the places for the thumb are there on the narrowest screen.
+const ALWAYS_SHOWN: usize = 6;
 /// The buttons along the top right: how far down, how far apart and their
 /// radius, in logical pixels.
 const TOP: (f32, f32, f32) = (104.0, 60.0, 25.0);
@@ -349,7 +351,7 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         .max(0.0);
     let mut place = |slot: usize, label: &str, key: Key| {
         if let Some((left, up, radius_px)) = THUMB.get(slot)
-            && (slot < 6 || width >= ROOMY_PX || slot == OFFERED)
+            && (slot < ALWAYS_SHOWN || width >= ROOMY_PX || slot == OFFERED)
         {
             buttons.push(Button {
                 label: label.to_owned(),
@@ -384,8 +386,15 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         matches!(key, Key::W | Key::A | Key::S | Key::D)
             || labels.iter().chain(thumb).any(|(_, known)| *known == key)
     };
-    if let Some((letter, key)) = letters_in(moment.prompt).find(|(_, key)| !has_button(*key)) {
+    let mut asked = letters_in(moment.prompt).filter(|(_, key)| !has_button(*key));
+    if let Some((letter, key)) = asked.next() {
         place(OFFERED, letter, key);
+        // The second of two that go together, as far as there is a place for it.
+        if let Some((letter, key)) = asked.find(|(_, other)| *other != key)
+            && thumb.len() < ALWAYS_SHOWN
+        {
+            place(thumb.len(), letter, key);
+        }
     }
     buttons
 }
