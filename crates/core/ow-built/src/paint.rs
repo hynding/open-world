@@ -15,7 +15,7 @@ use crate::mesh::{
 use crate::rings::add_rings;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, Road, RoadKind, Roof};
 use crate::verge::{add_pits, add_verge, verge_beside_m};
-use crate::worn::{gutters, seed_of, worn};
+use crate::worn::{ROUND_COVER_M, covers_along, gutters, seed_of, worn};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_point, triangulate};
 use ow_math::{DVec3, hypot, length_2d};
@@ -1317,6 +1317,28 @@ fn add_bicycles(
             }
         }
     }
+}
+
+/// Where the iron covers of a road are that nothing else is laid over: how far along it and to
+/// the left of its line, in metres.
+pub(crate) fn covers_on(
+    (own, road, laid): (usize, &Road, &Laid),
+    way: &InTheWay,
+) -> Vec<(f64, f64)> {
+    let (Some(_), Some(first)) = (pavement(road.kind), road.points.first()) else {
+        return Vec::new();
+    };
+    let half_m = f64::from(road.width_m) * 0.5;
+    let seed = seed_of(variation(first.point));
+    let lanes = (road.lanes_each_way(), road.goes_one_way());
+    let mut found = covers_along((road.kind, seed), (half_m, laid.length_m()), lanes);
+    found.retain(|(along_m, left_m)| {
+        [-ROUND_COVER_M, 0.0, ROUND_COVER_M].iter().all(|ahead_m| {
+            let at = laid.at(along_m + ahead_m);
+            at.is_some_and(|at| way.clear(at.beside(*left_m), own, WORN_CLEAR_M))
+        })
+    });
+    found
 }
 
 /// The drains, covers and filled trenches of a road.

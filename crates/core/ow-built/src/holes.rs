@@ -138,7 +138,7 @@ pub(crate) fn potholes_of(
 }
 
 /// Whether a road is on a bridge at a place along it.
-fn is_on_bridge(road: &Road, laid: &Laid, along_m: f64) -> bool {
+pub(crate) fn is_on_bridge(road: &Road, laid: &Laid, along_m: f64) -> bool {
     road.bridges.iter().any(|(first, last)| {
         let [from_m, to_m] = [first, last].map(|point| laid.along_m(usize::from(*point)));
         from_m.unwrap_or(0.0) <= along_m && along_m <= to_m.unwrap_or(f64::MAX)

@@ -26,6 +26,7 @@ mod corners;
 mod covering;
 mod display;
 mod docks;
+mod drains;
 mod dressing;
 mod entrance;
 mod escalator;
@@ -52,6 +53,7 @@ mod leaves;
 mod lettering;
 mod lights;
 mod machines;
+mod manholes;
 mod mesh;
 mod mural;
 mod nearby;
@@ -113,6 +115,9 @@ pub use docks::{
     BerthedBoat, BoatPiece, OpenBoat, berthed_boats, boat_under_way, dock_piles, docks_mesh,
     docks_solid, has_docks, is_a_boat, open_boat, open_boat_in_pieces,
 };
+pub use drains::{
+    CHAMBER_HIGH_M, CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, Leg, Shaft, WALKS_OFF_WALL_M,
+};
 pub use entrance::{
     HouseDoor, Lift, add_entrances, door_steps, door_treads, flat_doors, home_deep_m, house_doors,
     lifts,
@@ -156,6 +161,7 @@ pub use lights::{
     street_lights_in, street_lights_meshes,
 };
 pub use machines::{Machine, machines};
+pub use manholes::{MANHOLE_M, MOST_LINKS, Manhole, drains_between, manholes};
 pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
