@@ -129,6 +129,11 @@ impl Surprises {
         }
     }
 
+    /// Has one happen near the first player who is where it can.
+    pub(super) fn want(&mut self, surprise: Surprise) {
+        self.wanted = Some((surprise, 0));
+    }
+
     /// Whether there is one of a kind.
     fn has_one(&self, surprise: Surprise) -> bool {
         match surprise {

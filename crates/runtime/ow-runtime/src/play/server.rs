@@ -1548,6 +1548,8 @@ pub struct PlayServer {
     /// The mission that the session was started for, as text, which a
     /// recording of it keeps for its scenario.
     given_mission: Option<String>,
+    /// That mission where nobody in it offers it: the first player begins it at once.
+    given_at_once: Option<Scenario>,
     time_rules: TimeRules,
     /// World seconds this server's clock has been put forward to keep
     /// time with its neighbours.
@@ -1592,6 +1594,7 @@ impl PlayServer {
         let bus_lines = config.bus_lines.clone();
         // A mission is offered on the street, and nothing a session is about.
         let mut given_mission = None;
+        let mut given_at_once = None;
         if !config.scenario.is_mission() && !config.scenario.steps.is_empty() {
             // Nobody calls out to a player who has something else to do.
             config.missions.clear();
@@ -1606,6 +1609,9 @@ impl PlayServer {
             // One given in a file stands for the one of its name that ships.
             let given = std::mem::replace(&mut config.scenario, free);
             match config.missions.iter_mut().find(|it| it.id == given.id) {
+                _ if given.offered_by().is_none() && given.start.is_some() => {
+                    given_at_once = Some(given);
+                }
                 Some(shipped) => *shipped = given,
                 None => config.missions.push(given),
             }
@@ -2143,6 +2149,7 @@ impl PlayServer {
             playback: None,
             config_at_start,
             given_mission,
+            given_at_once,
             time_rules,
             clock_lead_s: 0.0,
             weather_model,
@@ -2751,6 +2758,7 @@ impl PlayServer {
         let missions = (self.players.get(&peer))
             .map(|player| self.kept_missions(player, true))
             .unwrap_or_default();
+        self.give_back_lent(peer);
         // Whoever goes over to a neighbouring server takes it along.
         if keep {
             self.leave_mission(peer, context);

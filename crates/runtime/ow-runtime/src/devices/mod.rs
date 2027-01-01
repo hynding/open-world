@@ -62,12 +62,14 @@ pub enum Spelling {
     Telling,
     /// What a thing to put down is called.
     Seeking,
+    /// What somebody says, or a player is told, in something the player makes.
+    Writing,
 }
 
 impl Spelling {
     /// Whether it is written in the player's own language, and not in the letters of the map.
     pub fn is_in_own_language(self) -> bool {
-        matches!(self, Self::Saying | Self::Seeking)
+        matches!(self, Self::Saying | Self::Seeking | Self::Writing)
     }
 }
 
