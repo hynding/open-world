@@ -569,3 +569,6 @@ core crate, and any exception to the engineering standards.
 | [1270](1270-shops-close-down-and-others-open.md) | Shops close down, stand empty and others open, following from the day |
 | [1271](1271-what-runs-short-costs-more.md) | What runs short costs more in all shops, and people say why |
 | [1272](1272-four-festivals-a-year.md) | Four festivals a year, with garlands and gates over the streets without cars |
+| [1280](1280-rip-currents-go-by-the-tide.md) | Rip currents are strong at low water and weak at high water, and take townspeople too |
+| [1281](1281-the-tide-runs-along-the-coast.md) | The tide runs up the coast while it rises and down while it falls |
+| [1282](1282-rip-currents-are-seen.md) | Sandy water, foam, signs and flags show a rip current |

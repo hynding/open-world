@@ -2,6 +2,7 @@
 
 use crate::ClientPorts;
 use crate::blocks::in_blocks;
+use crate::earth::rips::murk;
 use crate::earth::split_mesh::rough_m;
 use crate::earth::tide_pools::RockPiece;
 use crate::earth::tiles::{
@@ -15,6 +16,7 @@ use crate::steps::Step;
 use ow_ecology::{Growth, color_ground};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, SeededRng, Transform};
+use ow_ocean::RipRules;
 use ow_port_codec::CodecPort;
 use ow_port_render::{
     BlockFormat, Bluffs, Foam, Grain, InstanceDesc, InstanceHandle, MAX_RIPPLES, MaterialDesc,
@@ -997,6 +999,9 @@ fn water_cells(level: u8) -> u16 {
     }
 }
 
+/// Between which depths with the sea between the tides a rip current is seen, in metres.
+const MURK_DEPTH_M: std::ops::Range<f32> = -1.6..9.5;
+
 /// The water of a tile as it is drawn.
 fn water_drawn(tile: &TerrainTile, mesh: WaterMesh) -> Placeable {
     let moves = tile.id().level >= SWELL_FROM_LEVEL;
@@ -1006,14 +1011,28 @@ fn water_drawn(tile: &TerrainTile, mesh: WaterMesh) -> Placeable {
     } = mesh;
     // How deep it is and how much room for waves there is at each vertex, for a surface
     // that has them.
+    let rips = RipRules::default();
     let colors: Vec<[f32; 4]> = if moves {
         depths_m
             .iter()
-            .map(|depth_m| {
+            .zip(&water.positions)
+            .map(|(depth_m, position)| {
                 let share = f64::from(*depth_m) / SWELL_FULL_DEPTH_M;
                 let [least, most] = Foam::DEPTHS_M;
                 let deep = (*depth_m - least) / (most - least);
-                [deep.clamp(0.0, 1.0), 1.0, 1.0, share.clamp(0.0, 1.0) as f32]
+                // Green is less where a rip current runs out.
+                let murk = if MURK_DEPTH_M.contains(depth_m) {
+                    let at = water.center + DVec3::from(position.map(f64::from));
+                    murk(&rips, Geodetic::from_ecef(at), f64::from(*depth_m)) as f32
+                } else {
+                    0.0
+                };
+                [
+                    deep.clamp(0.0, 1.0),
+                    1.0 - murk,
+                    1.0,
+                    share.clamp(0.0, 1.0) as f32,
+                ]
             })
             .collect()
     } else {

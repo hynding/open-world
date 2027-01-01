@@ -120,7 +120,32 @@ pub fn tide_m(days: f64) -> f64 {
         .sum()
 }
 
+/// How the tide is at a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TideNow {
+    /// How far it has the sea over the middle between the tides, in metres: less than 0 at
+    /// low water.
+    pub over_mean_m: f64,
+    /// How fast it rises, in metres an hour of the world's time: less than 0 while it falls.
+    pub rises_m_h: f64,
+}
+
 impl TideRules {
+    /// How the tide is at a Julian day.
+    pub fn at_julian_day(&self, julian_day: f64) -> TideNow {
+        /// Between which moments its rise is measured, in days.
+        const STEP_DAYS: f64 = 1.0 / 144.0;
+        if self.enabled < 0.5 {
+            return TideNow::default();
+        }
+        let later_m = self.level_at_julian_day_m(julian_day + STEP_DAYS);
+        let before_m = self.level_at_julian_day_m(julian_day - STEP_DAYS);
+        TideNow {
+            over_mean_m: self.level_at_julian_day_m(julian_day) - self.mean_m,
+            rises_m_h: (later_m - before_m) / (2.0 * STEP_DAYS * 24.0),
+        }
+    }
+
     /// How high the sea stands at a moment over the zero of the ground's heights,
     /// in metres, without waves. `days` counts days of universal time from noon on
     /// 1 January 2000.
@@ -215,5 +240,20 @@ mod tests {
             rules.level_at_julian_day_m(day - f64::from(hour) / 24.0) <= highest + 0.03
         }));
         assert!(highest > rules.mean_m + 0.3);
+    }
+
+    #[test]
+    fn the_tide_is_told_with_how_fast_it_rises() {
+        let rules = TideRules::default();
+        let at = |hour: f64| rules.at_julian_day(NOON_2000_JULIAN_DAY + king_tide(hour));
+        let (high, ebb, low) = (at(8.2), at(12.0), at(15.63));
+        assert!(high.over_mean_m > 1.2 && high.rises_m_h.abs() < 0.05);
+        assert!((-0.7..-0.4).contains(&ebb.rises_m_h), "{ebb:?}");
+        assert!(low.over_mean_m < -1.2 && low.rises_m_h.abs() < 0.05);
+        let still = TideRules {
+            enabled: 0.0,
+            ..rules
+        };
+        assert_eq!(still.at_julian_day(2_460_000.0), TideNow::default());
     }
 }

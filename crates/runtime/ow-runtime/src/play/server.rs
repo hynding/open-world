@@ -719,6 +719,9 @@ struct Player {
     script_step: Option<usize>,
     /// Something the script said, and the second of play it is shown until.
     said: Option<(String, f64)>,
+    /// Where a rip current took hold of them, and when it last carried them out, in seconds of
+    /// play, until they are told that they are out of it.
+    pulled: Option<(Geodetic, f64)>,
     /// The wave the player is riding, if they are on one.
     surf: Option<ow_ocean::Ride>,
     /// The car of a big wheel they are in, if they are in one.
@@ -1769,6 +1772,7 @@ impl PlayServer {
         let mut tsunami_rules = ow_ocean::TsunamiRules::default();
         let mut current_rules = ow_ocean::CurrentRules::default();
         let mut rip_rules = ow_ocean::RipRules::default();
+        let mut stream_rules = ow_ocean::StreamRules::default();
         let mut signal_rules = ow_assembly::SignalRules::default();
         let mut warning_rules = ow_weather::WarningRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
@@ -1896,6 +1900,7 @@ impl PlayServer {
             .and_then(|()| surge_rules.apply(&rules))
             .and_then(|()| current_rules.apply(&rules))
             .and_then(|()| rip_rules.apply(&rules))
+            .and_then(|()| stream_rules.apply(&rules))
             .and_then(|()| tsunami_rules.apply(&rules))
             .and_then(|()| signal_rules.apply(&rules))
             .and_then(|()| warning_rules.apply(&rules))
@@ -2084,7 +2089,7 @@ impl PlayServer {
                 surge_rules,
                 tsunami_rules,
                 current_rules,
-                rip_rules,
+                (rip_rules, stream_rules),
                 surf_rules,
             ),
             eclipse: None,
@@ -2223,6 +2228,7 @@ impl PlayServer {
             self.surges.tsunami_rules.rule_set(),
             self.surges.inflow.rules.rule_set(),
             self.surges.inflow.rips.rule_set(),
+            self.surges.inflow.stream.rule_set(),
             self.warmth_rules.rule_set(),
             self.signal_rules.rule_set(),
             self.warning_rules.rule_set(),
@@ -2647,6 +2653,7 @@ impl PlayServer {
                 script_done: false,
                 script_step: (!self.config.scenario.steps.is_empty()).then_some(0),
                 said: None,
+                pulled: None,
                 surf: None,
                 seat: None,
                 berth: None,
@@ -5220,6 +5227,7 @@ impl ServerModule for PlayServer {
             self.step_voyages(context.clock.simulated_seconds(), context);
             self.step_snakes(dt, context);
             self.step_skunks(dt, context);
+            self.step_rips(context);
             self.step_rescues(dt, context);
             self.step_far_rescues(dt, context);
             self.step_phones(dt, context);

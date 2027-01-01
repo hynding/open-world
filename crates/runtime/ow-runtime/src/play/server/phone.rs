@@ -53,6 +53,10 @@ const CLEAR_OF_THEM_M: f64 = 0.4;
 const WAIST_M: f64 = 1.0;
 /// How far above the ground someone still counts as standing on it, in metres.
 const ON_THE_GROUND_M: f32 = 0.5;
+/// From how fast a rip current is called strong, and from how fast the tide's current along the
+/// coast is told of, in metres per second.
+const STRONG_RIP_M_S: f64 = 0.8;
+const TELLS_STREAM_M_S: f64 = 0.02;
 /// What a phone says that cannot reach a mast.
 const NO_SIGNAL: &str = "There is no signal.";
 /// How long what the phone says is shown, in seconds.
@@ -202,6 +206,29 @@ impl PlayServer {
         turns(now, |at| sun_elevation_rad(at, place) <= RISES_AT_RAD)
     }
 
+    /// What a phone says of the currents by the beaches now.
+    fn current_lines(&self) -> impl Iterator<Item = &'static str> {
+        let inflow = &self.surges.inflow;
+        let rips = &inflow.rips;
+        let runs_m_s = rips.strongest_m_s(self.swell.height_m(), &inflow.tide);
+        let told = (rips.enabled >= 0.5).then_some(if runs_m_s >= STRONG_RIP_M_S {
+            "Rip currents: strong now. High tide weakens them"
+        } else if runs_m_s >= rips.tells_from_m_s {
+            "Rip currents: some now. Low tide makes them stronger"
+        } else {
+            "Rip currents: weak now"
+        });
+        let floods_m_s = inflow.stream.floods_m_s(&inflow.tide, f64::INFINITY);
+        let along = if floods_m_s > TELLS_STREAM_M_S {
+            Some("The sea runs up the coast with the rising tide")
+        } else if floods_m_s < -TELLS_STREAM_M_S {
+            Some("The sea runs down the coast with the falling tide")
+        } else {
+            None
+        };
+        told.into_iter().chain(along)
+    }
+
     /// The lines of a phone.
     pub(super) fn phone_lines(
         &self,
@@ -282,6 +309,7 @@ impl PlayServer {
                         at.map(|at| format!("{what} tide at {}, {:.1} m", clock(at), level_m(at))),
                     );
                 }
+                lines.extend(self.current_lines().map(str::to_owned));
             }
             Page::Cab => {
                 let offers = self.cab_offers(player.place);
