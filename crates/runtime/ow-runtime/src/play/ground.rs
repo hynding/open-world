@@ -16,12 +16,12 @@ use crate::errands;
 use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
-    BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins,
-    Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, ShopWindow, StreetLight, StreetRoom,
-    barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
+    BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, Grove, HallDoor, HouseDoor,
+    KerbBins, Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, ShopWindow, StreetLight,
+    StreetRoom, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
     drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks, house_doors,
-    is_fallen, kerb_bins_in, lay_supplies, lifts, manholes, potholes, reach_of, shop_windows,
-    solid_as, street_lights_in,
+    is_fallen, kerb_bins_in, lay_supplies, lifts, manholes, potholes, reach_of, settle,
+    shop_windows, solid_as, street_lights_in,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -34,7 +34,7 @@ use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_terrain::{Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
 use ow_wire::{ByteReader, ByteWriter};
 use ow_world::TilesetIndex;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 /// How far the tide goes before the docks follow it, in metres.
@@ -1688,6 +1688,40 @@ impl GroundTiles {
             Slot::Ready { tile, .. } => Some(tile),
             _ => None,
         }
+    }
+
+    /// Has the trees of the tiles that are here be as a grove says: of those in `dirty`, of
+    /// those that have come since, or of all. What the grove has in place of a tree of the map
+    /// goes by where that tree stands now. Returns the tiles in which trees are otherwise than
+    /// before with their numbers, and whether the grove had to be put right.
+    pub(super) fn grow(
+        &mut self,
+        grove: &mut Grove,
+        (dirty, all): (&BTreeSet<TileId>, bool),
+    ) -> Vec<(TileId, Vec<u32>, bool)> {
+        let mut grown = Vec::new();
+        for (id, held) in &mut self.built.tiles {
+            let Slot::Ready { tile, .. } = &mut held.0 else {
+                continue;
+            };
+            let has_come = !tile.is_growing() && !grove.of(*id).is_empty();
+            if !(all || has_come || dirty.contains(id)) {
+                continue;
+            }
+            let mut is_settled = false;
+            if has_come {
+                let mut young = grove.of(*id).to_vec();
+                is_settled = settle(&mut young, tile.mapped_trees());
+                if is_settled {
+                    grove.set(*id, young);
+                }
+            }
+            let numbers = tile.grow(grove);
+            if is_settled || !numbers.is_empty() {
+                grown.push((*id, numbers, is_settled));
+            }
+        }
+        grown
     }
 
     /// The same tiles, each with what was worked out from it.

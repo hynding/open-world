@@ -191,6 +191,15 @@ pub const LINES: &[LineGroup] = &[
             ),
             line("effect treat", "it is for a pet"),
             line("effect whistle", "it calls a pet"),
+            line(
+                "effect sow tomatoes|lettuce|beans|corn|pumpkins|sunflowers",
+                "sown in a garden bed",
+            ),
+            line(
+                "effect plant orange|lemon|avocado|fig|peach|pomegranate|olive|oak",
+                "a young tree to plant",
+            ),
+            line("effect water", "it waters beds and young trees"),
         ],
     },
     LineGroup {

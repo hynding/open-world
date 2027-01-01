@@ -35,6 +35,8 @@ pub struct MendingWatch {
     pub let_go: u32,
 }
 
+const DAY_S: f64 = 86_400.0;
+
 /// A thing of a tile. The windows of a building go by the building.
 type Thing = (TileId, ObjectKey);
 
@@ -338,20 +340,32 @@ impl PlayServer {
             })
         };
         let rules = &self.mending.rules;
+        let limbs_days = self.growth.rules.limbs_days;
+        let book = &self.damage.book;
+        let lasts_s = |(tile, key): &Thing| {
+            let condition = book.condition(*tile, *key);
+            let has_lost_limbs = key.kind == ObjectKind::Tree && !condition.is_destroyed();
+            let lasts_s = rules.lasts_s(key.kind)?;
+            if has_lost_limbs && condition.lost_walls != 0 {
+                return (limbs_days >= 0.0).then_some(limbs_days * DAY_S);
+            }
+            Some(lasts_s)
+        };
         let due: Vec<Thing> = self
             .mending
             .marks
             .iter()
-            .filter(|((_, key), mark)| {
-                rules
-                    .lasts_s(key.kind)
-                    .is_some_and(|lasts_s| now_s - mark.since_s >= lasts_s)
+            .filter(|(thing, mark)| {
+                lasts_s(thing).is_some_and(|lasts_s| now_s - mark.since_s >= lasts_s)
                     && mark.stands.is_some_and(|stands| !is_minded(stands))
             })
             .map(|(thing, _)| *thing)
             .collect();
-        for thing in due {
-            self.mend(thing, context);
+        for thing in &due {
+            self.mend(*thing, context);
+        }
+        if due.iter().any(|(_, key)| key.kind == ObjectKind::Tree) {
+            self.grow_trees(context);
         }
         context.world.insert_resource(self.mending.watch);
     }
@@ -367,6 +381,16 @@ impl PlayServer {
             .collect();
         if unknown.is_empty() {
             return;
+        }
+        for cell in self.thicket.cells().filter(|cell| unknown.contains(cell)) {
+            for ((of, key), mark) in &mut self.mending.marks {
+                if *of == cell && !mark.is_sought {
+                    mark.is_sought = true;
+                    mark.stands = (self.thicket.tree(cell, key.index)).map(|(at, ..)| {
+                        (at.latitude_deg.to_radians(), at.longitude_deg.to_radians())
+                    });
+                }
+            }
         }
         for (tile, worked) in self.ground.built_worked() {
             if !unknown.contains(&tile.id) {
@@ -400,13 +424,25 @@ impl PlayServer {
             // Only a door that somebody lives behind and that stands open.
             return;
         }
+        let mut planted = None;
+        let is_felled = thing.kind == ObjectKind::Tree && condition.is_destroyed();
+        if is_felled && self.growth.rules.trees >= 0.5 {
+            planted = self.replant(tile, thing.index);
+            if planted.is_none() {
+                // Its tile is not here: it waits until somebody comes by.
+                return;
+            }
+        }
         if is_building {
             self.damage.rebuild(tile, thing.index);
         }
         self.damage.book.set(tile, thing, whole);
         self.damage.sweep((tile, thing), context);
         self.mending.watch.mended += 1;
-        let line = format!("the town has mended a {}", thing.kind.words());
+        let line = match planted {
+            Some(name) => format!("a young {name} stands where one was felled"),
+            None => format!("the town has mended a {}", thing.kind.words()),
+        };
         context.ports.telemetry.log(Severity::Info, "play", &line);
     }
 }

@@ -4,6 +4,7 @@ use crate::company::{KeptCompanion, read_company, write_company};
 use crate::craft::{KeptCraft, MAX_KEPT_CRAFTS, read_crafts, write_crafts};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::{CarFit, read_parts, write_parts};
+use crate::growing::{read_garden, write_garden};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{
     KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_PLAYERS, read_bearing, read_dog,
@@ -22,7 +23,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 20;
+pub const SAVE_FORMAT_VERSION: u32 = 21;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -160,6 +161,9 @@ pub struct SaveGame {
     /// What quarters were without, and what was wrong there. Empty in a save from before that
     /// was kept.
     pub faults: Vec<KeptFault>,
+    /// What grows that the map does not have, and the gardens of players. Nothing in a save
+    /// from before those were kept.
+    pub garden: crate::KeptGarden,
 }
 
 /// Why a save could not be read.
@@ -284,6 +288,7 @@ impl SaveGame {
         }
         write_taken(&mut to, &self.taken);
         write_faults(&mut to, &self.faults);
+        write_garden(&mut to, &self.garden);
         to.into_bytes()
     }
 
@@ -488,6 +493,11 @@ impl SaveGame {
         } else {
             Vec::new()
         };
+        let garden = if version >= 21 {
+            read_garden(&mut from)?.ok_or(SaveError::BadValue("a garden that cannot be"))?
+        } else {
+            crate::KeptGarden::default()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -530,6 +540,7 @@ impl SaveGame {
             life,
             ended_lives,
             faults,
+            garden,
             stunts,
             taken,
         })
@@ -710,6 +721,7 @@ mod tests {
             faults: Vec::new(),
             life: 0,
             ended_lives: Vec::new(),
+            garden: crate::KeptGarden::default(),
             players: Vec::new(),
             pets: Vec::new(),
             marks: Vec::new(),
@@ -892,12 +904,12 @@ mod tests {
             spoil(&mut odd);
             assert!(SaveGame::decode(&odd.encode()).is_err(), "{odd:?}");
         }
-        // One of version 18 knows of nothing that had failed.
+        // One of version 19 knows of nothing that had failed, nor of what grows.
         let mut before = save.clone();
         before.faults.clear();
         let mut bytes = before.encode();
-        bytes.truncate(bytes.len() - FAULTS_BYTES);
-        bytes[4..8].copy_from_slice(&18_u32.to_le_bytes());
+        bytes.truncate(bytes.len() - FAULTS_BYTES - GARDEN_BYTES);
+        bytes[4..8].copy_from_slice(&19_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
         // One of version 17 knows of nobody who died, neither the player nor anybody else.
         before.players[0].bearing.somebody = 0;
@@ -979,9 +991,22 @@ mod tests {
     /// The bytes what has become of one player takes, and the number of a life with none that
     /// ended, which both came with version 18.
     const FATE_BYTES: usize = 9;
-    const LIVES_BYTES: usize = 4 + 1 + FAULTS_BYTES;
-    /// The byte no faults take, which came with version 33.
+    const LIVES_BYTES: usize = 4 + 1 + FAULTS_BYTES + GARDEN_BYTES;
+    /// The byte no faults take, which came with version 20.
     const FAULTS_BYTES: usize = 1;
+    /// What nothing that grows takes, which came with version 21.
+    const GARDEN_BYTES: usize = 12;
+
+    #[test]
+    fn a_save_from_before_gardens_were_kept_still_reads() {
+        let mut save = sample();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - GARDEN_BYTES);
+        bytes[4..8].copy_from_slice(&20_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        save.garden = crate::growing::tests::sample();
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
+    }
     /// What nothing built leaves, which came with version 12: how many structures there are.
     const BUILT_BYTES: usize = 1;
     /// The bytes no missions take, which came with version 11, and all that has come since.

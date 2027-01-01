@@ -10,6 +10,7 @@
 
 mod community;
 mod food;
+mod garden;
 mod ground;
 mod mesh;
 mod plant;
@@ -18,6 +19,7 @@ mod year;
 
 pub use community::{Community, Ground, community_at};
 pub use food::{Creature, Numbers};
+pub use garden::{Bed, CropFacts, GrowthRules, crop_facts};
 pub use ground::{color_ground, looks_dry};
 pub use mesh::{PlantMesh, plants_mesh};
 pub use plant::{Look, PlantForm, PlantKind};

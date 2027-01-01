@@ -122,6 +122,8 @@ const TRUNK_SIDES: usize = 3;
 pub(crate) const TRUNK_RADIUS_SHARE: f64 = 0.025;
 /// The thinnest a trunk is drawn, as a radius in metres.
 pub(crate) const LEAST_TRUNK_RADIUS_M: f64 = 0.12;
+/// How thick the trunk of a sapling is instead, as a share of its height.
+const SAPLING_TRUNK_SHARE: f64 = 0.05;
 /// How much of a felled tree's trunk is left standing, in metres.
 const STUMP_HEIGHT_M: f64 = 0.4;
 /// How high a tree is whose top moves in the wind as far as anything does, in metres.
@@ -1727,7 +1729,8 @@ pub fn trunk_of(tree: &Tree) -> Option<(f64, f64)> {
         return None;
     }
     Some((
-        (height * TRUNK_RADIUS_SHARE * tree.species.stout()).max(LEAST_TRUNK_RADIUS_M),
+        (height * TRUNK_RADIUS_SHARE * tree.species.stout())
+            .max(LEAST_TRUNK_RADIUS_M.min(height * SAPLING_TRUNK_SHARE)),
         height * trunk_share(tree.species.habit()),
     ))
 }
@@ -1744,6 +1747,9 @@ pub enum TreeLook {
     Charred,
     /// Felled: a stump.
     Stump,
+    /// Without the limbs that a storm tore off, one bit for each of its
+    /// [`TREE_LIMBS`](crate::TREE_LIMBS).
+    Torn(u8),
 }
 
 /// The stump a felled tree leaves, or the black trunk a burnt one does.
@@ -1787,7 +1793,7 @@ fn add_trunk_only(mesh: &mut BuiltMesh, tree: &Tree, charred: bool) {
 }
 
 /// A tree as it looks from far off.
-fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool, day_of_year: f64) {
+fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, (burning, _): (bool, u8), day_of_year: f64) {
     let height = f64::from(tree.height_m);
     let radius = f64::from(tree.crown_radius_m);
     if !positive(height) || !positive(radius) {
@@ -1808,7 +1814,7 @@ fn add_tree(mesh: &mut BuiltMesh, tree: &Tree, burning: bool, day_of_year: f64) 
         Habit::Fronds(..) => (0.84, 0.9, 1.0),
     };
     let green = tree.species.leaves().first().copied().unwrap_or_default();
-    let leaf = dress.crown(green, tree.species.bark());
+    let leaf = dress.crown(tree, green);
     // Bare twigs hide less of what is behind them.
     let radius = radius * (0.55 + 0.45 * dress.fullness());
     let bark = tree.species.bark();
@@ -1897,7 +1903,7 @@ fn trees_grown_as(
     tile: &BuiltTile,
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
-    grow: impl Fn(&mut BuiltMesh, &Tree, bool, f64),
+    grow: impl Fn(&mut BuiltMesh, &Tree, (bool, u8), f64),
 ) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
     for (index, tree) in tile.trees.iter().enumerate() {
@@ -1907,13 +1913,14 @@ fn trees_grown_as(
         let first = mesh.positions.len();
         let look = look(index as u32);
         match look {
-            TreeLook::Standing => grow(&mut mesh, tree, false, day_of_year),
-            TreeLook::Burning => grow(&mut mesh, tree, true, day_of_year),
+            TreeLook::Standing => grow(&mut mesh, tree, (false, 0), day_of_year),
+            TreeLook::Torn(limbs) => grow(&mut mesh, tree, (false, limbs), day_of_year),
+            TreeLook::Burning => grow(&mut mesh, tree, (true, 0), day_of_year),
             TreeLook::Charred => add_trunk_only(&mut mesh, tree, true),
             TreeLook::Stump => add_trunk_only(&mut mesh, tree, false),
         }
         let height_m = match look {
-            TreeLook::Standing | TreeLook::Burning => f64::from(tree.height_m),
+            TreeLook::Standing | TreeLook::Burning | TreeLook::Torn(_) => f64::from(tree.height_m),
             TreeLook::Charred | TreeLook::Stump => 0.0,
         };
         mesh.sway_from(

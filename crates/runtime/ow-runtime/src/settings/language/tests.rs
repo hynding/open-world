@@ -1139,3 +1139,30 @@ fn a_pilot_is_told_what_to_do_in_every_book() {
         }
     }
 }
+
+#[test]
+fn what_grows_is_told() {
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in [
+            "Press E to pick a peach",
+            "Press E to pick the tomatoes",
+            "You have no room for some olives.",
+            "Your tomatoes: half grown, the soil is moist. R waters it",
+            "Your corn: just sown, the soil is dry",
+            "Watering can. R waters what you grow",
+            "Bean seeds. R digs a bed and sows it",
+            "Young fig tree. R plants it",
+            "Young fig tree: in your hand. On open earth, R plants it.",
+            "Bean seeds: in your hand. On open earth, R digs a bed and sows it.",
+            "You sow it. Keep the soil moist.",
+            "You plant it. It grows over the years.",
+            "Nothing grows here: it takes open earth.",
+        ] {
+            let said = language.line(line);
+            let left = [
+                "soil", "pick", "Your", "waters", "grow", "earth", "sown", "tree",
+            ];
+            assert!(!left.iter().any(|word| said.contains(word)), "{said}");
+        }
+    }
+}

@@ -2668,6 +2668,8 @@ impl EarthViewer {
             built: self.built.as_ref(),
         };
         self.flora.show_damage(context.damage);
+        let session = context.session;
+        self.flora.show_grove((&session.grove, session.grove_count));
         let eye = self.camera.eye();
         // Each does so much and no more at a time: where frames are slow, several times.
         for turn in 0..self.pace {
@@ -4460,6 +4462,11 @@ impl ClientModule for EarthViewer {
                     );
                 }
             }
+            let session = context.session;
+            let _ = built.show_grove(
+                context.ports.render.as_mut(),
+                (&session.grove, session.grove_count),
+            );
             context.ports.timed("client.built", |ports| {
                 built.update(ports, &mut self.inbox, &view, error_scale);
             });

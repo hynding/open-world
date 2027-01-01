@@ -102,6 +102,7 @@ name = "ow-ecology"
 version = "0.1.0"
 dependencies = [
  "ow-geo",
+ "ow-inventory",
  "ow-math",
  "ow-rules",
  "ow-sky",
@@ -414,6 +415,7 @@ dependencies = [
  "ow-ecology",
  "ow-entity",
  "ow-geo",
+ "ow-inventory",
  "ow-math",
  "ow-mods",
  "ow-props",

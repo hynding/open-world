@@ -143,8 +143,10 @@ pub(crate) use traffic::{road_marks, round_of_tile};
 mod carpentry;
 mod detector;
 mod dig;
+mod garden;
 mod gas;
 mod golf;
+mod growing;
 mod laps;
 mod occasions;
 mod offered;
@@ -219,6 +221,8 @@ pub use bells::{BellKind, BellWatch};
 pub use drains::DrainWatch;
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use flowers::FlowerWatch;
+pub use garden::GardenWatch;
+pub use growing::GrowingWatch;
 pub use medics::{MedicsWatch, TakeIll};
 pub use mending::MendingWatch;
 pub use meters::MeterWatch;
@@ -1484,6 +1488,8 @@ pub struct PlayServer {
     castles: sandcastle::Castles,
     orchard: orchard::Orchard,
     takings: takings::Takings,
+    growth: growing::Growth,
+    gardens: garden::Gardens,
     wishes: wishes::Wishes,
     /// The parking meters, and the cars left at them.
     meters: meters::Meters,
@@ -1736,6 +1742,10 @@ impl PlayServer {
             .as_ref()
             .map(|save| save.pets.clone())
             .unwrap_or_default();
+        let kept_garden = config
+            .load
+            .as_ref()
+            .map_or_else(Default::default, |save| save.garden.clone());
         let kept_marks = config
             .load
             .as_mut()
@@ -1827,6 +1837,7 @@ impl PlayServer {
         let mut structure_rules = ow_destruction::StructureRules::default();
         let mut mending_rules = ow_destruction::MendingRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
+        let mut growth_rules = ow_ecology::GrowthRules::default();
         let mut dig_rules = ow_destruction::DigRules::default();
         let mut castle_rules = ow_destruction::SandcastleRules::default();
         let mut carpentry_rules = ow_carpentry::CarpentryRules::default();
@@ -1989,6 +2000,7 @@ impl PlayServer {
             .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| mending_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
+            .and_then(|()| growth_rules.apply(&rules))
             .and_then(|()| castle_rules.apply(&rules))
             .and_then(|()| carpentry_rules.apply(&rules))
             .and_then(|()| buried_rules.apply(&rules))
@@ -2153,6 +2165,8 @@ impl PlayServer {
             castles: sandcastle::Castles::new(castle_rules),
             orchard: orchard::Orchard::default(),
             takings: takings::Takings::of(kept_taken),
+            growth: growing::Growth::new(growth_rules, &kept_garden, config_at_start.weather_seed),
+            gardens: garden::Gardens::new(&kept_garden),
             wishes: wishes::Wishes::default(),
             carpentry: carpentry::Carpentry::new(carpentry_rules, built_due),
             detectors: detector::Detectors::new(buried_rules, config_at_start.weather_seed),
@@ -2337,6 +2351,7 @@ impl PlayServer {
             self.collapses.rules().rule_set(),
             self.mending.rules().rule_set(),
             self.holes.rules.rule_set(),
+            self.growth.rules.rule_set(),
             self.castles.rules.rule_set(),
             self.detectors.rules.rule_set(),
             self.medics.rules.rule_set(),
@@ -3931,7 +3946,10 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.toss_coin(peer, context) {
             return;
         }
-        if !in_a_car && !car_in_reach && self.pick_orange(peer, context) {
+        if !in_a_car && !car_in_reach && self.pick_fruit(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.pick_bed(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.pick_flower(peer, context) {
@@ -4385,7 +4403,8 @@ impl PlayServer {
                 .or_else(|| self.drink_prompt(player))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.wish_prompt(player))
-                .or_else(|| self.orange_prompt(player, seconds))
+                .or_else(|| self.fruit_prompt(player, seconds))
+                .or_else(|| self.bed_prompt(peer, player))
                 .or_else(|| self.flower_prompt(peer, player))
                 .or_else(|| self.friend_prompt(peer, player))
                 .or_else(|| self.company_prompt(peer, player))
@@ -4393,6 +4412,7 @@ impl PlayServer {
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.own_pet_prompt(player, peer, true))
                 .or_else(|| self.hand_prompt(peer, player))
+                .or_else(|| self.bed_state(peer, player))
                 .or_else(|| self.theft_prompt(peer, player))
                 .or_else(|| self.smell_prompt(peer))
                 .or_else(|| self.way_besides(peer, player, seconds))
@@ -5249,6 +5269,7 @@ impl ServerModule for PlayServer {
             )
         });
 
+        self.step_growing(context);
         self.settle_renewed(context);
         self.settle_records(context);
         self.step_builders(has_time_to_look, step_s, context);
@@ -5381,6 +5402,7 @@ impl ServerModule for PlayServer {
                     && !self.pour(peer, context)
                     && !self.throw_load(peer, &input, context)
                     && !self.send_off(peer, &input, context)
+                    && !self.garden(peer, heading_rad, context)
                     && !self.dig(peer, heading_rad, context)
                     && !self.mould(peer, heading_rad, context)
                     && !self.build(peer, (heading_rad, f64::from(input.pitch_rad)), context)
@@ -5464,6 +5486,7 @@ impl ServerModule for PlayServer {
             self.step_slides(dt, context);
             self.step_holes(context);
             self.step_castles(context);
+            self.step_gardens(context);
             self.step_wishes(context);
             self.step_carpentry(context);
             self.step_detectors(context);
