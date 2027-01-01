@@ -6952,3 +6952,1667 @@ model cone-pile
 made-of plastic
 prop cone-pile 0 0 0 0.75 0.14 0.02
 end model
+
+# === Road signs and signals
+
+# == Signs with a rule
+
+# A speed limit sign
+model speed-limit-sign
+made-of steel
+prop speed-limit-sign 0 0 0 0.82 0.82 0.8
+end model
+
+# A no entry sign
+model no-entry-sign
+made-of steel
+prop no-entry-sign 0 0 0 0.55 0.03 0.02
+end model
+
+# A one way sign
+model one-way-sign
+made-of steel
+prop one-way-sign 0 0 0 0.82 0.82 0.8
+end model
+
+# A wrong way sign
+model wrong-way-sign
+made-of steel
+prop wrong-way-sign 0 0 0 0.55 0.03 0.02
+end model
+
+# A no U-turn sign
+model no-u-turn-sign
+made-of steel
+prop no-u-turn-sign 0 0 0 0.55 0.03 0.02
+end model
+
+# A keep right sign
+model keep-right-sign
+made-of steel
+prop keep-right-sign 0 0 0 0.82 0.82 0.8
+end model
+
+# A sign for turning lanes
+model turn-lanes-sign
+made-of steel
+prop turn-lanes-sign 0 0 0 0.82 0.82 0.8
+end model
+
+# A sign for street cleaning days
+model street-cleaning-sign
+made-of steel
+prop street-cleaning-sign 0 0 0 0.55 0.03 0.02
+end model
+
+# A sign for disabled parking
+model disabled-parking-sign
+made-of steel
+prop disabled-parking-sign 0 0 0 0.03 0.14 0.5
+end model
+
+# == Signs that warn
+
+# A sign for people crossing
+model walkers-ahead-sign
+made-of steel
+prop walkers-ahead-sign 0 0 0 0.85 0.5 0.01
+end model
+
+# A school crossing sign
+model school-sign
+made-of steel
+prop school-sign 0 0 0 0.55 0.75 0.02
+end model
+
+# A sign for a winding road
+model bends-sign
+made-of steel
+prop bends-sign 0 0 0 0.85 0.5 0.01
+end model
+
+# A steep hill sign
+model steep-hill-sign
+made-of steel
+prop steep-hill-sign 0 0 0 0.85 0.5 0.01
+end model
+
+# A sign for deer on the road
+model deer-sign
+made-of steel
+prop deer-sign 0 0 0 0.85 0.5 0.01
+end model
+
+# A slippery road sign
+model slippery-sign
+made-of steel
+prop slippery-sign 0 0 0 0.85 0.5 0.01
+end model
+
+# A dead end sign
+model dead-end-sign
+made-of steel
+prop dead-end-sign 0 0 0 0.85 0.5 0.01
+end model
+
+# A speed bump sign
+model bump-ahead-sign
+made-of steel
+prop bump-ahead-sign 0 0 0 0.85 0.5 0.01
+end model
+
+# A sign for traffic lights ahead
+model lights-ahead-sign
+made-of steel
+prop lights-ahead-sign 0 0 0 0.85 0.5 0.01
+end model
+
+# == Signs that show the way
+
+# Two street name signs
+model street-name-sign
+made-of steel
+prop street-name-sign 0 0 0 0.02 0.25 0.1
+end model
+
+# A parking sign
+model parking-place-sign
+made-of steel
+prop parking-place-sign 0 0 0 0.03 0.14 0.5
+end model
+
+# A hospital sign
+model hospital-sign
+made-of steel
+prop hospital-sign 0 0 0 0.03 0.14 0.5
+end model
+
+# A highway number sign
+model highway-shield
+made-of steel
+prop highway-shield 0 0 0 0.02 0.25 0.1
+end model
+
+# A bike route sign
+model bike-route-sign
+made-of steel
+prop bike-route-sign 0 0 0 0.02 0.25 0.1
+end model
+
+# A carved sign to the beach
+model beach-way-sign
+made-of wood
+prop beach-way-sign 0 0 0 0.08 0.3 0.34
+end model
+
+# A stone sign at the edge of town
+model welcome-to-town
+made-of stone
+prop welcome-to-town 0 0 0 0.45 0.16 0.1
+end model
+
+# A sign for a scenic view
+model viewpoint-sign
+made-of wood
+prop viewpoint-sign 0 0 0 0.3 0.16 0.08
+end model
+
+# A freeway entrance sign
+model freeway-entrance-sign
+made-of steel
+prop freeway-entrance-sign 0 0 0 0.02 0.25 0.1
+end model
+
+# == Lights and signals
+
+# A traffic light on a post
+model traffic-light
+made-of steel
+prop traffic-light 0 0 0 0.6 0.4 0.02 lit
+end model
+
+# A signal for people crossing
+model walk-signal
+made-of steel
+prop walk-signal 0 0 0 0.05 0.05 0.06 lit
+end model
+
+# A flashing light at a crossing
+model flashing-beacon
+made-of steel
+prop flashing-beacon 0 0 0 0.85 0.5 0.01 lit
+end model
+
+# A street lamp with two arms
+model double-street-lamp
+made-of steel
+prop double-street-lamp 0 0 0 0.05 0.07 0.06 lit
+end model
+
+# A street lamp with five globes
+model globe-street-lamp
+made-of steel
+prop globe-street-lamp 0 0 0 0.05 0.07 0.06 lit
+end model
+
+# A low light beside a path
+model path-light
+made-of steel
+prop path-light 0 0 0 0.08 0.08 0.09 lit
+end model
+
+# A street lamp with its own solar panel
+model solar-street-lamp
+made-of steel
+prop solar-street-lamp 0 0 0 0.5 0.52 0.55 lit
+end model
+
+# A mast with floodlights
+model floodlight-mast
+made-of steel
+prop floodlight-mast 0 0 0 0.5 0.52 0.55 lit
+end model
+
+# == Set into the street
+
+# A speed hump
+model speed-hump
+made-of concrete
+prop speed-hump 0 0 0 0.06 0.06 0.065
+end model
+
+# A block that stops wheels
+model wheel-stop
+made-of concrete
+prop wheel-stop 0 0 0 0.5 0.49 0.46
+end model
+
+# A drain in the gutter
+model street-drain
+made-of steel
+prop street-drain 0 0 0 0.1 0.1 0.11
+end model
+
+# A manhole cover
+model manhole-cover
+made-of steel
+prop manhole-cover 0 0 0 0.09 0.085 0.08
+end model
+
+# A ramp down a curb
+model curb-ramp
+made-of concrete
+prop curb-ramp 0 0 0 0.55 0.25 0.05
+end model
+
+# A grate round a street tree
+model tree-grate
+made-of steel
+prop tree-grate 0 0 0 0.1 0.1 0.11
+end model
+
+# A bench with an advertisement
+model bus-bench
+made-of wood
+prop bus-bench 0 0 0 0.05 0.2 0.4
+end model
+
+# Flexible posts on a strip
+model road-tubes
+made-of plastic
+prop road-tubes 0 0 0 0.85 0.3 0.02
+end model
+
+# A heavy planter that keeps cars out
+model planter-barrier
+made-of concrete
+prop planter-barrier 0 0 0 0.5 0.49 0.46
+end model
+
+# == Wires, pipes and boxes
+
+# A power pole with a transformer
+model power-pole
+made-of wood
+prop power-pole 0 0 0 0.13 0.08 0.045
+end model
+
+# A transformer on the ground
+model ground-transformer
+made-of steel
+prop ground-transformer 0 0 0 0.07 0.2 0.11
+end model
+
+# A cabinet with telephone lines
+model telephone-cabinet
+made-of steel
+prop telephone-cabinet 0 0 0 0.35 0.4 0.33
+end model
+
+# A gas meter
+model gas-meter
+made-of steel
+prop gas-meter 0 0 0 0.5 0.52 0.5
+end model
+
+# Water pipes with valves
+model water-valves
+made-of steel
+prop water-valves 0 0 0 0.03 0.14 0.5
+end model
+
+# A mast for mobile phones
+model phone-mast
+made-of steel
+prop phone-mast 0 0 0 0.5 0.52 0.55
+end model
+
+# A large dish antenna
+model large-dish-antenna
+made-of steel
+prop large-dish-antenna 0 0 0 0.8 0.8 0.78
+end model
+
+# A post that marks a buried pipe
+model pipeline-marker
+made-of plastic
+prop pipeline-marker 0 0 0 0.85 0.5 0.01
+end model
+
+# === Trees, bushes and flowers
+
+# == Flowering bushes
+
+# A hibiscus bush
+model hibiscus-bush
+made-of stone
+prop hibiscus-bush 0 0 0 0.7 0.04 0.06
+end model
+
+# An oleander bush
+model oleander-bush
+made-of stone
+prop oleander-bush 0 0 0 0.75 0.2 0.36
+end model
+
+# An azalea in full flower
+model azalea-bush
+made-of stone
+prop azalea-bush 0 0 0 0.75 0.12 0.3
+end model
+
+# A lantana bush
+model lantana-bush
+made-of stone
+prop lantana-bush 0 0 0 0.8 0.36 0.03
+end model
+
+# A camellia bush
+model camellia-bush
+made-of stone
+prop camellia-bush 0 0 0 0.78 0.3 0.4
+end model
+
+# A rosemary bush
+model rosemary-bush
+made-of stone
+prop rosemary-bush 0 0 0 0.2 0.22 0.55
+end model
+
+# A manzanita with red branches
+model manzanita-bush
+made-of stone
+prop manzanita-bush 0 0 0 0.35 0.07 0.03
+end model
+
+# A sagebrush of the hills
+model sage-brush
+made-of stone
+prop sage-brush 0 0 0 0.28 0.33 0.26
+end model
+
+# A butterfly bush
+model butterfly-bush
+made-of stone
+prop butterfly-bush 0 0 0 0.24 0.1 0.45
+end model
+
+# == Small trees
+
+# A lemon tree
+model lemon-tree
+made-of stone
+prop lemon-tree 0 0 0 0.85 0.65 0.03
+end model
+
+# A fig tree
+model fig-tree
+made-of stone
+prop fig-tree 0 0 0 0.12 0.03 0.1
+end model
+
+# A banana plant
+model banana-plant
+made-of stone
+prop banana-plant 0 0 0 0.1 0.34 0.06
+end model
+
+# A Joshua tree
+model joshua-tree
+made-of stone
+prop joshua-tree 0 0 0 0.2 0.3 0.12
+end model
+
+# A small maple with red leaves
+model red-maple
+made-of stone
+prop red-maple 0 0 0 0.42 0.06 0.03
+end model
+
+# A birch with a white trunk
+model white-birch
+made-of stone
+prop white-birch 0 0 0 0.16 0.38 0.07
+end model
+
+# A cherry tree in blossom
+model blossom-tree
+made-of stone
+prop blossom-tree 0 0 0 0.85 0.42 0.5
+end model
+
+# A young tree tied to stakes
+model staked-sapling
+made-of stone
+prop staked-sapling 0 0 0 0.16 0.36 0.07
+end model
+
+# A tree fern
+model tree-fern
+made-of stone
+prop tree-fern 0 0 0 0.08 0.3 0.05
+end model
+
+# == Large leaves and spikes
+
+# A clump of bamboo
+model bamboo-clump
+made-of stone
+prop bamboo-clump 0 0 0 0.25 0.4 0.06
+end model
+
+# Tufts of blue grass
+model blue-fescue
+made-of stone
+prop blue-fescue 0 0 0 0.22 0.34 0.36
+end model
+
+# A plant with huge leaves
+model elephant-ears
+made-of stone
+prop elephant-ears 0 0 0 0.06 0.28 0.06
+end model
+
+# A clump of birds of paradise
+model paradise-clump
+made-of stone
+prop paradise-clump 0 0 0 0.85 0.28 0.02
+end model
+
+# A yucca in flower
+model spanish-yucca
+made-of stone
+prop spanish-yucca 0 0 0 0.16 0.28 0.16
+end model
+
+# A large aloe in flower
+model aloe-plant
+made-of stone
+prop aloe-plant 0 0 0 0.2 0.36 0.2
+end model
+
+# A dragon tree
+model dragon-tree
+made-of stone
+prop dragon-tree 0 0 0 0.14 0.27 0.18
+end model
+
+# A sago palm
+model sago-palm
+made-of stone
+prop sago-palm 0 0 0 0.07 0.24 0.04
+end model
+
+# An agave with a tall flower
+model century-bloom
+made-of stone
+prop century-bloom 0 0 0 0.5 0.5 0.1
+end model
+
+# == Beds of flowers
+
+# Irises
+model iris-bed
+made-of stone
+prop iris-bed 0 0 0 0.2 0.1 0.5
+end model
+
+# Blue African lilies
+model african-lilies
+made-of stone
+prop african-lilies 0 0 0 0.14 0.2 0.6
+end model
+
+# Golden poppies
+model golden-poppies
+made-of stone
+prop golden-poppies 0 0 0 0.9 0.3 0.01
+end model
+
+# Daffodils
+model daffodils
+made-of stone
+prop daffodils 0 0 0 0.9 0.62 0.03
+end model
+
+# Marigolds
+model marigolds
+made-of stone
+prop marigolds 0 0 0 0.9 0.32 0.01
+end model
+
+# Tall hollyhocks
+model hollyhocks
+made-of stone
+prop hollyhocks 0 0 0 0.7 0.1 0.25
+end model
+
+# Red geraniums
+model geranium-bed
+made-of stone
+prop geranium-bed 0 0 0 0.75 0.03 0.04
+end model
+
+# Foxgloves
+model foxgloves
+made-of stone
+prop foxgloves 0 0 0 0.6 0.16 0.4
+end model
+
+# Large dahlias
+model dahlias
+made-of stone
+prop dahlias 0 0 0 0.6 0.03 0.12
+end model
+
+# == Hedges and climbers
+
+# A clipped hedge
+model clipped-hedge
+made-of stone
+prop clipped-hedge 0 0 0 0.06 0.2 0.05
+end model
+
+# A hedge in flower
+model flowering-hedge
+made-of stone
+prop flowering-hedge 0 0 0 0.75 0.1 0.3
+end model
+
+# A wall grown over with ivy
+model ivy-wall
+made-of stone
+prop ivy-wall 0 0 0 0.05 0.18 0.04
+end model
+
+# Roses on a lattice
+model climbing-roses
+made-of stone
+prop climbing-roses 0 0 0 0.75 0.1 0.16
+end model
+
+# An arch cut out of a hedge
+model hedge-arch
+made-of stone
+prop hedge-arch 0 0 0 0.06 0.2 0.05
+end model
+
+# A bush cut in a spiral
+model spiral-topiary
+made-of stone
+prop spiral-topiary 0 0 0 0.06 0.2 0.05
+end model
+
+# A bush cut in a cone
+model cone-topiary
+made-of stone
+prop cone-topiary 0 0 0 0.06 0.2 0.05
+end model
+
+# A bush cut like a rabbit
+model rabbit-topiary
+made-of stone
+prop rabbit-topiary 0 0 0 0.06 0.2 0.05
+end model
+
+# A fern in a hanging basket
+model hanging-fern
+made-of stone
+prop hanging-fern 0 0 0 0.08 0.3 0.05
+end model
+
+# == Vegetables and fruit that grow
+
+# Tomatoes in wire cages
+model tomato-plants
+made-of stone
+prop tomato-plants 0 0 0 0.7 0.05 0.02
+end model
+
+# A patch of corn
+model corn-rows
+made-of stone
+prop corn-rows 0 0 0 0.1 0.32 0.05
+end model
+
+# A row of grape vines
+model grape-vines
+made-of stone
+prop grape-vines 0 0 0 0.12 0.02 0.12
+end model
+
+# Pumpkins on their vines
+model pumpkin-patch
+made-of stone
+prop pumpkin-patch 0 0 0 0.85 0.25 0.02
+end model
+
+# Rows of lettuce
+model lettuce-rows
+made-of stone
+prop lettuce-rows 0 0 0 0.2 0.45 0.08
+end model
+
+# A spiral bed of herbs
+model herb-spiral
+made-of stone
+prop herb-spiral 0 0 0 0.5 0.47 0.4
+end model
+
+# Strawberries in stacked pots
+model strawberry-tower
+made-of stone
+prop strawberry-tower 0 0 0 0.48 0.19 0.09
+end model
+
+# Beans on poles
+model bean-poles
+made-of stone
+prop bean-poles 0 0 0 0.08 0.3 0.05
+end model
+
+# Potatoes grown in a sack
+model potato-sack
+made-of cloth
+prop potato-sack 0 0 0 0.5 0.36 0.2
+end model
+
+# === Outside a house and on its roof
+
+# == Machines by a house
+
+# An outdoor unit for cooling
+model cooling-unit
+made-of steel
+prop cooling-unit 0 0 0 0.62 0.6 0.55
+end model
+
+# A cooler for a window
+model window-cooler
+made-of steel
+prop window-cooler 0 0 0 0.78 0.78 0.74
+end model
+
+# A large propane tank
+model propane-tank
+made-of steel
+prop propane-tank 0 0 0 0.8 0.8 0.78
+end model
+
+# A generator for power cuts
+model standby-generator
+made-of steel
+prop standby-generator 0 0 0 0.7 0.68 0.6
+end model
+
+# A pump and a filter for a pool
+model pool-pump
+made-of plastic
+prop pool-pump 0 0 0 0.05 0.06 0.07
+end model
+
+# A solar water heater
+model roof-water-heater
+made-of steel
+prop roof-water-heater 0 0 0 0.72 0.74 0.76
+end model
+
+# A battery for a house with solar panels
+model home-battery
+made-of steel
+prop home-battery 0 0 0 0.8 0.8 0.8
+end model
+
+# A satellite dish for television
+model satellite-dish
+made-of steel
+prop satellite-dish 0 0 0 0.5 0.5 0.5
+end model
+
+# A vent that turns in the wind
+model roof-vent
+made-of steel
+prop roof-vent 0 0 0 0.6 0.61 0.62
+end model
+
+# == By the street and the door
+
+# A mailbox on a post
+model curb-mailbox
+made-of steel
+prop curb-mailbox 0 0 0 0.05 0.06 0.07
+end model
+
+# A mailbox in a brick pillar
+model brick-mailbox
+made-of stone
+prop brick-mailbox 0 0 0 0.36 0.12 0.07
+end model
+
+# A stone with the number of the house
+model number-stone
+made-of stone
+prop number-stone 0 0 0 0.45 0.42 0.37
+end model
+
+# A lantern on a post by the path
+model porch-lantern-post
+made-of steel
+prop porch-lantern-post 0 0 0 0.03 0.035 0.04 lit
+end model
+
+# A white bench with slats
+model porch-bench
+made-of wood
+prop porch-bench 0 0 0 0.78 0.78 0.75
+end model
+
+# A box for parcels by the door
+model parcel-drop-box
+made-of steel
+prop parcel-drop-box 0 0 0 0.1 0.12 0.15
+end model
+
+# Flowers in crates by a door
+model milk-crate-planter
+made-of plastic
+prop milk-crate-planter 0 0 0 0.7 0.12 0.05
+end model
+
+# A tall board that says welcome
+model welcome-plank
+made-of wood
+prop welcome-plank 0 0 0 0.52 0.34 0.17
+end model
+
+# A flag on a slanted pole
+model wall-flag
+made-of cloth
+prop wall-flag 0 0 0 0.55 0.03 0.02
+end model
+
+# == Parts of a house
+
+# A striped awning
+model striped-awning
+made-of cloth
+prop striped-awning 0 0 0 0.1 0.3 0.22
+end model
+
+# A box of flowers under a window
+model window-box
+made-of wood
+prop window-box 0 0 0 0.45 0.24 0.1
+end model
+
+# A small iron balcony
+model iron-balcony
+made-of steel
+prop iron-balcony 0 0 0 0.03 0.035 0.04
+end model
+
+# A window with wooden shutters
+model wooden-shutters
+made-of wood
+prop wooden-shutters 0 0 0 0.05 0.16 0.24
+end model
+
+# A brick chimney
+model brick-chimney
+made-of stone
+prop brick-chimney 0 0 0 0.36 0.12 0.07
+end model
+
+# A window for a sloping roof
+model dormer-window
+made-of wood
+prop dormer-window 0 0 0 0.5 0.48 0.42
+end model
+
+# Brick steps with a rail
+model front-steps
+made-of stone
+prop front-steps 0 0 0 0.36 0.12 0.07
+end model
+
+# A small roof on two columns
+model porch-roof
+made-of wood
+prop porch-roof 0 0 0 0.78 0.76 0.7 lit
+end model
+
+# A bay window
+model bay-window
+made-of wood
+prop bay-window 0 0 0 0.78 0.76 0.7
+end model
+
+# == On a roof or a shop front
+
+# A sign that hangs over a door
+model hanging-shop-sign
+made-of wood
+prop hanging-shop-sign 0 0 0 0.05 0.2 0.16
+end model
+
+# A striped barber pole
+model barber-pole
+made-of steel
+prop barber-pole 0 0 0 0.55 0.03 0.02 lit
+end model
+
+# A neon sign that says open
+model neon-open-sign
+made-of glass
+prop neon-open-sign 0 0 0 1.0 0.1 0.2 lit
+end model
+
+# A wooden water tank on legs
+model roof-water-tank
+made-of wood
+prop roof-water-tank 0 0 0 0.36 0.21 0.1
+end model
+
+# A weather vane with a rooster
+model weather-vane
+made-of steel
+prop weather-vane 0 0 0 0.09 0.25 0.2
+end model
+
+# An aerial for television
+model roof-aerial
+made-of steel
+prop roof-aerial 0 0 0 0.5 0.52 0.55
+end model
+
+# A window in a roof
+model roof-skylight
+made-of glass
+prop roof-skylight 0 0 0 0.1 0.1 0.11
+end model
+
+# A large machine for a flat roof
+model roof-fan-box
+made-of steel
+prop roof-fan-box 0 0 0 0.58 0.59 0.58
+end model
+
+# A clock that stands out from a wall
+model wall-clock-sign
+made-of steel
+prop wall-clock-sign 0 0 0 0.03 0.12 0.08 lit
+end model
+
+# == Large things for a yard
+
+# A gazebo with six posts
+model garden-gazebo
+made-of wood
+prop garden-gazebo 0 0 0 0.8 0.8 0.77
+end model
+
+# A tree house with a ladder
+model tree-house
+made-of wood
+prop tree-house 0 0 0 0.38 0.22 0.11
+end model
+
+# A slide for a swimming pool
+model pool-slide
+made-of plastic
+prop pool-slide 0 0 0 0.05 0.3 0.55
+end model
+
+# A diving board
+model diving-board
+made-of plastic
+prop diving-board 0 0 0 0.7 0.72 0.72
+end model
+
+# A bench for potting plants
+model potting-bench
+made-of wood
+prop potting-bench 0 0 0 0.4 0.25 0.13
+end model
+
+# A pond with koi
+model koi-pond
+made-of stone
+prop koi-pond 0 0 0 0.42 0.4 0.36
+end model
+
+# A kitchen for a garden
+model outdoor-kitchen
+made-of stone
+prop outdoor-kitchen 0 0 0 0.45 0.42 0.37
+end model
+
+# A shower in the open
+model outdoor-shower
+made-of wood
+prop outdoor-shower 0 0 0 0.4 0.25 0.13
+end model
+
+# Stepping stones in gravel
+model stepping-stones
+made-of stone
+prop stepping-stones 0 0 0 0.45 0.43 0.4
+end model
+
+# == Gates, walls and fences
+
+# A double gate of iron
+model iron-gate
+made-of steel
+prop iron-gate 0 0 0 0.02 0.025 0.03
+end model
+
+# A white garden gate under an arch
+model picket-gate
+made-of wood
+prop picket-gate 0 0 0 0.82 0.82 0.8
+end model
+
+# A piece of white picket fence
+model picket-fence
+made-of wood
+prop picket-fence 0 0 0 0.82 0.82 0.8
+end model
+
+# A piece of iron railing
+model iron-railing
+made-of steel
+prop iron-railing 0 0 0 0.02 0.025 0.03
+end model
+
+# A piece of wall of loose stones
+model dry-stone-wall
+made-of stone
+prop dry-stone-wall 0 0 0 0.42 0.4 0.35
+end model
+
+# A brick pillar with a lamp
+model gate-pillar
+made-of stone
+prop gate-pillar 0 0 0 0.36 0.12 0.07 lit
+end model
+
+# Steps of timber and gravel
+model timber-steps
+made-of wood
+prop timber-steps 0 0 0 0.3 0.18 0.09
+end model
+
+# A tall gate of boards
+model board-gate
+made-of wood
+prop board-gate 0 0 0 0.38 0.22 0.11
+end model
+
+# A piece of wire fence
+model wire-fence-panel
+made-of steel
+prop wire-fence-panel 0 0 0 0.5 0.52 0.55
+end model
+
+# === Sports grounds, playgrounds and trails
+
+# == Ball games
+
+# A soccer goal with a net
+model soccer-goal
+made-of steel
+prop soccer-goal 0 0 0 0.82 0.82 0.82
+end model
+
+# Goal posts for football
+model field-goal-posts
+made-of steel
+prop field-goal-posts 0 0 0 0.75 0.6 0.03
+end model
+
+# A tennis net
+model tennis-net
+made-of cloth
+prop tennis-net 0 0 0 0.03 0.03 0.035
+end model
+
+# A high chair for a tennis umpire
+model umpire-chair
+made-of steel
+prop umpire-chair 0 0 0 0.05 0.2 0.13
+end model
+
+# A tall fence behind home plate
+model batting-backstop
+made-of steel
+prop batting-backstop 0 0 0 0.42 0.44 0.46
+end model
+
+# Home plate with two boxes
+model home-plate
+made-of plastic
+prop home-plate 0 0 0 0.8 0.8 0.78
+end model
+
+# A machine that throws baseballs
+model pitching-machine
+made-of steel
+prop pitching-machine 0 0 0 0.05 0.2 0.5
+end model
+
+# Rows of benches for watching
+model grandstand
+made-of aluminium
+prop grandstand 0 0 0 0.55 0.57 0.58
+end model
+
+# == Sports, second part
+
+# A scoreboard for a ball field
+model ball-scoreboard
+made-of steel
+prop ball-scoreboard 0 0 0 0.03 0.12 0.08 lit
+end model
+
+# A shelter with a bench for a team
+model team-shelter
+made-of steel
+prop team-shelter 0 0 0 0.05 0.2 0.5
+end model
+
+# A flag in the hole of a golf green
+model putting-flag
+made-of cloth
+prop putting-flag 0 0 0 0.65 0.04 0.03
+end model
+
+# A washer for golf balls
+model ball-washer
+made-of steel
+prop ball-washer 0 0 0 0.5 0.03 0.02
+end model
+
+# A target for archery with arrows
+model archery-target
+made-of wood
+prop archery-target 0 0 0 0.62 0.45 0.2
+end model
+
+# Two hurdles on a track
+model track-hurdle
+made-of steel
+prop track-hurdle 0 0 0 0.75 0.75 0.75
+end model
+
+# A bar and a mat for the high jump
+model high-jump
+made-of cloth
+prop high-jump 0 0 0 0.03 0.12 0.4
+end model
+
+# Starting blocks for a runner
+model starting-blocks
+made-of steel
+prop starting-blocks 0 0 0 0.65 0.25 0.02
+end model
+
+# A net for volleyball on sand
+model sand-net
+made-of cloth
+prop sand-net 0 0 0 0.75 0.55 0.05
+end model
+
+# == A skate park
+
+# A curved ramp for skating
+model quarter-pipe
+made-of wood
+prop quarter-pipe 0 0 0 0.42 0.25 0.13
+end model
+
+# A low rail for tricks
+model grind-rail
+made-of steel
+prop grind-rail 0 0 0 0.7 0.5 0.02
+end model
+
+# A box with ramps for skating
+model skate-box
+made-of wood
+prop skate-box 0 0 0 0.42 0.25 0.13
+end model
+
+# A small ramp for jumping
+model kicker-ramp
+made-of wood
+prop kicker-ramp 0 0 0 0.45 0.28 0.14
+end model
+
+# Mounds of earth for bicycles
+model bike-pump-track
+made-of stone
+prop bike-pump-track 0 0 0 0.3 0.19 0.1
+end model
+
+# == A playground
+
+# A slide that winds down
+model spiral-slide
+made-of plastic
+prop spiral-slide 0 0 0 0.02 0.3 0.5
+end model
+
+# A pyramid of ropes to climb
+model rope-pyramid
+made-of cloth
+prop rope-pyramid 0 0 0 0.6 0.03 0.03
+end model
+
+# A roundabout children push round
+model spinning-roundabout
+made-of steel
+prop spinning-roundabout 0 0 0 0.7 0.05 0.04
+end model
+
+# A dome of bars to climb
+model climbing-dome
+made-of steel
+prop climbing-dome 0 0 0 0.03 0.3 0.12
+end model
+
+# A tunnel to crawl through
+model crawl-tunnel
+made-of plastic
+prop crawl-tunnel 0 0 0 0.75 0.35 0.02
+end model
+
+# Bars to swing along by the hands
+model monkey-bars
+made-of steel
+prop monkey-bars 0 0 0 0.05 0.2 0.6
+end model
+
+# A tire that hangs from a frame
+model hanging-tire
+made-of plastic
+prop hanging-tire 0 0 0 0.02 0.02 0.022
+end model
+
+# A panel with games for small children
+model game-panel
+made-of plastic
+prop game-panel 0 0 0 0.6 0.45 0.02
+end model
+
+# A digger to sit on in the sand
+model sand-digger
+made-of steel
+prop sand-digger 0 0 0 0.7 0.48 0.02
+end model
+
+# == Trails and camps
+
+# A board with a map of the trails
+model trail-map-board
+made-of wood
+prop trail-map-board 0 0 0 0.25 0.14 0.07
+end model
+
+# A bin that animals cannot open
+model bear-proof-bin
+made-of steel
+prop bear-proof-bin 0 0 0 0.1 0.07 0.04
+end model
+
+# A small toilet building at a trail
+model trail-toilet
+made-of concrete
+prop trail-toilet 0 0 0 0.45 0.33 0.22
+end model
+
+# An iron grill on a post
+model camp-grill
+made-of steel
+prop camp-grill 0 0 0 0.03 0.03 0.033
+end model
+
+# A rail for tying horses
+model hitching-rail
+made-of wood
+prop hitching-rail 0 0 0 0.3 0.18 0.1
+end model
+
+# A board that shows the danger of fire
+model fire-danger-board
+made-of wood
+prop fire-danger-board 0 0 0 0.28 0.17 0.09
+end model
+
+# Steps over a fence
+model wooden-stile
+made-of wood
+prop wooden-stile 0 0 0 0.38 0.25 0.14
+end model
+
+# A pitched tent with packs beside it
+model packed-tent-site
+made-of cloth
+prop packed-tent-site 0 0 0 0.05 0.2 0.12
+end model
+
+# A log cut to sit on
+model fallen-log-seat
+made-of wood
+prop fallen-log-seat 0 0 0 0.26 0.17 0.1
+end model
+
+# === Ranch, farm and market
+
+# == A stable
+
+# A trough of water for horses
+model water-trough
+made-of steel
+prop water-trough 0 0 0 0.5 0.52 0.54
+end model
+
+# A rack full of hay
+model hay-rack
+made-of steel
+prop hay-rack 0 0 0 0.07 0.2 0.12
+end model
+
+# A saddle on a stand
+model saddle-stand
+made-of wood
+prop saddle-stand 0 0 0 0.3 0.13 0.05
+end model
+
+# Steps for getting on a horse
+model mounting-block
+made-of wood
+prop mounting-block 0 0 0 0.5 0.4 0.26
+end model
+
+# A fence for horses to jump
+model show-jump
+made-of wood
+prop show-jump 0 0 0 0.7 0.05 0.05
+end model
+
+# A large round bale of hay
+model round-hay-bale
+made-of stone
+prop round-hay-bale 0 0 0 0.58 0.45 0.17
+end model
+
+# The front of a stall for a horse
+model stall-front
+made-of wood
+prop stall-front 0 0 0 0.26 0.13 0.06
+end model
+
+# A post with a hose for washing horses
+model horse-wash-post
+made-of steel
+prop horse-wash-post 0 0 0 0.3 0.32 0.34
+end model
+
+# A cart with a fork for the stable
+model manure-cart
+made-of steel
+prop manure-cart 0 0 0 0.05 0.16 0.1
+end model
+
+# == A farm
+
+# A windmill that pumps water
+model farm-windmill
+made-of steel
+prop farm-windmill 0 0 0 0.5 0.52 0.53
+end model
+
+# An old farm tractor
+model farm-tractor
+made-of steel
+prop farm-tractor 0 0 0 0.55 0.03 0.02
+end model
+
+# A wagon loaded with bales
+model hay-wagon
+made-of wood
+prop hay-wagon 0 0 0 0.4 0.24 0.12
+end model
+
+# Three old milk churns
+model milk-churns
+made-of steel
+prop milk-churns 0 0 0 0.6 0.62 0.64
+end model
+
+# A small silo for grain
+model grain-silo
+made-of steel
+prop grain-silo 0 0 0 0.58 0.6 0.62
+end model
+
+# An old plow
+model old-plow
+made-of steel
+prop old-plow 0 0 0 0.3 0.1 0.04
+end model
+
+# A wide gate for a field
+model field-gate
+made-of steel
+prop field-gate 0 0 0 0.55 0.57 0.58
+end model
+
+# A house for hens with a ramp
+model raised-hen-house
+made-of wood
+prop raised-hen-house 0 0 0 0.5 0.08 0.05
+end model
+
+# Farm tools leaning on a rack
+model farm-tool-rack
+made-of wood
+prop farm-tool-rack 0 0 0 0.38 0.23 0.12
+end model
+
+# == A farmers market
+
+# A market stall with fruit
+model fruit-stand
+made-of wood
+prop fruit-stand 0 0 0 0.1 0.32 0.12
+end model
+
+# A market stall with vegetables
+model vegetable-stand
+made-of wood
+prop vegetable-stand 0 0 0 0.55 0.4 0.05
+end model
+
+# A market stall with flowers
+model cut-flower-stall
+made-of wood
+prop cut-flower-stall 0 0 0 0.5 0.1 0.25
+end model
+
+# A table with jars of honey
+model honey-stand
+made-of wood
+prop honey-stand 0 0 0 0.62 0.4 0.06
+end model
+
+# A table with bread and pastry
+model bread-stand
+made-of wood
+prop bread-stand 0 0 0 0.5 0.3 0.14
+end model
+
+# A pile of pumpkins
+model pumpkin-pile
+made-of stone
+prop pumpkin-pile 0 0 0 0.75 0.28 0.02
+end model
+
+# A table with a scale and a till
+model market-scale
+made-of steel
+prop market-scale 0 0 0 0.5 0.03 0.02
+end model
+
+# A white tent for a market
+model market-canopy
+made-of cloth
+prop market-canopy 0 0 0 0.7 0.7 0.68
+end model
+
+# A table with trays of eggs
+model egg-stand
+made-of wood
+prop egg-stand 0 0 0 0.32 0.2 0.1
+end model
+
+# === Parties and holidays
+
+# == Winter holidays
+
+# A Christmas tree with lights
+model christmas-tree
+made-of plastic
+prop christmas-tree 0 0 0 0.03 0.15 0.05 lit
+end model
+
+# A pile of wrapped gifts
+model pile-of-gifts
+made-of plastic
+prop pile-of-gifts 0 0 0 0.6 0.03 0.04
+end model
+
+# A snowman with a hat and scarf
+model snowman
+made-of stone
+prop snowman 0 0 0 0.85 0.87 0.9
+end model
+
+# Two large striped canes of candy
+model candy-canes
+made-of plastic
+prop candy-canes 0 0 0 0.65 0.03 0.03
+end model
+
+# A large lamp with nine lights
+model hanukkah-lamp
+made-of steel
+prop hanukkah-lamp 0 0 0 0.55 0.36 0.08 lit
+end model
+
+# A red sleigh full of gifts
+model red-sleigh
+made-of wood
+prop red-sleigh 0 0 0 0.55 0.03 0.03
+end model
+
+# A reindeer made of lights
+model wire-reindeer
+made-of glass
+prop wire-reindeer 0 0 0 1.0 0.8 0.45 lit
+end model
+
+# A tall wooden toy soldier
+model toy-soldier
+made-of wood
+prop toy-soldier 0 0 0 0.5 0.03 0.03
+end model
+
+# == Autumn and scary things
+
+# A pumpkin with a face cut in it
+model carved-pumpkin
+made-of stone
+prop carved-pumpkin 0 0 0 0.75 0.27 0.02 lit
+end model
+
+# A ghost of cloth on a stake
+model cloth-ghost
+made-of cloth
+prop cloth-ghost 0 0 0 0.8 0.82 0.85
+end model
+
+# Two gravestones for decoration
+model toy-gravestones
+made-of plastic
+prop toy-gravestones 0 0 0 0.3 0.31 0.33
+end model
+
+# A cauldron that bubbles green
+model bubbling-cauldron
+made-of steel
+prop bubbling-cauldron 0 0 0 0.02 0.02 0.022 lit
+end model
+
+# A giant spider of fur
+model giant-spider
+made-of cloth
+prop giant-spider 0 0 0 0.02 0.018 0.02
+end model
+
+# Dry corn stalks with pumpkins
+model corn-and-pumpkins
+made-of stone
+prop corn-and-pumpkins 0 0 0 0.5 0.4 0.17
+end model
+
+# An altar with candles and marigolds
+model remembrance-altar
+made-of cloth
+prop remembrance-altar 0 0 0 0.55 0.1 0.3 lit
+end model
+
+# A crooked sign that says beware
+model haunted-sign
+made-of wood
+prop haunted-sign 0 0 0 0.2 0.13 0.08
+end model
+
+# == Children's parties
+
+# A castle to jump in
+model bounce-castle
+made-of plastic
+prop bounce-castle 0 0 0 0.7 0.05 0.05
+end model
+
+# A large tent for a party
+model party-marquee
+made-of cloth
+prop party-marquee 0 0 0 0.75 0.75 0.73
+end model
+
+# An arch of balloons
+model balloon-arch
+made-of plastic
+prop balloon-arch 0 0 0 0.8 0.2 0.4
+end model
+
+# A donkey of paper full of candy
+model paper-pinata
+made-of plastic
+prop paper-pinata 0 0 0 0.8 0.15 0.35
+end model
+
+# A table set for a birthday
+model birthday-table
+made-of cloth
+prop birthday-table 0 0 0 0.2 0.45 0.7
+end model
+
+# A booth that takes pictures
+model photo-booth
+made-of steel
+prop photo-booth 0 0 0 0.05 0.05 0.06 lit
+end model
+
+# Coloured lights between two poles
+model party-lights
+made-of wood
+prop party-lights 0 0 0 0.45 0.28 0.14 lit
+end model
+
+# A cart that sells cotton candy
+model spun-sugar-cart
+made-of steel
+prop spun-sugar-cart 0 0 0 0.85 0.35 0.5
+end model
+
+# == Feasts round the world
+
+# The head of a dancing lion
+model lion-dance-head
+made-of cloth
+prop lion-dance-head 0 0 0 0.7 0.05 0.03
+end model
+
+# Red paper lanterns on a line
+model paper-lantern-string
+made-of plastic
+prop paper-lantern-string 0 0 0 1.0 0.12 0.05 lit
+end model
+
+# Rockets and a box of fireworks
+model fireworks-rack
+made-of plastic
+prop fireworks-rack 0 0 0 0.5 0.05 0.04
+end model
+
+# Large painted eggs in grass
+model painted-eggs
+made-of plastic
+prop painted-eggs 0 0 0 0.35 0.6 0.8
+end model
+
+# An arch of roses like a heart
+model heart-arch
+made-of stone
+prop heart-arch 0 0 0 0.7 0.03 0.08
+end model
+
+# Small flags on a line
+model flag-bunting
+made-of cloth
+prop flag-bunting 0 0 0 0.05 0.2 0.55
+end model
+
+# == Big evenings
+
+# A small stage with lights
+model party-stage
+made-of wood
+prop party-stage 0 0 0 0.05 0.05 0.055 lit
+end model
+
+# A large smoker for meat
+model barrel-smoker
+made-of steel
+prop barrel-smoker 0 0 0 0.03 0.03 0.033
+end model
+
+# A tub of ice and bottles
+model drinks-tub
+made-of steel
+prop drinks-tub 0 0 0 0.5 0.52 0.54
+end model
+
+# A tower of champagne glasses
+model glass-tower
+made-of glass
+prop glass-tower 0 0 0 0.85 0.8 0.6
+end model
+
+# A swan cut out of ice
+model ice-swan
+made-of glass
+prop ice-swan 0 0 0 0.6 0.78 0.88
+end model
+
+# A red rope between brass posts
+model velvet-rope-line
+made-of cloth
+prop velvet-rope-line 0 0 0 0.45 0.02 0.05
+end model
+
+# A red carpet with a welcome mat
+model red-carpet
+made-of cloth
+prop red-carpet 0 0 0 0.45 0.02 0.04
+end model
+
+# A mirror ball on a stand of lights
+model dance-lights
+made-of steel
+prop dance-lights 0 0 0 0.05 0.05 0.055 lit
+end model

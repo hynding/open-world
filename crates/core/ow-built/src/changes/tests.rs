@@ -216,7 +216,7 @@ fn what_is_put_down_comes_after_what_the_tile_has() {
 
     let mut things = fittings(&tile, &[]);
     let before = things.len();
-    tile.changed.change_things(&mut things);
+    tile.change_things(&mut things);
     assert_eq!(things.len(), before + 1);
     let bench = things.last().unwrap();
     assert!(Changed::is_added_thing(bench.number));
@@ -244,7 +244,7 @@ fn a_thing_that_is_taken_is_no_longer_among_those_along_the_street() {
         added: Vec::new(),
     });
     assert_eq!(fittings(&tile, &[]), things, "nothing comes in its place");
-    tile.changed.change_things(&mut things);
+    tile.change_things(&mut things);
     assert!(things.iter().all(|thing| thing.number != bench.number));
 }
 

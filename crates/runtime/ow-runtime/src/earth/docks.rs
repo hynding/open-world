@@ -5,7 +5,9 @@
 //! about on them is drawn near the eye only, each kind once for all of its kind.
 
 use crate::earth::built::BuiltLayer;
-use ow_built::{BuiltMesh, BuiltTile, DockThing, dock_things, docks_mesh, has_docks};
+use ow_built::{
+    BuiltMesh, BuiltTile, DockThing, Fitting, FittingKind, MapThing, docks_mesh, has_docks,
+};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
@@ -13,6 +15,7 @@ use ow_port_render::{
 };
 use ow_props::Prop;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 /// How far from the camera they are drawn, in metres, and how many times farther they are kept.
 const REACH_M: f64 = 1_800.0;
@@ -30,9 +33,9 @@ struct Drawn {
     sea_m: f64,
     /// The numbers of the boats that had been taken.
     gone: Vec<u32>,
-    /// What stands on the docks, each with its middle at the level of the ellipsoid, in
-    /// Earth-centred metres.
-    things: Vec<(DockThing, DVec3)>,
+    /// What stands on the docks as the tile has it, and where each is with the sea at the level
+    /// of the ellipsoid, in Earth-centred metres.
+    things: (Arc<[DockThing]>, Vec<DVec3>),
 }
 
 /// One thing on a dock that is drawn: its tile, its number there, and how high the sea was it
@@ -43,6 +46,9 @@ struct Shown {
     sea_m: f64,
 }
 
+/// What a thing is drawn as: its kind, and its model and colour where it has one.
+type Looks = (FittingKind, Option<(Prop, [u8; 3])>);
+
 /// The docks and moored boats round the camera.
 #[derive(Default)]
 pub(crate) struct DockLayer {
@@ -50,8 +56,8 @@ pub(crate) struct DockLayer {
     material: Option<MaterialHandle>,
     waiting: usize,
     things: Vec<Shown>,
-    /// The models drawn so far, by what they are and their colour.
-    models: Vec<((Prop, [f32; 4]), MeshHandle)>,
+    /// The models drawn so far, by what they look like.
+    models: Vec<(Looks, MeshHandle)>,
 }
 
 fn within(at: Geodetic, reach_m: f64) -> GeoRect {
@@ -92,7 +98,7 @@ impl DockLayer {
         }
         self.waiting = 0;
         if !is_low {
-            self.show_things(render, eye, sea_m);
+            self.show_things(render, eye, sea_m, built);
             return;
         }
         // One a frame: first of all one that is not there yet.
@@ -118,7 +124,7 @@ impl DockLayer {
                 next = Some((is_new, id));
             }
         }
-        self.show_things(render, eye, sea_m);
+        self.show_things(render, eye, sea_m, built);
         let Some((is_new, id)) = next else { return };
         self.waiting -= usize::from(is_new);
         let mut tile = BuiltTile::empty(id);
@@ -128,10 +134,7 @@ impl DockLayer {
         let held = self.make(render, mesh);
         let things = match self.drawn.get_mut(&id) {
             Some(old) => std::mem::take(&mut old.things),
-            None => dock_things(&tile)
-                .into_iter()
-                .map(|thing| (thing, place_of(&thing, 0.0).translation))
-                .collect(),
+            None => <(Arc<[DockThing]>, Vec<DVec3>)>::default(),
         };
         let now = Drawn {
             held,
@@ -146,7 +149,31 @@ impl DockLayer {
 
     /// Draws what stands on the docks near the eye, at the height of the sea, and nothing
     /// further off. At most one model is made at a time.
-    fn show_things(&mut self, render: &mut dyn RenderPort, eye: Geodetic, sea_m: f64) {
+    fn show_things(
+        &mut self,
+        render: &mut dyn RenderPort,
+        eye: Geodetic,
+        sea_m: f64,
+        built: &BuiltLayer,
+    ) {
+        for (id, drawn) in &mut self.drawn {
+            let Some((things, _)) = built.afloat_in(*id) else {
+                continue;
+            };
+            if Arc::ptr_eq(things, &drawn.things.0) {
+                continue;
+            }
+            // The tile is new, or somebody changed it.
+            self.things.retain(|shown| {
+                let stays = shown.of.0 != *id;
+                if !stays {
+                    let _ = render.despawn_instance(shown.instance);
+                }
+                stays
+            });
+            let places = things.iter().map(|it| place_of(&it.thing, 0.0).translation);
+            drawn.things = (things.clone(), places.collect());
+        }
         // Their places are level with the ellipsoid, as the docks' are but for the tide.
         let eye = Geodetic {
             height_m: eye.height_m - sea_m,
@@ -154,7 +181,12 @@ impl DockLayer {
         };
         let eye = eye.to_ecef();
         let drawn = &self.drawn;
-        let thing = |(id, number): (TileId, usize)| drawn.get(&id)?.things.get(number);
+        let down = |id: TileId| built.afloat_in(id).map_or(&[][..], |(_, down)| down);
+        let thing = |(id, index): (TileId, usize)| {
+            let (things, places) = &drawn.get(&id)?.things;
+            let thing = &things.get(index)?.thing;
+            (!down(id).contains(&thing.number)).then_some((thing, *places.get(index)?))
+        };
         self.things.retain_mut(|shown| {
             let Some((of, _)) = thing(shown.of).filter(|(_, at)| at.distance(eye) < THINGS_M.1)
             else {
@@ -172,19 +204,24 @@ impl DockLayer {
         };
         let mut is_made = false;
         for (id, tile) in &self.drawn {
-            for (number, (of, at)) in tile.things.iter().enumerate() {
+            let things = tile.things.0.iter().zip(&tile.things.1);
+            for (number, (DockThing { thing: of, .. }, at)) in things.enumerate() {
                 let is_shown = || self.things.iter().any(|shown| shown.of == (*id, number));
-                if at.distance(eye) > THINGS_M.0 || is_shown() {
+                if at.distance(eye) > THINGS_M.0 || is_shown() || down(*id).contains(&of.number) {
                     continue;
                 }
-                let look = (of.model, of.color);
+                let look: Looks = (of.kind, of.kind.look(of.number));
                 let known = self.models.iter().find(|(other, _)| *other == look);
                 let mesh = match known {
                     Some((_, mesh)) => *mesh,
                     None if is_made => continue,
                     None => {
                         is_made = true;
-                        let solid = of.model.solid(of.color);
+                        let shape = MapThing::Fitting {
+                            kind: of.kind,
+                            like: of.number,
+                        };
+                        let solid = shape.mesh();
                         let made = render.create_mesh(MeshData {
                             positions: solid.positions,
                             normals: solid.normals,
@@ -255,11 +292,11 @@ impl DockLayer {
 }
 
 /// Where a thing on a dock is with the sea so high, in metres above the ellipsoid.
-fn place_of(thing: &DockThing, sea_m: f64) -> Transform {
+fn place_of(thing: &Fitting, sea_m: f64) -> Transform {
     let foot = Geodetic::from_degrees(
         thing.point.latitude_deg,
         thing.point.longitude_deg,
-        sea_m + f64::from(thing.deck_m),
+        sea_m + f64::from(thing.base_m),
     );
     let frame = LocalFrame::at(foot);
     Transform {
@@ -283,13 +320,12 @@ mod tests {
 
     #[test]
     fn what_stands_on_a_dock_goes_up_with_the_tide() {
-        let thing = DockThing {
-            model: Prop::DockBox,
-            color: [0.7, 0.7, 0.7, 1.0],
+        let thing = Fitting {
+            number: 1,
+            kind: FittingKind::Bench,
             point: GeoPoint::new(-118.45, 33.98),
-            deck_m: 0.5,
+            base_m: 0.5,
             heading_rad: std::f64::consts::FRAC_PI_2,
-            is_solid: true,
         };
         let (low, high) = (place_of(&thing, -35.0), place_of(&thing, -34.0));
         assert!((low.translation.distance(high.translation) - 1.0).abs() < 1e-6);

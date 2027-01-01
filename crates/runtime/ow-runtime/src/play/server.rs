@@ -110,7 +110,7 @@ pub(crate) mod town;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 mod treetops;
-pub(in crate::play) use damage::{Post, posts_beside, posts_of};
+pub(in crate::play) use damage::{Afloat, Post, posts_afloat, posts_beside, posts_of};
 pub(in crate::play) use town::mail_on_foot;
 mod atop;
 mod charging;

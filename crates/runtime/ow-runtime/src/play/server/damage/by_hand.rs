@@ -180,10 +180,12 @@ impl PlayServer {
             is_bolted(top)?;
             Some(foot.to_ecef().distance(here)).filter(|far| *far <= BOLT_REACH_M)
         };
+        let afloat = self.ground.posts_afloat();
         let posts = self
             .ground
             .built_worked()
-            .map(|(tile, worked)| (tile.id, worked.posts.as_slice()));
+            .map(|(tile, worked)| (tile.id, worked.posts.as_slice()))
+            .chain(afloat.iter().map(|(tile, posts)| (*tile, posts.as_slice())));
         let Some((key, foot, top)) = self.damage.fallen(posts, &far) else {
             return nothing;
         };

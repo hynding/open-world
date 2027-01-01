@@ -4,6 +4,7 @@
 //! ([`BuiltTile::change`]), so that a world with the changes and one without read the same
 //! files. What is left keeps its number, and what is added comes after everything the tile has.
 
+use crate::dock_things::floating_deck_m;
 use crate::fittings::{Fitting, FittingKind, add_fitting_models, add_fittings};
 use crate::letting::{Lets, Letting};
 use crate::lights::{STREET_LIGHTS_FROM_LEVEL, StreetLight, street_lights_meshes};
@@ -451,7 +452,7 @@ impl MapThing {
             }
             Self::Fitting { kind, .. } => {
                 let mut things = Vec::new();
-                tile.changed.change_things(&mut things);
+                tile.change_things(&mut things);
                 let mut mesh = BuiltMesh::new(&tile);
                 if kind.model().is_some() {
                     add_fitting_models(&mut mesh, &things, &|_| true);
@@ -873,18 +874,13 @@ impl Changed {
             })
     }
 
-    /// Takes away what is gone of the things along the streets of the tile, and adds those that
-    /// have been put down.
-    pub fn change_things(&self, things: &mut Vec<Fitting>) {
-        if self.by.is_empty() {
-            return;
-        }
-        things.retain(|thing| !self.has_taken(TakenKind::Fitting(thing.kind), thing.point));
+    /// The things along streets that have been put down, each where it was put.
+    pub(crate) fn added_things(&self) -> Vec<Fitting> {
         let added = self.by.added.iter().filter_map(|added| match added.thing {
             MapThing::Fitting { kind, like } => Some((added, kind, like)),
             _ => None,
         });
-        things.extend(added.zip(0..).map(|((added, kind, like), slot)| {
+        let things = added.zip(0..).map(|((added, kind, like), slot)| {
             let from = FIRST_ADDED + slot * LOOKS;
             let look = kind.look(like);
             Fitting {
@@ -896,7 +892,8 @@ impl Changed {
                 base_m: added.base_m as f32,
                 heading_rad: added.facing_rad,
             }
-        }));
+        });
+        things.collect()
     }
 
     /// Whether a thing with a number in the tile was put down and is none of the map's: a
@@ -915,6 +912,18 @@ impl Tree {
 }
 
 impl BuiltTile {
+    /// Takes away what is gone of the things along the streets of the tile, and adds those that
+    /// have been put down, but for what floats: see [`dock_things`](crate::dock_things()).
+    pub fn change_things(&self, things: &mut Vec<Fitting>) {
+        let changed = &self.changed;
+        if changed.by.is_empty() {
+            return;
+        }
+        things.retain(|thing| !changed.has_taken(TakenKind::Fitting(thing.kind), thing.point));
+        let added = changed.added_things().into_iter();
+        things.extend(added.filter(|thing| floating_deck_m(self, thing.point).is_none()));
+    }
+
     /// Changes the tile as `changes` have it, those that are about it. A building that is gone
     /// has no corners left, a tree and a fence no height, and nothing is made of them. To be
     /// done once, after all else that is changed when a tile is read.

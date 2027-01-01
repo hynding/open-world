@@ -24,6 +24,20 @@ pub(crate) const FIRE: [Color; 3] = [
 /// The bulbs along the edge of a stall or a machine at a fair.
 pub(crate) const FAIR_BULB: Color = [1.0, 0.86, 0.5, 1.0];
 
+/// A red, an amber and a white light of a signal.
+pub(crate) const SIGNAL_RED: Color = [1.0, 0.08, 0.04, 1.0];
+pub(crate) const AMBER: Color = [1.0, 0.5, 0.04, 1.0];
+pub(crate) const WALK_WHITE: Color = [0.98, 0.95, 0.9, 1.0];
+/// The coloured lights of a party.
+pub(crate) const PARTY_LIGHTS: [Color; 4] = [
+    [1.0, 0.2, 0.15, 1.0],
+    [1.0, 0.75, 0.2, 1.0],
+    [0.2, 0.9, 0.4, 1.0],
+    [0.25, 0.5, 1.0, 1.0],
+];
+/// What bubbles in a cauldron.
+pub(crate) const BREW: Color = [0.2, 1.0, 0.1, 1.0];
+
 impl Prop {
     /// Whether there is a lamp or a flame on it.
     pub fn has_lamp(self) -> bool {
@@ -64,6 +78,32 @@ impl Prop {
                 | Self::HarborLight
                 | Self::StoneLantern
                 | Self::RoadLightTrailer
+                | Self::DoubleStreetLamp
+                | Self::GlobeStreetLamp
+                | Self::PathLight
+                | Self::SolarStreetLamp
+                | Self::FloodlightMast
+                | Self::PorchRoof
+                | Self::BarberPole
+                | Self::WallClockSign
+                | Self::ChristmasTree
+                | Self::HanukkahLamp
+                | Self::CarvedPumpkin
+                | Self::RemembranceAltar
+                | Self::PhotoBooth
+                | Self::PorchLanternPost
+                | Self::GatePillar
+                | Self::NeonOpenSign
+                | Self::PaperLanternString
+                | Self::WireReindeer
+                | Self::PartyLights
+                | Self::DanceLights
+                | Self::PartyStage
+                | Self::TrafficLight
+                | Self::WalkSignal
+                | Self::FlashingBeacon
+                | Self::BallScoreboard
+                | Self::BubblingCauldron
         )
     }
 
@@ -94,7 +134,30 @@ impl Prop {
             | Self::ClockTower
             | Self::HarborLight
             | Self::StoneLantern
-            | Self::RoadLightTrailer => face == GLOW,
+            | Self::RoadLightTrailer
+            | Self::DoubleStreetLamp
+            | Self::GlobeStreetLamp
+            | Self::PathLight
+            | Self::SolarStreetLamp
+            | Self::FloodlightMast
+            | Self::PorchRoof
+            | Self::BarberPole
+            | Self::WallClockSign
+            | Self::ChristmasTree
+            | Self::HanukkahLamp
+            | Self::CarvedPumpkin
+            | Self::RemembranceAltar
+            | Self::PhotoBooth => face == GLOW,
+            Self::PorchLanternPost | Self::GatePillar => face == LANTERN_GLASS,
+            // Their lights have the main colour, and nothing else of them has.
+            Self::NeonOpenSign | Self::PaperLanternString | Self::WireReindeer => face == main,
+            Self::PartyLights | Self::DanceLights | Self::PartyStage => {
+                PARTY_LIGHTS.contains(&face)
+            }
+            Self::TrafficLight => face == SIGNAL_RED,
+            Self::WalkSignal => face == WALK_WHITE || face == SIGNAL_RED,
+            Self::FlashingBeacon | Self::BallScoreboard => face == AMBER,
+            Self::BubblingCauldron => face == BREW,
             Self::LavaLamp => face == LAVA,
             Self::Fireplace
             | Self::WoodStove

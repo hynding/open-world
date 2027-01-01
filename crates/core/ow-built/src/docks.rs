@@ -8,7 +8,6 @@
 //! level of the sea. A gangway from the shore turns with it.
 
 use crate::car_park::{Laid, each_area, point_at};
-use crate::dock_things::dock_things;
 use crate::grounds::{Kit, KitAt, seed_of};
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
@@ -231,7 +230,8 @@ pub fn docks_mesh(tile: &BuiltTile, sea_m: f64, gone: &[u32]) -> BuiltMesh {
     afloat(tile, sea_m, gone, true)
 }
 
-/// What there is to stand on and to run into of them: simpler than what is drawn.
+/// What there is to stand on and to run into of them: simpler than what is drawn. What stands
+/// about on the docks is not in it: see [`dock_things`](crate::dock_things()).
 pub fn docks_solid(tile: &BuiltTile, sea_m: f64, gone: &[u32]) -> BuiltMesh {
     afloat(tile, sea_m, gone, false)
 }
@@ -257,24 +257,6 @@ fn afloat(tile: &BuiltTile, sea_m: f64, gone: &[u32], is_seen: bool) -> BuiltMes
             _ => {}
         }
     });
-    if !is_seen {
-        for thing in dock_things(tile).iter().filter(|thing| thing.is_solid) {
-            let (sin, cos) = thing.heading_rad.sin_cos();
-            let size = thing.model.size_m().as_dvec3();
-            let deck_m = f64::from(thing.deck_m);
-            let mut kit = Kit {
-                mesh: &mut mesh,
-                site: Site::at(thing.point, sea_m),
-                along: (sin, cos),
-            };
-            let half = (size.z * 0.5, size.x * 0.5);
-            let (low, high) = (
-                (-half.0, -half.1, deck_m),
-                (half.0, half.1, deck_m + size.y),
-            );
-            kit.block(low, high, FLOAT);
-        }
-    }
     mesh
 }
 
