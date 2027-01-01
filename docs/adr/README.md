@@ -656,3 +656,4 @@ core crate, and any exception to the engineering standards.
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
+| [1610](1610-what-a-third-physics-engine-found.md) | What a third physics engine found: the port says how surfaces meet, what sides a mesh has and what a sweep finds from inside |
