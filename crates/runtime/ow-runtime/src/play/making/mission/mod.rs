@@ -684,6 +684,22 @@ impl Desk {
         Ok(())
     }
 
+    /// What is typed just now, for the player to read before it.
+    pub(super) fn asks_for(&self) -> Option<&'static str> {
+        Some(match self.awaits? {
+            Typed::Title => "Name",
+            Typed::Scene(_) => "What there is to do",
+            Typed::NewLine(_) | Typed::Line(..) => "What they say",
+            Typed::NewAnswer(_) | Typed::Answer(..) => "What the player answers",
+            Typed::Person(_) | Typed::NewPerson(_) => "Who it is",
+            Typed::Thing(_) => "What it is",
+            Typed::NewEnding | Typed::Ending(_) => "How it ends",
+            Typed::NewFailure | Typed::Failure(_) => "How it goes wrong",
+            Typed::Tell(_) => "What they are told",
+            Typed::Note(_) => "What is noted",
+        })
+    }
+
     /// Takes what was typed. Nothing leaves it as it was.
     pub(super) fn typed(&mut self, text: &str, here: Option<&Here>) {
         let Some(typed) = self.awaits.take() else {

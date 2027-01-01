@@ -748,7 +748,9 @@ fn known<'a>(context: &'a ClientContext<'_>) -> Known<'a> {
             .filter(|name| *name != own && group.members.iter().all(|member| member.name != *name))
             .collect(),
         here: here(context),
-        watches: (context.status).is_some_and(|status| !status.watches.is_empty()),
+        // Who came to watch and finds nobody to watch follows nobody.
+        watches: (context.status)
+            .is_some_and(|status| !status.watches.is_empty() || status.follow.is_none()),
     }
 }
 

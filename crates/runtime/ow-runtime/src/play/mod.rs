@@ -32,7 +32,7 @@ pub mod sound;
 mod voice;
 
 pub use client::{CameraRoom, PlayControls};
-pub(crate) use client::{digit, key_of, typed};
+pub(crate) use client::{digit, key_of, typed, typed_with_shift};
 pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
 pub(crate) use ground::solid_errand;
 pub use ground::{GroundPorts, GroundTiles, MakeTiles};
