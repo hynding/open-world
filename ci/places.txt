@@ -1,0 +1,16 @@
+# Names of places on the real Earth that shipped code of this repository may not
+# hold. A world tells the framework what it is like: see docs/adr/1380. Comments
+# and tests may name them, as examples. Add a name when one slips in.
+Santa Monica
+santa_monica
+Palisades
+Los Angeles
+los_angeles
+southern_california
+Southern California
+Malibu
+Topanga
+Wilshire
+Getty
+Will Rogers
+Muscle Beach

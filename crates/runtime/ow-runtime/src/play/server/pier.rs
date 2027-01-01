@@ -21,7 +21,7 @@ use ow_inventory::Catalogue;
 use ow_math::{DVec3, SeededRng, Transform, Vec3, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, CloseUp, Dents, SCREEN_BYTES, StandIn};
+use ow_session::{Appearance, CloseUp, SCREEN_BYTES, StandIn};
 use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 
@@ -999,7 +999,7 @@ impl PlayServer {
                 let faces_rad = place.faces_rad + std::f64::consts::PI;
                 spawn(
                     Self::person_transform(at, faces_rad),
-                    person(StandIn::Person, person_m, KEEPS_IN),
+                    Appearance::figure(StandIn::Person, person_m, KEEPS_IN),
                 )
             });
             let plays =
@@ -1010,7 +1010,7 @@ impl PlayServer {
                 let stands =
                     Self::person_transform(Geodetic::from_ecef(place.at(at)), place.faces_rad);
                 Regular {
-                    entity: spawn(stands, person(StandIn::Person, person_m, color)),
+                    entity: spawn(stands, Appearance::figure(StandIn::Person, person_m, color)),
                     color,
                     plays: PierRegular::new(rng.next_u64()),
                     at,
@@ -1133,7 +1133,7 @@ impl Regular {
         } else {
             StandIn::Person
         };
-        let look = person(kind, person_m, self.color);
+        let look = Appearance::figure(kind, person_m, self.color);
         if world.get::<Appearance>(self.entity) != Some(&look) {
             let _ = world.insert(self.entity, look);
         }
@@ -1165,14 +1165,4 @@ fn name_of(catalogue: &Catalogue, item: &str) -> String {
     catalogue
         .get(item)
         .map_or_else(|| item.to_owned(), |item| item.name.clone())
-}
-
-fn person(kind: StandIn, size: Vec3, color: [f32; 4]) -> Appearance {
-    Appearance::Figure {
-        kind,
-        size,
-        color,
-        ground_drop: 0.0,
-        dents: Dents::NONE,
-    }
 }

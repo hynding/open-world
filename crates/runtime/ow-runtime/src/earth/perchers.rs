@@ -5,6 +5,7 @@
 //! is from the clock, so that players side by side see the same birds until one of them
 //! frightens some.
 
+use super::materials::once;
 use crate::ClientPorts;
 use crate::earth::pigeons::{Axes, Coat, push_bird};
 use ow_geo::{Geodetic, LocalFrame};
@@ -298,16 +299,15 @@ impl Perchers {
     }
 
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    roughness: 0.75,
-                    double_sided: true,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                roughness: 0.75,
+                double_sided: true,
+                ..MaterialDesc::default()
+            },
+        )
     }
 
     fn clear(&mut self, render: &mut dyn RenderPort) {

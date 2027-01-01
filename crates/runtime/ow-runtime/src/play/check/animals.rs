@@ -65,12 +65,7 @@ pub struct AnimalsReport {
 }
 
 fn watch(session: &Session) -> WildlifeWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<WildlifeWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// The way to the nearest coyote from a place, in metres east and north.
@@ -185,12 +180,7 @@ fn inside_house_m((east, north): (f64, f64)) -> f64 {
 /// wall and how far inside one it ever was, in metres.
 fn lead_dog_round(session: &mut Session) -> Result<(u32, f64), String> {
     let pet = |session: &Session| -> Result<(PetWatch, (f64, f64)), String> {
-        let watch = session
-            .simulation
-            .server()
-            .and_then(|server| server.world().resource::<PetWatch>())
-            .copied()
-            .unwrap_or_default();
+        let watch = session.watched::<PetWatch>();
         let place = watch.place.ok_or("there is no dog")?;
         let local = session.frame.to_local(place.to_ecef());
         Ok((watch, (local.x, -local.z)))

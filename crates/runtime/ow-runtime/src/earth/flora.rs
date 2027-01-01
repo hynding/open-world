@@ -141,12 +141,6 @@ pub struct FloraLayer {
     waiting: usize,
 }
 
-impl Default for FloraLayer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// The nearest that a point of `area` comes to a place, in metres along the
 /// ground.
 fn away_m(area: &GeoRect, from: Geodetic) -> f64 {
@@ -178,8 +172,8 @@ impl FloraLayer {
             .collect()
     }
 
-    /// A layer with nothing drawn yet.
-    pub fn new() -> Self {
+    /// A layer with nothing drawn yet, whose seasons follow a climate.
+    pub fn new(climate: Climate) -> Self {
         Self {
             drawn: BTreeMap::new(),
             material: None,
@@ -187,7 +181,7 @@ impl FloraLayer {
             reach: 1.0,
             density: 1.0,
             season: None,
-            weather: WeatherModel::new(Climate::santa_monica(), 0, WeatherRules::default()),
+            weather: WeatherModel::new(climate, 0, WeatherRules::default()),
             year: YearModel::new(EcologyRules::default()),
             checked: None,
             felled: BTreeMap::new(),
@@ -654,7 +648,7 @@ mod tests {
     #[test]
     fn felled_trees_are_drawn_as_stumps_until_the_damage_is_mended() {
         let mut ports = ClientPorts::null();
-        let mut flora = FloraLayer::new();
+        let mut flora = FloraLayer::new(Climate::sample());
         flora.set_season(WorldTime::from_unix_seconds(1.712e9), Some(Growth::SPRING));
         let eye = Geodetic::from_degrees(34.06, -118.53, 280.0).to_ecef();
         let mut settle = |flora: &mut FloraLayer| {

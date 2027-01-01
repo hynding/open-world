@@ -4,6 +4,7 @@
 //! As with the pigeons nothing of them is sent: which trees have one follows from where the
 //! trees are, and where each is from the clock.
 
+use super::materials::once;
 use crate::ClientPorts;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -449,16 +450,15 @@ impl Squirrels {
     }
 
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    roughness: 0.95,
-                    double_sided: true,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                roughness: 0.95,
+                double_sided: true,
+                ..MaterialDesc::default()
+            },
+        )
     }
 
     fn clear(&mut self, render: &mut dyn RenderPort) {

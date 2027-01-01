@@ -3,6 +3,7 @@
 //! which sprinklers run and where the map has fountains.
 
 use super::flames::{across, lit};
+use super::materials::once;
 use crate::ClientPorts;
 use crate::body::hand_of;
 use ow_destruction::leaves_m_s;
@@ -211,18 +212,17 @@ impl Jet {
 
 impl HoseLayer {
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    base_color: [1.0; 4],
-                    unlit: true,
-                    alpha_blend: true,
-                    double_sided: true,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                base_color: [1.0; 4],
+                unlit: true,
+                alpha_blend: true,
+                double_sided: true,
+                ..MaterialDesc::default()
+            },
+        )
     }
 
     /// Shows the water of everyone in `snapshot` near `eye` who holds a hose, and of

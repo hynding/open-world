@@ -45,12 +45,7 @@ pub struct FishingReport {
 }
 
 fn fishing(session: &Session) -> FishingWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<FishingWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Waits for a fish to bite and says how long it took, in seconds.
