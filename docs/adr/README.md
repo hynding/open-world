@@ -607,8 +607,9 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
-| [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
-| [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
 | [1370](1370-old-houses-come-down-and-new-ones-go-up.md) | Old houses come down and new ones go up over the years, following from the day |
 | [1371](1371-each-festival-has-its-own-food-and-games.md) | Each festival has its own food, throwing booths and something to guess |
 | [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |
+| [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
+| [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
+| [1390](1390-names-give-way-to-what-a-player-is-told.md) | The names of streets and shops give way to what a player is told |

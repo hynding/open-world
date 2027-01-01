@@ -30,9 +30,9 @@ const WORDS_APART_PX: f32 = 22.0;
 /// The width of an average letter as a fraction of the text height.
 const LETTER_WIDTH: f32 = 0.55;
 /// The colour of a friend: the green of players' names, and stronger.
-const FRIEND_COLOR: [f32; 4] = [0.55, 1.0, 0.65, 1.0];
+pub(super) const FRIEND_COLOR: [f32; 4] = [0.55, 1.0, 0.65, 1.0];
 /// The colour of a marked place: a yellow no other words have.
-const MARK_COLOR: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
+pub(super) const MARK_COLOR: [f32; 4] = [1.0, 0.85, 0.25, 1.0];
 /// The farthest place that can be marked by looking at it, in metres.
 const MARK_REACH_M: f64 = 2_000.0;
 /// The first step of a look for the ground, in metres.
@@ -249,7 +249,7 @@ fn words_at(text: String, middle: [f32; 2], color: [f32; 4]) -> PlacedWidget {
 
 /// Whether two places on the screen, each given by its left, top, right and bottom, have
 /// something in common.
-fn overlap(one: &[f32; 4], other: &[f32; 4]) -> bool {
+pub(super) fn overlap(one: &[f32; 4], other: &[f32; 4]) -> bool {
     one[0] < other[2] && other[0] < one[2] && one[1] < other[3] && other[1] < one[3]
 }
 

@@ -60,6 +60,11 @@ fn vault_m(aside_m: f32, wide_m: f32, high_m: f32) -> f32 {
     high_m * (STRAIGHT + (1.0 - STRAIGHT) * (1.0 - share * share).max(0.0).sqrt())
 }
 
+/// The corners of the vault of a drain: how far each is from its middle, from right to left.
+fn vault_corners(wide_m: f32) -> impl Iterator<Item = f32> {
+    (0..=VAULT).map(move |step| wide_m * 0.5 * (step as f32 / VAULT as f32 * PI).cos())
+}
+
 /// A storm drain as long, high and wide as `size`, whose far end is `falls_m` metres lower.
 pub(crate) fn push_drain(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
     let (w, h, l) = (size.x, size.y, size.z);
@@ -71,11 +76,7 @@ pub(crate) fn push_drain(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
         (half, 0.04, STAIN),
         (half, h * STAINED, WALL),
     ];
-    for step in 0..=VAULT {
-        let angle = step as f32 / VAULT as f32 * PI;
-        let aside = half * angle.cos();
-        round.push((aside, vault_m(aside, w, h), WALL));
-    }
+    round.extend(vault_corners(w).map(|aside| (aside, vault_m(aside, w, h), WALL)));
     round.extend([(-half, h * STAINED, STAIN), (-half, 0.04, FLOOR)]);
     let chamber_m = CHAMBER_M as f32;
     let begins = |aside: f32| (chamber_m * chamber_m - aside * aside).max(0.0).sqrt();
@@ -86,7 +87,11 @@ pub(crate) fn push_drain(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
         number if number >= pipes => l - begins(aside),
         number => chamber_m + (l - chamber_m * 2.0) * number / pipes,
     };
-    let at = |aside: f32, up: f32, along: f32| Vec3::new(aside, up - falls_m * along / l, -along);
+    // It falls from the one chamber to the other, and its mouths are as high as their floors.
+    let fallen =
+        |along: f32| ((along - chamber_m) / (l - chamber_m * 2.0).max(0.1)).clamp(0.0, 1.0);
+    let at =
+        |aside: f32, up: f32, along: f32| Vec3::new(aside, up - falls_m * fallen(along), -along);
     for pipe in 0..pipes as u32 {
         let number = pipe as f32;
         let middle = at(0.0, h * 0.5, row(number + 0.5, 0.0));
@@ -138,10 +143,20 @@ pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 
         .map(|it| it * TAU)
         .collect();
     let out = |angle: f32, far: f32, up: f32| Vec3::new(-angle.sin() * far, up, -angle.cos() * far);
-    let mut corners: Vec<f32> = (0..24).map(|step| step as f32 * CORNERS_RAD).collect();
+    let off_rad = |angle: f32, way: f32| (angle - way + PI).rem_euclid(TAU) - PI;
+    // Over the mouth of a drain the wall has the corners its vault has and no others, or light
+    // comes in between the two.
+    let mut corners: Vec<f32> = (0..24)
+        .map(|step| step as f32 * CORNERS_RAD)
+        .filter(|angle| {
+            ways.iter()
+                .all(|way| off_rad(*angle, *way).abs() > half_rad)
+        })
+        .collect();
     for way in &ways {
+        let asides = vault_corners(wide);
         corners.extend(
-            [-1.0, -0.94, -0.8, 0.8, 0.94, 1.0].map(|it| (way + half_rad * it).rem_euclid(TAU)),
+            asides.map(|aside| (way + (aside / radius).clamp(-1.0, 1.0).asin()).rem_euclid(TAU)),
         );
     }
     corners.sort_by(f32::total_cmp);
@@ -154,10 +169,7 @@ pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 
             continue;
         }
         let mid = (a + b) * 0.5;
-        let way = ways.iter().find(|way| {
-            let off = (mid - **way + PI).rem_euclid(TAU) - PI;
-            off.abs() < half_rad
-        });
+        let way = ways.iter().find(|way| off_rad(mid, **way).abs() < half_rad);
         let low = |angle: f32| match way {
             Some(way) => vault_m(radius * (angle - way).sin(), wide, tall),
             None => 0.0,
@@ -473,6 +485,25 @@ mod tests {
         });
         // The far end of a drain is open, for the next chamber is there.
         assert!(open <= 2, "{open} ways out");
+        // Nor past the rim of a mouth, where the wall and the vault meet.
+        let from = Vec3::new(0.1, 1.5, 0.05);
+        let radius = CHAMBER_M as f32;
+        for share in [0.3_f32, 0.72] {
+            for step in -99..=99 {
+                let aside = size.x * 0.5 * step as f32 * 0.01;
+                let angle = share * TAU + (aside / radius).asin();
+                for over_m in [-0.03, -0.01, 0.0, 0.01, 0.03] {
+                    let up = vault_m(aside, size.x, size.y) + over_m;
+                    let rim = Vec3::new(-angle.sin() * radius, up, -angle.cos() * radius);
+                    let met = met_m(
+                        &mesh,
+                        from,
+                        (rim - from).normalize_or(Vec3::new(0.0, 1.0, 0.0)),
+                    );
+                    assert!(met.is_some(), "a way out at {aside} m, {up} m up");
+                }
+            }
+        }
     }
 
     #[test]

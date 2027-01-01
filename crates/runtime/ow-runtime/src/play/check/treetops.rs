@@ -28,15 +28,11 @@ pub struct TreetopReport {
     pub frames: u32,
 }
 
-/// Has a player climb a tree on `physics` and reports how it went, or says what went wrong.
-pub fn check_treetops(physics: Box<dyn PhysicsPort>) -> Result<TreetopReport, String> {
-    let mut coast = Coast::new()?;
-    coast.spreading_tree_m = Some(TREE_AT_M);
-    let (start, parked) = (
-        coast.place(0.0, 0.0),
-        coast.place(HELICOPTER_AT_M.0, HELICOPTER_AT_M.1),
-    );
-    let save = SaveGame {
+/// A saved game that begins at the start, with a helicopter that stands so far east and north of
+/// it, in metres.
+pub(super) fn with_helicopter(coast: &Coast, at_m: (f64, f64)) -> SaveGame {
+    let (start, parked) = (coast.place(0.0, 0.0), coast.place(at_m.0, at_m.1));
+    SaveGame {
         latitude_rad: start.latitude_rad,
         longitude_rad: start.longitude_rad,
         health: 1.0,
@@ -51,7 +47,14 @@ pub fn check_treetops(physics: Box<dyn PhysicsPort>) -> Result<TreetopReport, St
             parts: Parts::default(),
         }],
         ..SaveGame::default()
-    };
+    }
+}
+
+/// Has a player climb a tree on `physics` and reports how it went, or says what went wrong.
+pub fn check_treetops(physics: Box<dyn PhysicsPort>) -> Result<TreetopReport, String> {
+    let mut coast = Coast::new()?;
+    coast.spreading_tree_m = Some(TREE_AT_M);
+    let save = with_helicopter(&coast, HELICOPTER_AT_M);
     let mut session = Session::start(physics, coast, |config| {
         config.load = Some(save);
         let _ = config.rules.set("ecology.plants", 0.0);
