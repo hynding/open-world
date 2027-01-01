@@ -15,6 +15,8 @@ const TOLD_FOR_S: f64 = 4.0;
 /// if they fly slower than this, in metres per second.
 const REMINDED_BELOW_M: f32 = 180.0;
 const REMINDED_SLOWER_THAN_M_S: f64 = 95.0;
+/// Whoever has the engines at more than this share of their strength does not mean to land.
+const REMINDED_BELOW_POWER: f64 = 0.6;
 
 /// How an aeroplane that is rigged so is drawn and heard.
 pub(in crate::play::server) fn shown(rigging: &Rigging, make: PlaneMake) -> Rigged {
@@ -56,6 +58,7 @@ pub(super) fn wants_wheels(craft: &Craft, above_m: f32) -> bool {
     match craft {
         Craft::Plane { flyer, rigging, .. } => {
             !rigging.wheels
+                && rigging.runs < REMINDED_BELOW_POWER
                 && above_m < REMINDED_BELOW_M
                 && flyer.velocity.y < 0.0
                 && flyer.velocity.length() < REMINDED_SLOWER_THAN_M_S

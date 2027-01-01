@@ -302,7 +302,6 @@ mod tests {
     #[test]
     fn a_jet_flies_and_lands_with_its_wheels_down_and_up_on_the_null_engine() {
         let report = check_jet(|| Box::new(NullPhysics::new())).unwrap();
-        println!("{report:?}");
         assert!((30.0..600.0).contains(&report.slid_m), "{report:?}");
     }
 }

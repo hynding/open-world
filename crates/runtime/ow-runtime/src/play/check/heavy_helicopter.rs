@@ -8,7 +8,6 @@ use super::strike::resource;
 use super::traversal::{drawn_as, walk_to};
 use super::{Coast, Moment, Session, expect};
 use crate::play::{SlingWatch, Yard, YardKind};
-use ow_flight::HelicopterRules;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
 
@@ -151,6 +150,7 @@ pub fn check_heavy_helicopter(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_flight::HelicopterRules;
     use ow_null::NullPhysics;
 
     #[test]

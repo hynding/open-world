@@ -41,6 +41,8 @@ const LEFT_PAD_M: f64 = 1.0;
 /// How near the middle of a pad anything else that flies keeps one from being
 /// put out there, in metres.
 const PAD_CLEAR_M: f64 = 11.0;
+/// The same of a jet or a heavy helicopter, in metres.
+const LARGE_CLEAR_M: f64 = 18.0;
 
 /// A pad or a stand on an apron, by its tile, whether it is a stand, and its place in the
 /// tile's list of those.
@@ -202,9 +204,14 @@ impl PlayServer {
         wanted.sort_by(|a, b| a.0.total_cmp(&b.0));
         // Somebody may have landed on it.
         let is_free = |at: DVec3| {
-            self.crafts
-                .iter()
-                .all(|unit| unit.place.to_ecef().distance(at) > PAD_CLEAR_M)
+            self.crafts.iter().all(|unit| {
+                let clear_m = if unit.craft.is_large() {
+                    LARGE_CLEAR_M
+                } else {
+                    PAD_CLEAR_M
+                };
+                unit.place.to_ecef().distance(at) > clear_m
+            })
         };
         wanted.retain(|(_, _, pad)| is_free(pad.at));
         let stand = |on_aprons: bool| {

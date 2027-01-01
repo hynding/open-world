@@ -122,6 +122,20 @@ pub(in crate::play::server) enum Craft {
 }
 
 impl Craft {
+    /// Whether it is a jet or a heavy helicopter, which need more room than the light ones.
+    pub(in crate::play::server) fn is_large(&self) -> bool {
+        matches!(
+            self,
+            Self::Plane {
+                make: PlaneMake::Jet,
+                ..
+            } | Self::Helicopter {
+                make: HelicopterMake::Heavy,
+                ..
+            }
+        )
+    }
+
     /// Whether it comes out of the bag of whoever rides it, and goes back into it.
     pub(in crate::play::server) fn is_from_a_bag(&self) -> bool {
         matches!(self, Self::Skateboard(_) | Self::Skates(_))

@@ -12,7 +12,7 @@ One light aeroplane, the same on floats, and one light helicopter were flown.
 - **One wing, several makes.** `ow_flight::PlaneMake` and `HelicopterMake` say which craft it is, and
   `Aeroplanes::wing` works out its wing as it is rigged at that moment. The flight models stay as
   they were. The jet is a made-up light one for eight people, and the heavy helicopter a made-up
-  one for thirteen, which lifts 3.6 t.
+  one for twelve, which lifts 3.6 t.
 - **Rigging** is how the levers stand and how far what they move has got: flaps take 5 s, wheels 6 s,
   and a jet's engines follow the throttle in 5 s. All are rules (`flaps`, `jet`,
   `heavy_helicopter`). Flaps give lift and drag on every aeroplane. The air pushes them in above
