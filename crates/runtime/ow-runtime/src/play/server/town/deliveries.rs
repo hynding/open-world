@@ -88,8 +88,8 @@ struct Delivery {
 
 /// The goods that are brought to shops near the players.
 #[derive(Default)]
-pub(super) struct Deliveries {
-    pub(super) rules: DeliveryRules,
+pub(in crate::play::server) struct Deliveries {
+    pub(in crate::play::server) rules: DeliveryRules,
     now: Vec<Delivery>,
     /// The shops that were near a player at the last look.
     looked_at: BTreeSet<u64>,

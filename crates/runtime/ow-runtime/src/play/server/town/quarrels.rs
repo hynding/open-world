@@ -66,8 +66,8 @@ struct Row {
 
 /// The quarrels near the players.
 #[derive(Default)]
-pub(super) struct Quarrels {
-    pub(super) rules: QuarrelRules,
+pub(in crate::play::server) struct Quarrels {
+    pub(in crate::play::server) rules: QuarrelRules,
     now: Vec<Row>,
     looks: u64,
     pub(super) watch: QuarrelWatch,

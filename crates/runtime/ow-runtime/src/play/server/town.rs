@@ -790,9 +790,9 @@ pub(super) struct Town {
     /// The stages that can be put up.
     concerts: Vec<Concert>,
     /// The bars that are open late, the goods that are brought to shops, and who quarrels.
-    nights: nights::Nights,
-    deliveries: deliveries::Deliveries,
-    quarrels: quarrels::Quarrels,
+    pub(super) nights: nights::Nights,
+    pub(super) deliveries: deliveries::Deliveries,
+    pub(super) quarrels: quarrels::Quarrels,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
     /// The footpaths that are being looked over for where one can be.
