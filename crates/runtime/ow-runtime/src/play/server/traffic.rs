@@ -2134,6 +2134,7 @@ impl Traffic {
             }
         }
         let on_lane = |lane: (TileId, usize)| on_lane.get(&lane).into_iter().flatten().copied();
+        let backing = self.ways_in();
         let players: Vec<(DVec3, f64)> = in_the_way
             .iter()
             .filter(|thing| thing.driven)
@@ -2497,6 +2498,19 @@ impl Traffic {
                 if standing {
                     let its_reach = reach(Some(placed.heading_rad), placed.half_m);
                     to_round(placed.at, its_reach, placed.half_m.1);
+                }
+            }
+            // Before the way of one that backs into its bay a driver waits, or it would wait
+            // for them.
+            for way in backing.iter().filter(|way| way.car != index) {
+                if let Some(gap_m) = way.gap_m(&from_car, half_m) {
+                    nearer(
+                        Ahead {
+                            gap_m,
+                            speed_m_s: 0.0,
+                        },
+                        false,
+                    );
                 }
             }
             // At speed a driver looks along the lane and into the next one,

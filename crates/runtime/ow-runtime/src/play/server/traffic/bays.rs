@@ -69,6 +69,11 @@ const GIVES_UP_AFTER_S: f64 = 60.0;
 const COMES_BACK_FROM_M: std::ops::Range<f64> = 120.0..700.0;
 /// The room others leave behind one that is about to back in, in metres.
 const LEFT_ROOM_M: f64 = 13.0;
+/// How far from the middle of the way into a bay nobody stops, in metres: half the width of a
+/// fire engine, half the length of a car and some room.
+const STOPS_FROM_WAY_M: f64 = 5.0;
+/// From how far before the way of one that backs in a driver slows for it, in metres.
+const GIVES_WAY_WITHIN_M: f64 = 50.0;
 const LEAVES_ROOM_WITHIN_M: f64 = 30.0;
 /// How far somebody on foot reaches, in metres.
 const PERSON_M: f64 = 0.35;
@@ -511,14 +516,38 @@ impl Traffic {
     /// Places on the ways out of the bays of a station, which nothing is to stand on.
     pub(in crate::play::server) fn ways_out(&self, station: usize) -> Vec<DVec3> {
         let bays = self.bays.iter().filter(|bay| bay.station == station);
-        bays.flat_map(|bay| {
-            let long_m = bay.way.length_m();
-            (0..=(long_m / 2.0) as u32).map(|step| {
-                let pose = bay.way.pose(f64::from(step) * 2.0);
-                bay.place(pose).to_ecef()
+        bays.flat_map(places_on_way).collect()
+    }
+
+    /// What is left of the ways of those who back into their bays, or are about to.
+    pub(super) fn ways_in(&self) -> Vec<WayIn> {
+        let cars = self.cars.iter().enumerate();
+        cars.filter_map(|(car, one)| {
+            let yard = one.yard.as_ref()?;
+            let gone_m = match yard.stage {
+                Stage::Waits(_) => yard.bay.way.length_m(),
+                Stage::In(gone_m) => gone_m,
+                Stage::Opens(_) | Stage::Out(_) => return None,
+            };
+            let steps = (gone_m / TRIED_EVERY_M) as u32;
+            let places = (0..=steps).map(|step| {
+                let pose = yard.bay.way.pose(f64::from(step) * TRIED_EVERY_M);
+                yard.bay.place(pose).to_ecef()
+            });
+            Some(WayIn {
+                car,
+                half_m: one.half_m,
+                places: places.collect(),
             })
         })
         .collect()
+    }
+
+    /// Whether a car that stopped within so many metres of a place could stand in the way of
+    /// one that backs into its bay.
+    pub(super) fn is_before_a_bay(&self, at: DVec3, within_m: f64) -> bool {
+        let mut ways = self.bays.iter().flat_map(places_on_way);
+        ways.any(|place| place.distance(at) < within_m + STOPS_FROM_WAY_M)
     }
 
     /// The bays whose doors have to stand open now.
@@ -876,6 +905,45 @@ impl Yard {
         }
         step_m
     }
+}
+
+/// The way that a vehicle still has to back into its bay.
+pub(super) struct WayIn {
+    /// Which of the cars it is.
+    pub(super) car: usize,
+    /// Half its width and half its length, in metres.
+    half_m: (f64, f64),
+    /// Places on the way in Earth-centred metres.
+    places: Vec<DVec3>,
+}
+
+impl WayIn {
+    /// How far a car can go on before it, in metres, if it crosses the car's line and the car
+    /// is not on it yet: that one drives on, out of the way. `from_car` tells how far ahead of
+    /// the car's middle and to its right a place is, and `half_m` is half the car's width and
+    /// length.
+    pub(super) fn gap_m(
+        &self,
+        from_car: &dyn Fn(DVec3) -> (f64, f64),
+        half_m: (f64, f64),
+    ) -> Option<f64> {
+        let beside_m = half_m.0 + self.half_m.0 + KEEPS_ASIDE_M;
+        let first_m = self
+            .places
+            .iter()
+            .map(|at| from_car(*at))
+            .filter(|(ahead_m, aside_m)| *ahead_m > f64::MIN && aside_m.abs() < beside_m)
+            .map(|(ahead_m, _)| ahead_m)
+            .fold(f64::INFINITY, f64::min);
+        let nose_m = first_m - half_m.1;
+        (nose_m > 0.0 && nose_m < GIVES_WAY_WITHIN_M).then(|| nose_m - self.half_m.1)
+    }
+}
+
+/// Places on the way out of a bay, two metres from one to the next.
+fn places_on_way(bay: &Bay) -> impl Iterator<Item = DVec3> {
+    let steps = (bay.way.length_m() / 2.0) as u32;
+    (0..=steps).map(|step| bay.place(bay.way.pose(f64::from(step) * 2.0)).to_ecef())
 }
 
 /// How far a vehicle can go on along its way before something is near, in metres, up to a

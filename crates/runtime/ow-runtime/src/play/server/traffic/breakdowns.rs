@@ -303,6 +303,10 @@ impl Traffic {
                 continue;
             }
             let here = car.place.to_ecef();
+            // It would keep a fire engine from its station.
+            if self.is_before_a_bay(here, TO_GO_M) {
+                continue;
+            }
             let away_m = players
                 .iter()
                 .map(|player| player.distance(here))
