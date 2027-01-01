@@ -881,6 +881,8 @@ mod tests {
         before.players[0].bearing.somebody = 0;
         before.players[0].bearing.is_over = false;
         (before.life, before.ended_lives) = (0, Vec::new());
+        // Nor of what was taken, which came later still.
+        before.taken.clear();
         let mut bytes = before.encode();
         bytes.truncate(bytes.len() - FATE_BYTES * 2 - LIVES_BYTES - TAKEN_BYTES);
         bytes[4..8].copy_from_slice(&17_u32.to_le_bytes());
