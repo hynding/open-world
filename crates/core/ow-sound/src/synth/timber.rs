@@ -19,13 +19,21 @@ pub(super) fn tree_creaks() -> Tape {
             1.0,
         );
     // Wood that slips and holds: the same small knock many times a second.
-    let knock = Tape::ring(0.03, &[(420.0, 0.006, 1.0), (1_060.0, 0.004, 0.8)]);
+    // The trunk bends, so the knocks wander up and down.
+    let knocks = [0.84, 0.93, 1.0, 1.1, 1.24].map(|high| {
+        Tape::ring(
+            0.03,
+            &[(420.0 * high, 0.005, 1.0), (1_060.0 * high, 0.003, 0.8)],
+        )
+    });
     let mut out = Tape::blank(seconds);
     let mut at = 0.0;
     while at < seconds - 0.1 {
         let along = at / seconds;
         let loud = (0.25 + 0.5 * along) * (0.55 + 0.45 * (TAU * 1.3 * at).sin());
-        out = out.with_at(&knock, at, loud);
+        let bends = 0.5 + 0.3 * (TAU * 0.9 * at).sin() + 0.2 * (TAU * 2.3 * at).sin();
+        let knock = &knocks[((bends * 5.0) as usize).min(4)];
+        out = out.with_at(knock, at, loud);
         at += 0.021 - 0.011 * along;
     }
     for (at, size) in scattered(1.0, 26.0, 7_202) {

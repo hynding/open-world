@@ -31,8 +31,8 @@ const IN_JET_DB: f32 = -22.0;
 const GEAR_DB: f32 = -8.0;
 /// The same for the hook that holds its wheels, and for the motor of the flaps, which is under
 /// the floor.
-const LOCKS_DB: f32 = -12.0;
-const FLAPS_DB: f32 = 2.0;
+const LOCKS_DB: f32 = -5.0;
+const FLAPS_DB: f32 = 7.0;
 /// What the server says does not come with every frame: flaps move on for so long after they were
 /// last seen to, in seconds.
 const FLAPS_MOVE_ON_S: f64 = 0.12;
