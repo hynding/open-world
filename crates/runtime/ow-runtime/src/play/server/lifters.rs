@@ -918,9 +918,8 @@ impl PlayServer {
         let drag = past * (WIND_N * air * shows_m2 * past.length());
         let force = frame.up * lift_n + drag;
         one.end.pull(force.as_vec3(), at, physics);
-        // An empty one hangs down its side.
-        let up = if balloon.full > 0.05 { 1.0 } else { -1.0 };
-        let leans = frame.up * (up * rules.balloon_n.max(1.0) * 0.25) + drag;
+        // There is gas enough in an empty one to hold itself up.
+        let leans = frame.up * (rules.balloon_n.max(1.0) * 0.25) + drag;
         let aim = leans.normalize_or(frame.up);
         let share = 1.0 - (-dt / SWINGS_IN_S).exp();
         *stands = (*stands + (aim - *stands) * share).normalize_or(aim);

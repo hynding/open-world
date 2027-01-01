@@ -32,7 +32,7 @@ const TRIES: u32 = 12;
 const GOES_M_S: (f64, f64) = (5.0, 8.0);
 const PAST_RAD: f64 = 0.3;
 /// How wide the foot of one is from its middle, and how high its cloud is, in metres.
-const RADIUS_M: (f64, f64) = (8.0, 16.0);
+const RADIUS_M: (f64, f64) = (14.0, 24.0);
 const TALL_M: (f64, f64) = (380.0, 620.0);
 /// How hard it rains under showers that make them, in millimetres per hour.
 const SHOWERS_MM_H: f64 = 1.0;
@@ -135,11 +135,10 @@ impl PlayServer {
         spouts_air_m_s(&spouts.now, place_of(at), over_m, seconds, &spouts.rules)
     }
 
-    /// Whether the sea at a place is deep enough for one. What is not known is taken for sea
-    /// as far out as there is some before it.
-    fn is_deep_at(&self, at: Geodetic) -> Option<bool> {
+    /// How deep the sea at a place is, in metres, where that is known: less than 0 on land.
+    fn deep_m(&self, at: Geodetic) -> Option<f64> {
         let bed_m = self.ground.height_m(at.latitude_rad, at.longitude_rad)?;
-        Some(self.config.ocean.level_m() - bed_m > DEEP_M)
+        Some(self.config.ocean.level_m() - bed_m)
     }
 
     /// Somewhere over the sea some metres from a place for one to begin, and how it goes from
@@ -151,13 +150,18 @@ impl PlayServer {
             Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)))
         };
         let turn = rng.next_f64();
-        let way_rad = (0..TRIES)
+        let mut ways: Vec<(f64, f64)> = (0..TRIES)
             .map(|number| (turn + f64::from(number) / f64::from(TRIES)) * TAU)
-            .find(|way_rad| {
+            .filter_map(|way_rad| {
                 // Far out the sea floor may not have been fetched.
-                self.is_deep_at(at(*way_rad, far_m)).unwrap_or(true)
-                    && self.is_deep_at(at(*way_rad, far_m * 0.5)) == Some(true)
-            })?;
+                let far = self.deep_m(at(way_rad, far_m)).unwrap_or(f64::MAX);
+                let half = self.deep_m(at(way_rad, far_m * 0.5))?;
+                (far > DEEP_M && half > DEEP_M).then_some((half, way_rad))
+            })
+            .collect();
+        // Out at sea rather than along the shore: one of the deeper half of them.
+        ways.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (_, way_rad) = *ways.get(rng.index(ways.len().div_ceil(2)))?;
         let back_rad = way_rad + TAU * 0.5 + rng.range(-PAST_RAD, PAST_RAD);
         let speed_m_s = rng.range(GOES_M_S.0, GOES_M_S.1);
         Some(RaiseSpout {

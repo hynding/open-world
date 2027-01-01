@@ -18,10 +18,10 @@ const FADES_OVER_M: f64 = 1_500.0;
 const RINGS: usize = 56;
 const ACROSS: usize = 11;
 /// How wide the column is at its foot and at the cloud, against the radius it is felt at.
-const FOOT_WIDE: f32 = 0.5;
-const TOP_WIDE: f32 = 5.0;
+const FOOT_WIDE: f32 = 0.75;
+const TOP_WIDE: f32 = 4.5;
 /// How steeply it opens toward the cloud.
-const OPENS: f32 = 3.2;
+const OPENS: f32 = 2.6;
 /// How far it bends aside on its way down, as a share of its height, and how long it takes to
 /// bend to and fro, in seconds.
 const BENDS: f32 = 0.16;
@@ -45,11 +45,18 @@ const SPRAY_WIDE: f32 = 2.4;
 /// How thick the lowered cloud is, as a share of the height of the column, and how wide,
 /// against the radius.
 const CLOUD_THICK: f32 = 0.09;
-const CLOUD_WIDE: f32 = 13.0;
-/// The colours of the column, the cloud and the spray, linear.
-const COLUMN: [f32; 3] = [0.3, 0.335, 0.37];
-const OVERHEAD: [f32; 3] = [0.2, 0.22, 0.25];
-const WHITE: [f32; 3] = [0.8, 0.85, 0.88];
+const CLOUD_WIDE: f32 = 10.0;
+/// How much of it is seen through the haze between: at the distance one sees, this is the
+/// exponent. A thing as large as this is made out when a pier no longer is.
+const HAZE: f64 = 0.35;
+/// What sees to it that it is drawn after the sheet of clouds, which is put in order by its
+/// middle overhead and would be painted over it. As a fraction of how far off it is.
+const BEFORE_CLOUDS: f32 = 0.002;
+/// The colours of the column, the cloud and the spray against that of the haze at the horizon,
+/// before which they are seen.
+const COLUMN: [f32; 3] = [0.4, 0.44, 0.5];
+const OVERHEAD: [f32; 3] = [0.36, 0.4, 0.46];
+const WHITE: [f32; 3] = [1.1, 1.12, 1.13];
 /// Mixed into the number of one for how its puffs lie.
 const SALT: u64 = 0x0073_7072_6179;
 
@@ -71,7 +78,8 @@ struct Look {
     share: f32,
     /// How far it can be made out, 0 to 1.
     seen: f32,
-    lit: f32,
+    /// The colour of the haze at the horizon, linear.
+    haze: [f32; 3],
     /// How far its streaks have turned and how it bends, in radians.
     turned_rad: f32,
     bends_rad: f32,
@@ -81,7 +89,7 @@ struct Look {
 }
 
 impl Look {
-    fn of(spout: &Spout, seconds: f64, seen: f64, lit: f32) -> Self {
+    fn of(spout: &Spout, seconds: f64, seen: f64, haze: [f32; 3]) -> Self {
         let turn = std::f64::consts::TAU;
         // The clock is far too large for 32 bits, and these only matter as angles.
         let angle = |rad: f64| rad.rem_euclid(turn) as f32;
@@ -90,7 +98,7 @@ impl Look {
             tall_m: spout.tall_m as f32,
             share: spout.share_at(seconds) as f32,
             seen: seen as f32,
-            lit,
+            haze,
             turned_rad: angle(seconds * TURNS_RAD_S),
             bends_rad: angle(seconds / BENDS_S * turn + f64::from(spout.number)),
             rises: (seconds / f64::from(RISES_S)).rem_euclid(1.0) as f32,
@@ -112,7 +120,8 @@ impl Look {
     }
 
     fn colored(&self, color: [f32; 3], hides: f32) -> [f32; 4] {
-        let [red, green, blue] = color.map(|part| part * self.lit);
+        let [red, green, blue]: [f32; 3] =
+            std::array::from_fn(|at| (color[at] * self.haze[at]).clamp(0.0, 1.0));
         [red, green, blue, (hides * self.seen).clamp(0.0, 1.0)]
     }
 
@@ -142,7 +151,7 @@ impl Look {
                 // Denser at the walls, which are looked at along.
                 let walls = 0.72 + 0.28 * side.abs();
                 let edge = ((1.0 - side.abs()) * 4.0).min(1.0);
-                let light = 1.0 + 0.22 * side + 0.16 * streak;
+                let light = 1.0 + 0.22 * side + 0.12 * streak;
                 let [red, green, blue, alpha] = self.colored(
                     COLUMN.map(|part| part * light),
                     shows * walls * edge * (1.0 - STREAK_SHARE * (0.5 - 0.5 * streak)),
@@ -233,14 +242,15 @@ impl WaterspoutLayer {
     }
 
     /// Shows `spouts` as they are `seconds` into play to an eye at `eye`, in Earth-centred
-    /// metres, with their feet at the height `foot_m` gives and `lit` as a share of by day.
+    /// metres, who sees `sees_m` metres far to a horizon of the colour `haze`, linear, with their
+    /// feet at the height `foot_m` gives.
     pub(super) fn update(
         &mut self,
         ports: &mut ClientPorts,
         spouts: &[Spout],
         seconds: f64,
         eye: DVec3,
-        lit: f32,
+        (haze, sees_m): ([f32; 3], f64),
         foot_m: &dyn Fn(f64, f64) -> f64,
     ) {
         let render = ports.render.as_mut();
@@ -250,14 +260,16 @@ impl WaterspoutLayer {
             let (latitude_rad, longitude_rad) = spout.place_at(seconds);
             let height_m = foot_m(latitude_rad, longitude_rad);
             let foot = Geodetic::new(latitude_rad, longitude_rad, height_m).to_ecef();
-            let seen = ((SEEN_WITHIN_M - foot.distance(eye)) / FADES_OVER_M).min(1.0);
+            let away_m = foot.distance(eye);
+            let seen = ((SEEN_WITHIN_M - away_m) / FADES_OVER_M).min(1.0)
+                * (-HAZE * away_m / sees_m.max(1.0)).exp();
             if seen <= 0.0 || spout.share_at(seconds) <= 0.0 {
                 continue;
             }
             self.feet.push(foot);
             let frame = LocalFrame::at_ecef(foot);
             let from = frame.to_local(eye).as_vec3();
-            let look = Look::of(spout, seconds, seen, lit);
+            let look = Look::of(spout, seconds, seen, haze);
             let mut pieces = look.column(from);
             pieces.extend(look.puffs(from));
             let material = match self.material {
@@ -268,6 +280,8 @@ impl WaterspoutLayer {
                         unlit: true,
                         double_sided: true,
                         alpha_blend: true,
+                        beyond_fog: true,
+                        depth_bias_fraction: BEFORE_CLOUDS,
                         ..MaterialDesc::default()
                     }) else {
                         return;
@@ -316,7 +330,14 @@ mod tests {
         let mut layer = WaterspoutLayer::default();
         let mut count = |degrees: f64, seconds: f64| {
             let eye = Geodetic::from_degrees(34.0, degrees, 6.0).to_ecef();
-            layer.update(&mut ports, &[spout()], seconds, eye, 1.0, &|_, _| 0.0);
+            layer.update(
+                &mut ports,
+                &[spout()],
+                seconds,
+                eye,
+                ([0.8; 3], 2e4),
+                &|_, _| 0.0,
+            );
             let stats = ports.render.stats();
             assert_eq!(stats.meshes, layer.feet().len());
             assert_eq!(stats.instances, stats.meshes);
@@ -333,7 +354,7 @@ mod tests {
         let eye = Vec3::new(600.0, 5.0, 100.0);
         // The lowest place of the column that can be made out, and the whole of it.
         let lowest = |seconds: f64| {
-            let look = Look::of(&spout(), seconds, 1.0, 1.0);
+            let look = Look::of(&spout(), seconds, 1.0, [0.8; 3]);
             let mesh = as_one(look.column(eye));
             assert_eq!(mesh.validate(), Ok(()));
             assert!(mesh.positions.iter().all(|at| at[1] <= 451.0));
@@ -345,7 +366,7 @@ mod tests {
         };
         assert!(lowest(1_100.0) < 20.0);
         assert!(lowest(1_008.0) > 150.0);
-        let look = Look::of(&spout(), 1_100.0, 1.0, 1.0);
+        let look = Look::of(&spout(), 1_100.0, 1.0, [0.8; 3]);
         let whole = as_one(look.puffs(eye));
         assert_eq!(whole.validate(), Ok(()));
         assert!(whole.positions.iter().all(|at| at[1] > 0.0));

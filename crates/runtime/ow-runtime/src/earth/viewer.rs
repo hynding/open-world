@@ -160,6 +160,8 @@ const FOUNTAIN_HEARD_M: f64 = 60.0;
 const WHIRL_HEARD_M: f64 = 60.0;
 /// How far off a waterspout is heard, in metres.
 const SPOUT_HEARD_M: f64 = 1_800.0;
+/// How far one sees where the weather is not known, in metres.
+const CLEAR_SEES_M: f64 = 40_000.0;
 /// The farthest off docks, masts and what stands there are heard, in metres.
 const HARBOR_HEARD_M: f64 = 70.0;
 /// How long something said stays on the screen, in seconds.
@@ -2972,14 +2974,18 @@ impl EarthViewer {
         context.ports.telemetry.gauge("sky.shimmer", wavers);
     }
 
-    /// Shows the waterspouts over the sea, `lit` as light as it is as a share of by day.
-    fn show_waterspouts(&mut self, context: &mut ClientContext<'_>, eye: DVec3, lit: f32) {
+    /// Shows the waterspouts over the sea before a horizon of the colour `haze`, linear.
+    fn show_waterspouts(&mut self, context: &mut ClientContext<'_>, eye: DVec3, haze: [f32; 3]) {
         let hidden = self.under_sea_m.is_some() || self.in_tunnel(eye);
         let spouts = match context.status.filter(|_| !hidden) {
             Some(status) => status.spouts.as_slice(),
             None => &[],
         };
         let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let sees_m = self
+            .sky
+            .weather()
+            .map_or(CLEAR_SEES_M, |now| now.visibility_m);
         let (sea_m, terrain) = (self.sea_level_m, &self.terrain);
         let foot_m = |latitude_rad: f64, longitude_rad: f64| {
             let ground_m = terrain
@@ -2988,7 +2994,7 @@ impl EarthViewer {
             ground_m.map_or(sea_m, |ground_m| ground_m.max(sea_m))
         };
         self.waterspouts
-            .update(context.ports, spouts, seconds, eye, lit, &foot_m);
+            .update(context.ports, spouts, seconds, eye, (haze, sees_m), &foot_m);
         let count = self.waterspouts.feet().len();
         let words = "sky: a waterspout is in sight";
         self.begins_to_show(context, 4, count > 0, words);
@@ -5039,7 +5045,7 @@ impl ClientModule for EarthViewer {
             },
         );
         self.blow(context, eye, lit(by_light_rad));
-        self.show_waterspouts(context, eye, lit(by_light_rad));
+        self.show_waterspouts(context, eye, light.haze_color);
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels
