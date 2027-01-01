@@ -37,6 +37,10 @@ pub(super) const LANDS_IN_S: f64 = 1.0;
 /// A winch that goes on is said anew after so many ticks: a little before the sound of it
 /// ends, which is a second and a quarter long.
 const WINCH_EVERY_TICKS: u64 = 60;
+/// Crews that leave a station within so many seconds and metres of others were called by the
+/// same tones.
+const SAME_CALL_S: f64 = 30.0;
+const SAME_STATION_M: f64 = 120.0;
 /// Of this many drivers, one never sounds it.
 const PATIENT_ONE_IN: u64 = 3;
 
@@ -99,6 +103,8 @@ pub(super) struct Hearsay {
     standing: BTreeSet<u64>,
     /// What goes on by itself for a while, and when each is said next.
     going_on: Vec<GoingOn>,
+    /// Where and when the tones of fire stations sounded of late, in seconds of play.
+    toned: Vec<(DVec3, f64)>,
     watch: NoiseWatch,
 }
 
@@ -207,6 +213,7 @@ impl PlayServer {
         self.hear_contacts(context);
         self.hear_players();
         self.hear_drivers();
+        self.hear_stations(context.clock.simulated_seconds());
         self.hear_work_on_cars(context);
         self.noise.go_on();
         let fallen: BTreeMap<u64, Geodetic> = self.town.fallen().collect();
@@ -400,6 +407,20 @@ impl PlayServer {
         }
         self.noise.held = held;
         self.noise.standing = standing;
+    }
+
+    /// The tones that call a crew out, once for all who leave a station together.
+    fn hear_stations(&mut self, now_s: f64) {
+        self.noise
+            .toned
+            .retain(|(_, at_s)| (0.0..SAME_CALL_S).contains(&(now_s - at_s)));
+        for at in self.traffic.take_called_out() {
+            let is_told = |(other, _): &(DVec3, f64)| other.distance(at) < SAME_STATION_M;
+            if !self.noise.toned.iter().any(is_told) {
+                self.noise.toned.push((at, now_s));
+                self.noise.make(NoiseKind::StationTones, at, 0.0);
+            }
+        }
     }
 }
 

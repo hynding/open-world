@@ -95,6 +95,8 @@ pub(crate) struct Air {
     pub wind_m_s: (f64, f64),
     /// How high the waves are, in metres.
     pub waves_m: f32,
+    /// Whether a surge or a tsunami moves the sea, which has lifeguards fly red.
+    pub is_sea_unsafe: bool,
     /// How high the sun is over the horizon, in radians.
     pub sun_rad: f32,
     /// The time, in seconds.
@@ -295,7 +297,8 @@ impl FlagLayer {
         let mut mesh = MeshData::default();
         let mut flying = 0;
         let mut nearest_m = f64::INFINITY;
-        let around = (wind, seconds, air.waves_m);
+        let told_m = if air.is_sea_unsafe { RED_FROM_M } else { 0.0 };
+        let around = (wind, seconds, air.waves_m.max(told_m));
         for pole in &poles() {
             let top = frame.to_local(pole.to_ecef()).as_vec3();
             let out = wind.normalize_or(Vec3::X) * FROM_POLE_M;
@@ -442,6 +445,7 @@ mod tests {
         let air = Air {
             wind_m_s: (3.0, 2.0),
             waves_m: 1.0,
+            is_sea_unsafe: false,
             sun_rad: 1.0,
             seconds: 5.0,
         };

@@ -314,6 +314,7 @@ core crate, and any exception to the engineering standards.
 | [0357](0357-a-flood-is-the-sea-itself.md) | A flood is the sea itself |
 | [0358](0358-dust-devils-follow-from-place-and-clock.md) | Dust devils follow from the place and the clock |
 | [0359](0359-harbour-seals-where-sea-lions-might-be.md) | Harbour seals where sea lions might be |
+| [0360](0360-what-is-in-view-is-sent-again-by-turns.md) | What is in view is sent again by turns |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -566,9 +567,26 @@ core crate, and any exception to the engineering standards.
 | [1250](1250-awnings-are-kept-by-the-dozen.md) | Awnings and balconies are kept by the dozen, with a ball round each dozen |
 | [1251](1251-the-room-in-a-street-is-looked-for-once.md) | The room in a tile's streets is looked for once |
 | [1252](1252-far-off-things-are-ruled-out-before-they-are-measured.md) | Tunnels, pools and roads far off are ruled out before they are measured |
+| [1260](1260-places-to-go-have-a-height.md) | Places to go have a height, and ways know what is over them |
+| [1261](1261-things-to-do-lists-everything.md) | "Things to do" lists everything there is |
+| [1262](1262-people-leave-a-beach-the-sea-floods.md) | People leave a beach the sea floods |
+| [1263](1263-platforms-tell-when-a-tram-comes.md) | Platforms tell when a tram comes |
+| [1270](1270-shops-close-down-and-others-open.md) | Shops close down, stand empty and others open, following from the day |
+| [1271](1271-what-runs-short-costs-more.md) | What runs short costs more in all shops, and people say why |
+| [1272](1272-four-festivals-a-year.md) | Four festivals a year, with garlands and gates over the streets without cars |
+| [1280](1280-rip-currents-go-by-the-tide.md) | Rip currents are strong at low water and weak at high water, and take townspeople too |
+| [1281](1281-the-tide-runs-along-the-coast.md) | The tide runs up the coast while it rises and down while it falls |
+| [1282](1282-rip-currents-are-seen.md) | Sandy water, foam, signs and flags show a rip current |
 | [1290](1290-a-fourth-library-of-models-and-a-second-page-of-themes.md) | A fourth library of models, and a second page of themes |
 | [1291](1291-yards-have-things-of-their-own.md) | Yards have things of their own |
 | [1292](1292-building-sites-rooms-and-the-tide-line-hold-more.md) | Building sites, rooms and the tide line hold more |
+| [1300](1300-nobody-reaches-through-a-wall.md) | Nobody reaches through a wall to what stands outside |
+| [1301](1301-what-is-at-hand-comes-before-an-aircraft.md) | What is at hand comes before an aircraft some metres away |
+| [1310](1310-festivals-playgrounds-and-rips-are-heard.md) | Stations, playgrounds, festivals, coast sirens and rip currents have sounds |
+| [1340](1340-a-lift-lets-people-out-before-it-goes-on.md) | A lift lets people out before it goes on |
+| [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
+| [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |
+| [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |

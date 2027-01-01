@@ -32,6 +32,8 @@ const TOWN_COVER: f64 = 0.28;
 /// How far off the middle of a landmark may be for its rooms to be minded,
 /// in metres.
 const HALLS_WITHIN_M: f64 = 200.0;
+/// How far off shops that are being fitted out are listened for, in metres.
+const FITTED_OUT_WITHIN_M: f64 = 80.0;
 /// How far off trees are listened to, in metres, and the most of them.
 const TREES_WITHIN_M: f64 = 60.0;
 const MOST_TREES: usize = 40;
@@ -338,6 +340,10 @@ impl Surroundings {
             run_up: None,
             fountains: Vec::new(),
             bells: built.map_or_else(Vec::new, |built| built.bells_near(world, BELLS_WITHIN_M)),
+            fitted_out: built.map_or_else(Vec::new, |built| {
+                built.fitted_out_near(world, FITTED_OUT_WITHIN_M)
+            }),
+            rip: None,
             underfoot: underfoot(&standing, &flat, ground, deck, sea_m),
             shore,
             sea_m,

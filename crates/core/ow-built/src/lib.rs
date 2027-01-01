@@ -51,11 +51,13 @@ mod interior;
 mod ladder;
 mod leaves;
 mod lettering;
+mod letting;
 mod lights;
 mod machines;
 mod mesh;
 mod mural;
 mod nearby;
+mod notices;
 mod outdoors;
 mod own_walls;
 mod pads;
@@ -154,7 +156,8 @@ pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, m
 pub use household::{HomeInside, HomeSpot, HomeSpotKind, home_inside};
 pub use ladder::{Ladder, ladders};
 pub use leaves::{LeafPicture, leaf_picture};
-pub use lettering::add_shop_names;
+pub use lettering::{add_shop_names, sign_letters};
+pub use letting::{Held, Lets, Letting, Stage, Terms};
 pub use lights::{
     POST_RADIUS_M, STREET_LIGHTS_FROM_LEVEL, StreetLight, StreetLightMeshes, street_lights,
     street_lights_in, street_lights_meshes,
@@ -169,6 +172,7 @@ pub use mesh::{
     trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use nearby::Nearby;
+pub use notices::add_shop_notices;
 pub use outdoors::OutdoorKind;
 pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use own_walls::bells;

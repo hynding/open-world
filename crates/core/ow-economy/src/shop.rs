@@ -1,5 +1,6 @@
 //! One shop.
 
+use crate::{Shortage, SupplyRules};
 use ow_inventory::{Catalogue, Inventory, InventoryError};
 use ow_math::SeededRng;
 use ow_rules::rule_struct;
@@ -285,9 +286,31 @@ pub struct Stock {
     pub pack: u32,
     /// How many packs are left.
     pub count: u32,
+    /// How short it is in all the shops, from 0 for not at all to 1.
+    pub short: f64,
+    /// How many times its price it costs for that.
+    pub dearer: f64,
+    /// How many packs the shop has at most as long as it is short; `None` for a full shelf.
+    pub at_most: Option<u32>,
 }
 
 impl Stock {
+    /// A line that nobody has bought or sold any of.
+    fn new(item: String, usual_cents: i64, (pack, count): (u32, u32)) -> Self {
+        Self {
+            item,
+            price_cents: usual_cents,
+            usual_cents,
+            wanted: 0.0,
+            on_its_way: 0.0,
+            pack,
+            count,
+            short: 0.0,
+            dearer: 1.0,
+            at_most: None,
+        }
+    }
+
     /// Notes `packs` more sold than bought, fewer when negative, and moves
     /// the price.
     fn moves(&mut self, packs: f64, rules: &EconomyRules) {
@@ -301,7 +324,7 @@ impl Stock {
             0.0
         };
         self.wanted = (self.wanted + packs).clamp(-most_packs, most_packs);
-        let factor = step.powf(self.wanted);
+        let factor = step.powf(self.wanted) * self.dearer;
         self.price_cents = ((self.usual_cents as f64 * factor).round() as i64).max(1);
     }
 }
@@ -359,6 +382,9 @@ pub struct Shop {
     pub stock: Vec<Stock>,
     /// The line of its stock that is the offer of the day, if there is one.
     pub offer: Option<usize>,
+    /// How much less it asks for everything, as a share of its prices: in the sales, when it
+    /// closes down and when it has just opened.
+    pub all_off: f64,
 }
 
 /// Who asks for something at a counter.
@@ -386,15 +412,8 @@ impl Shop {
                 let pack_cents = item.price_cents as f64 * f64::from(item.pack);
                 // Whole cents, and never free.
                 let usual_cents = ((pack_cents * factor).round() as i64).max(1);
-                Stock {
-                    item: item.id.clone(),
-                    price_cents: usual_cents,
-                    usual_cents,
-                    wanted: 0.0,
-                    on_its_way: 0.0,
-                    pack: item.pack,
-                    count: rules.stock_count.max(0.0) as u32,
-                }
+                let count = rules.stock_count.max(0.0) as u32;
+                Stock::new(item.id.clone(), usual_cents, (item.pack, count))
             })
             .collect();
         Self {
@@ -402,6 +421,7 @@ impl Shop {
             name: shop_name(kind, seed),
             stock,
             offer: None,
+            all_off: 0.0,
         }
     }
 
@@ -425,15 +445,7 @@ impl Shop {
                 // Nobody there has small change: whole dollars.
                 let dollars = (item.price_cents as f64 / 100.0 * share).round().max(1.0);
                 let usual_cents = dollars as i64 * 100;
-                Stock {
-                    item: item.id.clone(),
-                    price_cents: usual_cents,
-                    usual_cents,
-                    wanted: 0.0,
-                    on_its_way: 0.0,
-                    pack: 1,
-                    count: 1,
-                }
+                Stock::new(item.id.clone(), usual_cents, (1, 1))
             })
             .collect();
         Self {
@@ -441,6 +453,7 @@ impl Shop {
             name: shop_name(kind, seed),
             stock,
             offer: None,
+            all_off: 0.0,
         }
     }
 
@@ -477,7 +490,7 @@ impl Shop {
         // Never less than what the shop itself gives for it, or it could be sold back at once
         // for more.
         let least = rules.buy_back.clamp(0.0, 1.0);
-        let share = offer.min(theirs).clamp(least, 1.0);
+        let share = offer.min(theirs).min(1.0 - self.all_off).clamp(least, 1.0);
         Some(((stock.price_cents as f64 * share).round() as i64).max(1))
     }
 
@@ -528,9 +541,58 @@ impl Shop {
         })
     }
 
+    /// Has the shop feel what is short in all of them. `seed` is its number: some have none
+    /// left when others still do.
+    pub fn feel(
+        &mut self,
+        shortages: &[Shortage],
+        seed: u64,
+        supply: &SupplyRules,
+        rules: &EconomyRules,
+    ) {
+        // What people no longer want does not come from anywhere.
+        if self.kind == ShopKind::YardSale {
+            return;
+        }
+        let full = rules.stock_count.max(0.0);
+        for (line, stock) in self.stock.iter_mut().enumerate() {
+            let here = shortages
+                .iter()
+                .find(|it| it.good.items().contains(&stock.item.as_str()));
+            let short = here.map_or(0.0, |it| it.short.clamp(0.0, 1.0));
+            if short == stock.short {
+                continue;
+            }
+            stock.short = short;
+            stock.dearer = supply.dearer(short);
+            stock.at_most = (short > 0.0).then(|| {
+                let luck = SeededRng::new(seed)
+                    .fork(line as u64 ^ 0x7368_6f72)
+                    .next_f64();
+                if luck < supply.sold_out_share * short {
+                    0
+                } else {
+                    (full * (1.0 - supply.fewer_most * short)).ceil().max(1.0) as u32
+                }
+            });
+            if let Some(most) = stock.at_most {
+                stock.count = stock.count.min(most);
+            }
+            stock.moves(0.0, rules);
+        }
+    }
+
+    /// Has the shop hear that so many packs of an item were bought in a shop near by: it gets
+    /// a little dearer here too.
+    pub fn hears_of(&mut self, item: &str, packs: f64, rules: &EconomyRules) {
+        if let Some(stock) = self.stock.iter_mut().find(|stock| stock.item == item) {
+            stock.moves(packs, rules);
+        }
+    }
+
     /// Lets `dt` seconds pass: prices go back towards what they were, and
     /// shelves fill up again.
-    pub fn pass(&mut self, dt: f64, rules: &EconomyRules) {
+    pub fn pass(&mut self, dt: f64, supply: &SupplyRules, rules: &EconomyRules) {
         let minutes = (dt / 60.0).max(0.0);
         let settles = rules.price_settles_minutes.max(0.0);
         let left = if settles > 0.0 {
@@ -545,11 +607,13 @@ impl Shop {
             }
             // What is sold at a yard sale is gone.
             let refills = self.kind != ShopKind::YardSale && rules.restock_minutes > 0.0;
+            let full = stock.at_most.unwrap_or(full).min(full);
             if stock.count >= full || !refills {
                 stock.on_its_way = 0.0;
                 continue;
             }
-            stock.on_its_way += minutes / rules.restock_minutes;
+            let slower = 1.0 + (supply.slower_most - 1.0).max(0.0) * stock.short;
+            stock.on_its_way += minutes / (rules.restock_minutes * slower);
             let packs = stock.on_its_way.floor();
             stock.on_its_way -= packs;
             stock.count = stock.count.saturating_add(packs as u32).min(full);
@@ -658,7 +722,7 @@ mod tests {
             }
             let mut bag = Inventory::new(1_000_000, 200.0);
             sale.sell_to(0, &mut bag, &catalogue, &rules).unwrap();
-            sale.pass(100_000.0, &rules);
+            sale.pass(100_000.0, &SupplyRules::default(), &rules);
             assert_eq!(sale.stock[0].count, 0, "another one has come");
         }
         assert!(names.len() > 12, "{names:?}");
@@ -791,11 +855,11 @@ mod tests {
             .unwrap();
         }
         for _ in 0..600 {
-            shop.pass(1.0, &rules);
+            shop.pass(1.0, &SupplyRules::default(), &rules);
         }
         assert!((shop.stock[coffee].wanted - 2.0).abs() < 1e-6);
         assert_eq!(shop.stock[coffee].count, 11);
-        shop.pass(36_000.0, &rules);
+        shop.pass(36_000.0, &SupplyRules::default(), &rules);
         assert_eq!(shop.stock[coffee].price_cents, usual);
         assert_eq!(shop.stock[coffee].count, 12);
     }
@@ -811,7 +875,7 @@ mod tests {
         let mut shop = Shop::stocked(ShopKind::Cafe, 3, &catalogue, &rules);
         let mut bag = Inventory::new(100_000, 60.0);
         shop.sell_to(0, &mut bag, &catalogue, &rules).unwrap();
-        shop.pass(36_000.0, &rules);
+        shop.pass(36_000.0, &SupplyRules::default(), &rules);
         assert_eq!(shop.stock[0].price_cents, shop.stock[0].usual_cents);
         assert_eq!(shop.stock[0].count, 11);
     }
@@ -868,5 +932,76 @@ mod tests {
         let mut sale = Shop::yard_sale(3, &catalogue, &rules);
         sale.put_up_offer(3, 1, &rules);
         assert_eq!(sale.offer, None);
+    }
+
+    #[test]
+    fn what_is_short_is_dearer_and_rarer_until_it_comes_again() {
+        let catalogue = Catalogue::built_in();
+        let (rules, supply) = (EconomyRules::default(), SupplyRules::default());
+        let short = |short| {
+            [Shortage {
+                good: crate::Good::Coffee,
+                cause: crate::Cause::Harbour,
+                short,
+            }]
+        };
+        let line = |shop: &Shop| shop.stock.iter().position(|s| s.item == "coffee").unwrap();
+        let mut sold_out = 0;
+        for seed in 0..200 {
+            let mut shop = Shop::stocked(ShopKind::Cafe, seed, &catalogue, &rules);
+            let at = line(&shop);
+            let before = shop.clone();
+            shop.feel(&short(1.0), seed, &supply, &rules);
+            let ratio = shop.stock[at].price_cents as f64 / before.stock[at].price_cents as f64;
+            assert!((ratio - 1.6).abs() < 0.01, "{ratio}");
+            for (other, was) in shop.stock.iter().zip(&before.stock) {
+                assert!(other.item == "coffee" || other == was);
+            }
+            let left = shop.stock[at].count;
+            assert!(left <= 3, "{left}");
+            sold_out += u32::from(left == 0);
+            // It takes longer to come, and never fills the shelf.
+            shop.stock[at].count = 0;
+            shop.pass(rules.restock_minutes * 60.0 * 2.0, &supply, &rules);
+            assert_eq!(shop.stock[at].count, 0);
+            shop.pass(36_000.0, &supply, &rules);
+            assert_eq!(shop.stock[at].count, left);
+            // It is over.
+            shop.feel(&[], seed, &supply, &rules);
+            assert_eq!(shop.stock[at].price_cents, before.stock[at].price_cents);
+            shop.pass(36_000.0, &supply, &rules);
+            assert_eq!(shop.stock[at].count, 12);
+        }
+        assert!((45..95).contains(&sold_out), "{sold_out} of 200 have none");
+    }
+
+    #[test]
+    fn a_shop_that_closes_sells_everything_for_less_but_not_for_less_than_it_pays() {
+        let (catalogue, rules) = (Catalogue::built_in(), EconomyRules::default());
+        let mut shop = Shop::stocked(ShopKind::Sport, 4, &catalogue, &rules);
+        for (off, asks) in [(0.0, 1.0), (0.5, 0.5), (0.9, 0.4)] {
+            shop.all_off = off;
+            for (line, stock) in shop.stock.iter().enumerate() {
+                let asked = shop.asks_cents(line, Customer::Anybody, &rules).unwrap();
+                let share = asked as f64 / stock.price_cents as f64;
+                assert!((share - asks).abs() < 0.01, "{share} at {off} off");
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_bought_up_in_one_shop_gets_dearer_in_the_next() {
+        let (catalogue, rules) = (Catalogue::built_in(), EconomyRules::default());
+        let mut shop = Shop::stocked(ShopKind::Cafe, 4, &catalogue, &rules);
+        let before = shop.clone();
+        shop.hears_of("coffee", 3.0, &rules);
+        shop.hears_of("wingsuit", 3.0, &rules);
+        let dearer = |(now, was): (&Stock, &Stock)| now.price_cents > was.price_cents;
+        let changed = shop
+            .stock
+            .iter()
+            .zip(&before.stock)
+            .filter(|it| dearer(*it));
+        assert_eq!(changed.count(), 1);
     }
 }

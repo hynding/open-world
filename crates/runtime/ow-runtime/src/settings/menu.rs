@@ -33,8 +33,8 @@ enum Page {
     Save(usize),
     /// The ways to begin, for somebody who has just come.
     Welcome,
-    /// What there is to do in the world.
-    Todo,
+    /// So many pages into what there is to do.
+    Todo(usize),
     /// How the player looks, by the page of what there is to choose.
     Look(usize),
     /// What the player can do just now, from a number on.
@@ -111,6 +111,24 @@ pub(crate) enum Stands {
     Off,
     /// They are.
     On,
+}
+
+/// How many outings are on the first page of what there is to do, beside its other lines, and how
+/// many on each page after it.
+pub(crate) const OUTINGS_FIRST: usize = 5;
+const OUTINGS_AFTER: usize = 8;
+
+/// Which outings are on a page, from and up to.
+fn outings_of(turned: usize) -> (usize, usize) {
+    let to = OUTINGS_FIRST + turned * OUTINGS_AFTER;
+    (
+        to.saturating_sub(if turned == 0 {
+            OUTINGS_FIRST
+        } else {
+            OUTINGS_AFTER
+        }),
+        to,
+    )
 }
 
 /// What there is to do in the world.
@@ -278,8 +296,9 @@ impl Menu {
                 }
                 ways.push(page("Settings: text, sound, controls", Page::Main));
             }
-            (Page::Todo, _) => {
+            (Page::Todo(turned), _) => {
                 match at.todo.steps {
+                    _ if turned > 0 => {}
                     Stands::Off => {
                         ways.push(out("Take the first steps", Pressed::ShowRound(true)));
                     }
@@ -288,11 +307,20 @@ impl Menu {
                         out("No more first steps", Pressed::ShowRound(false)),
                     ]),
                 }
-                ways.push(press("Challenges", Key::U));
+                if turned == 0 {
+                    ways.push(press("Challenges", Key::U));
+                }
+                let (from, to) = outings_of(turned);
                 let outings = at.todo.outings.iter().enumerate();
                 ways.extend(
-                    outings.map(|(place, words)| (words.clone(), Way::Out(Pressed::Outing(place)))),
+                    outings
+                        .take(to)
+                        .skip(from)
+                        .map(|(place, words)| (words.clone(), Way::Out(Pressed::Outing(place)))),
                 );
+                if at.todo.outings.len() > to {
+                    ways.push(page("More things to do", Page::Todo(turned + 1)));
+                }
             }
             (Page::Game, true) => ways.extend([
                 page("What you can do here", Page::Here(0)),
@@ -300,7 +328,7 @@ impl Menu {
                 press("Phone", Key::N),
                 press("Map", Key::M),
                 press("Find a place", Key::T),
-                page("Things to do", Page::Todo),
+                page("Things to do", Page::Todo(0)),
                 press("Friends", Key::Y),
                 page("Settings", Page::Main),
                 page("Building, your look, pictures and saving", Page::More),
@@ -385,7 +413,10 @@ impl Menu {
             Page::Here(from) if from > 0 => Some(Page::Here(from.saturating_sub(DOABLE_A_PAGE))),
             Page::Save(_) => Some(Page::Saves),
             Page::Saves if self.whereabouts.plays => Some(Page::More),
-            Page::Here(_) | Page::More | Page::Main | Page::Saves | Page::Todo => Some(self.root),
+            Page::Todo(turned) if turned > 0 => Some(Page::Todo(turned - 1)),
+            Page::Here(_) | Page::More | Page::Main | Page::Saves | Page::Todo(_) => {
+                Some(self.root)
+            }
             Page::Look(_) => Some(Page::More),
             Page::Mouse | Page::Gamepad | Page::Touch | Page::Help | Page::Rigs => {
                 Some(Page::Controls)
@@ -440,7 +471,7 @@ impl Menu {
                 "Choose by number",
                 self.ways().into_iter().map(|(words, _)| words).collect(),
             ),
-            Page::Todo => (
+            Page::Todo(_) => (
                 "Things to do",
                 "Choose one to be shown the way",
                 self.ways().into_iter().map(|(words, _)| words).collect(),
@@ -888,7 +919,12 @@ impl Menu {
             return Pressed::Open;
         }
         match self.page {
-            Page::Welcome | Page::Todo | Page::Game | Page::More | Page::Saves | Page::Save(_) => {
+            Page::Welcome
+            | Page::Todo(_)
+            | Page::Game
+            | Page::More
+            | Page::Saves
+            | Page::Save(_) => {
                 return match self.ways().get(number - 1) {
                     Some((_, Way::Out(pressed))) => *pressed,
                     Some((_, Way::Page(page))) => {
@@ -1583,7 +1619,7 @@ mod tests {
             Menu::new().at_game(Whereabouts {
                 todo: Todo {
                     steps,
-                    outings: (0..6).map(|n| format!("Outing {n}: 210 m")).collect(),
+                    outings: (0..15).map(|n| format!("Outing {n}: 210 m")).collect(),
                 },
                 ..whereabouts(true, DoorStands::Inside, false)
             })
@@ -1600,6 +1636,13 @@ mod tests {
         let mut menu = open(Stands::On);
         press(&mut menu, &mut settings, &[Key::Digit6]);
         assert_eq!(menu.lines(&settings).len(), 12);
+        // The others are on pages of their own, and 0 goes back a page.
+        press(&mut menu, &mut settings, &[Key::Digit9]);
+        assert_eq!(menu.lines(&settings)[2], "1 Outing 5: 210 m");
+        press(&mut menu, &mut settings, &[Key::Digit9]);
+        let last = press(&mut menu, &mut settings, &[Key::Digit2]);
+        assert_eq!(last, Pressed::Outing(14));
+        press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
         let left_out = press(&mut menu, &mut settings, &[Key::Digit1]);
         assert_eq!(left_out, Pressed::LeaveOut);
         let challenges = press(&mut menu, &mut settings, &[Key::Digit3]);

@@ -38,6 +38,8 @@ const NEARER_M: f64 = 4.0;
 const GUITAR_DB: f32 = 74.0;
 const GUITAR_WITHIN_M: f64 = 70.0;
 const GUITARS_APART_S: f64 = 3_600.0;
+/// Whoever plays one nearer than this is listened to alone, in metres.
+const GUITAR_ALONE_M: f64 = 20.0;
 /// The same for a band on a stage, and how far above the ground its
 /// loudspeakers are, in metres.
 const BAND_DB: f32 = 92.0;
@@ -244,6 +246,8 @@ pub(super) struct Radios {
     passing: Option<NetId>,
     /// Whoever is heard to play on the street.
     playing: Option<NetId>,
+    /// Whether other music on the street gives way to what plays.
+    has_the_street: bool,
 }
 
 impl Radios {
@@ -280,6 +284,7 @@ impl Radios {
                     air,
                 });
                 // One radio at a time is enough.
+                self.has_the_street = true;
                 self.passing = None;
                 return;
             }
@@ -290,10 +295,16 @@ impl Radios {
         }
     }
 
+    /// Whether music is made near by that other music on the street gives way to.
+    pub(super) fn has_the_street(&self) -> bool {
+        self.has_the_street
+    }
+
     /// Whoever plays nearest by, if anybody does: a band on a stage before the drums of a
     /// parade, and those before somebody with a guitar.
     fn on_the_street(&mut self, scene: &SoundScene<'_>, air: OnAir, mixer: &mut Mixer) -> bool {
         let before = self.playing.take();
+        self.has_the_street = false;
         let nearest = |wanted: StandIn, within_m: f64| {
             scene
                 .snapshot
@@ -329,6 +340,8 @@ impl Radios {
         };
         self.playing = Some(id);
         self.passing = None;
+        let away_m = at.distance(scene.ear.translation);
+        self.has_the_street = station != Station::Street || away_m < GUITAR_ALONE_M;
         // Everyone who listens hears the same song, and each who plays has
         // their own.
         let player = if station == Station::Drums { 0 } else { id.0 };

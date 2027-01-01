@@ -2,6 +2,7 @@
 
 use crate::changes::Changed;
 use crate::fittings::FittingKind;
+use crate::letting::Letting;
 use crate::outdoors::{FIRST_CODE, OutdoorKind};
 use crate::species::TreeSpecies;
 use crate::style::Style;
@@ -425,6 +426,8 @@ pub struct Place {
     /// A number that is this place's alone, from which its name and
     /// contents are made.
     pub seed: u32,
+    /// What has become of it since the map was made. Files do not hold it.
+    pub letting: Letting,
 }
 
 /// Something small that the map says stands somewhere: a bench, a bus stop.
@@ -1433,6 +1436,7 @@ impl BuiltTile {
                     floor_m,
                     kind,
                     seed,
+                    letting: Letting::default(),
                 });
             }
         }
@@ -1670,6 +1674,7 @@ pub(crate) mod tests {
                 floor_m: 12.5,
                 kind: 4,
                 seed: 77,
+                letting: Letting::default(),
             }],
             standing: vec![Standing {
                 kind: FittingKind::Bench,

@@ -29,6 +29,8 @@ const RIDGE_THICKER: f32 = 5.0;
 /// a share. What it looks like is sent anew at every step, so not at every tick.
 const FACE_STEP_M: f64 = 0.04;
 const WHITE_STEP: f64 = 1.0 / 16.0;
+/// How much less of a wave turns white in the middle of a rip current, as a share.
+const HELD_IN_RIP: f64 = 0.75;
 /// The lowest face worth drawing, in metres.
 const RIDGE_FROM_M: f64 = 0.12;
 /// How many crests ahead of and behind a player are looked at.
@@ -256,7 +258,10 @@ impl PlayServer {
                     (frame.orientation() * DQuat::from_rotation_y(-toward_rad)).as_quat(),
                 );
                 let in_steps = |value: f64, step: f64| (value / step).round() * step;
-                let white = in_steps(rules.white_share(depth), WHITE_STEP) as f32;
+                // In the deeper way of a rip waves break less: from the beach it is the calm
+                // gap between them.
+                let held = 1.0 - HELD_IN_RIP * self.surges.inflow.holds_waves(at);
+                let white = in_steps(rules.white_share(depth) * held, WHITE_STEP) as f32;
                 let shown_m = in_steps(face, FACE_STEP_M);
                 let size = Vec3::new(RIDGE_LONG_M, shown_m as f32, thick_m(shown_m));
                 let look = Appearance::Figure {

@@ -58,6 +58,19 @@ struct Stuck {
 }
 
 impl LiftRide {
+    /// Where it lets its rider out.
+    pub(super) fn ends_at(&self) -> Geodetic {
+        let (door, _) = if self.is_up {
+            self.lift.roof
+        } else {
+            self.lift.street
+        };
+        Geodetic {
+            height_m: door.height_m + PUT_DOWN_M,
+            ..door
+        }
+    }
+
     /// How it is stuck, if it is now.
     fn stuck_now(&mut self) -> Option<&mut Stuck> {
         let gone_s = self.gone_s;
@@ -113,6 +126,9 @@ impl PlayServer {
                     .map(|(door, is_up)| (away(door), *lift, is_up))
             })
             .filter(|(away_m, ..)| *away_m <= self.lift_rules.reach_m)
+            // Through a door that stands open one walks to the lift: E there would whisk off to
+            // the roof somebody who has just asked to go in.
+            .filter(|(_, lift, is_up)| !(*is_up && self.blocks.has_roof(lift.roof.0)))
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, lift, is_up)| (lift, is_up))
     }

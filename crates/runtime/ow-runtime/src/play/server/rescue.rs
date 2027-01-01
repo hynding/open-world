@@ -27,6 +27,12 @@ use std::f64::consts::TAU;
 /// The red of a lifeguard, and what the swimmer wears.
 pub(super) const GUARD_COLOR: [f32; 4] = [0.72, 0.05, 0.04, 1.0];
 const SWIMMER_COLOR: [f32; 4] = [0.08, 0.3, 0.55, 1.0];
+/// How many places near a player are looked at for a rip current that a swimmer is caught in.
+const RIP_TRIES: u32 = 60;
+/// How far along the beach a lifeguard swims with someone in tow to be out of a rip, in
+/// metres, and how fast that carries them out for it to be worth it, in metres per second.
+const ASIDE_M: f64 = 26.0;
+const ASIDE_FROM_M_S: f64 = 0.3;
 /// How deep the water is where a swimmer gets into trouble, in metres.
 const TROUBLE_DEPTH_M: (f64, f64) = (1.9, 7.0);
 /// How far from dry sand that is, in metres.
@@ -107,6 +113,8 @@ pub struct RescueWatch {
     pub at_posts: u32,
     /// How many set out from a post.
     pub from_posts: u32,
+    /// How many swimmers a rip current had caught.
+    pub in_rips: u32,
 }
 
 /// Someone who is shown and moves over the beach and through the water.
@@ -144,6 +152,10 @@ struct Rescue {
     post: Option<(usize, DVec3)>,
     /// Whether the lifeguard has come to the landing, from where it is straight on.
     at_landing: bool,
+    /// The way the lifeguard goes round a rip current with someone in tow: the place beside it
+    /// to swim to first, until they are there, and the place on the beach.
+    aside: Option<DVec3>,
+    lands_at: DVec3,
     since_s: f64,
     stage: Stage,
 }
@@ -236,6 +248,20 @@ impl PlayServer {
         context.world.insert_resource(self.rescues.watch);
     }
 
+    /// How far the water carries somebody in `dt` seconds who swims in it at a place, in
+    /// metres.
+    fn carried_m(&self, frame: &LocalFrame, at: DVec3, dt: f64) -> DVec3 {
+        let swims = |at: DVec3| self.depth_at(frame, at).is_some_and(|m| m > SWIMS_FROM_M);
+        if !swims(at) {
+            return DVec3::ZERO;
+        }
+        let place = place_of(frame, at, 0.0);
+        // What is reckoned at the place itself is turned to the frame of the landing.
+        let carried = LocalFrame::at(place).direction_to_world(self.sea_runs_m_s(place));
+        let carried = frame.direction_to_local(carried) * dt;
+        DVec3::new(carried.x, 0.0, carried.z)
+    }
+
     fn is_daylight(&self, context: &ServerContext<'_>) -> bool {
         let now = self.world_time(context.clock.simulated_seconds());
         sun_elevation_rad(now, self.config.start) > SUN_RAD
@@ -253,8 +279,18 @@ impl PlayServer {
         let way = |turn: f64| DVec3::new((turn * TAU).sin(), 0.0, -(turn * TAU).cos());
         let steps = (OUT_M.1 / LOOKED_EVERY_M) as u32;
         let within_m = self.rescues.rules.within_m.max(0.0);
-        for _ in 0..TRIES {
-            let at = way(rng.next_f64()) * (within_m * rng.next_f64().sqrt());
+        let somewhere =
+            |rng: &mut SeededRng| way(rng.next_f64()) * (within_m * rng.next_f64().sqrt());
+        // Most of those a lifeguard goes out for are in a rip current.
+        let mut in_rips = Vec::new();
+        if rng.chance(self.rescues.rules.in_rip_share.clamp(0.0, 1.0)) {
+            let looked_at = (0..RIP_TRIES).map(|_| somewhere(&mut *rng));
+            in_rips.extend(looked_at.filter(|at| self.is_rip_at(place_of(&frame, *at, 0.0))));
+            in_rips.truncate(TRIES as usize);
+        }
+        for number in 0..in_rips.len() + TRIES as usize {
+            let at = in_rips.get(number).copied();
+            let at = at.unwrap_or_else(|| somewhere(&mut *rng));
             let is_deep = self
                 .depth_at(&frame, at)
                 .is_some_and(|deep_m| (TROUBLE_DEPTH_M.0..TROUBLE_DEPTH_M.1).contains(&deep_m));
@@ -311,6 +347,8 @@ impl PlayServer {
         let swimmer = self.appears(&frame, out * out_m, SWIMMER_COLOR, context);
         let place = place_of(&frame, swimmer.at, self.config.ocean.level_m());
         self.rescues.watch.in_trouble += 1;
+        let in_rip = self.is_rip_at(place);
+        self.rescues.watch.in_rips += u32::from(in_rip);
         self.rescues.now = Some(Rescue {
             frame,
             out,
@@ -319,20 +357,24 @@ impl PlayServer {
             guard: None,
             post: None,
             at_landing: false,
+            aside: None,
+            lands_at: DVec3::ZERO,
             since_s: 0.0,
             stage: Stage::Out { held_by: None },
         });
-        self.tell_of_rescue(
-            place,
-            "Someone is calling for help out in the water.",
-            context,
-        );
+        let words = if in_rip {
+            "A rip current has someone out in the water. They are calling for help."
+        } else {
+            "Someone is calling for help out in the water."
+        };
+        self.tell_of_rescue(place, words, context);
         context.ports.telemetry.log(
             Severity::Info,
             "play",
             &format!(
-                "a swimmer is in trouble {out_m:.0} m off the beach and {:.0} m from a player, \
+                "a swimmer is in trouble {}{out_m:.0} m off the beach and {:.0} m from a player, \
                  at {:.6}, {:.6}",
+                if in_rip { "in a rip current " } else { "" },
                 apart(*near, place).0,
                 place.latitude_rad.to_degrees(),
                 place.longitude_rad.to_degrees()
@@ -464,6 +506,17 @@ impl PlayServer {
             );
         }
 
+        // The water carries whoever is in it, but nobody away from who has hold of them. Once
+        // out of a rip the lifeguard knows how to come in without being carried back.
+        if matches!(rescue.stage, Stage::Out { held_by: None }) {
+            rescue.swimmer.at += self.carried_m(&frame, rescue.swimmer.at, dt);
+        }
+        if let Some(guard) = rescue.guard.as_mut()
+            && (matches!(rescue.stage, Stage::Out { .. }) || rescue.aside.is_some())
+        {
+            guard.at += self.carried_m(&frame, guard.at, dt);
+        }
+
         let mut brought_in_by = None;
         // How the swimmer looks out in the water, and either of them on the sand.
         let mut afloat = StandIn::Struggling;
@@ -501,6 +554,19 @@ impl PlayServer {
                         guard.faces(rescue.swimmer.at);
                         if rescue.stage == (Stage::Out { held_by: None }) {
                             rescue.stage = Stage::Towed;
+                            // Not against a rip, but out of it along the beach first.
+                            let at = place_of(&frame, guard.at, 0.0);
+                            if self.rip_m_s(at) > ASIDE_FROM_M_S {
+                                let far = |way: DVec3| self.dry_along(&frame, way, ASIDE_M);
+                                let beside = |way: DVec3| {
+                                    self.rip_m_s(place_of(&frame, guard.at + way * ASIDE_M, 0.0))
+                                };
+                                let ways = [rescue.along, rescue.along * -1.0];
+                                let [one, other] = ways.map(beside);
+                                let way = if one <= other { ways[0] } else { ways[1] };
+                                rescue.aside = Some(guard.at + way * ASIDE_M);
+                                rescue.lands_at = far(way);
+                            }
                         }
                     } else if guard.goes(to, step_m) {
                         rescue.at_landing = true;
@@ -513,7 +579,17 @@ impl PlayServer {
                     let step_m = self
                         .rescue_step_m(&frame, guard.at, dt)
                         .min(rules.tows_m_s.max(0.1) * dt);
-                    if guard.goes(DVec3::ZERO, step_m) {
+                    // Past the rip is enough, however far out it took them on the way.
+                    if let Some(aside) = rescue.aside {
+                        let along = |at: DVec3| at.dot(rescue.along);
+                        let left_m = along(aside - guard.at);
+                        let way = rescue.along * left_m.signum();
+                        if left_m.abs() < 1.0 {
+                            rescue.aside = None;
+                        } else {
+                            guard.goes(guard.at + way * left_m.abs(), step_m);
+                        }
+                    } else if guard.goes(rescue.lands_at, step_m) {
                         self.rescues.watch.by_lifeguard += 1;
                         rescue.stage = Stage::Ashore(0.0);
                         context.ports.telemetry.log(

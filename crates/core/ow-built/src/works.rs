@@ -746,6 +746,7 @@ mod tests {
             floor_m: 20.0,
             kind: 0,
             seed: 1,
+            letting: Default::default(),
         })));
         // The street comes too near, the ground falls away, or there is no
         // street at all.

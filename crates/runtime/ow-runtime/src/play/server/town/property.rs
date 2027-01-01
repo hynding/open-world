@@ -187,6 +187,11 @@ impl Houses {
         self.found.values().flatten()
     }
 
+    /// Whether these tiles have been looked through for doors.
+    pub(super) fn are_known(&self, mut tiles: impl Iterator<Item = TileId>) -> bool {
+        tiles.all(|tile| self.found.contains_key(&tile))
+    }
+
     /// Has the houses of a tile be looked for again.
     pub(in crate::play::server) fn forget(&mut self, tile: TileId) {
         self.found.remove(&tile);

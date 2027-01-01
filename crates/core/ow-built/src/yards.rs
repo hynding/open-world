@@ -10,7 +10,7 @@ use crate::lights::{Clear, to_stretch_m};
 use crate::mesh::Site;
 use crate::outdoors::OutdoorKind;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
-use crate::tile::{BuiltTile, GeoPoint, METRES_PER_DEGREE, Roof};
+use crate::tile::{BuiltTile, GeoPoint, METRES_PER_DEGREE, Road, RoadKind, Roof};
 use ow_math::polygon::holds_point;
 use ow_math::{SeededRng, hypot};
 use std::f64::consts::{PI, TAU};
@@ -101,6 +101,8 @@ const FROM_STREETS_M: f64 = 4.2;
 const FROM_TREES_M: f64 = 0.7;
 const FROM_WALLS_M: f64 = 1.2;
 const FROM_FENCES_M: f64 = 0.35;
+/// How far a thing keeps from the edge of a footpath, in metres.
+const FROM_PATHS_M: f64 = 0.4;
 const APART_M: f64 = 0.7;
 const FROM_DOORS_M: f64 = 1.1;
 /// How long the way to a garage is that is kept free, in metres.
@@ -179,6 +181,8 @@ struct Yards<'a> {
     tile: &'a BuiltTile,
     clear: Clear,
     fences: Vec<(Bounds, Vec<Plan>)>,
+    /// The footpaths, with half their width in metres.
+    paths: Vec<(Bounds, Vec<Plan>, f64)>,
     paved: Vec<(Bounds, Vec<Plan>)>,
     edge: Bounds,
     taken: Vec<Footing>,
@@ -206,6 +210,22 @@ impl Yards<'_> {
                 .places(FROM_WALLS_M)
                 .all(|at| holds_point(own, at) || self.clear.with_room(at, None, 0.0, 0.0))
             && self.is_off_fences(footing)
+            && self.is_off_paths(footing)
+    }
+
+    /// Whether whoever walks along a footpath meets nothing of it there.
+    fn is_off_paths(&self, footing: &Footing) -> bool {
+        let near = self
+            .paths
+            .iter()
+            .filter(|(b, ..)| is_within(*b, footing.at));
+        near.flat_map(|(_, line, half_m)| line.windows(2).map(move |pair| (pair, half_m)))
+            .all(|(pair, half_m)| {
+                let [a, b] = pair else { return true };
+                footing
+                    .places(0.0)
+                    .all(|at| to_stretch_m(at, *a, *b).0 > half_m + FROM_PATHS_M)
+            })
     }
 
     fn is_off_fences(&self, footing: &Footing) -> bool {
@@ -300,6 +320,12 @@ pub fn yard_things(tile: &BuiltTile) -> Vec<YardThing> {
         let line: Vec<Plan> = barrier.points.iter().map(|at| local(at.point)).collect();
         (bounds(&line, LOOKS_M), line)
     });
+    let is_path = |road: &&Road| road.kind == RoadKind::Path;
+    let paths = tile.roads.iter().filter(is_path).map(|road| {
+        let line: Vec<Plan> = road.points.iter().map(|at| local(at.point)).collect();
+        let half_m = f64::from(road.width_m) * 0.5;
+        (bounds(&line, half_m + LOOKS_M), line, half_m)
+    });
     let paved = tile.areas.iter().map(|area| {
         let line: Vec<Plan> = area.outline.iter().map(|at| local(at.point)).collect();
         (bounds(&line, 0.0), line)
@@ -308,6 +334,7 @@ pub fn yard_things(tile: &BuiltTile) -> Vec<YardThing> {
         tile,
         clear: Clear::new(tile, &local),
         fences: fences.collect(),
+        paths: paths.collect(),
         paved: paved.collect(),
         edge: ((-half_m.0, half_m.0), (-half_m.1, half_m.1)),
         // What the map knows of takes room too.
@@ -464,7 +491,7 @@ fn furnish(
 mod tests {
     use super::*;
     use crate::lights::tests::street;
-    use crate::tile::{Barrier, BarrierKind, Building, RoadKind, RoadPoint};
+    use crate::tile::{Barrier, BarrierKind, Building, RoadPoint};
 
     /// A street with a row of houses 14 m north of it, 30 m apart.
     fn row() -> BuiltTile {
@@ -552,6 +579,26 @@ mod tests {
         for thing in &fenced {
             let sides = thing.corners.map(|corner| north_m(corner) > 27.5);
             assert!(sides.iter().all(|side| *side == sides[0]), "{thing:?}");
+        }
+    }
+
+    #[test]
+    fn nothing_stands_on_a_footpath_behind_the_houses() {
+        let mut tile = row();
+        let whole = yard_things(&tile);
+        let mut path = tile.roads[0].clone();
+        path.kind = RoadKind::Path;
+        path.width_m = 2.0;
+        for point in &mut path.points {
+            point.point.latitude_deg += 28.0 / METRES_PER_DEGREE;
+        }
+        tile.roads.push(path);
+        let kept_off = yard_things(&tile);
+        assert_ne!(kept_off, whole);
+        for thing in &kept_off {
+            let sides = thing.corners.map(|corner| north_m(corner) - 28.0);
+            let is_clear = sides.iter().all(|side| *side > 1.3) || sides.iter().all(|s| *s < -1.3);
+            assert!(is_clear, "{thing:?}");
         }
     }
 }

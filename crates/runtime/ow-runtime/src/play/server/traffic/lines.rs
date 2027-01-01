@@ -47,6 +47,8 @@ const FROM_LANE_ENDS_M: f64 = 8.0;
 const PAST_STOP_M: f64 = 6.0;
 /// A bus that takes less than this is said to be coming, in seconds.
 const COMING_S: f64 = 25.0;
+/// A platform has the name of the nearest tram station within so many metres.
+const STATION_WITHIN_M: f64 = 120.0;
 /// What the numbers of the buses that are sent have and no others.
 const BUS_IDS: u64 = 0x6275_7300_0000_0000;
 
@@ -532,8 +534,39 @@ impl PlayServer {
         }
     }
 
-    /// What somebody at a bus stop reads: which buses stop there and when they come.
+    /// What somebody on a platform reads: where they are and when a tram comes.
+    fn platform_prompt(&self, player: &Player) -> Option<String> {
+        let in_s = self.trams.comes_in_s(player.place)?;
+        let here = player.place.to_ecef();
+        let name = self
+            .config
+            .tram_stations
+            .iter()
+            .map(|(name, at)| (name, at.to_ecef().distance(here)))
+            .filter(|(_, away_m)| *away_m < STATION_WITHIN_M)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map_or("Tram stop".to_owned(), |(name, _)| format!("{name} stop"));
+        Some(match in_s {
+            None => format!("{name}. Trams stop here"),
+            Some((in_s, false)) if in_s <= 0.0 => format!("{name}. A tram is in: walk to a door"),
+            Some((in_s, true)) if in_s <= 0.0 => {
+                format!("{name}. A tram is in at the other platform")
+            }
+            Some((in_s, false)) => format!("{name}. The next tram comes {}", in_minutes(in_s)),
+            Some((in_s, true)) => {
+                let when = in_minutes(in_s);
+                format!("{name}. The next tram comes {when} at the other platform")
+            }
+        })
+    }
+
+    /// What somebody at a stop reads: which buses or trams stop there and when they come.
     pub(in crate::play::server) fn bus_stop_prompt(&self, player: &Player) -> Option<String> {
+        if Self::may_wait(player)
+            && let Some(told) = self.platform_prompt(player)
+        {
+            return Some(told);
+        }
         if self.traffic.bus_lines.is_empty() || !Self::may_wait(player) {
             return None;
         }

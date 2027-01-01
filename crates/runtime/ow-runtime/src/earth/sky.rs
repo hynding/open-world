@@ -36,10 +36,11 @@ const HALF_OF_VISIBILITY: f64 = 0.18;
 /// in metres.
 const WEATHER_CEILING_M: f64 = 3_000.0;
 
-/// How much of the sky's light lost to cloud the exposure makes up for,
-/// 0 to 1: an eye opens under cloud, but an overcast day still looks
-/// duller than a clear one.
-const EYE_ADAPTS: f64 = 0.5;
+/// How much of the sky's light lost to cloud, and of that lost to the rain in it, the exposure
+/// makes up for, 0 to 1: an eye opens under cloud, but an overcast day still looks
+/// duller than a clear one, and a wet one duller than that.
+const EYE_ADAPTS: f64 = 0.7;
+const EYE_ADAPTS_TO_RAIN: f64 = 0.35;
 /// The share of what lights a sunny place that comes from the sky and not
 /// from the sun, which a cloud before the sun leaves.
 const SKY_IN_SHADE: f64 = 0.2;
@@ -107,8 +108,10 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
     let thrown_back_lux = light.thrown_back_lux();
     let from_sky_lux = light.ambient_lux - thrown_back_lux;
     // What a deck takes out of the beam still comes down, from everywhere alike.
-    let spread_lux =
-        f64::from(light.sun_lux) * deck_stops(cloud) * light.sun_elevation_rad.sin().max(0.0);
+    let spread_lux = f64::from(light.sun_lux)
+        * deck_stops(cloud)
+        * through
+        * light.sun_elevation_rad.sin().max(0.0);
     let weather_half_m = (weather.visibility_m.max(20.0) * HALF_OF_VISIBILITY) as f32;
     SkyLight {
         sun_lux: light.sun_lux * sun_through(cloud) as f32,
@@ -124,7 +127,8 @@ pub fn under_weather(light: SkyLight, weather: &Weather) -> SkyLight {
                 .map_or(weather_half_m, |clear| clear.min(weather_half_m)),
         ),
         exposure_ev100: light.exposure_ev100
-            + (EYE_ADAPTS * (1.0 - CLOUD_STOPS_SKY * cloud).log2()) as f32,
+            + (EYE_ADAPTS * (1.0 - CLOUD_STOPS_SKY * cloud).log2()
+                + EYE_ADAPTS_TO_RAIN * through.log2()) as f32,
         ..light
     }
 }

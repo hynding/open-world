@@ -79,6 +79,10 @@ pub fn check_flowers(physics: Box<dyn PhysicsPort>) -> Result<FlowerReport, Stri
     expect(picked == A_DAY, || {
         format!("{picked} flowers picked where {offered:?} was offered")
     })?;
+    let snips = super::sound::said(&session, ow_sound::NoiseKind::Snip);
+    expect(snips > picked, || {
+        format!("{snips} snips were heard of {picked} flowers picked and those who cut some")
+    })?;
     // And one is given away.
     talk_to_someone(&mut session)?;
     session.set(|input| {

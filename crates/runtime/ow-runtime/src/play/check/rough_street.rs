@@ -5,13 +5,14 @@
 //! holes. Of the traffic most steer round the hole and some run through it.
 
 use super::{Coast, LEVEL, RATE_HZ, Session, coast_height_m, expect};
-use crate::play::{NoiseWatch, TrafficWatch};
+use crate::play::TrafficWatch;
 use ow_destruction::Material;
 use ow_geo::{LocalFrame, TileId};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
 use ow_sound::NoiseKind;
+use ow_weather::WeatherKind;
 
 /// How fast the player drives, in metres per second, and how far ahead of the car they steer
 /// for, in metres.
@@ -73,7 +74,12 @@ fn stands(session: &Session, at: DVec3) -> Option<(f64, f64)> {
 }
 
 /// Has the player drive over the hole with holes `much` times as deep as they are drawn.
-fn drive(physics: Box<dyn PhysicsPort>, much: f64) -> Result<(f64, u32, f64), String> {
+/// `in_rain` has the street wet. The knocks come with how many of them splashed.
+fn drive(
+    physics: Box<dyn PhysicsPort>,
+    much: f64,
+    in_rain: bool,
+) -> Result<(f64, (u32, u32), f64), String> {
     let mut coast = Coast::with_town()?;
     coast.is_rough = true;
     let start = coast.start;
@@ -94,6 +100,11 @@ fn drive(physics: Box<dyn PhysicsPort>, much: f64) -> Result<(f64, u32, f64), St
     // With the wheel that is nearer the middle of the lane from there.
     let in_lane_m = hole.left_m - f64::from(super::STREET_WIDTH_M) * 0.25;
     let steers_for_m = hole_north_m - WHEELS_OUT_M.copysign(in_lane_m);
+    let kind = if in_rain {
+        WeatherKind::Rain
+    } else {
+        WeatherKind::Clear
+    };
     let mut session = Session::start(physics, coast, |config| {
         config.set_local_hour(12.0);
         for (rule, value) in [
@@ -102,6 +113,7 @@ fn drive(physics: Box<dyn PhysicsPort>, much: f64) -> Result<(f64, u32, f64), St
             ("traffic.potholes", much),
             ("conflict.enabled", 0.0),
             ("ecology.plants", 0.0),
+            ("weather.fixed", f64::from(kind.number())),
         ] {
             let _ = config.rules.set(rule, value);
         }
@@ -151,19 +163,14 @@ fn drive(physics: Box<dyn PhysicsPort>, much: f64) -> Result<(f64, u32, f64), St
     expect(!leant.is_empty() && pitched.1 > pitched.0, || {
         format!("the player did not come to the hole {hole_west_m:.0} m west")
     })?;
-    let world = session.simulation.server().map(|server| server.world());
-    let knocks = world
-        .and_then(|world| world.resource::<NoiseWatch>())
-        .and_then(|heard| {
-            let as_heard = NoiseKind::Struck(Material::Steel, Material::Concrete);
-            heard.made.get(&as_heard).copied()
-        });
+    let knocks_as = NoiseKind::Struck(Material::Steel, Material::Concrete);
+    let heard = [knocks_as, NoiseKind::Puddle].map(|kind| super::sound::said(&session, kind));
     // The ground rises to the north, on the right of whoever goes west.
     let [south_m, north_m] = [-1.0, 1.0].map(|aside_m| coast_height_m(steers_for_m + aside_m));
     let ground_rad = ((north_m - south_m) / 2.0).atan();
     Ok((
         leant.iter().sum::<f64>() / leant.len() as f64 + ground_rad,
-        knocks.unwrap_or(0),
+        heard.into(),
         pitched.1 - pitched.0,
     ))
 }
@@ -192,8 +199,9 @@ fn traffic(physics: Box<dyn PhysicsPort>) -> Result<(u32, u32), String> {
 pub fn check_rough_street(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<RoughStreetReport, String> {
-    let (leant_rad, felt, swung) = drive(physics(), 1.0)?;
-    let (_, none, level) = drive(physics(), 0.0)?;
+    let (leant_rad, (felt, dry_splashes), swung) = drive(physics(), 1.0, false)?;
+    let (_, (none, _), level) = drive(physics(), 0.0, false)?;
+    let (_, (_, wet_splashes), _) = drive(physics(), 1.0, true)?;
     let report = RoughStreetReport {
         leant_rad,
         knocks: (felt, none),
@@ -206,6 +214,9 @@ pub fn check_rough_street(
     // Once for the wheel in front, and once for the one behind it if it runs through too.
     expect((1..=2).contains(&felt) && none == 0, || {
         format!("the hole was not heard: {report:?}")
+    })?;
+    expect(dry_splashes == 0 && wet_splashes > 0, || {
+        format!("the hole splashed {dry_splashes} times when dry and {wet_splashes} when full")
     })?;
     expect(swung > level * 1.5, || {
         format!("the hole was not felt: {report:?}")

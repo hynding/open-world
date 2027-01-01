@@ -27,6 +27,8 @@ const SAME_LEVEL_M: f64 = 1.5;
 pub(super) const MOVES_FROM_M_S: f32 = 0.3;
 /// What a wheel that falls into a hole is heard as.
 pub(super) const KNOCKS_AS: NoiseKind = NoiseKind::Struck(Material::Steel, Material::Concrete);
+/// Holes stand full of water on ground wetter than this, 0 to 1.
+pub(super) const FULL_FROM: f64 = 0.5;
 /// How deep a wheel is in a hole to knock, in metres, and how fast the car goes at least, in
 /// metres per second.
 const KNOCKS_FROM_M: f64 = 0.02;

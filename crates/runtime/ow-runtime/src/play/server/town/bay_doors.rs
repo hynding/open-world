@@ -174,7 +174,7 @@ impl PlayServer {
                 }
                 if leaf.wanted != was {
                     self.fixtures.bays.moved += 1;
-                    let kind = NoiseKind::GarageDoor;
+                    let kind = NoiseKind::BayDoor;
                     self.noise.make(kind, leaf.part.shut.at, 0.0);
                 }
                 leaf.moves(dt, &on_foot, context);
@@ -231,8 +231,7 @@ impl PlayServer {
         if let Some(leaf) = station.leaves.get_mut(side) {
             leaf.wanted = if leaf.wanted < 0.5 { 1.0 } else { 0.0 };
             self.fixtures.bays.moved += 1;
-            self.noise
-                .make(NoiseKind::GarageDoor, leaf.part.shut.at, 0.0);
+            self.noise.make(NoiseKind::BayDoor, leaf.part.shut.at, 0.0);
         }
         let line = "a player worked the door of a bay";
         context.ports.telemetry.log(Severity::Info, "play", line);

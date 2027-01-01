@@ -7,8 +7,8 @@ use crate::play::treads::Treads;
 use crate::seats::{DECK_UP_SHARE, aboard, aircraft_body, sits_on};
 use crate::settings::{SettingsKeeper, Tilting};
 use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, SaveWish, Settings, StoredGame};
-use ow_built::Changes;
 use ow_built::Escalator;
+use ow_built::{Changes, Lets};
 use ow_destruction::{DamageBook, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
@@ -22,8 +22,8 @@ use ow_rules::RuleSet;
 use ow_session::{
     Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Guise, GuiseAsk, Hello,
     LineReport, MessageKind, ModShown, Modded, MoveTo, NetId, PLAY_FORMAT_VERSION, PlayerActivity,
-    PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S, Refusal, ReplicatedEntity, Roster, Snapshot,
-    Speech, StandIn, Update, Wanted, Welcome, WorldLaws, message_kind,
+    PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S, Refusal, ReplicatedEntity, Roster, ShopLets,
+    Snapshot, Speech, StandIn, Update, Wanted, Welcome, WorldLaws, message_kind,
 };
 use ow_sound::{Noise, Noises};
 use ow_vehicles::{CarKind, CarRules, HitchRules, Hung};
@@ -93,6 +93,21 @@ pub struct SessionNews {
     pub mods: ModsHere,
     /// What the server's world itself is like: its gravity, its air and the rest.
     pub nature: NatureRules,
+    /// How the water runs by its beaches, and how its tide goes.
+    pub sea: SeaLaws,
+}
+
+/// What a client has to know of a world's sea to show its currents as they are.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SeaLaws {
+    /// The rip currents.
+    pub rips: ow_ocean::RipRules,
+    /// The current of the tide.
+    pub stream: ow_ocean::StreamRules,
+    /// The tide.
+    pub tide: ow_ocean::TideRules,
+    /// The way the breakers run.
+    pub surf: ow_ocean::SurfRules,
 }
 
 /// A sound that a mod's script has played once.
@@ -124,8 +139,10 @@ pub struct ModsHere {
     /// numbers.
     pub up: BTreeMap<u32, PlaceUp>,
     /// How many times anything of `up` has become known: it goes up with
-    /// each.
+    /// each, and with news of who has the shops.
     pub up_count: u64,
+    /// Who has the shops of the town today; `None` where they are as the map has them.
+    pub lets: Option<Arc<Lets>>,
 }
 
 /// A place that a player put up, as the server told of it.
@@ -145,13 +162,21 @@ impl ModsHere {
     /// them in.
     pub fn map_changes(&self) -> Changes {
         let up = self.up.values().map(|up| &up.put.shown.things);
-        Changes::of_all(
+        let mut changes = Changes::of_all(
             self.mods
                 .iter()
                 .map(|it| &it.things)
                 .chain(up)
                 .map(|it| &it.map),
-        )
+        );
+        changes.lets.clone_from(&self.lets);
+        changes
+    }
+
+    /// Takes in who has the shops from now on.
+    fn let_shops(&mut self, told: ShopLets) {
+        self.up_count += 1;
+        self.lets = told.lets.map(Arc::new);
     }
 
     fn replace(&mut self, mods: Vec<ModShown>) {
@@ -1089,7 +1114,9 @@ impl Client {
         self.session.mods.replace(Vec::new());
         self.session.mods.up.clear();
         self.session.mods.up_count += 1;
+        self.session.mods.lets = None;
         self.session.nature = NatureRules::default();
+        self.session.sea = SeaLaws::default();
         self.laws_asked = None;
         self.look_asked = None;
     }
@@ -1301,6 +1328,9 @@ impl Client {
                 Some(MessageKind::Modded) => Modded::decode(&bytes)
                     .map(|modded| self.take_mods(modded))
                     .map_err(|error| error.to_string()),
+                Some(MessageKind::Lets) => ShopLets::decode(&bytes)
+                    .map(|told| self.session.mods.let_shops(told))
+                    .map_err(|error| error.to_string()),
                 Some(MessageKind::Laws) => WorldLaws::decode(&bytes)
                     .map(|laws| match laws {
                         WorldLaws::InForce(rules) => {
@@ -1350,6 +1380,12 @@ impl Client {
             self.session.escalators.apply(&rules)?;
             self.session.nature = NatureRules::default();
             self.session.nature.apply(&rules)?;
+            let mut sea = SeaLaws::default();
+            sea.rips.apply(&rules)?;
+            sea.stream.apply(&rules)?;
+            sea.tide.apply(&rules)?;
+            sea.surf.apply(&rules)?;
+            self.session.sea = sea;
             self.car_lead.play_by(&rules)?;
             self.craft_lead.play_by(&rules)?;
             self.lead.play_by(&rules)

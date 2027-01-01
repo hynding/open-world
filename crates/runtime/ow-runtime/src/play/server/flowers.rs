@@ -31,6 +31,8 @@ const AGAIN_AFTER_M: f64 = 18.0;
 const TOO_FAST_M_S: f32 = 4.0;
 /// How often it is looked what is in reach, in ticks.
 const LOOKS_EVERY_TICKS: u64 = 10;
+/// How likely it is each time that somebody who cuts flowers cuts one.
+const SNIPS_CHANCE: f64 = 0.05;
 /// How much a wild plant has to be in flower to have any to pick, 0 to 1.
 const IS_OUT: f64 = 0.15;
 /// How far out from the foot of what they cut those kneel who do, in metres.
@@ -289,11 +291,13 @@ impl PlayServer {
         let hour = self
             .local_hours(context.clock.simulated_seconds())
             .rem_euclid(24.0);
-        let is_time = (GARDENS_FROM_H.0..GARDENS_FROM_H.1).contains(&hour)
-            && self.weather.rain_mm_h < RAINED_OFF_MM_H;
+        let is_time = (GARDENS_FROM_H.0..GARDENS_FROM_H.1).contains(&hour);
         let share = self.refresh_rules.gardeners.clamp(0.0, 1.0);
         let mut wanted: BTreeMap<(TileId, u32), &Blossom> = BTreeMap::new();
-        for beds in self.flowers.beds.values().filter(|_| is_time) {
+        for beds in self.flowers.beds.values() {
+            if !is_time || self.weather_near(beds.at).rain_mm_h >= RAINED_OFF_MM_H {
+                continue;
+            }
             for ((tile, building, _), blossom) in &beds.found {
                 let Some(building) = building else { continue };
                 let words = [
@@ -317,11 +321,18 @@ impl PlayServer {
             }
         }
         let size = self.person_size();
-        for (house, blossom) in wanted {
-            if self.flowers.gardeners.len() >= MOST_GARDENERS {
-                break;
+        let now = context.clock.tick().0;
+        for (house, gardener) in &self.flowers.gardeners {
+            let words = [house.0.x.into(), house.0.y.into(), house.1.into(), now];
+            if drawn(&words).chance(SNIPS_CHANCE) {
+                self.noise.make(NoiseKind::Snip, gardener.place, 0.0);
             }
-            if self.flowers.gardeners.contains_key(&house) {
+        }
+        for (house, blossom) in wanted {
+            // Those near one player leave room for others near another.
+            let near = (self.flowers.gardeners.values())
+                .filter(|one| one.place.distance(blossom.foot) < 2.0 * KNOWN_WITHIN_M);
+            if near.count() >= MOST_GARDENERS || self.flowers.gardeners.contains_key(&house) {
                 continue;
             }
             let foot = Geodetic::from_ecef(blossom.foot + blossom.out * KNEELS_OUT_M);
@@ -373,6 +384,15 @@ impl PlayServer {
         Some((*offer).to_owned())
     }
 
+    /// Whether a player stands at a plant they could pick a flower of.
+    pub(super) fn stands_at_a_flower(&self, player: &Player) -> bool {
+        let here = player.place.to_ecef();
+        let mut plants = self.flowers.in_reach.values();
+        Self::has_hands_free(player)
+            && plants
+                .any(|(_, _, foot)| reach_m(*foot, here).is_some_and(|away_m| away_m < REACH_M))
+    }
+
     /// The use control beside a plant in flower. Returns whether the press was used up.
     pub(super) fn pick_flower(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> bool {
         let seconds = context.clock.simulated_seconds();
@@ -399,6 +419,7 @@ impl PlayServer {
         self.flowers.picked.insert(plant, (day, count));
         self.flowers.in_reach.remove(&peer);
         self.flowers.watch.picked += 1;
+        self.noise.make(NoiseKind::Snip, foot, 0.0);
         context
             .ports
             .telemetry

@@ -41,6 +41,7 @@ fn tile() -> BuiltTile {
             floor_m: -2.4,
             kind: 3,
             seed: 9,
+            letting: Default::default(),
         },
         Place {
             building: 1,
@@ -49,6 +50,7 @@ fn tile() -> BuiltTile {
             floor_m: -2.4,
             kind: 4,
             seed: 8,
+            letting: Default::default(),
         },
     ];
     tile.trees = (0..3)
@@ -103,6 +105,7 @@ fn what_is_taken_is_gone_and_the_rest_keeps_its_number() {
     whole.change(&Changes::default());
     let second = whole.buildings[1].known_at().unwrap();
     let changes = Changes {
+        lets: None,
         taken: vec![
             taken(TakenKind::Building, second),
             taken(TakenKind::Tree, whole.trees[1].point),
@@ -127,6 +130,7 @@ fn what_is_taken_is_gone_and_the_rest_keeps_its_number() {
     assert!(changed.would_change(&Changes::default()));
     assert!(whole.would_change(&changes));
     assert!(!whole.would_change(&Changes {
+        lets: None,
         taken: vec![taken(TakenKind::Tree, beside(HERE, (400.0, 0.0)))],
         added: Vec::new(),
     }));
@@ -149,6 +153,7 @@ fn a_fence_goes_and_a_wall_that_holds_up_the_ground_stays() {
     let at = whole.barriers[0].known_at().unwrap();
     assert!(whole.barriers[1].known_at().is_none());
     whole.change(&Changes {
+        lets: None,
         taken: vec![taken(TakenKind::Fence, at)],
         added: Vec::new(),
     });
@@ -192,6 +197,7 @@ fn what_is_put_down_comes_after_what_the_tile_has() {
     let mut tile = tile();
     let lights = street_lights(&tile).len();
     let changes = Changes {
+        lets: None,
         taken: Vec::new(),
         added: put_down(),
     };
@@ -233,6 +239,7 @@ fn a_thing_that_is_taken_is_no_longer_among_those_along_the_street() {
     let mut things = fittings(&tile, &[]);
     let bench = *things.last().unwrap();
     tile.change(&Changes {
+        lets: None,
         taken: vec![taken(TakenKind::Fitting(bench.kind), bench.point)],
         added: Vec::new(),
     });
@@ -282,6 +289,7 @@ fn a_building_stands_on_the_ground_where_it_is_put() {
 #[test]
 fn changes_come_back_as_they_were_written() {
     let changes = Changes {
+        lets: None,
         taken: vec![
             taken(TakenKind::Building, HERE),
             taken(TakenKind::Fitting(FittingKind::Bench), HERE),
@@ -346,6 +354,7 @@ fn a_building_is_known_in_a_coarser_tile_that_has_less_of_it() {
     finest.buildings = vec![house(HERE, 12.0), house(beside(HERE, (-0.5, 0.0)), 5.0)];
     let at = finest.buildings[0].known_at().unwrap();
     let changes = Changes {
+        lets: None,
         taken: vec![Taken {
             kind: TakenKind::Building,
             at,
@@ -367,4 +376,60 @@ fn a_building_is_known_in_a_coarser_tile_that_has_less_of_it() {
         assert!(tile.buildings[0].footprint.is_empty());
         assert_eq!(tile.buildings[1].footprint.len(), 4);
     }
+}
+
+#[test]
+fn shops_change_hands_with_the_days_and_those_put_down_do_not() {
+    let day = 19_723 + 4_000;
+    let lets = |day: i64| crate::Lets {
+        day,
+        terms: crate::Terms {
+            trades_days: 900.0,
+            empty_days: 60.0,
+            closing_days: 20.0,
+            fitting_days: 10.0,
+            opening_days: 10.0,
+        },
+        follow: vec![vec![0]; 5],
+        ..Default::default()
+    };
+    let changes = |day: i64, added| Changes {
+        taken: Vec::new(),
+        added,
+        lets: Some(Arc::new(lets(day))),
+    };
+    let as_mapped = tile();
+    let mut tile = tile();
+    let now = changes(day, put_down());
+    tile.change(&now);
+    let of_map: Vec<(u8, u32)> = tile.places.iter().map(Place::of_map).collect();
+    assert_eq!(of_map[..2], [(3, 9), (4, 8)]);
+    for place in &tile.places[..2] {
+        assert_eq!(
+            ((place.kind, place.seed), place.letting.stage),
+            lets(day).now(place.of_map())
+        );
+        assert_ne!(place.seed, place.of_map().1);
+    }
+    let own = &tile.places[2];
+    assert_eq!(
+        (own.of_map(), own.letting),
+        ((own.kind, own.seed), Letting::default())
+    );
+    // It is read again when somebody else has a shop, and not otherwise.
+    assert!(!tile.would_change(&now));
+    assert!(tile.would_change(&changes(day + 1_500, put_down())));
+    assert!(tile.would_change(&Changes {
+        lets: None,
+        ..now.clone()
+    }));
+    assert!(!as_mapped.would_change(&Changes::default()));
+    // The day is written down with the rest.
+    let mut w = ow_wire::ByteWriter::new();
+    now.write(&mut w);
+    let bytes = w.into_bytes();
+    assert_eq!(
+        Changes::read(&mut ow_wire::ByteReader::new(&bytes)).unwrap(),
+        now
+    );
 }

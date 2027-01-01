@@ -3,6 +3,7 @@
 //! No letter is taken from anybody's typeface: each is a few straight strokes on a grid.
 
 use crate::hall::add_hall_signs;
+use crate::letting::Stage;
 use crate::mesh::{BuiltMesh, linear};
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::ruin::clear_ruins;
@@ -140,6 +141,12 @@ fn line_of(words: &str) -> (Vec<[At; 2]>, f64) {
     (found, (along - GAP).max(0.0))
 }
 
+/// The strokes of a line of words for a sign: see `letters`. Each stroke is four corners, by how
+/// many metres to the right of the line's middle and over its foot they are.
+pub fn sign_letters(words: &str, high_m: f64, room_m: f64) -> (Vec<[(f64, f64); 4]>, f64) {
+    letters(words, high_m, room_m)
+}
+
 /// The strokes of a line of words as four corners each, anticlockwise, in metres to the right
 /// of the line's middle and over its foot, and how long the line is, for capital letters
 /// `high_m` metres high, or lower where the words would be longer than `room_m`.
@@ -210,7 +217,9 @@ pub fn add_shop_names(
     let from_index = mesh.indices.len();
     each_front(tile, lost_walls, |_, site, places, fronts| {
         for (index, layout) in fronts {
-            let Some(place) = places.get(*index) else {
+            // Whoever had an empty one took the name along.
+            let is_let = |place: &&&Place| place.letting.stage != Stage::Vacant;
+            let Some(place) = places.get(*index).filter(is_let) else {
                 continue;
             };
             let Some(words) = name(place) else { continue };

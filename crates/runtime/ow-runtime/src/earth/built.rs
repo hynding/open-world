@@ -23,7 +23,6 @@ use crate::opening::{Opening, Skin, open_in};
 use crate::paving::{Flat, is_road_at, laid_at_m};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
-use ow_built::InnerWall;
 use ow_built::{
     Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials, Changed,
     Changes, ComingDown, DOOR_HEIGHT_M, Door, Escalator, FLAGPOLE_M, Fitting, FittingKind,
@@ -31,8 +30,8 @@ use ow_built::{
     PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M, SpeedSign,
     StreetLight, StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings,
     add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
-    add_house_numbers, add_porches, add_shop_names, add_speed_signs, add_stock, add_street_signs,
-    balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
+    add_house_numbers, add_porches, add_shop_names, add_shop_notices, add_speed_signs, add_stock,
+    add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
     cornice_shade_mesh, dock_piles, door_of, door_steps, escalators, fittings_in,
     gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
     is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, paved_areas,
@@ -40,6 +39,7 @@ use ow_built::{
     street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
     trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
+use ow_built::{InnerWall, Stage};
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
@@ -328,6 +328,9 @@ pub(crate) struct DrawnBuilt {
     buildings_extent: Option<GeoRect>,
     /// The names of the tile's shops, over their doors.
     signs: Vec<ShopSign>,
+    /// Those of its shops that are being fitted out to open soon: a place in the doorway of each,
+    /// in Earth-centred metres.
+    fitted_out: Vec<DVec3>,
     /// The awnings over its shops, and its balconies.
     awnings: Awnings,
     /// The rooms of its shops.
@@ -517,8 +520,8 @@ impl<'a> Slopes<'a> {
 }
 
 /// How far from `from` towards `to` the first wall or roof of a building
-/// is, in metres, when the line meets one. Decks are open underneath and
-/// do not count.
+/// is, in metres, when the line meets one. Of a deck only its slab counts:
+/// it is open underneath.
 fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<f64> {
     let flat = Flat::around(from);
     let (east, north) = flat.of(GeoPoint {
@@ -532,14 +535,17 @@ fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<
             nearest = Some(share);
         }
     };
-    for building in buildings.iter().filter(|it| it.roof != Roof::Deck) {
+    for building in buildings {
+        let is_deck = building.roof == Roof::Deck;
         let base_m = f64::from(building.base_m);
         let top_m = base_m + f64::from(building.height_m);
         let rise_m = match building.roof {
             Roof::Flat | Roof::Deck => 0.0,
             Roof::Gabled | Roof::Hipped | Roof::Pyramid => f64::from(building.roof_height_m),
         };
-        if from.height_m.min(to.height_m) > top_m + rise_m {
+        if from.height_m.min(to.height_m) > top_m + rise_m
+            || is_deck && from.height_m.max(to.height_m) < base_m
+        {
             continue;
         }
         let over_m = if rise_m > 0.0 { OVERHANGS_M } else { 0.0 };
@@ -577,9 +583,13 @@ fn wall_between(buildings: &[Building], from: Geodetic, to: Geodetic) -> Option<
             }
         }
         if up != 0.0 {
-            let share = (top_m - from.height_m) / up;
-            if inside_footprint(&corners, (east * share, north * share)) {
-                meet(share);
+            // Under a deck there is room, and its planks are a ceiling.
+            let ceiling_m = is_deck.then_some(base_m);
+            for level_m in std::iter::once(top_m).chain(ceiling_m) {
+                let share = (level_m - from.height_m) / up;
+                if inside_footprint(&corners, (east * share, north * share)) {
+                    meet(share);
+                }
             }
         }
         if rise_m > 0.0 {
@@ -1901,6 +1911,7 @@ impl MakingGoods {
         } else {
             add_displays(mesh, tile, &lost, &sells);
             add_shop_names(mesh, tile, &lost, &name_of);
+            add_shop_notices(mesh, tile, &lost);
         }
     }
 }
@@ -2152,6 +2163,7 @@ struct Making {
 #[derive(Default)]
 struct Found {
     signs: Vec<ShopSign>,
+    fitted_out: Vec<DVec3>,
     awnings: Awnings,
     rooms: Vec<Room>,
     home_rooms: Vec<Room>,
@@ -2241,6 +2253,7 @@ const FINDING: [Act<Making>; 8] = [
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
+        found.fitted_out = fitted_out(tile);
         let places = tile.places.iter();
         found.rooms = places
             .filter_map(|place| {
@@ -2284,6 +2297,24 @@ fn name_of(place: &Place) -> Option<String> {
     Some(shop_name(kind, u64::from(place.seed)))
 }
 
+/// How high over its step somebody in a doorway works, in metres.
+const WORKS_UP_M: f64 = 1.3;
+
+/// The shops of a tile that are being fitted out to open soon: a place in the doorway of each,
+/// in Earth-centred metres.
+fn fitted_out(tile: &BuiltTile) -> Vec<DVec3> {
+    let soon = |place: &&Place| place.letting.stage == Stage::OpeningSoon;
+    let doors = tile.places.iter().filter(soon);
+    doors
+        .filter_map(|place| door_of(tile, place))
+        .map(|door| {
+            let (latitude, longitude) = (door.point.latitude_deg, door.point.longitude_deg);
+            let height_m = f64::from(door.floor_m) + WORKS_UP_M;
+            Geodetic::from_degrees(latitude, longitude, height_m).to_ecef()
+        })
+        .collect()
+}
+
 /// The names over the doors of a tile's shops and halls.
 fn signs_of(tile: &BuiltTile) -> Vec<ShopSign> {
     // A shop is called what the server calls it: the name comes from
@@ -2291,7 +2322,11 @@ fn signs_of(tile: &BuiltTile) -> Vec<ShopSign> {
     tile.places
         .iter()
         .filter_map(|place| {
-            let name = name_of(place)?;
+            let name = match place.letting.stage {
+                Stage::Vacant => return None,
+                Stage::OpeningSoon => format!("{}, opening soon", name_of(place)?),
+                _ => name_of(place)?,
+            };
             let door = door_of(tile, place)?;
             Some(ShopSign {
                 name,
@@ -2554,6 +2589,7 @@ fn made_of(making: Making) -> MadeBuilt {
     let (low, high) = tile.height_range_m().unwrap_or((0.0, 0.0));
     let Found {
         signs,
+        fitted_out,
         awnings,
         rooms,
         home_rooms,
@@ -2600,6 +2636,7 @@ fn made_of(making: Making) -> MadeBuilt {
                 .collect(),
             roads: Arc::new(tile.roads),
             signs,
+            fitted_out,
             awnings,
             rooms,
             home_rooms,
@@ -2756,7 +2793,13 @@ impl TileContent for BuiltContent {
             let Some(goods) = old.goods.get_mut(which) else {
                 continue;
             };
-            if !goods.shops.iter().all(is_there) {
+            // Where others trade now, they have other goods.
+            let trade_there = |places: &[Place]| -> Vec<Place> {
+                let kept = |place: &&Place| goods.shops.contains(&place.building);
+                places.iter().filter(kept).copied().collect()
+            };
+            let is_as_before = trade_there(&old.places) == trade_there(&new.places);
+            if !is_as_before || !goods.shops.iter().all(is_there) {
                 continue;
             }
             let goods = std::mem::take(goods);
@@ -2938,6 +2981,7 @@ impl BuiltLayer {
                 buildings: &drawn.buildings,
                 trees: &drawn.trees,
                 barriers: &drawn.lines.barriers,
+                places: &drawn.places,
             };
             drawn.changed.would_change(&listed, &changes)
         });
@@ -3863,6 +3907,16 @@ impl BuiltLayer {
             .collect()
     }
 
+    /// The shops nearer to a place in Earth-centred metres than `within_m` that are being fitted
+    /// out to open soon: a place in the doorway of each.
+    pub(crate) fn fitted_out_near(&self, at: DVec3, within_m: f64) -> Vec<DVec3> {
+        let shown = self.tiles.held().filter(|(_, _, shown)| *shown);
+        shown
+            .flat_map(|(_, drawn, _)| drawn.fitted_out.iter().copied())
+            .filter(|shop| shop.distance(at) < within_m)
+            .collect()
+    }
+
     /// The roads of the tiles being drawn, for a map.
     pub fn roads(&self) -> impl Iterator<Item = &Road> {
         self.tiles
@@ -4168,9 +4222,13 @@ mod tests {
         assert!(eaves.is_some_and(|m| (2.3..2.9).contains(&m)), "{eaves:?}");
         let past_them = along(&house, at(5.0, -0.6, 23.0), at(5.0, -0.6, 28.0));
         assert_eq!(past_them, None);
-        // Under a pier's deck there is no wall.
-        house.roof = Roof::Deck;
-        assert_eq!(along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0)), None);
+        // Under a pier's deck there is no wall, but its planks are a ceiling.
+        (house.roof, house.roof_height_m) = (Roof::Deck, 0.0);
+        assert_eq!(along(&house, at(5.0, -2.0, 19.0), at(5.0, 4.0, 19.0)), None);
+        let planks = along(&house, at(5.0, 5.0, 18.5), at(5.0, 5.0, 21.0));
+        assert!(planks.is_some_and(|m| (m - 1.5).abs() < 0.01), "{planks:?}");
+        let edge = along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0));
+        assert!(edge.is_some_and(|m| (m - 2.0).abs() < 0.01), "{edge:?}");
     }
 
     /// Makes and places a tile, as the layer does.
@@ -4242,6 +4300,7 @@ mod tests {
                 base_m: 0.0,
                 facing_rad: 0.0,
             }],
+            lets: None,
         };
         let made = |errand_sent| {
             let made = make(
@@ -4332,6 +4391,7 @@ mod tests {
             floor_m: 10.0,
             kind: 0,
             seed: 5,
+            letting: Default::default(),
         }];
         tile.roads = vec![Road {
             points: [-20.0, 60.0]
@@ -4902,6 +4962,7 @@ mod tests {
                 at: tile.trees[0].point,
             }],
             added: vec![added.clone()],
+            lets: None,
         });
         assert!(!layer.is_settled() && !layer.has_added(&added));
         pass(&mut layer);

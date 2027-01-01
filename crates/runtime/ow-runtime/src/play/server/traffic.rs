@@ -841,6 +841,9 @@ pub(super) struct Traffic {
     stations: Vec<(String, DVec3)>,
     /// Those that stand before one.
     standing: Vec<standing::Standing>,
+    /// Where crews were since they were last asked after as they drove out of their station, in
+    /// Earth-centred metres.
+    called_out: Vec<DVec3>,
     /// The bays of the stations near players, and how far open the door of each stands, 0 to 1.
     bays: Vec<bays::Bay>,
     bay_doors: BTreeMap<BayKey, f64>,
@@ -1357,6 +1360,7 @@ impl Traffic {
             waiting: Vec::new(),
             buying: Vec::new(),
             emergency,
+            called_out: Vec::new(),
             stations: Vec::new(),
             standing: Vec::new(),
             bays: Vec::new(),

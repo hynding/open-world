@@ -120,7 +120,32 @@ pub fn tide_m(days: f64) -> f64 {
         .sum()
 }
 
+/// How the tide is at a moment.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TideNow {
+    /// How far it has the sea over the middle between the tides, in metres: less than 0 at
+    /// low water.
+    pub over_mean_m: f64,
+    /// How fast it rises, in metres an hour of the world's time: less than 0 while it falls.
+    pub rises_m_h: f64,
+}
+
 impl TideRules {
+    /// How the tide is at a Julian day.
+    pub fn at_julian_day(&self, julian_day: f64) -> TideNow {
+        /// Between which moments its rise is measured, in days.
+        const STEP_DAYS: f64 = 1.0 / 144.0;
+        if self.enabled < 0.5 {
+            return TideNow::default();
+        }
+        let later_m = self.level_at_julian_day_m(julian_day + STEP_DAYS);
+        let before_m = self.level_at_julian_day_m(julian_day - STEP_DAYS);
+        TideNow {
+            over_mean_m: self.level_at_julian_day_m(julian_day) - self.mean_m,
+            rises_m_h: (later_m - before_m) / (2.0 * STEP_DAYS * 24.0),
+        }
+    }
+
     /// How high the sea stands at a moment over the zero of the ground's heights,
     /// in metres, without waves. `days` counts days of universal time from noon on
     /// 1 January 2000.
@@ -139,11 +164,27 @@ impl TideRules {
     /// The highest the sea stood in the day before a Julian day, in metres over the zero of
     /// the ground's heights: within a centimetre or two, as it is looked at every half hour.
     pub fn highest_before_m(&self, julian_day: f64) -> f64 {
+        self.levels_before_m(julian_day).fold(f64::MIN, f64::max)
+    }
+
+    /// How far the sea stands above or below everything the tide did in the day before a
+    /// Julian day, in metres: 0 within it, more than 0 when a surge or a tsunami has it higher,
+    /// and less than 0 when it has drawn back. `level_m` is where it stands now.
+    pub fn beyond_m(&self, level_m: f64, julian_day: f64) -> f64 {
+        let (low, high) = self
+            .levels_before_m(julian_day)
+            .fold((f64::MAX, f64::MIN), |(low, high), level| {
+                (low.min(level), high.max(level))
+            });
+        (level_m - high).max(0.0) + (level_m - low).min(0.0)
+    }
+
+    /// Where the sea stood every half hour of the day before a Julian day, in metres.
+    fn levels_before_m(&self, julian_day: f64) -> impl Iterator<Item = f64> + '_ {
         // From one high tide to the same one a day later is 24 hours and 50 minutes.
         const HALF_HOURS: u32 = 50;
         (0..=HALF_HOURS)
-            .map(|before| self.level_at_julian_day_m(julian_day - f64::from(before) / 48.0))
-            .fold(f64::MIN, f64::max)
+            .map(move |before| self.level_at_julian_day_m(julian_day - f64::from(before) / 48.0))
     }
 }
 
@@ -215,5 +256,33 @@ mod tests {
             rules.level_at_julian_day_m(day - f64::from(hour) / 24.0) <= highest + 0.03
         }));
         assert!(highest > rules.mean_m + 0.3);
+    }
+
+    #[test]
+    fn the_tide_alone_is_never_beyond_itself_and_a_surge_is() {
+        let rules = TideRules::default();
+        let day = 2_460_300.25;
+        let (now, high) = (
+            rules.level_at_julian_day_m(day),
+            rules.highest_before_m(day),
+        );
+        assert_eq!(rules.beyond_m(now, day), 0.0);
+        assert!((rules.beyond_m(high + 1.5, day) - 1.5).abs() < 1e-9);
+        assert!(rules.beyond_m(now - 6.0, day) < -3.0);
+    }
+
+    #[test]
+    fn the_tide_is_told_with_how_fast_it_rises() {
+        let rules = TideRules::default();
+        let at = |hour: f64| rules.at_julian_day(NOON_2000_JULIAN_DAY + king_tide(hour));
+        let (high, ebb, low) = (at(8.2), at(12.0), at(15.63));
+        assert!(high.over_mean_m > 1.2 && high.rises_m_h.abs() < 0.05);
+        assert!((-0.7..-0.4).contains(&ebb.rises_m_h), "{ebb:?}");
+        assert!(low.over_mean_m < -1.2 && low.rises_m_h.abs() < 0.05);
+        let still = TideRules {
+            enabled: 0.0,
+            ..rules
+        };
+        assert_eq!(still.at_julian_day(2_460_000.0), TideNow::default());
     }
 }

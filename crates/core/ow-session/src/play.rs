@@ -184,6 +184,8 @@ pub enum MessageKind {
     GuiseAsk,
     /// A [`crate::WorldLaws`]: rules asked for or told of while playing.
     Laws,
+    /// A [`crate::ShopLets`]: who has the shops today.
+    Lets,
     /// A [`crate::LineReport`]: what a client has heard of late.
     LineReport,
 }
@@ -218,6 +220,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::PLACE_ASK_MAGIC => Some(MessageKind::PlaceAsk),
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
+        magic if magic == crate::LETS_MAGIC => Some(MessageKind::Lets),
         magic if magic == crate::LINE_REPORT_MAGIC => Some(MessageKind::LineReport),
         _ => None,
     }

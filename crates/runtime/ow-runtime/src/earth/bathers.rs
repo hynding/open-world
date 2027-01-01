@@ -62,6 +62,9 @@ const LEAVE: (f64, f64) = (16.5, 19.5);
 const WARM_C: (f64, f64) = (15.0, 25.0);
 const RAINED_OFF_MM_H: f64 = 0.1;
 const BLOWN_OFF_M_S: f64 = 13.0;
+/// A sea that stands this far over or under its tides sends the first of them away, and one
+/// that stands the second far everybody, in metres.
+const DRIVEN_OFF_M: (f64, f64) = (0.3, 1.0);
 /// The colours of the cloth, linear.
 const CLOTHS: [[f32; 4]; 7] = [
     [0.55, 0.05, 0.05, 1.0],
@@ -118,6 +121,9 @@ pub(crate) struct BeachDay {
     /// Rain in millimetres an hour, and wind in metres per second.
     pub rain_mm_h: f64,
     pub wind_m_s: f64,
+    /// How far a surge or a tsunami has the sea over its tides, in metres: less than nothing
+    /// when it has drawn back.
+    pub flood_m: f64,
 }
 
 impl BeachDay {
@@ -132,8 +138,15 @@ impl BeachDay {
         let is_weekend = matches!(self.day.rem_euclid(7), 2 | 3);
         let there = ramp(self.hour, COME).min(1.0 - ramp(self.hour, LEAVE));
         let days = if is_weekend { 1.0 } else { WORKING_DAY };
-        FULLEST * there * ramp(self.air_c, WARM_C) * days
+        let stay = 1.0 - ramp(self.flood_m.abs(), DRIVEN_OFF_M);
+        FULLEST * there * ramp(self.air_c, WARM_C) * days * stay
     }
+}
+
+/// Whether the sea does what no tide does, so that people leave under one's eyes. `flood_m` is
+/// how far it stands over its tides, in metres.
+pub(crate) fn is_sea_unsafe(flood_m: f64) -> bool {
+    flood_m.abs() > DRIVEN_OFF_M.0
 }
 
 /// A place for a group: where, the way to the water in radians clockwise from north, how the
@@ -654,7 +667,7 @@ impl Bathers {
         for (id, square) in &mut self.squares {
             let Some(pitch) = square.pitch else { continue };
             let far_m = away_m(*id);
-            if far_m > SETTLED_WITHIN_M || share <= 0.0 {
+            if far_m > SETTLED_WITHIN_M || share <= 0.0 || is_sea_unsafe(day.flood_m) {
                 square.is_taken = pitch.from_share < share;
             }
             let at = pitch.at.to_ecef();
@@ -734,6 +747,7 @@ mod tests {
         air_c: 27.0,
         rain_mm_h: 0.0,
         wind_m_s: 3.0,
+        flood_m: 0.0,
     };
 
     fn eye(inland_m: f64) -> DVec3 {
@@ -793,6 +807,22 @@ mod tests {
             ..FINE
         };
         assert_eq!(there(&mut bathers, 80.0, wet), 0);
+    }
+
+    #[test]
+    fn a_sea_that_comes_up_or_draws_back_empties_the_beach_little_by_little() {
+        for way in [1.0, -1.0] {
+            let mut bathers = Bathers::default();
+            let left = [0.2, 0.7, 1.2].map(|flood_m| {
+                let day = BeachDay {
+                    flood_m: flood_m * way,
+                    ..FINE
+                };
+                there(&mut bathers, 80.0, day)
+            });
+            assert!(left[0] > left[1] && left[1] > 0, "{left:?}");
+            assert_eq!(left[2], 0);
+        }
     }
 
     #[test]
