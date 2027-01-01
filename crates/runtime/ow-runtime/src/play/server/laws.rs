@@ -246,7 +246,9 @@ impl PlayServer {
             greeting.rules.clone_from(&text);
         }
         let told = WorldLaws::InForce(text);
-        for peer in self.players.keys().copied().collect::<Vec<_>>() {
+        // A recording that is played back has nobody to tell.
+        let heard_by = self.players.keys().filter(|_| self.playback.is_none());
+        for peer in heard_by.copied().collect::<Vec<_>>() {
             send(peer, &told, context);
         }
         let nature = self.gear.nature;

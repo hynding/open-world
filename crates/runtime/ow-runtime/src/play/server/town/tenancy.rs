@@ -415,7 +415,8 @@ impl PlayServer {
             .filter(|peer| !turnover.told.contains(peer))
             .copied()
             .collect();
-        if !new.is_empty() {
+        // A recording that is played back has nobody to tell.
+        if !new.is_empty() && self.playback.is_none() {
             let lets = ShopLets {
                 lets: turnover.lets.as_deref().cloned(),
             }
