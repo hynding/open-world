@@ -17,6 +17,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, StandIn};
+use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
 
@@ -310,6 +311,9 @@ impl PlayServer {
             if morning.waves_gone > site.waves_gone {
                 site.set_out(morning.waves_gone - 1, &rules);
                 site.waves_gone = morning.waves_gone;
+                let arch = site.at_arch.at.to_ecef();
+                self.noise.make(NoiseKind::AirHorn, arch, 0.0);
+                self.noise.make(NoiseKind::Cheer, arch, 0.0);
                 self.fun_runs.watch.waves += 1;
                 let what = format!("group {} of a race sets out", morning.waves_gone);
                 Self::log_occasion(&what, site.at_arch.at, context);

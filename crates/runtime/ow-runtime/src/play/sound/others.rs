@@ -3,8 +3,8 @@
 
 use super::machines::Machines;
 use super::mixer::{Mixer, Sounding};
-use super::outings::{chute, in_boughs};
-use super::own::{tyres, wash, with_speed};
+use super::outings::{chute, in_boughs, leans_rad};
+use super::own::{RACES_BY, RACES_DB, races, tyres, wash, with_speed};
 use super::radio::Passing;
 use super::scene::{Around, Ride, SoundScene, Underfoot};
 use super::steps::{step, worn_by};
@@ -248,6 +248,8 @@ struct Mover {
     /// How far it has gone since it last stood, in metres. `None` for what has not been seen to
     /// stand, or has been heard to set off since.
     from_rest_m: Option<f64>,
+    /// Whether the wheels of an aeroplane were folded away when it was last seen.
+    wheels_up: Option<bool>,
     /// The frame it was last seen in.
     seen: u64,
 }
@@ -376,6 +378,7 @@ impl Others {
             slows_m_s2: 0.0,
             stood_s: 0.0,
             from_rest_m: None,
+            wheels_up: None,
             seen: frame,
         });
         mover.seen = frame;
@@ -425,7 +428,11 @@ impl Others {
         self.standing.clear();
         for entity in &scene.snapshot.entities {
             let Appearance::Figure {
-                kind, size, color, ..
+                kind,
+                size,
+                color,
+                dents,
+                ..
             } = &entity.appearance
             else {
                 if let Appearance::Screen { cells, .. } = &entity.appearance {
@@ -482,6 +489,13 @@ impl Others {
             }
             if let Some(held) = self.movers.get_mut(&(false, entity.id.0)) {
                 held.kind = Some(*kind);
+                if *kind == StandIn::Jet {
+                    let is_up = dents.rigged().wheels_up;
+                    let was_up = held.wheels_up.replace(is_up);
+                    if was_up.is_some_and(|was| was != is_up) {
+                        mixer.once(Sounding::at(Recipe::WheelsLock, at));
+                    }
+                }
                 let is_under = *kind == StandIn::Car
                     && Geodetic::from_ecef(at).height_m + UNDER_M
                         < f64::from(scene.status.sea_level_m);
@@ -1170,7 +1184,14 @@ fn vehicle(
             }
         }
         StandIn::Bike if runs && size.x >= MOTORCYCLE_FROM_M => {
-            hold("engine", motorcycle(size, speed, false));
+            let raced = races(0.0, leans_rad(entity));
+            let turns = motorcycle(size, speed, false);
+            hold(
+                "engine",
+                turns
+                    .louder(RACES_DB * raced)
+                    .pitched(turns.pitch * (1.0 + RACES_BY * raced)),
+            );
         }
         StandIn::Bike if size.x < SKATEBOARD_BELOW_M => {
             if let Some(wheels) = board(size, speed) {

@@ -2,6 +2,7 @@
 //! awning over them.
 
 use crate::facade::{Front as FacadeFront, WallWindows, clear_pane_uv};
+use crate::glass::Walls;
 use crate::letting::Stage;
 use crate::mesh::{
     BuiltMesh, DoorInWall, Hole, SHOP_GLASS, Site, door_in_wall, is_knocked_in, linear,
@@ -55,6 +56,26 @@ const CLOTHS: [[u8; 3]; 6] = [
     [92, 48, 74],
     [208, 200, 184],
 ];
+
+/// The paints of the boards round the front of a shop in a wall of brick, boards or shingles, as
+/// sRGB.
+const TIMBERS: [[u8; 3]; 6] = [
+    [44, 62, 54],
+    [40, 50, 70],
+    [64, 60, 56],
+    [96, 44, 40],
+    [124, 116, 98],
+    [58, 46, 40],
+];
+/// The panels in those boards: how far each stays from the edges of its board, and how far up
+/// the two beside a window begin and end, in metres.
+const PANEL_IN_M: f64 = 0.1;
+const PANELS_UP_M: [(f64, f64); 2] = [(0.1, 0.8), (0.92, 2.35)];
+/// How far they stand out from the wall, in metres, how narrow one still is, and how bright one
+/// is of the boards round it.
+const PANEL_OUT_M: f64 = 0.03;
+const PANEL_LEAST_M: f64 = 0.15;
+const PANEL_BRIGHT: f32 = 0.72;
 
 /// The cloth over a shop that nobody has, as sRGB.
 const FADED: [u8; 3] = [150, 146, 136];
@@ -437,12 +458,30 @@ pub(crate) fn add_shopfronts(
     };
     let site = Site::at(first, f64::from(building.base_m));
     let wall_height = f64::from(building.height_m);
+    // On bricks or boards a patch of the wall's colour would look like a hole in them, so a
+    // front there has boards of its own, as such shops do.
+    let corners = local_corners(building, &site);
+    let walls = Walls::of(building, &corners, false, true).front();
+    let timber = matches!(
+        walls,
+        FacadeFront::Brick | FacadeFront::Boards | FacadeFront::Shingled
+    )
+    .then_some(&TIMBERS);
     for (index, layout) in layouts(building, places, lost_walls, LOWEST_M) {
         let (door, floor_m) = (&layout.door, layout.floor_m);
         let front = layout.front(&site);
         // Plain wall over the windows the wall would have there, to the ends
         // of the bays the front reaches into.
-        let plain = linear(building.wall_color, tone_of(first));
+        let timber = timber.map(|own| {
+            let seed = places.get(index).map_or(0, |place| u64::from(place.seed));
+            // Another number than the one that says which cloth hangs over it.
+            let paint = SeededRng::new(seed ^ 0x7151).index(own.len());
+            own.get(paint).copied().unwrap_or(FRAME_COLOR)
+        });
+        let plain = timber.map_or_else(
+            || linear(building.wall_color, tone_of(first)),
+            |paint| linear(paint, 1.0),
+        );
         let (bay_m, storey_m) =
             WallWindows::on(FacadeFront::Stucco, door.length, (0.0, wall_height), 0.0, 0)
                 .map_or((1.0, 0.0), |w| w.cell_m());
@@ -469,6 +508,22 @@ pub(crate) fn add_shopfronts(
                 (to - FRAME_M, HEIGHT_M.1 - FRAME_M),
             );
             let dark = linear(FRAME_COLOR, 1.0);
+            if let Some(paint) = timber {
+                let beside = if side == 0 {
+                    (edges.0, from)
+                } else {
+                    (to, edges.1)
+                };
+                let low = (PANELS_UP_M[0].0, HEIGHT_M.0 - PANEL_IN_M);
+                let panels = PANELS_UP_M.map(|up| (beside, up));
+                for (across, up) in panels.into_iter().chain([((from, to), low)]) {
+                    let (left, right) = (across.0 + PANEL_IN_M, across.1 - PANEL_IN_M);
+                    if right - left > PANEL_LEAST_M {
+                        let panel = front.upright((left, up.0), (right, up.1), PANEL_OUT_M);
+                        mesh.wall_quad(panel, None, linear(paint, PANEL_BRIGHT));
+                    }
+                }
+            }
             if index == 0 && is_broken(lost_walls, side) {
                 for (low, high) in around(whole, glass) {
                     mesh.wall_quad(front.upright(low, high, PLAIN_OUT_M), None, plain);
@@ -593,6 +648,27 @@ mod tests {
         let here = turned.center + Vec3::from_array(turned.positions[glass]).as_dvec3();
         let ahead = Geodetic::from_ecef(here + normal);
         assert!(ahead.latitude_rad < Geodetic::from_ecef(here).latitude_rad);
+    }
+
+    #[test]
+    fn a_shop_in_a_wall_of_shingles_has_boards_round_its_windows() {
+        let mut tile = sample();
+        let walls_of = |tile: &BuiltTile| {
+            let mut mesh = BuiltMesh::new(tile);
+            let places: Vec<&Place> = tile.places.iter().collect();
+            add_shopfronts(&mut mesh, &tile.buildings[0], &places, 0);
+            let first = tile.buildings[0].footprint[0];
+            let plain = linear(tile.buildings[0].wall_color, tone_of(first));
+            let bare = mesh.colors.iter().filter(|color| **color == plain);
+            (bare.count(), mesh.triangle_count())
+        };
+        let (bare, plain_count) = walls_of(&tile);
+        assert!(bare > 0);
+        tile.buildings[0].style = crate::style::Style::Craftsman;
+        let (bare, count) = walls_of(&tile);
+        // At most three panels for each window.
+        assert_eq!(bare, 0);
+        assert!(count > plain_count && count <= plain_count + 2 * 3 * 2);
     }
 
     #[test]

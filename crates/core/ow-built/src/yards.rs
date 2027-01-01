@@ -11,138 +11,13 @@ use crate::mesh::Site;
 use crate::outdoors::OutdoorKind;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::tile::{BuiltTile, GeoPoint, METRES_PER_DEGREE, Road, RoadKind, Roof};
+use kinds::{BEFORE, BEHIND, Likely, Stands};
 use ow_math::polygon::holds_point;
 use ow_math::{SeededRng, hypot};
 use std::f64::consts::{PI, TAU};
 
-/// Where in a yard a thing goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stands {
-    /// With its back to the wall.
-    AtWall,
-    /// Out on the grass, with its back to the house.
-    Free,
-    /// Out on the grass, with its front to the house.
-    Facing,
-    /// Out on the grass, any way round.
-    AnyWay,
-}
-
-/// What may be behind a house, where it goes, and how often against the others.
-const BEHIND: &[(OutdoorKind, Stands, f64)] = &[
-    (OutdoorKind::PatioSet, Stands::AnyWay, 1.6),
-    (OutdoorKind::GardenSofa, Stands::AtWall, 1.0),
-    (OutdoorKind::GardenShed, Stands::Facing, 1.1),
-    (OutdoorKind::Trampoline, Stands::AnyWay, 0.9),
-    (OutdoorKind::PlayTower, Stands::Facing, 0.7),
-    (OutdoorKind::HotTub, Stands::AtWall, 0.7),
-    (OutdoorKind::KettleGrill, Stands::AtWall, 1.2),
-    (OutdoorKind::LawnChair, Stands::Free, 1.0),
-    (OutdoorKind::RaisedBed, Stands::AnyWay, 0.8),
-    (OutdoorKind::TiltedParasol, Stands::Facing, 0.6),
-    (OutdoorKind::Hammock, Stands::Free, 0.6),
-    (OutdoorKind::GardenPergola, Stands::Free, 0.5),
-    (OutdoorKind::Greenhouse, Stands::Facing, 0.4),
-    (OutdoorKind::ClothesLine, Stands::AnyWay, 0.6),
-    (OutdoorKind::BrickOven, Stands::Facing, 0.35),
-    (OutdoorKind::StoneFountain, Stands::AnyWay, 0.35),
-    (OutdoorKind::PorchSwing, Stands::Free, 0.5),
-    (OutdoorKind::DogHouse, Stands::AtWall, 0.5),
-    (OutdoorKind::HenHouse, Stands::Facing, 0.35),
-    (OutdoorKind::RabbitHutch, Stands::AtWall, 0.3),
-    (OutdoorKind::LogStore, Stands::AtWall, 0.6),
-    (OutdoorKind::RainBarrel, Stands::AtWall, 0.5),
-    (OutdoorKind::WheeledBins, Stands::AtWall, 0.9),
-    (OutdoorKind::Sandpit, Stands::AnyWay, 0.45),
-    (OutdoorKind::PaddlingPool, Stands::AnyWay, 0.5),
-    (OutdoorKind::BirdFeeder, Stands::AnyWay, 0.5),
-    (OutdoorKind::GardenGazebo, Stands::Free, 0.35),
-    (OutdoorKind::TreeHouse, Stands::Facing, 0.35),
-    (OutdoorKind::PottingBench, Stands::AtWall, 0.5),
-    (OutdoorKind::KoiPond, Stands::AnyWay, 0.4),
-    (OutdoorKind::OutdoorKitchen, Stands::AtWall, 0.5),
-    (OutdoorKind::OutdoorShower, Stands::Free, 0.3),
-    (OutdoorKind::CoolingUnit, Stands::AtWall, 1.0),
-    (OutdoorKind::PropaneTank, Stands::Free, 0.25),
-    (OutdoorKind::StandbyGenerator, Stands::AtWall, 0.35),
-    (OutdoorKind::PoolPump, Stands::AtWall, 0.3),
-    (OutdoorKind::HomeBattery, Stands::AtWall, 0.4),
-    (OutdoorKind::RaisedHenHouse, Stands::Facing, 0.3),
-    (OutdoorKind::BarrelSmoker, Stands::AtWall, 0.4),
-    (OutdoorKind::DrinksTub, Stands::AnyWay, 0.25),
-    (OutdoorKind::PartyLights, Stands::Free, 0.5),
-    (OutdoorKind::BirthdayTable, Stands::AnyWay, 0.25),
-    (OutdoorKind::BounceCastle, Stands::Facing, 0.15),
-    (OutdoorKind::HangingTire, Stands::Free, 0.3),
-    (OutdoorKind::ClimbingDome, Stands::AnyWay, 0.25),
-    (OutdoorKind::SandDigger, Stands::AnyWay, 0.25),
-    (OutdoorKind::ArcheryTarget, Stands::Facing, 0.12),
-    (OutdoorKind::GrindRail, Stands::Free, 0.12),
-    (OutdoorKind::KickerRamp, Stands::AnyWay, 0.15),
-    (OutdoorKind::TomatoPlants, Stands::AnyWay, 0.5),
-    (OutdoorKind::GrapeVines, Stands::Free, 0.25),
-    (OutdoorKind::BeanPoles, Stands::AnyWay, 0.35),
-    (OutdoorKind::PumpkinPatch, Stands::AnyWay, 0.25),
-    (OutdoorKind::LettuceRows, Stands::AnyWay, 0.35),
-    (OutdoorKind::HerbSpiral, Stands::AnyWay, 0.25),
-    (OutdoorKind::StrawberryTower, Stands::AnyWay, 0.25),
-    (OutdoorKind::BambooClump, Stands::AnyWay, 0.4),
-    (OutdoorKind::ElephantEars, Stands::AnyWay, 0.4),
-    (OutdoorKind::OleanderBush, Stands::AnyWay, 0.4),
-    (OutdoorKind::ButterflyBush, Stands::AnyWay, 0.35),
-    (OutdoorKind::ClimbingRoses, Stands::AtWall, 0.5),
-    (OutdoorKind::Hollyhocks, Stands::AtWall, 0.35),
-    (OutdoorKind::Scarecrow, Stands::Free, 0.1),
-];
-
-/// The same of what may be before one.
-const BEFORE: &[(OutdoorKind, Stands, f64)] = &[
-    (OutdoorKind::GardenUrn, Stands::AnyWay, 1.0),
-    (OutdoorKind::Topiary, Stands::AnyWay, 0.9),
-    (OutdoorKind::Agave, Stands::AnyWay, 1.1),
-    (OutdoorKind::PricklyPear, Stands::AnyWay, 0.7),
-    (OutdoorKind::RoseBush, Stands::AnyWay, 1.1),
-    (OutdoorKind::StoneLion, Stands::Free, 0.4),
-    (OutdoorKind::Flamingos, Stands::AnyWay, 0.35),
-    (OutdoorKind::HouseForSaleSign, Stands::Free, 0.4),
-    (OutdoorKind::BirdFeeder, Stands::AnyWay, 0.5),
-    (OutdoorKind::Sundial, Stands::AnyWay, 0.35),
-    (OutdoorKind::ChildBike, Stands::AnyWay, 0.7),
-    (OutdoorKind::BasketballHoop, Stands::Free, 0.3),
-    (OutdoorKind::PorchSwing, Stands::Free, 0.25),
-    (OutdoorKind::PorchLanternPost, Stands::AnyWay, 0.6),
-    (OutdoorKind::NumberStone, Stands::Free, 0.5),
-    (OutdoorKind::PorchBench, Stands::AtWall, 0.8),
-    (OutdoorKind::ParcelDropBox, Stands::AtWall, 0.4),
-    (OutdoorKind::MilkCratePlanter, Stands::AtWall, 0.35),
-    (OutdoorKind::WelcomePlank, Stands::AtWall, 0.4),
-    (OutdoorKind::PathLight, Stands::AnyWay, 0.5),
-    (OutdoorKind::HibiscusBush, Stands::AnyWay, 0.8),
-    (OutdoorKind::AzaleaBush, Stands::AnyWay, 0.7),
-    (OutdoorKind::LantanaBush, Stands::AnyWay, 0.6),
-    (OutdoorKind::CamelliaBush, Stands::AnyWay, 0.5),
-    (OutdoorKind::RosemaryBush, Stands::AnyWay, 0.4),
-    (OutdoorKind::ManzanitaBush, Stands::AnyWay, 0.3),
-    (OutdoorKind::ParadiseClump, Stands::AnyWay, 0.6),
-    (OutdoorKind::SpanishYucca, Stands::AnyWay, 0.4),
-    (OutdoorKind::AloePlant, Stands::AnyWay, 0.7),
-    (OutdoorKind::SagoPalm, Stands::AnyWay, 0.5),
-    (OutdoorKind::BlueFescue, Stands::AnyWay, 0.4),
-    (OutdoorKind::IrisBed, Stands::AnyWay, 0.35),
-    (OutdoorKind::AfricanLilies, Stands::AnyWay, 0.7),
-    (OutdoorKind::GoldenPoppies, Stands::AnyWay, 0.5),
-    (OutdoorKind::Daffodils, Stands::AnyWay, 0.3),
-    (OutdoorKind::Marigolds, Stands::AnyWay, 0.35),
-    (OutdoorKind::GeraniumBed, Stands::AnyWay, 0.5),
-    (OutdoorKind::Dahlias, Stands::AnyWay, 0.3),
-    (OutdoorKind::Foxgloves, Stands::AnyWay, 0.25),
-    (OutdoorKind::ClippedHedge, Stands::Free, 0.5),
-    (OutdoorKind::FloweringHedge, Stands::Free, 0.4),
-    (OutdoorKind::SpiralTopiary, Stands::AnyWay, 0.3),
-    (OutdoorKind::ConeTopiary, Stands::AnyWay, 0.4),
-    (OutdoorKind::RabbitTopiary, Stands::Free, 0.12),
-    (OutdoorKind::RockGroup, Stands::AnyWay, 0.5),
-];
+mod back_of_shop;
+mod kinds;
 
 /// How likely there is a first, a second and a further thing behind a house, and before it.
 const CHANCES_BEHIND: [f64; 4] = [0.75, 0.5, 0.3, 0.15];
@@ -317,16 +192,74 @@ fn keeps_free(door: &DoorIn, out_m: f64) -> (Wall, Plan, f64) {
     (*wall, (middle_m - half_m, middle_m + half_m), out_m)
 }
 
-fn draw(
-    kinds: &[(OutdoorKind, Stands, f64)],
-    rng: &mut SeededRng,
-) -> Option<(OutdoorKind, Stands)> {
+fn draw(kinds: &[Likely], rng: &mut SeededRng) -> Option<(OutdoorKind, Stands)> {
     let all: f64 = kinds.iter().map(|(_, _, share)| share).sum();
     let mut left = rng.range(0.0, all);
     kinds.iter().find_map(|(kind, stands, share)| {
         left -= share;
         (left < 0.0).then_some((*kind, *stands))
     })
+}
+
+/// Where a thing is to stand by a wall, whose ends are `offset` from where they say: somewhere
+/// along it, and if it is not to have its back to the wall, so far out from it, from and to, in
+/// metres.
+fn footing_by(
+    wall: &Wall,
+    offset: Plan,
+    (kind, stands): (OutdoorKind, Stands),
+    out_m: (f64, f64),
+    rng: &mut SeededRng,
+) -> Footing {
+    let (long, deep, _) = kind.size_m();
+    let (half_m, outward) = ((long * 0.5, deep * 0.5), wall.out.0.atan2(wall.out.1));
+    let awry = rng.range(-AWRY_RAD, AWRY_RAD);
+    let (heading_rad, reach_m) = match stands {
+        Stands::AtWall => (outward, half_m.1),
+        Stands::Free => (outward + awry, half_m.1),
+        Stands::Facing => (outward + PI + awry, half_m.1),
+        Stands::AnyWay => (rng.range(0.0, TAU), hypot(half_m.0, half_m.1)),
+    };
+    let away_m = match stands {
+        Stands::AtWall => AT_WALL_M,
+        _ => rng.range(out_m.0, out_m.1),
+    } + reach_m;
+    let along_m = rng.range(0.0, wall.length_m);
+    Footing {
+        at: (
+            offset.0 + wall.from.0 + wall.along.0 * along_m + wall.out.0 * away_m,
+            offset.1 + wall.from.1 + wall.along.1 * along_m + wall.out.1 * away_m,
+        ),
+        heading_rad,
+        half_m,
+    }
+}
+
+/// A kind of thing on its footing.
+fn thing_at(
+    kind: OutdoorKind,
+    footing: &Footing,
+    point_at: &dyn Fn(Plan) -> GeoPoint,
+) -> YardThing {
+    let corner = |right, ahead| point_at(footing.place(right, ahead, 0.0));
+    YardThing {
+        kind,
+        point: point_at(footing.at),
+        heading_rad: footing.heading_rad,
+        corners: [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ],
+    }
+}
+
+/// A seed for a building with this first corner, to the steps of the map, so that whoever makes
+/// the tile again draws the same.
+fn seed_of(first: GeoPoint) -> u64 {
+    let steps = |degrees: f64| (degrees * 1e6).round() as i64 as u64;
+    steps(first.longitude_deg).rotate_left(32) ^ steps(first.latitude_deg)
 }
 
 /// The wall of a house that looks away from the front most nearly and is long enough, the
@@ -424,14 +357,11 @@ pub fn yard_things(tile: &BuiltTile) -> Vec<YardThing> {
     }
     let mut found = Vec::new();
     for (number, trades) in trades.into_iter().enumerate() {
+        let house: House<'_> = (number, &local, &point_at);
         if !trades {
-            furnish(
-                &mut yards,
-                &streets,
-                (number, &local, &point_at),
-                &mut found,
-            );
+            furnish(&mut yards, &streets, house, &mut found);
         }
+        back_of_shop::furnish(&mut yards, &streets, (house, trades), &mut found);
     }
     found
 }
@@ -474,10 +404,7 @@ fn furnish(
         .chain(doors.garage.iter().map(|door| keeps_free(door, DRIVE_M)))
         .chain(doors.alley.iter().map(|door| keeps_free(door, DRIVE_M)))
         .collect();
-    // To the steps of the map, so that whoever makes the tile again draws the same.
-    let steps = |degrees: f64| (degrees * 1e6).round() as i64 as u64;
-    let mut rng =
-        SeededRng::new(steps(first.longitude_deg).rotate_left(32) ^ steps(first.latitude_deg));
+    let mut rng = SeededRng::new(seed_of(first));
     let rear = rear_of(&corners, front.0.out);
     let wanted = CHANCES_BEHIND
         .iter()
@@ -499,29 +426,7 @@ fn furnish(
             let Some((kind, stands)) = draw(kinds, &mut rng) else {
                 continue;
             };
-            let (long, deep, _) = kind.size_m();
-            let (half_m, outward) = ((long * 0.5, deep * 0.5), wall.out.0.atan2(wall.out.1));
-            let awry = rng.range(-AWRY_RAD, AWRY_RAD);
-            let (heading_rad, reach_m) = match stands {
-                Stands::AtWall => (outward, half_m.1),
-                Stands::Free => (outward + awry, half_m.1),
-                Stands::Facing => (outward + PI + awry, half_m.1),
-                Stands::AnyWay => (rng.range(0.0, TAU), hypot(half_m.0, half_m.1)),
-            };
-            let away_m = match stands {
-                Stands::AtWall => AT_WALL_M,
-                _ => rng.range(out_m.0, out_m.1),
-            } + reach_m;
-            let along_m = rng.range(0.0, wall.length_m);
-            let at = (
-                offset.0 + wall.from.0 + wall.along.0 * along_m + wall.out.0 * away_m,
-                offset.1 + wall.from.1 + wall.along.1 * along_m + wall.out.1 * away_m,
-            );
-            let footing = Footing {
-                at,
-                heading_rad,
-                half_m,
-            };
+            let footing = footing_by(&wall, offset, (kind, stands), out_m, &mut rng);
             let in_a_way = footing.places(0.0).any(|at| {
                 free.iter().any(|(wall, (from_m, to_m), out_m)| {
                     let off = (at.0 - offset.0 - wall.from.0, at.1 - offset.1 - wall.from.1);
@@ -535,18 +440,7 @@ fn furnish(
             }
             has.push(kind);
             yards.taken.push(footing);
-            let corner = |right, ahead| point_at(footing.place(right, ahead, 0.0));
-            found.push(YardThing {
-                kind,
-                point: point_at(at),
-                heading_rad,
-                corners: [
-                    corner(-1.0, -1.0),
-                    corner(1.0, -1.0),
-                    corner(1.0, 1.0),
-                    corner(-1.0, 1.0),
-                ],
-            });
+            found.push(thing_at(kind, &footing, point_at));
             break;
         }
     }
@@ -664,6 +558,34 @@ mod tests {
             let sides = thing.corners.map(|corner| north_m(corner) - 28.0);
             let is_clear = sides.iter().all(|side| *side > 1.3) || sides.iter().all(|s| *s < -1.3);
             assert!(is_clear, "{thing:?}");
+        }
+    }
+
+    #[test]
+    fn a_shop_has_its_rubbish_behind_it_and_none_before_it() {
+        let mut tile = row();
+        for (number, building) in tile.buildings.iter_mut().enumerate() {
+            building.purpose = crate::Purpose::Other;
+            building.roof = Roof::Flat;
+            building.roof_height_m = 0.0;
+            tile.places.push(crate::tile::Place {
+                building: number as u32,
+                edge: 0,
+                along: 0.5,
+                floor_m: 12.0,
+                kind: 3,
+                seed: number as u32,
+                letting: crate::Letting::default(),
+            });
+        }
+        let found = yard_things(&tile);
+        assert!((9..=27).contains(&found.len()), "{}", found.len());
+        for thing in &found {
+            for corner in thing.corners {
+                assert!((24.0..27.0).contains(&north_m(corner)), "{thing:?}");
+            }
+            // With its back to the wall.
+            assert!(thing.heading_rad.cos() > 0.99, "{thing:?}");
         }
     }
 }

@@ -7,7 +7,9 @@ use crate::play::lead::{Wheels, bike_controls, flies, pace_of, reins, weight_of}
 use crate::play::server::Prop;
 use ow_character::Surroundings;
 use ow_character::heading_vector;
+use ow_destruction::impact_energy_j;
 use ow_math::{DVec3, Vec3};
+use ow_sound::NoiseKind;
 use ow_vehicles::{Bike, BikeControls, BikeRules, Flight, Leap, Pace, Spill};
 
 /// Water deeper than this stops a motorcycle, in metres.
@@ -26,6 +28,12 @@ const SHOVE_AHEAD_SHARE: f64 = 1.3;
 const FLIES_FROM_M_S: f64 = 1.0;
 /// The share of its speed that a rider who comes off meets the ground at.
 const SPILLS_AT_SHARE: f64 = 0.5;
+/// A bike that comes down on its wheels faster than this is heard to, in metres per second: what
+/// is less the springs take in.
+const LANDS_FROM_M_S: f64 = 1.1;
+/// The same of one wheel that its rider lets down, and the share of the mass that is on it.
+const WHEEL_FROM_M_S: f64 = 0.9;
+const ON_ONE_SHARE: f64 = 0.35;
 /// How far short of what is in its way a ride stops, in metres.
 const STOPS_SHORT_M: f64 = 0.05;
 /// A rider is hurt by a wall that is run into faster than this, in metres per second.
@@ -196,6 +204,7 @@ fn fly(
     };
     let weight = tick.input.as_ref().map(weight_of).unwrap_or_default();
     let seen = (slope, bike.speed_m_s, met_m_s.is_some());
+    let raised_rad = bike.flight.raised_rad;
     let spill = bike.flight.tilt(tick.dt, seen, &weight, &gear.stunts);
     toll.lift_m = bike.flight.lifted_m(rules.wheelbase_m);
     let name = match wheels {
@@ -221,6 +230,25 @@ fn fly(
         }
         (None, None) => None,
     };
+    if thrown_m_s.is_none() {
+        let put_down = raised_rad != 0.0 && bike.flight.raised_rad == 0.0 && !bike.flight.is_up;
+        let wheel_m_s = if put_down {
+            gear.stunts.falls_rad_s * rules.wheelbase_m
+        } else {
+            0.0
+        };
+        let met_m_s = met_m_s.unwrap_or(0.0);
+        let energy_j = if met_m_s > LANDS_FROM_M_S {
+            impact_energy_j(rules.mass_kg, met_m_s)
+        } else if wheel_m_s > WHEEL_FROM_M_S {
+            impact_energy_j(rules.mass_kg * ON_ONE_SHARE, wheel_m_s)
+        } else {
+            0.0
+        };
+        if energy_j > 0.0 {
+            toll.heard.push((NoiseKind::SpringsLand, energy_j));
+        }
+    }
     if let Some(met_m_s) = thrown_m_s {
         toll.blows.push((-Vec3::Y, tick.crash(met_m_s)));
         bike.speed_m_s = bike.speed_m_s.min(DISMOUNT_SPEED_M_S * 0.5);

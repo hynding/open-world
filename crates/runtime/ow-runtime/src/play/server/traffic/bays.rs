@@ -936,7 +936,7 @@ impl WayIn {
             .map(|(ahead_m, _)| ahead_m)
             .fold(f64::INFINITY, f64::min);
         let nose_m = first_m - half_m.1;
-        (nose_m > 0.0 && nose_m < GIVES_WAY_WITHIN_M).then(|| nose_m - self.half_m.1)
+        (nose_m > 0.0 && nose_m < GIVES_WAY_WITHIN_M).then_some(nose_m - self.half_m.1)
     }
 }
 

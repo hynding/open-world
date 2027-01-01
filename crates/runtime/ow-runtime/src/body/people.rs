@@ -3,6 +3,7 @@
 use super::coarse::Fineness;
 use super::figure::{Figure, Fit};
 use super::form::eased;
+use super::hand::Fingers;
 use super::looks::{Cloth, Looks};
 use super::manner::{Arms, Hands, Manner, Stance, waving};
 use super::mesh::{MADE_FOR_M, Part, built};
@@ -440,6 +441,7 @@ impl People {
             .under_umbrella(body.umbrella)
             .reading(stance.arms == Arms::AtPhone)
             .seen_close(fineness == Fineness::Whole)
+            .with_fingers(fingers_of(&body, stance.arms))
             .dressed_in(body.shirt)
             .as_tall_as(body.height_m);
         let looks = if body.mount == Some(Mount::Horse) || body.mount == Some(Mount::Motorcycle) {
@@ -460,7 +462,9 @@ impl People {
             let reads = stance.arms == Arms::AtPhone;
             let is_child = Looks::is_of_a_child(body.height_m);
             let mount = body.mount.is_some();
-            (body.shirt, body.guise, is_child, mount, reads, holds(body))
+            let fingers = fingers_of(body, stance.arms);
+            let way = (is_child, mount, reads, fingers);
+            (body.shirt, body.guise, way, holds(body))
         };
         let dressed = self.drawn.get(&id).map(|drawn| {
             let is_character = !drawn.character.is_empty();
@@ -680,6 +684,41 @@ fn places(
         };
         (part, place)
     })
+}
+
+/// What the left and the right hand of somebody do who holds their arms like this while they
+/// stand about.
+fn fingers_of(body: &Body, arms: Arms) -> [Fingers; 2] {
+    use Fingers::{Closed, Loose, Straight};
+    match body.kind {
+        StandIn::Person if arms == Arms::AtPhone => [Straight, Loose],
+        StandIn::Person | StandIn::Guarding | StandIn::Crouching => {
+            let holds = body.carries || body.raises || body.umbrella;
+            [Loose, if holds { Closed } else { Loose }]
+        }
+        StandIn::Striking
+        | StandIn::Riding
+        | StandIn::Paddling
+        | StandIn::Kayaking
+        | StandIn::Windsurfing
+        | StandIn::OnLadder
+        | StandIn::OnRings
+        | StandIn::SwingingOut
+        | StandIn::SwingingBack
+        | StandIn::Hosing
+        | StandIn::Drumming
+        | StandIn::BearingFlag
+        | StandIn::Placard => [Closed; 2],
+        StandIn::Strumming => [Closed, Loose],
+        // Flat in the water, on what they lie or lean on, or at the edges of a phone.
+        StandIn::Filming
+        | StandIn::Swimming
+        | StandIn::Rolling
+        | StandIn::Vaulting
+        | StandIn::InCover
+        | StandIn::LookingOver => [Straight; 2],
+        _ => [Loose; 2],
+    }
 }
 
 /// How large somebody is, as a share of who bodies are made for.

@@ -8,6 +8,7 @@ use super::haul::{End, stretched};
 use super::kerb::PlaceKey;
 use super::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
+use ow_destruction::Material;
 use ow_entity::Entity;
 use ow_flight::SlingRules;
 use ow_geo::{Geodetic, LocalFrame};
@@ -16,6 +17,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape};
+use ow_sound::NoiseKind;
 
 /// How far over the foot of a helicopter the hook is, as a share of how high it stands.
 const HOOK_UP_SHARE: f64 = 0.4;
@@ -29,6 +31,8 @@ const TURNS_ON: f32 = 0.97;
 /// How thick the line is drawn, in metres, and its colour.
 const LINE_THICK_M: f32 = 0.05;
 const LINE_COLOR: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
+/// How far a line has given when it parts, in metres: that and its pull are what is let loose.
+const PARTS_OVER_M: f64 = 0.5;
 /// How long word of it is shown, in seconds.
 const TOLD_FOR_S: f64 = 4.0;
 
@@ -194,6 +198,8 @@ impl PlayServer {
         if let Some(index) = self.slings.hanging.iter().position(hangs) {
             let slung = self.slings.hanging.remove(index);
             context.world.despawn(slung.line);
+            // The hook springs open up at the helicopter, and that is where its crew hear it.
+            self.noise.make(NoiseKind::Clank, place.to_ecef(), 0.0);
             context
                 .ports
                 .telemetry
@@ -280,6 +286,7 @@ impl PlayServer {
             felt_kg: 0.0,
         });
         self.slings.watch.hooked += 1;
+        self.noise.make(NoiseKind::Clank, at, 0.0);
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -320,6 +327,9 @@ impl PlayServer {
             let pull_n = rules.pull_n(way.length(), parts.dot(along), one.end.mass_kg);
             if pull_n > rules.breaks_n {
                 parted += 1;
+                let energy_j = pull_n * PARTS_OVER_M;
+                let snaps = NoiseKind::Broke(Material::Rope);
+                self.noise.make(snaps, hook, energy_j);
                 context.world.despawn(one.line);
                 return false;
             }

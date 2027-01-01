@@ -1,11 +1,12 @@
 //! What animals do of their own accord: pelicans plunge for fish, coyotes run after rabbits
 //! that get away, and cats are about in town by day and hold their ground against one another.
 
-use super::strike::resource;
+use super::strike::{heard, resource};
 use super::{Coast, Session};
 use crate::play::WildlifeWatch;
 use ow_null::NullPhysics;
 use ow_session::PlayerActivity::OnFoot;
+use ow_sound::NoiseKind;
 use ow_wildlife::Species;
 
 /// How often it is looked what they do, in seconds, and for how long at most.
@@ -90,6 +91,7 @@ fn cats_run_off_a_cat_that_strays() {
         &[("territory.strays_every_s", 2.0)],
     );
     wait_for(&mut session, "rival", |watch| watch.driven_off >= 1);
+    assert!(heard(&session, NoiseKind::Yowl) >= 1);
     // On its own ground each does as it likes.
     let session = morning(
         Coast::with_many_houses().unwrap(),

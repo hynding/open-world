@@ -2,13 +2,14 @@
 //! turns right over in the air off a hump and lands on the wheels; then somebody leaps off a
 //! high cliff and comes down under a parachute. All of it is measured, told and kept.
 
-use super::strike::resource;
+use super::strike::{heard, resource};
 use super::traversal::walk_to;
 use super::{Coast, RINGS, Session, coast_height_m, expect};
 use crate::play::{StuntWatch, Yard, YardKind};
 use ow_games::StuntKind;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{Falling, Freefall, OnFoot, Parachute, Riding, Wingsuit};
+use ow_sound::NoiseKind;
 
 /// Where the hump begins, how long and high it goes up, how far the far side of it lies below
 /// its lip and how far that goes on, all in metres.
@@ -96,6 +97,10 @@ fn ride(physics: Box<dyn PhysicsPort>, report: &mut StuntReport) -> Result<(), S
     session.set(|input| input.crouch = false);
     session.run("coming down", 1.5)?;
     report.wheelie_m = best(&session, StuntKind::Wheelie).unwrap_or_default();
+    let came_down = heard(&session, NoiseKind::SpringsLand);
+    expect(came_down == 1, || {
+        format!("the front wheel was heard to come down {came_down} times")
+    })?;
     session.set(|input| (input.forward, input.sprint) = (-1.0, true));
     session.until("stopping on the front wheel", 10.0, |m| m.speed_m_s < 0.5)?;
     session.set(|input| (input.forward, input.sprint) = (0.0, false));
@@ -114,6 +119,9 @@ fn ride(physics: Box<dyn PhysicsPort>, report: &mut StuntReport) -> Result<(), S
     session.run("riding on", 1.0)?;
     expect(session.status().activity == Riding, || {
         format!("the rider came off where they landed: {landed:?}, {report:?}")
+    })?;
+    expect(heard(&session, NoiseKind::SpringsLand) > 2, || {
+        "the bike is not heard to land".to_owned()
     })?;
     report.jump_m = best(&session, StuntKind::Jump).unwrap_or_default();
     report.flips = best(&session, StuntKind::Flips).unwrap_or_default();

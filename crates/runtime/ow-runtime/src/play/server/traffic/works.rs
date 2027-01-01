@@ -683,6 +683,7 @@ fn loose_body(
         }
     }
     Some(Prop {
+        is_wet: false,
         bursts: false,
         size_m: thing.size,
         body,

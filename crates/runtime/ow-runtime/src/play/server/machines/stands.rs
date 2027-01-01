@@ -111,6 +111,7 @@ impl PlayServer {
             size_m,
             loose,
             bursts: false,
+            is_wet: false,
         });
         Some(body)
     }

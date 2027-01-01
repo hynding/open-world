@@ -1489,15 +1489,15 @@ impl Damage {
     }
 
     /// Has `push` move each loose piece as the water and the wind do, which says whether it
-    /// is in the water. Returns how many are.
+    /// is in the water, and is told whether it was before. Returns how many are.
     pub(super) fn drift(
         &mut self,
-        mut push: impl FnMut(BodyId, &ow_nature::Loose) -> bool,
+        mut push: impl FnMut(BodyId, &ow_nature::Loose, bool) -> bool,
     ) -> usize {
         let mut in_water = 0;
         for piece in &mut self.pieces {
             if let (Some(body), Some(loose)) = (piece.body, &piece.loose) {
-                piece.afloat = push(body, loose);
+                piece.afloat = push(body, loose, piece.afloat);
                 in_water += usize::from(piece.afloat);
             }
         }

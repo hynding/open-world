@@ -53,9 +53,9 @@ const KEPT_EVERY_M: f64 = 1.4;
 const AXE_REACHES_M: f64 = 1.9;
 /// How near anybody keeps it from being taken away without a crew, in metres.
 const NEAR_M: f64 = 130.0;
-/// How much of it crashes down, in kilograms, and how fast, for how it sounds.
-const SOUNDS_KG: f64 = 700.0;
-const SOUNDS_AT_M_S: f64 = 7.0;
+/// How long the crown is heard to rush through the air before the trunk meets the road, in
+/// seconds.
+const RUSHES_FOR_S: f64 = 0.4;
 /// How much lumber somebody gets out of it.
 const LUMBER: u32 = 2;
 
@@ -422,11 +422,7 @@ impl PlayServer {
                 side * (crown_m * to_side),
             );
         }
-        self.noise.make(
-            NoiseKind::Broke(Material::Wood),
-            foot.to_ecef(),
-            impact_energy_j(SOUNDS_KG * 0.4, SOUNDS_AT_M_S),
-        );
+        self.noise.make(NoiseKind::TreeCreaks, foot.to_ecef(), 0.0);
         self.surprises.windfalls.now = Some(Tree {
             foot,
             tip,
@@ -455,7 +451,13 @@ impl PlayServer {
         if tree.is_down {
             return;
         }
+        let lands_s = (falls_s - RUSHES_FOR_S).max(0.0);
+        let was_s = tree.since_s;
         tree.since_s += dt;
+        if was_s <= lands_s && lands_s < tree.since_s {
+            let at = tree.middle().to_ecef();
+            self.noise.make(NoiseKind::TreeLands, at, 0.0);
+        }
         let share = fallen_share(tree.since_s, falls_s);
         let frame = LocalFrame::at(tree.foot);
         let upright = frame.orientation().as_quat();
@@ -494,11 +496,6 @@ impl PlayServer {
         }
         let at = tree.middle();
         self.surprises.watch.fallen_tree = Some((at, true));
-        self.noise.make(
-            NoiseKind::Broke(Material::Wood),
-            at.to_ecef(),
-            impact_energy_j(SOUNDS_KG, SOUNDS_AT_M_S),
-        );
         self.tell_around(at, context, |player| {
             let (away_m, way_rad) = way_to(player.place, at);
             format!(

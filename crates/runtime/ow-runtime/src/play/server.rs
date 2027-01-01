@@ -1027,6 +1027,8 @@ struct Prop {
     size_m: Vec3,
     /// How it sits in the water.
     loose: Option<ow_nature::Loose>,
+    /// Whether it was in the water when it was last moved there.
+    is_wet: bool,
     /// Whether it bursts under a vehicle.
     bursts: bool,
 }
@@ -3525,6 +3527,7 @@ impl PlayServer {
                 mass_kg,
                 size_m: size,
                 loose: adrift::sits_as(&shape, body, physics),
+                is_wet: false,
                 bursts: look == PrimitiveShape::Prop(Model::BeachBall),
             });
         }
