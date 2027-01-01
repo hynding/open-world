@@ -1,6 +1,7 @@
 //! Everyone and everything else that moves: traffic, craft, animals,
 //! people, rides.
 
+use super::machines::Machines;
 use super::mixer::{Mixer, Sounding};
 use super::outings::{chute, in_boughs};
 use super::own::{tyres, wash, with_speed};
@@ -279,6 +280,7 @@ pub(super) struct Others {
     standing: Vec<(NetId, DVec3)>,
     /// The time everyone shares at the frame before, in seconds.
     before_s: Option<f64>,
+    machines: Machines,
 }
 
 /// How often an animal calls and how likely it is to at each chance.
@@ -616,6 +618,7 @@ impl Others {
                 },
             );
         }
+        self.machines.sound(scene, mixer);
         self.rides(scene, mixer);
         let frame = self.frame;
         self.movers.retain(|_, mover| mover.seen == frame);

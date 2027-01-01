@@ -5,9 +5,11 @@
 //! and the machine is not, and lies where it is set down. How the machines themselves move is
 //! in [`super::craft`].
 
+mod cranes;
 mod digs;
 mod loads;
 mod stands;
+mod workers;
 
 pub(super) use stands::linear;
 
@@ -16,7 +18,7 @@ use super::damage::StandingKey;
 use super::haul::End;
 use crate::ServerContext;
 use ow_entity::Entity;
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_physics::{BodyId, PhysicsPort};
 use ow_session::NetId;
@@ -104,6 +106,9 @@ pub(super) struct Machines {
     taken: Vec<Taken>,
     /// What those are told who have nobody at their controls but somebody of the town.
     asked: BTreeMap<NetId, MachineControls>,
+    /// The cranes over building sites near the players, by their tile and their place in it.
+    over_sites: BTreeMap<(TileId, usize), NetId>,
+    workers: workers::Workers,
     watch: MachineWatch,
 }
 
@@ -162,6 +167,9 @@ impl PlayServer {
         self.take_up_on_forks(context);
         self.step_loads(dt, context);
         self.put_taken_back(context);
+        self.look_for_cranes(context);
+        self.keep_hooks_up(context);
+        self.step_workers(dt, context);
         let physics = context.ports.physics.as_ref();
         self.machines.watch.loads = (self.machines.held.iter())
             .filter_map(|held| physics.body_state(held.body).ok())

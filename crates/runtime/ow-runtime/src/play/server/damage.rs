@@ -24,10 +24,10 @@ use super::treetops::Crown;
 use crate::play::ground::BuiltWork;
 use crate::play::near_tiles::NearTiles;
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{OutdoorKind, 
-    BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, POST_RADIUS_M,
-    Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, dock_things,
-    panels, perch_in, pier_piles, timber_poles, trunk_of,
+use ow_built::{
+    BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, OutdoorKind,
+    POST_RADIUS_M, Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind,
+    dock_things, panels, perch_in, pier_piles, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -969,9 +969,7 @@ impl Damage {
         self.trunks
             .iter()
             .filter_map(|(key, trunk)| match trunk.top {
-                Top::Fitting(FittingKind::Outdoor(kind), heading_rad)
-                    if trunk.afloat.is_none() =>
-                {
+                Top::Fitting(FittingKind::Outdoor(kind), heading_rad) if trunk.afloat.is_none() => {
                     Some((*key, kind, trunk.foot_ecef, heading_rad))
                 }
                 _ => None,
@@ -1698,6 +1696,7 @@ impl PlayServer {
             let mut places: Vec<Geodetic> =
                 self.players.values().map(|player| player.place).collect();
             places.extend(self.car_spots());
+            places.extend(self.crane_places());
             let wild = self
                 .thicket
                 .standing()

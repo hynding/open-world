@@ -12,8 +12,8 @@ use ow_nature::NatureRules;
 use ow_rules::{RuleError, RuleSet};
 use ow_vehicles::{
     BicycleRules, BikeRules, BoatRules, Build, DinghyRules, DirtBikeRules, DockRules, Handling,
-    HorseRules, JetSkiRules, KayakRules, MachineRules, PaddleboardRules, PartRules, Parts, ScooterRules,
-    SkateRules, SkateboardRules, StuntRules, SubRules, WindsurferRules,
+    HorseRules, JetSkiRules, KayakRules, MachineRules, PaddleboardRules, PartRules, Parts,
+    ScooterRules, SkateRules, SkateboardRules, StuntRules, SubRules, WindsurferRules,
 };
 use ow_weather::Weather;
 

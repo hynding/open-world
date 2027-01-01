@@ -12,8 +12,7 @@ use ow_port_physics::BodyId;
 use ow_session::{NetId, PlayerActivity};
 use ow_terrain::Ground;
 use ow_vehicles::{
-    Bike, Boat, Dinghy, Flight, FuelRules, JetSki, Leap, MachineKind, Paddleboard, Sub,
-    Windsurfer,
+    Bike, Boat, Dinghy, Flight, FuelRules, JetSki, Leap, MachineKind, Paddleboard, Sub, Windsurfer,
 };
 
 /// How a player is off the ground without a vehicle.

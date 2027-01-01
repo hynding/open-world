@@ -6,7 +6,7 @@ use crate::jet_mesh::{JET_WING_DEEP_M, JET_WING_UP_M};
 use crate::plane_mesh::FLOAT_OUT_M;
 use crate::seats::{BOAT_SEATS, DECK_UP_SHARE, aircraft_body};
 use ow_flight::PlaneMake;
-use ow_math::{Transform, Vec3};
+use ow_math::{Quat, Transform, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::StandIn;
 use ow_vehicles::MachineKind;
@@ -89,9 +89,14 @@ fn solid_parts(craft: &Craft, gear: &GearRules) -> Vec<(Vec3, Vec3)> {
                 ),
             ]
         }
-        // A tower crane stands on a mast that is a building of the map.
-        Craft::Machine(worked) if worked.machine.kind != MachineKind::TowerCrane => {
+        Craft::Machine(worked) => {
             let kind = worked.machine.kind;
+            if kind == MachineKind::TowerCrane {
+                // Its arm alone: the mast is a building of the map.
+                let jib_m = worked.machine.joints[3] as f32;
+                let middle = Vec3::new(0.0, jib_m + 0.65, -10.0);
+                return vec![(middle, Vec3::new(1.1, 1.1, 40.0))];
+            }
             let [wide, high, long] = kind.body_m().map(|size| size as f32);
             if kind == MachineKind::QuayCrane {
                 // Its foot, and the column on that.
@@ -121,12 +126,23 @@ pub(super) fn plane_parts(gear: &GearRules) -> Vec<(Vec3, Vec3)> {
     ]
 }
 
+/// Where the solid of a craft is that stands as `at` says: that of a tower crane turns with its
+/// arm.
+pub(super) fn solid_at(craft: &Craft, at: Transform) -> Transform {
+    match craft {
+        Craft::Machine(worked) if worked.machine.kind == MachineKind::TowerCrane => Transform {
+            rotation: at.rotation * Quat::from_rotation_y(-worked.machine.joints[0] as f32),
+            ..at
+        },
+        _ => at,
+    }
+}
+
 /// Whether a craft is solid as it is: a boat always, and an aircraft that stands with nobody
 /// in it.
 pub(super) fn is_solid(craft: &Craft, ridden: bool) -> bool {
     match craft {
-        Craft::Boat(_) => true,
-        Craft::Machine(worked) => worked.machine.kind != MachineKind::TowerCrane,
+        Craft::Boat(_) | Craft::Machine(_) => true,
         Craft::Plane { on_ground, .. } | Craft::Helicopter { on_ground, .. } => {
             *on_ground && !ridden && craft.velocity().length() < STANDS_BELOW_M_S
         }

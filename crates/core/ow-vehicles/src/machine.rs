@@ -142,6 +142,13 @@ rule_struct! {
         digs_s: 1.4,
         /// How far from the hook something may be to be hooked up, in metres.
         hooks_within_m: 2.2,
+        /// 1 has townspeople work cranes over building sites and forklifts in yards on every
+        /// day but Sunday; 0 leaves them to players.
+        workers: 1.0,
+        /// From what hour of the day they do, and until what hour.
+        works_from_hour: 8.0,
+        /// See `works_from_hour`.
+        works_until_hour: 17.0,
     }
 }
 
@@ -285,7 +292,12 @@ impl Machine {
             unit(controls.raise),
         );
         if self.kind.rolls() {
-            self.roll(forward, right, rules.speed_m_s(self.kind) * slow, dt_seconds);
+            self.roll(
+                forward,
+                right,
+                rules.speed_m_s(self.kind) * slow,
+                dt_seconds,
+            );
         }
         let asked: [Ask; JOINTS] = match self.kind {
             MachineKind::Forklift | MachineKind::PalletTruck => {
@@ -369,7 +381,8 @@ impl Machine {
                 // stands, for it turns about its own forks.
                 let gripped = (self.speed_m_s * tight).clamp(-STEERS_RAD_S, STEERS_RAD_S);
                 let still = if self.speed_m_s < -0.05 { -1.0 } else { 1.0 };
-                right * (gripped + still * TURNS_STILL_RAD_S * (1.0 - self.speed_m_s.abs()).max(0.0))
+                right
+                    * (gripped + still * TURNS_STILL_RAD_S * (1.0 - self.speed_m_s.abs()).max(0.0))
             }
         };
         self.heading_rad = (self.heading_rad + turns * dt).rem_euclid(TAU);
@@ -398,7 +411,11 @@ impl Machine {
     pub fn is_finite(&self) -> bool {
         self.heading_rad.is_finite()
             && self.speed_m_s.is_finite()
-            && self.joints.iter().chain(&self.going).all(|one| one.is_finite())
+            && self
+                .joints
+                .iter()
+                .chain(&self.going)
+                .all(|one| one.is_finite())
     }
 }
 

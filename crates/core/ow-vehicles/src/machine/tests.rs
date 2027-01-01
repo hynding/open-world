@@ -82,7 +82,10 @@ fn the_arm_of_a_digger_hangs_together() {
 
 #[test]
 fn a_crane_sets_its_hook_down_wherever_it_likes() {
-    for (kind, jib_m) in [(MachineKind::QuayCrane, 0.0), (MachineKind::TowerCrane, 24.0)] {
+    for (kind, jib_m) in [
+        (MachineKind::QuayCrane, 0.0),
+        (MachineKind::TowerCrane, 24.0),
+    ] {
         let mut crane = Machine::at_rest(kind, 0.0, jib_m);
         let before = hangs_from(kind, &crane.joints).unwrap();
         let out = MachineControls {
@@ -144,7 +147,10 @@ fn nonsense_moves_nothing() {
     digger.step(&bad, &MachineRules::default(), f64::NAN, DT);
     digger.step(&raise(1.0), &MachineRules::default(), 0.0, f64::NAN);
     assert_eq!(digger, was);
-    assert_ne!(hangs_from(MachineKind::Digger, &digger.joints), Some(DVec3::ZERO));
+    assert_ne!(
+        hangs_from(MachineKind::Digger, &digger.joints),
+        Some(DVec3::ZERO)
+    );
 }
 
 #[test]

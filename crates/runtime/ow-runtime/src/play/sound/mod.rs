@@ -12,6 +12,7 @@ mod air;
 mod brought;
 mod camps;
 mod filmed;
+mod machines;
 mod mixer;
 mod others;
 mod outings;

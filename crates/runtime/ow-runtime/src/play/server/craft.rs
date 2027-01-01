@@ -245,7 +245,7 @@ fn machine_color(kind: MachineKind) -> [f32; 4] {
         MachineKind::PalletTruck => [0.07, 0.24, 0.5, 1.0],
         MachineKind::Digger => [0.8, 0.45, 0.03, 1.0],
         MachineKind::QuayCrane => [0.78, 0.46, 0.04, 1.0],
-        MachineKind::TowerCrane => [0.76, 0.42, 0.02, 1.0],
+        MachineKind::TowerCrane => crate::machine_mesh::TOWER_CRANE_COLOR,
     }
 }
 

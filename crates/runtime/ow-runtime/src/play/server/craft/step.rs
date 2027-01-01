@@ -7,7 +7,7 @@ use super::rules::GearRules;
 use super::{LIGHT_KG, frame_under, place_of};
 use super::{astride, helicopter, plane};
 use crate::play::lead::{Wheels, run_dry};
-use crate::play::server::decks::{craft_body, is_solid};
+use crate::play::server::decks::{craft_body, is_solid, solid_at};
 use crate::play::server::parts::{Shed, show_parts};
 use crate::play::server::{Around, PlayServer};
 use crate::{PlayerInputs, ServerContext};
@@ -291,7 +291,8 @@ impl PlayServer {
                 // On one wheel its middle is higher.
                 transform.translation = unit.place.to_ecef() + frame.up * toll.lift_m;
                 transform.rotation = rotation;
-                decks.extend(unit.solid.map(|solid| (solid, *transform)));
+                let at = solid_at(&unit.craft, *transform);
+                decks.extend(unit.solid.map(|solid| (solid, at)));
             }
         }
         for (solid, transform) in decks {

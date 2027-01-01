@@ -138,13 +138,7 @@ pub fn links(kind: MachineKind, joints: &[f64; JOINTS]) -> [Option<Link>; MOST_L
             None,
             None,
         ],
-        MachineKind::PalletTruck => [
-            still,
-            Some(Link::at(0.0, joints[0], 0.0)),
-            None,
-            None,
-            None,
-        ],
+        MachineKind::PalletTruck => [still, Some(Link::at(0.0, joints[0], 0.0)), None, None, None],
         MachineKind::Digger => {
             let slew = slewed(joints[0]);
             let (boom, stick) = arm(joints[1], joints[2]);

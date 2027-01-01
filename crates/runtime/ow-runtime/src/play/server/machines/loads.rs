@@ -77,17 +77,17 @@ pub(super) struct Lying {
 pub(super) struct Hand {
     pub(super) id: NetId,
     pub(super) machine: Machine,
-    at: Transform,
+    pub(super) at: Transform,
 }
 
 impl Hand {
     /// A place of its own axes in the world.
-    fn world(&self, local: DVec3) -> DVec3 {
+    pub(super) fn world(&self, local: DVec3) -> DVec3 {
         self.at.translation + self.at.rotation.as_dquat() * local
     }
 
     /// A place in the world in its own axes.
-    fn local(&self, world: DVec3) -> DVec3 {
+    pub(super) fn local(&self, world: DVec3) -> DVec3 {
         self.at.rotation.as_dquat().inverse() * (world - self.at.translation)
     }
 
@@ -132,7 +132,12 @@ impl PlayServer {
     }
 
     /// Everything within `within_m` of a place that could be taken up.
-    fn lying_near(&self, physics: &dyn PhysicsPort, at: DVec3, within_m: f64) -> Vec<Lying> {
+    pub(super) fn lying_near(
+        &self,
+        physics: &dyn PhysicsPort,
+        at: DVec3,
+        within_m: f64,
+    ) -> Vec<Lying> {
         let is_near = |middle: DVec3| middle.distance(at) <= within_m;
         let free = |body: BodyId| !self.machines.holds(body) && self.slings.holds_not(body);
         let loose = self.props.iter().filter(|prop| free(prop.body));
@@ -212,7 +217,7 @@ impl PlayServer {
     }
 
     /// What is nearest to the hook of a machine, within reach: by its upper side.
-    fn at_hook(&self, physics: &dyn PhysicsPort, hand: &Hand) -> Option<Lying> {
+    pub(super) fn at_hook(&self, physics: &dyn PhysicsPort, hand: &Hand) -> Option<Lying> {
         let hook = hand.hook()?;
         let within_m = self.gear.machine.hooks_within_m.max(0.0);
         let up = LocalFrame::at(Geodetic::from_ecef(hook)).up;
@@ -388,7 +393,7 @@ impl PlayServer {
         "It is hooked up. Space lifts it."
     }
 
-    fn hang_on_line(
+    pub(super) fn hang_on_line(
         &mut self,
         hand: &Hand,
         lying: &Lying,
@@ -470,7 +475,9 @@ impl PlayServer {
             let index = self.crafts.iter().position(|unit| unit.net_id == one.by);
             let hand = index.and_then(|index| self.hand(index, context));
             let stays = hand.is_some_and(|hand| match one.hold {
-                Hold::Forks { .. } => self.carry_on_forks(one, &hand, dt, context.ports.physics.as_mut()),
+                Hold::Forks { .. } => {
+                    self.carry_on_forks(one, &hand, dt, context.ports.physics.as_mut())
+                }
                 Hold::Line { .. } => self.haul_up(one, &hand, dt, context),
             });
             if !stays {
@@ -515,7 +522,8 @@ impl PlayServer {
         }
         let goes_down = hand.machine.going[0] < 0.0;
         let lies = goes_down && -off.dot(up) > LIES_AT_M;
-        let is_down = hand.machine.joints[0] <= 1e-3;
+        // Forks that have only just begun to go up are as low as those that have come down.
+        let is_down = hand.machine.joints[0] <= 1e-3 && hand.machine.going[0] <= 0.0;
         if lies || is_down {
             let _ = physics.set_body_velocity(held.body, Vec3::ZERO, Vec3::ZERO);
             return false;
@@ -525,7 +533,8 @@ impl PlayServer {
         let drawn = off * DRAWN_PER_S;
         let drawn = drawn * (DRAWN_MOST_M_S / drawn.length().max(DRAWN_MOST_M_S));
         let velocity = (goes + drawn).as_vec3();
-        let turns = turning(state.transform.rotation, hand.at.rotation * *turn) * DRAWN_PER_S as f32;
+        let turns =
+            turning(state.transform.rotation, hand.at.rotation * *turn) * DRAWN_PER_S as f32;
         let _ = physics.set_body_velocity(held.body, velocity, turns);
         // What lies on it is held by its weight; that it does not slide off at every start is
         // for the sake of whoever drives.
@@ -534,8 +543,8 @@ impl PlayServer {
                 continue;
             };
             let level = |v: Vec3| v - up.as_vec3() * v.dot(up.as_vec3());
-            let blended = other.linear_velocity
-                + level(velocity - other.linear_velocity) * UPON_SHARE;
+            let blended =
+                other.linear_velocity + level(velocity - other.linear_velocity) * UPON_SHARE;
             let far = other.transform.translation.distance(wanted);
             if far < UPON_M + f64::from(held.half_m.length()) {
                 let spin = other.angular_velocity * (1.0 - UPON_SHARE) + turns * UPON_SHARE;

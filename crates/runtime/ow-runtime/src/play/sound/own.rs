@@ -401,7 +401,8 @@ impl Own {
                     mixer.once(Sounding::here(Recipe::Paddle));
                 }
             }
-            PlayerActivity::Operating => hold("own engine", motor(speed).louder(IN_CAR_DB)),
+            // A machine is heard as others hear it: see `machines`.
+            PlayerActivity::Operating => {}
             PlayerActivity::Jetpack => {
                 let recipe = Recipe::Jet;
                 hold("own engine", Sounding::here(recipe).louder(HELMET_DB));

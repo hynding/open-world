@@ -29,16 +29,17 @@ use ow_built::{
     Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, Escalator, FLAGPOLE_M, Fitting,
     FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U,
     PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
-    SpeedSign, StreetLight, StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind,
-    Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
-    add_house_numbers, add_porches, add_shop_names, add_shop_notices, add_speed_signs, add_stock,
-    add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
-    cornice_shade_mesh, dock_piles, dock_things, door_of, door_steps, escalators, fittings_in,
-    gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
-    is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, parasols,
-    paved_areas, paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts,
-    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
-    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    SiteCrane, SpeedSign, StreetLight, StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares,
+    WayKind, Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models,
+    add_fittings, add_house_numbers, add_porches, add_shop_names, add_shop_notices,
+    add_speed_signs, add_stock, add_street_signs, balconies, barriers_mesh_as, begin_sites,
+    clear_of, clear_ruins, coming_down, cornice_shade_mesh, dock_piles, dock_things, door_of,
+    door_steps, escalators, fittings_in, gardens_look_alike, hall_looks, has_wings_down,
+    hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen, is_large, is_of_a_line,
+    kerb_bins_in, lit_billboards, lost_piles, parasols, paved_areas, paved_ways, potholes,
+    shop_awnings, speed_signs_in, standing_cranes, standing_parts, street_lights_in,
+    street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
+    trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{InnerWall, Stage};
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
@@ -288,6 +289,8 @@ pub(crate) struct DrawnBuilt {
     areas: Arc<Vec<PavedArea>>,
     /// What stands on its floating docks.
     afloat: Arc<[DockThing]>,
+    /// The cranes over its building sites.
+    cranes: Vec<SiteCrane>,
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
@@ -2678,6 +2681,7 @@ fn made_of(making: Making) -> MadeBuilt {
         drawn: DrawnBuilt {
             parts: Vec::new(),
             afloat: dock_things(&tile).into(),
+            cranes: standing_cranes(&tile),
             changed: tile.changed,
             ruins: Ruins::of(&tile.buildings, &breached),
             wanted: None,
@@ -3745,6 +3749,12 @@ impl BuiltLayer {
     pub(crate) fn areas_of(&self, tile: TileId) -> Option<&[PavedArea]> {
         let held = self.tiles.held().find(|(id, _, _)| *id == tile);
         held.map(|(_, drawn, _)| drawn.areas.as_slice())
+    }
+
+    /// The cranes over the building sites of a tile that is held.
+    pub(crate) fn cranes_of(&self, tile: TileId) -> &[SiteCrane] {
+        let held = self.tiles.held().find(|(id, _, _)| *id == tile);
+        held.map_or(&[], |(_, drawn, _)| drawn.cranes.as_slice())
     }
 
     /// What stands on the floating docks of a tile that is held, and the numbers of what is down

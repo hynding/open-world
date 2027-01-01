@@ -14,6 +14,7 @@ use ow_destruction::Condition;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
+use ow_props::{DIGGER_BACK_M, QUAY_CRANE_BACK_M};
 use ow_session::{Appearance, PrimitiveShape};
 use ow_vehicles::MachineKind;
 
@@ -146,7 +147,17 @@ impl PlayServer {
             })
             .min_by(|a, b| a.4.total_cmp(&b.4))
             .map(|(key, machine, foot, heading_rad, _)| {
-                (key, machine, Geodetic::from_ecef(foot), heading_rad)
+                // The models of these are drawn about the middle of all they are, and machines
+                // turn about the middle of what they stand on, which is farther back.
+                let back_m = match machine {
+                    MachineKind::Digger => DIGGER_BACK_M,
+                    MachineKind::QuayCrane => QUAY_CRANE_BACK_M,
+                    _ => 0.0,
+                };
+                let stands = standing(Geodetic::from_ecef(foot), heading_rad);
+                let back = stands.rotation * (Vec3::Z * back_m);
+                let foot = Geodetic::from_ecef(foot + back.as_dvec3());
+                (key, machine, foot, heading_rad)
             })
     }
 
@@ -156,8 +167,7 @@ impl PlayServer {
         (key, kind, foot, heading_rad): (StandingKey, MachineKind, Geodetic, f64),
         context: &mut ServerContext<'_>,
     ) -> Option<usize> {
-        self.damage
-            .take_away(key, context.ports.physics.as_mut())?;
+        self.damage.take_away(key, context.ports.physics.as_mut())?;
         let craft = Craft::Machine(Worked::at_rest(kind, heading_rad, 0.0));
         let index = self.add_craft(context, craft, foot, heading_rad);
         self.machines.taken.push(Taken {
@@ -171,9 +181,10 @@ impl PlayServer {
     /// Whether a machine came from where it stood on the map.
     pub(in crate::play::server) fn is_of_the_map(&self, id: ow_session::NetId) -> bool {
         let taken = self.machines.taken.iter();
-        taken
-            .map(|one| &one.what)
-            .any(|what| matches!(what, TakenAs::Machine(of) if *of == id))
+        self.is_over_a_site(id)
+            || taken
+                .map(|one| &one.what)
+                .any(|what| matches!(what, TakenAs::Machine(of) if *of == id))
     }
 
     /// Where something that was taken is now. Nothing once it is gone.

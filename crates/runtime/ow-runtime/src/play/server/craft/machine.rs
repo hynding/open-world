@@ -139,10 +139,16 @@ fn roll(
         height_m: WALLS_FROM_M - LOW_FROM_M,
         ..high
     };
+    let carries = lifted.map(|lifted| lifted.body);
     let high_up = DVec3::Y * (high_m + WALLS_FROM_M) * 0.5;
     let low_up = DVec3::Y * (WALLS_FROM_M + LOW_FROM_M) * 0.5;
     if machine.heading_rad != before_rad
-        && high.cannot_turn(around, feet + high_up, before_rad, machine.heading_rad)
+        && high.cannot_turn(
+            around,
+            feet + high_up,
+            (before_rad, machine.heading_rad),
+            carries,
+        )
     {
         machine.heading_rad = before_rad;
     }
@@ -150,10 +156,14 @@ fn roll(
     let aside = DVec3::new(-ahead.z, 0.0, ahead.x);
     let mut motion = ahead * (machine.speed_m_s * dt);
     for (hull, up) in [(high, high_up), (low, low_up)] {
-        let met = hull.against_walls(around, feet + up, machine.heading_rad, motion);
+        let met = hull.against_walls(around, feet + up, machine.heading_rad, motion, carries);
         if let Some(met) = met {
             // It does not slide along a wall: it stands.
-            motion = ahead * met.moved.dot(ahead).clamp(-motion.length(), motion.length());
+            motion = ahead
+                * met
+                    .moved
+                    .dot(ahead)
+                    .clamp(-motion.length(), motion.length());
             if motion.dot(ahead) * machine.speed_m_s <= 1e-9 {
                 motion = DVec3::ZERO;
             }
@@ -200,6 +210,7 @@ fn is_in_the_way(around: &Around<'_>, lifted: &Lifted, motion: DVec3, goes_ahead
     if !goes_ahead || !lifted.is_on_forks {
         return false;
     }
+    let own = around.ignore;
     let around = Around {
         ignore: Some(lifted.body),
         ..*around
@@ -211,10 +222,9 @@ fn is_in_the_way(around: &Around<'_>, lifted: &Lifted, motion: DVec3, goes_ahead
     let turned: DQuat = lifted.at.rotation.as_dquat();
     around
         .sweep_shape(&shape, from, turned, motion)
+        .filter(|(_, body)| own != Some(*body))
         .is_some_and(|(blocked, _)| {
             let normal = blocked.normal.as_dvec3();
-            blocked.distance_m < motion.length()
-                && normal.y.abs() < 0.7
-                && motion.dot(normal) < 0.0
+            blocked.distance_m < motion.length() && normal.y.abs() < 0.7 && motion.dot(normal) < 0.0
         })
 }

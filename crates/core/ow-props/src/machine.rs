@@ -79,7 +79,11 @@ mod tests {
         for part in MachinePart::ALL {
             let solid = part.solid([0.5, 0.4, 0.1, 1.0]);
             assert!(solid.volume_m3() > 0.0, "{part:?}");
-            assert!((1..4_000).contains(&solid.triangle_count()), "{part:?}: {}", solid.triangle_count());
+            assert!(
+                (1..4_000).contains(&solid.triangle_count()),
+                "{part:?}: {}",
+                solid.triangle_count()
+            );
         }
     }
 
@@ -103,7 +107,11 @@ mod tests {
                 .iter()
                 .map(|part| part.solid([0.5, 0.4, 0.1, 1.0]).bounds().1.z)
                 .fold(f32::MIN, f32::max);
-            assert!((high.z - ends - back_m).abs() < 0.06, "{prop:?}: {}", high.z - ends);
+            assert!(
+                (high.z - ends - back_m).abs() < 0.06,
+                "{prop:?}: {}",
+                high.z - ends
+            );
         }
     }
 }

@@ -302,7 +302,13 @@ pub(crate) fn tower_crane_arm(it: &mut Solid, color: Color) {
         let to = from - (AHEAD_M - 1.0) / f32::from(bays);
         let middle = (from + to) * 0.5;
         for x in [-wide, wide] {
-            it.bar(at(x, 0.1, from), at(0.0, high * 0.9, middle), 0.035, 5, color);
+            it.bar(
+                at(x, 0.1, from),
+                at(0.0, high * 0.9, middle),
+                0.035,
+                5,
+                color,
+            );
             it.bar(at(0.0, high * 0.9, middle), at(x, 0.1, to), 0.035, 5, color);
         }
         it.bar(at(-wide, 0.1, to), at(wide, 0.1, to), 0.035, 5, color);
@@ -312,7 +318,11 @@ pub(crate) fn tower_crane_arm(it: &mut Solid, color: Color) {
     for (x, z) in corners(0.5, 0.6) {
         it.bar(at(x, 0.0, z), top, 0.07, 6, color);
     }
-    for end in [at(0.0, high, -11.0), at(0.0, high, -22.0), at(0.0, 0.2, 9.0)] {
+    for end in [
+        at(0.0, high, -11.0),
+        at(0.0, high, -22.0),
+        at(0.0, 0.2, 9.0),
+    ] {
         it.bar(top, end, 0.03, 5, IRON);
     }
     slab(it, at(0.0, 0.05, 5.5), at(1.1, 0.06, 8.6), STEEL);

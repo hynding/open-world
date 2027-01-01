@@ -23,9 +23,7 @@ use ow_session::{
     Across, Appearance, Guise, NetId, ReplicatedEntity, ServerArea, Snapshot, StandIn,
 };
 use ow_session::{HandedCar, HandedRide, Handover, MoveTo, RideKind, Rigged};
-use ow_vehicles::{
-    Bike, Boat, Dinghy, JetSki, Leap, MachineKind, Paddleboard, Sub, Windsurfer,
-};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Leap, MachineKind, Paddleboard, Sub, Windsurfer};
 use std::collections::BTreeMap;
 
 /// How far past the edge of this server's area a player is before they

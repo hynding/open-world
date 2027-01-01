@@ -64,7 +64,7 @@ fn show(
 }
 
 /// A figure in another pose.
-fn posed(mut look: Appearance, pose: StandIn) -> Appearance {
+pub(super) fn posed(mut look: Appearance, pose: StandIn) -> Appearance {
     if let Appearance::Figure { kind, .. } = &mut look {
         *kind = pose;
     }

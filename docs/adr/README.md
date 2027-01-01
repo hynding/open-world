@@ -662,3 +662,7 @@ core crate, and any exception to the engineering standards.
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
 | [1530](1530-no-aircraft-stands-in-a-market.md) | No aircraft is parked where a market is held |
+| [1640](1640-machines-are-worked-on-the-server-and-their-loads-stay-bodies.md) | Machines are worked on the server, and their loads stay bodies |
+| [1641](1641-a-digger-digs-the-holes-of-a-spade.md) | A digger digs the holes of a spade, and does not reshape the ground |
+| [1642](1642-the-arm-of-a-tower-crane-is-no-building.md) | The arm of a tower crane is no building |
+| [1643](1643-townspeople-work-machines-with-real-loads.md) | Townspeople work machines, with real loads |

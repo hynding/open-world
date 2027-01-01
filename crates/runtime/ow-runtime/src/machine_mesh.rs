@@ -1,13 +1,20 @@
 //! Working machines drawn from their parts, each where the joints of the machine have it.
 
-use ow_math::{Transform, Vec3};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_props::MachinePart;
 use ow_session::ReplicatedEntity;
-use ow_vehicles::{JOINTS, MachineKind, ToldJoints, links};
+use ow_vehicles::{JOINTS, MachineKind, ToldJoints, hangs_from, links};
 use std::f64::consts::{PI, TAU};
 
+/// What the arm of a tower crane is painted, as linear red, green, blue and alpha.
+pub(crate) const TOWER_CRANE_COLOR: [f32; 4] = [0.76, 0.42, 0.02, 1.0];
 /// How soon a part is where the last word of it has it, in seconds.
 const FOLLOWS_S: f64 = 0.06;
+/// How much farther back the camera is than behind a car, and how far over the hook it looks,
+/// in metres.
+const QUAY_CRANE_BACK_M: f64 = 4.0;
+const TOWER_CRANE_BACK_M: f64 = 11.0;
+const HOOK_OVER_M: f64 = 1.5;
 /// What is this far from there has been put there, in metres or radians.
 const PUT_THERE: f64 = 3.0;
 /// How large a part is drawn that is not to be seen.
@@ -115,6 +122,28 @@ impl Drawn {
             })
             .collect()
     }
+}
+
+/// Where somebody looks who works a machine, and how much farther back from there the camera is
+/// in metres: at the hook of a crane, which is far from where they stand.
+pub(crate) fn watched(entity: &ReplicatedEntity) -> Option<(Transform, f64)> {
+    let (kind, told) = machine_of(entity)?;
+    let back_m = match kind {
+        MachineKind::QuayCrane => QUAY_CRANE_BACK_M,
+        MachineKind::TowerCrane => TOWER_CRANE_BACK_M,
+        _ => return None,
+    };
+    let joints = told.joints();
+    let from = hangs_from(kind, &joints)?;
+    let hook = from - DVec3::Y * (joints[2].abs() - HOOK_OVER_M).max(0.0);
+    let at = &entity.transform;
+    Some((
+        Transform {
+            translation: at.translation + (at.rotation * hook.as_vec3()).as_dvec3(),
+            ..*at
+        },
+        back_m,
+    ))
 }
 
 /// Whether two looks are of the same machine, however its joints stand.
