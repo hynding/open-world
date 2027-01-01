@@ -25,6 +25,8 @@ const BAR_M: f64 = 0.36;
 /// Somebody who hangs and goes faster than this swings on rings and does not go hand over hand,
 /// in metres per second.
 const HANDS_UP_TO_M_S: f64 = 1.3;
+/// How quickly that speed follows where they are seen, in seconds.
+const STEADIES_S: f64 = 0.25;
 /// How far off rungs and hands on bars are heard, in metres.
 const HANDS_WITHIN_M: f64 = 25.0;
 /// How near a chamber of the drains somebody on a ladder is on its rungs, in metres.
@@ -41,7 +43,7 @@ const WET_FROM_MM_H: f64 = 0.2;
 const WET_FROM: f64 = 0.35;
 /// How much louder than a creek at its lowest the water on the floor of a drain is when it has
 /// not rained for long, and when the ground over it is wet, in decibels.
-const TRICKLE_DB: (f32, f32) = (-16.0, 2.0);
+const TRICKLE_DB: (f32, f32) = (-9.0, 4.0);
 /// How much higher it sounds than a creek.
 const TRICKLE_PITCH: f32 = 1.15;
 /// The rain that fills a drain, in millimetres an hour: the roar of it was made for that. In
@@ -71,6 +73,8 @@ struct Hand {
     at: DVec3,
     /// How far they have gone since they last took hold, in metres.
     gone_m: f64,
+    /// How fast they go, evened out over the last frames, in metres per second.
+    speed_m_s: f64,
     seen: u64,
 }
 
@@ -187,12 +191,22 @@ impl Camps {
             let hand = self.hands.entry(entity.id.0).or_insert(Hand {
                 at,
                 gone_m: 0.0,
+                speed_m_s: 0.0,
                 seen: frame,
             });
             hand.seen = frame;
             let went_m = hand.at.distance(at);
             hand.at = at;
-            let swings = went_m > HANDS_UP_TO_M_S * scene.elapsed_s;
+            // What the server sends does not come evenly.
+            let share = 1.0 - (-scene.elapsed_s / STEADIES_S).exp();
+            let now_m_s = went_m / scene.elapsed_s.max(1e-6);
+            hand.speed_m_s += (now_m_s - hand.speed_m_s) * share;
+            let is_at_play = matches!(
+                scene.status.activity,
+                PlayerActivity::OnBars | PlayerActivity::OnDome
+            );
+            let goes_by_hand = is_own && is_at_play;
+            let swings = !goes_by_hand && hand.speed_m_s > HANDS_UP_TO_M_S;
             if kind != StandIn::OnLadder && swings || went_m > every_m {
                 hand.gone_m = 0.0;
                 continue;

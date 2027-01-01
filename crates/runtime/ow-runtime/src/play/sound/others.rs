@@ -72,7 +72,7 @@ const SPORTS_GIVE_WAY_RPM: (f32, f32) = (1_100.0, 2_100.0);
 const SPORTS_DB: f32 = 5.0;
 /// The tyres of a car that loses speed faster than this screech, in metres per second squared,
 /// while it goes faster than this, in metres per second.
-const SCREECHES_FROM_M_S2: f64 = 5.0;
+const SCREECHES_FROM_M_S2: f64 = 3.7;
 const SCREECHES_ABOVE_M_S: f32 = 2.0;
 /// A truck that goes backwards faster than this beeps, in metres per second.
 const BACKS_FROM_M_S: f32 = 0.35;

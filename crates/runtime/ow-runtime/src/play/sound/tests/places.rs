@@ -237,7 +237,7 @@ fn a_house_is_worked_on_while_its_crew_is_there() {
 
 #[test]
 fn a_car_that_brakes_as_hard_as_it_can_screeches() {
-    for (slows_m_s2, screeches) in [(8.0, true), (2.5, false)] {
+    for (slows_m_s2, screeches) in [(5.0, true), (3.0, false)] {
         let mut listener = Listener::new(PlayerActivity::OnFoot);
         let (mut along_m, mut speed_m_s, mut heard) = (-45.0, 18.0_f64, false);
         for frame in 0..150 {
