@@ -25,6 +25,8 @@ const FLARES_FROM_M: f64 = 9.0;
 const APPROACH_M_S: f64 = 56.0;
 /// How fast it goes while the wheels and flaps are tried, in metres per second.
 const TRIES_AT_M_S: f64 = 85.0;
+/// How far inland, north of the start, it is led before it comes down, in metres.
+const INLAND_M: f64 = 1_200.0;
 /// How often a way down is looked at, ten times a second.
 const LOOKS: u32 = 1_200;
 
@@ -78,10 +80,15 @@ fn fly(
 
 /// Turns to fly back over the start, at the height it is at.
 fn turn_back(session: &mut Session) -> Result<(), String> {
+    turn_to(session, |m| (-m.east_m).atan2(-m.north_m))
+}
+
+/// Turns to the course `wanted_rad` gives, in radians clockwise from north, at the height it
+/// is at.
+fn turn_to(session: &mut Session, wanted_rad: impl Fn(&Moment) -> f64) -> Result<(), String> {
     for _ in 0..600 {
         let now = session.run("turning back", 0.1)?;
-        let home_rad = (-now.east_m).atan2(-now.north_m);
-        let off = ow_math::wrap_angle(home_rad - session.facing_rad());
+        let off = ow_math::wrap_angle(wanted_rad(&now) - session.facing_rad());
         let is_round = off.abs() < 0.05;
         session.set(|input| {
             (input.jump, input.crouch) = (now.climb_m_s < -0.4, now.climb_m_s > 0.6);
@@ -151,9 +158,32 @@ fn take_off(physics: Box<dyn PhysicsPort>) -> Result<(Session, f64), String> {
     Ok((session, run_m))
 }
 
-/// Comes down gently from wherever it is.
+/// Flies inland and then along the coast, so that it comes down on land: the sea begins just
+/// south of the start, and a jet that meets it breaks up.
+fn line_up(session: &mut Session) -> Result<(), String> {
+    turn_to(session, |m| (-m.east_m).atan2(INLAND_M - m.north_m))?;
+    let inland = fly(
+        session,
+        ("flying inland", LOOKS),
+        |m| {
+            (
+                0.0,
+                if m.speed_m_s < TRIES_AT_M_S {
+                    1.0
+                } else {
+                    -1.0
+                },
+            )
+        },
+        |m| m.north_m < INLAND_M * 0.5,
+    )?;
+    let along_rad = std::f64::consts::FRAC_PI_2.copysign(-inland.east_m);
+    turn_to(session, |_| along_rad)
+}
+
+/// Comes down gently on land.
 fn come_down(session: &mut Session, low_m: f64) -> Result<Moment, String> {
-    turn_back(session)?;
+    line_up(session)?;
     let down = fly(
         session,
         ("coming down", LOOKS),
