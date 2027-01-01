@@ -261,14 +261,17 @@ fn paged<T>(
 }
 
 impl Workshop {
-    /// What of a mission the player types just now, if it is that.
-    pub(crate) fn asks_for(&self) -> Option<&'static str> {
-        self.desk.as_ref().and_then(Desk::asks_for)
-    }
-
     /// Whether a challenge or a mission is being made.
     pub(crate) fn is_making(&self) -> bool {
         self.draft.is_some() || self.desk.is_some()
+    }
+
+    /// What the player is asked while they type something for what they make.
+    pub(crate) fn question(&self) -> &'static str {
+        self.desk
+            .as_ref()
+            .and_then(Desk::question)
+            .unwrap_or("What is it called?")
     }
 
     /// Whether what the player does is followed, for a mission to be made of it.
@@ -629,7 +632,7 @@ impl Workshop {
                 };
                 offer(
                     match draft.vehicle() {
-                        Some(vehicle) => format!("Vehicle: {}", vehicle.word()),
+                        Some(vehicle) => format!("Vehicle: {}", vehicle.name()),
                         None => "Vehicle: none".to_owned(),
                     },
                     Act::Vehicle,

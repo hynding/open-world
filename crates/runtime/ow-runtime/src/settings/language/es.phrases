@@ -1675,8 +1675,7 @@ Take back the last place = Quitar el último lugar
 There is none to take back = No hay ninguno que quitar
 Vehicle: {} = Vehículo: {}
 none = ninguno
-jet-ski = moto de agua
-heavy-helicopter = helicóptero pesado
+jet ski = moto de agua
 car = auto
 motorcycle = motocicleta
 bicycle = bicicleta
@@ -1686,7 +1685,7 @@ helicopter = helicóptero
 dinghy = bote
 seaplane = hidroavión
 paddleboard = tabla de remo
-dirt-bike = moto de tierra
+dirt bike = moto de tierra
 kayak = kayak
 windsurfer = tabla de windsurf
 Get on the windsurfing board = Sube a la tabla de windsurf
@@ -5979,6 +5978,69 @@ There is no room left, so the game was not saved = No queda sitio y la partida n
 Make room and save it again = Haz sitio y guárdala otra vez
 level = a la misma altura
 
+## What is on in town
+Messages, and what is on in town = Mensajes y lo que hay en la ciudad
+What is on in town = Lo que hay en la ciudad
+People in the street tell you the way once it is on = La gente de la calle te dice cómo llegar cuando haya empezado
+Festival fireworks = Fuegos artificiales del festival
+Fireworks = Fuegos artificiales
+Street market = Mercado callejero
+Yard sales = Ventas de garaje
+Race along the beach = Carrera junto a la playa
+Beach clean-up = Limpieza de la playa
+Awards evening = Noche de premios
+today at {} = hoy a las {}
+tomorrow at {} = mañana a las {}
+Monday at {} = el lunes a las {}
+Tuesday at {} = el martes a las {}
+Wednesday at {} = el miércoles a las {}
+Thursday at {} = el jueves a las {}
+Friday at {} = el viernes a las {}
+Saturday at {} = el sábado a las {}
+Sunday at {} = el domingo a las {}
+
+## The levers of a jet
+Press {} for flaps before you take off = Pulsa {} para sacar los flaps antes de despegar
+Press {} for flaps before you take off, {} to get out = Pulsa {} para sacar los flaps antes de despegar, {} para salir
+Press {} to fold the wheels away = Pulsa {} para subir el tren
+Press {} to take the flaps in = Pulsa {} para recoger los flaps
+Press {} twice to take the flaps in = Pulsa {} dos veces para recoger los flaps
+You sink too fast to land. Hold {} to lift the nose = Bajas demasiado rápido para aterrizar. Mantén pulsado {} para levantar el morro
+Let go of {} and {} to level the wings = Suelta {} y {} para nivelar las alas
+Press {} for more flaps, to land slower = Pulsa {} para sacar más los flaps y aterrizar más despacio
+
+## Over what a helicopter lifts
+To lift the car go {} m {} = Para izar el coche avanza {} m {}
+To lift the car come {} m lower = Para izar el coche baja {} m
+To lift what lies there go {} m {} = Para izar lo que hay ahí avanza {} m {}
+To lift what lies there come {} m lower = Para izar lo que hay ahí baja {} m
+The rotor is getting up to speed: {}%. Hold {} to take off = El rotor está cogiendo velocidad: {}%. Mantén {} para despegar
+ahead = hacia delante
+back = hacia atrás
+to the left = a la izquierda
+to the right = a la derecha
+Press {} to let the water bucket down = Pulsa {} para bajar el cubo de agua
+The line has parted: fly more gently with a load = El cable se ha roto: vuela con más suavidad si llevas carga
+
+## Asked while typing for a mission
+Type it and press Enter = Escríbelo y pulsa Intro
+What is the player told to do? {} = ¿Qué se le pide al jugador? {}
+What do they say? {} = ¿Qué dice? {}
+What can the player answer? {} = ¿Qué puede contestar el jugador? {}
+What is their name? {} = ¿Cómo se llama? {}
+What is the thing called? {} = ¿Cómo se llama la cosa? {}
+How does it end? {} = ¿Cómo termina? {}
+What went wrong? {} = ¿Qué salió mal? {}
+What is the player told? {} = ¿Qué se le dice al jugador? {}
+What is to be remembered? {} = ¿Qué hay que recordar? {}
+What is it called? {} = ¿Qué nombre tiene? {}
+
+## Riders and fallen trees
+Hold {} and {} to lift the front wheel = Mantén {} y {} para levantar la rueda delantera
+An axe clears the fallen tree, or wait for the crew = Un hacha quita el árbol caído, o espera a la cuadrilla
+{}. It may not fly = {}. Quizá no vuele
+{}. It may not fly. Press {} to get out = {}. Quizá no vuele. Pulsa {} para salir
+What is on in town, on your phone = Lo que hay en la ciudad, en tu teléfono
 ## How fast the game is, and why it stopped
 More for the screen = Más para la pantalla
 Settings: more for the screen = Ajustes: más para la pantalla

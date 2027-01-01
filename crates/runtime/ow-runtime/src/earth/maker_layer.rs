@@ -209,6 +209,16 @@ fn around<'a>(
 }
 
 impl MakerLayer {
+    /// What is being typed for what the player makes, after what they are asked.
+    pub(super) fn asks(&self, typed: &str) -> String {
+        let question = self.workshop.question();
+        if typed.is_empty() {
+            format!("{question} Type it and press Enter")
+        } else {
+            format!("{question} {typed}_")
+        }
+    }
+
     /// Opens the player's challenges.
     pub(super) fn open(&mut self) {
         self.workshop.open();
@@ -227,11 +237,6 @@ impl MakerLayer {
     /// Whether a challenge is being laid out.
     pub(super) fn is_making(&self) -> bool {
         self.workshop.is_making()
-    }
-
-    /// What of a mission the player types just now, if it is that.
-    pub(super) fn asks_for(&self) -> Option<&'static str> {
-        self.workshop.asks_for()
     }
 
     /// Whether the player's challenge can be begun again from its start.

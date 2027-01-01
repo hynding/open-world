@@ -38,6 +38,44 @@ const TOLD_FOR_S: f64 = 4.0;
 /// What a pilot is told who would lift something while somebody hangs on the line.
 pub(super) const ON_LINE: &str = "Wait until nobody is on the line.";
 
+/// How far round the hook is looked for something to lift, and how far aside of it a car and
+/// something loose are for a pilot who hovers to be told the way there, in metres.
+const LOOKS_ROUND_M: f64 = 40.0;
+const CARS_WITHIN_M: f64 = 20.0;
+const LOOSE_WITHIN_M: f64 = 9.0;
+/// For how long a pilot is told that the line has parted, in seconds.
+const TOLD_S: f64 = 6.0;
+/// A helicopter slower than this hovers, in metres per second.
+const HOVERS_BELOW_M_S: f64 = 4.0;
+
+/// How far aside something is, given where it is from the hook.
+fn aside_m(from: DVec3) -> f64 {
+    from.x.hypot(from.z)
+}
+
+/// Where a helicopter that faces `heading_rad` has to go for something that is `from` its hook,
+/// in metres east, up and south: over it first, and then down.
+fn way_words(from: DVec3, heading_rad: f64, rules: &SlingRules) -> String {
+    if aside_m(from) > rules.aside_m {
+        let (sin, cos) = heading_rad.sin_cos();
+        let ahead_m = from.x * sin - from.z * cos;
+        let right_m = from.x * cos + from.z * sin;
+        let (by_m, way) = if ahead_m.abs() >= right_m.abs() {
+            (ahead_m, if ahead_m > 0.0 { "ahead" } else { "back" })
+        } else {
+            let side = if right_m > 0.0 {
+                "to the right"
+            } else {
+                "to the left"
+            };
+            (right_m, side)
+        };
+        return format!("go {:.0} m {way}", by_m.abs().max(1.0));
+    }
+    let too_high_m = from.length() - rules.line_m;
+    format!("come {:.0} m lower", too_high_m.max(1.0))
+}
+
 /// What has been lifted in a session, kept as a resource of the server's world for checks and
 /// tools to read.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -69,6 +107,9 @@ pub(super) struct Slings {
     pub(super) rules: SlingRules,
     hanging: Vec<Slung>,
     watch: SlingWatch,
+    /// The helicopters whose line has just parted, and for how long their pilots are still
+    /// told, in seconds.
+    told: Vec<(Entity, f64)>,
 }
 
 /// Something that could be hooked up.
@@ -127,41 +168,78 @@ impl PlayServer {
         Some((hook, rules.lifts_kg))
     }
 
-    /// What lies nearest under a hook, within reach of the line.
-    fn below(&self, physics: &dyn PhysicsPort, hook: DVec3) -> Option<Below> {
-        let rules = &self.slings.rules;
+    /// What there is to lift round a hook: what it is, how heavy it is, in kilograms, and where
+    /// it is from the hook, in metres east, up and south.
+    fn round_the_hook(&self, physics: &dyn PhysicsPort, hook: DVec3) -> Vec<(Below, f64, DVec3)> {
+        let frame = LocalFrame::at(Geodetic::from_ecef(hook));
         // What another helicopter lifts is not there to be had.
         let hangs: Vec<BodyId> = self.slings.bodies().collect();
-        let frame = LocalFrame::at(Geodetic::from_ecef(hook));
-        let aside_m = |at: DVec3| {
-            let from = frame.to_local(at);
-            let aside_m = from.x.hypot(from.z);
-            let is_near = from.y < 0.0
-                && from.length() <= rules.line_m * REACHES_TIMES
-                && aside_m <= rules.aside_m;
-            is_near.then_some(aside_m)
-        };
         let loose = self.props.iter().filter(|prop| !hangs.contains(&prop.body));
         let loose = loose.filter_map(|prop| {
             let at = physics.body_state(prop.body).ok()?.transform.translation;
-            Some((Below::Loose(prop.body), aside_m(at)?))
+            Some((Below::Loose(prop.body), f64::from(prop.mass_kg), at))
         });
         let cars = self.cars.iter().filter(|unit| !unit.gone);
         let cars = cars
             .filter(|unit| unit.driver.is_none() && !hangs.contains(&unit.body))
-            .filter_map(|unit| {
+            .map(|unit| {
                 let at = unit.place.to_ecef();
-                Some((Below::Car(unit.body), aside_m(at)?))
+                (Below::Car(unit.body), unit.made.mass_kg, at)
             });
         let parked = self
             .kerb
             .all()
-            .filter_map(|(key, at)| Some((Below::Parked(key), aside_m(at)?)));
+            .map(|(key, at)| (Below::Parked(key), self.car_rules.mass_kg, at));
         loose
             .chain(cars)
             .chain(parked)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(below, _)| below)
+            .filter(|(.., at)| at.distance(hook) < LOOKS_ROUND_M)
+            .map(|(below, mass_kg, at)| (below, mass_kg, frame.to_local(at)))
+            .filter(|(.., from)| from.y < 0.0)
+            .collect()
+    }
+
+    /// What lies nearest under a hook, within reach of the line.
+    fn below(&self, physics: &dyn PhysicsPort, hook: DVec3) -> Option<Below> {
+        let rules = &self.slings.rules;
+        self.round_the_hook(physics, hook)
+            .into_iter()
+            .filter(|(.., from)| {
+                from.length() <= rules.line_m * REACHES_TIMES && aside_m(*from) <= rules.aside_m
+            })
+            .min_by(|a, b| aside_m(a.2).total_cmp(&aside_m(b.2)))
+            .map(|(below, ..)| below)
+    }
+
+    /// How the pilot of a helicopter that hovers near something it can lift gets its hook over
+    /// that: nobody sees from behind what is right below. `heading_rad` is the way it faces.
+    fn towards_a_load(
+        &self,
+        physics: &dyn PhysicsPort,
+        (hook, lifts_kg): (DVec3, f64),
+        heading_rad: f64,
+    ) -> Option<String> {
+        let rules = &self.slings.rules;
+        let (below, _, from) = self
+            .round_the_hook(physics, hook)
+            .into_iter()
+            .filter(|(below, mass_kg, from)| {
+                let within_m = match below {
+                    Below::Loose(_) => LOOSE_WITHIN_M,
+                    Below::Car(_) | Below::Parked(_) => CARS_WITHIN_M,
+                };
+                *mass_kg <= lifts_kg && aside_m(*from) <= within_m
+            })
+            .min_by(|a, b| {
+                // A car first: nobody hovers over a street for what lies about in it.
+                let order = |it: &(Below, f64, DVec3)| matches!(it.0, Below::Loose(_));
+                (order(a).cmp(&order(b))).then(aside_m(a.2).total_cmp(&aside_m(b.2)))
+            })?;
+        let what = match below {
+            Below::Loose(_) => "To lift what lies there",
+            Below::Car(_) | Below::Parked(_) => "To lift the car",
+        };
+        Some(format!("{what} {}", way_words(from, heading_rad, rules)))
     }
 
     /// What the pilot of a flying helicopter can do with its line, if anything.
@@ -169,21 +247,36 @@ impl PlayServer {
         &self,
         physics: &dyn PhysicsPort,
         player: &Player,
-    ) -> Option<&'static str> {
+    ) -> Option<String> {
         let unit = self.ridden(player)?;
         if self.slings.under(unit.entity).is_some() {
-            return Some("Press G to let go of what hangs on the line");
+            return Some("Press G to let go of what hangs on the line".to_owned());
         }
-        let (hook, _) = self.hook_under(&unit.craft, unit.place)?;
+        if self.slings.told.iter().any(|(one, _)| *one == unit.entity) {
+            return Some("The line has parted: fly more gently with a load".to_owned());
+        }
+        let (hook, lifts_kg) = self.hook_under(&unit.craft, unit.place)?;
         if self.slings.rules.enabled < 0.5
             || self.buckets.hangs_under(unit.entity)
             || self.has_somebody_on_line(unit.net_id)
         {
             return None;
         }
-        self.below(physics, hook).map(|below| match below {
-            Below::Loose(_) => "Press G to lift what is below on a line",
-            Below::Car(_) | Below::Parked(_) => "Press G to lift the car below on a line",
+        let here = self.below(physics, hook).map(|below| match below {
+            Below::Loose(_) => "Press G to lift what is below on a line".to_owned(),
+            Below::Car(_) | Below::Parked(_) => {
+                "Press G to lift the car below on a line".to_owned()
+            }
+        });
+        here.or_else(|| {
+            let Craft::Helicopter { machine, .. } = &unit.craft else {
+                return None;
+            };
+            let hovers = machine.flyer.velocity.length() < HOVERS_BELOW_M_S;
+            let heading_rad = machine.flyer.heading_rad;
+            hovers
+                .then(|| self.towards_a_load(physics, (hook, lifts_kg), heading_rad))
+                .flatten()
         })
     }
 
@@ -309,6 +402,10 @@ impl PlayServer {
         let gravity_m_s2 = self.nature().gravity_m_s2.max(0.1);
         let mut hanging = std::mem::take(&mut self.slings.hanging);
         let mut parted = 0;
+        for (_, left_s) in &mut self.slings.told {
+            *left_s -= dt;
+        }
+        self.slings.told.retain(|(_, left_s)| *left_s > 0.0);
         let mut load = None;
         hanging.retain_mut(|one| {
             let unit = self
@@ -335,6 +432,7 @@ impl PlayServer {
                 let energy_j = pull_n * PARTS_OVER_M;
                 let snaps = NoiseKind::Broke(Material::Rope);
                 self.noise.make(snaps, hook, energy_j);
+                self.slings.told.push((one.under, TOLD_S));
                 context.world.despawn(one.line);
                 return false;
             }
@@ -365,5 +463,26 @@ impl PlayServer {
         self.slings.watch.load = load;
         self.slings.hanging = hanging;
         context.world.insert_resource(self.slings.watch);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::f64::consts::FRAC_PI_2;
+
+    #[test]
+    fn a_pilot_is_told_the_way_over_a_load_and_then_down_to_it() {
+        let rules = SlingRules::default();
+        let words = |from: (f64, f64, f64), heading_rad: f64| {
+            way_words(DVec3::new(from.0, from.1, from.2), heading_rad, &rules)
+        };
+        // North is ahead of whoever faces it, and on the left of whoever faces east.
+        assert_eq!(words((0.0, -5.0, -12.0), 0.0), "go 12 m ahead");
+        assert_eq!(words((0.0, -5.0, -12.0), FRAC_PI_2), "go 12 m to the left");
+        assert_eq!(words((7.0, -5.0, 2.0), 0.0), "go 7 m to the right");
+        assert_eq!(words((1.0, -5.0, 9.0), 0.0), "go 9 m back");
+        let high_m = rules.line_m + 8.0;
+        assert_eq!(words((0.0, -high_m, 0.0), 0.0), "come 8 m lower");
     }
 }

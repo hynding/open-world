@@ -161,6 +161,7 @@ mod warmth;
 mod warnings;
 mod water_mains;
 pub(crate) mod weather;
+mod whats_on;
 mod whirls;
 mod wildlife;
 mod window_cleaners;
@@ -254,6 +255,8 @@ pub use surge::{Flood, SurgeWatch, TsunamiWave};
 pub use surprises::{Surprise, SurpriseWatch};
 pub use telescopes::{PlacedTelescope, TelescopeWatch};
 pub use thicket::ThicketWatch;
+/// The colours of the tops of whoever works on a building site.
+pub(crate) use town::BUILDER_COLORS;
 pub use town::CampWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
@@ -4380,6 +4383,7 @@ impl PlayServer {
                 .or_else(|| Self::errand_prompt(player))
                 .or_else(|| self.bus_stop_prompt(player))
                 .or_else(|| self.climbing_hint(player))
+                .or_else(|| self.fallen_tree_words(player))
                 .or_else(|| self.own_pet_prompt(player, peer, false))
                 .unwrap_or_default()
         }
@@ -5532,6 +5536,9 @@ impl ServerModule for PlayServer {
         self.after_tick(&inputs, &peers, context);
     }
 }
+
+#[cfg(test)]
+pub(crate) use whats_on::everything_on as whats_on_told;
 
 #[cfg(test)]
 mod tests {

@@ -17,8 +17,9 @@ use ow_session::{Appearance, Dents, StandIn};
 use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 
-/// What they wear, as linear red, green, blue and alpha.
-const WEARS: [[f32; 4]; 3] = [
+/// What they wear, as linear red, green, blue and alpha. Whoever wears one of these is drawn in
+/// a hard hat, trousers and boots.
+pub(crate) const BUILDER_COLORS: [[f32; 4]; 3] = [
     [0.8, 0.42, 0.02, 1.0],
     [0.55, 0.7, 0.04, 1.0],
     [0.16, 0.2, 0.3, 1.0],
@@ -264,7 +265,7 @@ impl PlayServer {
                                 .surface_m(at.latitude_rad, at.longitude_rad, at.height_m);
                         at.height_m = on.unwrap_or(at.height_m);
                     }
-                    let color = WEARS[rng.index(WEARS.len())];
+                    let color = BUILDER_COLORS[rng.index(BUILDER_COLORS.len())];
                     let place = Self::person_transform(at, post.heading_rad);
                     Hand {
                         entity: spawn_replicated(context.world, place, look(size, color, false)).0,

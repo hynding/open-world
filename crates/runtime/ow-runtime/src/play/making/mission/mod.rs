@@ -152,6 +152,24 @@ enum Typed {
     Note(NoteFor),
 }
 
+impl Typed {
+    /// What the player is asked while they type this.
+    fn question(self) -> &'static str {
+        match self {
+            Self::Title => "What is it called?",
+            Self::Scene(_) => "What is the player told to do?",
+            Self::NewLine(_) | Self::Line(..) => "What do they say?",
+            Self::NewAnswer(_) | Self::Answer(..) => "What can the player answer?",
+            Self::Person(_) | Self::NewPerson(_) => "What is their name?",
+            Self::Thing(_) => "What is the thing called?",
+            Self::NewEnding | Self::Ending(_) => "How does it end?",
+            Self::NewFailure | Self::Failure(_) => "What went wrong?",
+            Self::Tell(_) => "What is the player told?",
+            Self::Note(_) => "What is to be remembered?",
+        }
+    }
+}
+
 /// What stands or lies somewhere.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Placed {
@@ -684,20 +702,9 @@ impl Desk {
         Ok(())
     }
 
-    /// What is typed just now, for the player to read before it.
-    pub(super) fn asks_for(&self) -> Option<&'static str> {
-        Some(match self.awaits? {
-            Typed::Title => "Name",
-            Typed::Scene(_) => "What there is to do",
-            Typed::NewLine(_) | Typed::Line(..) => "What they say",
-            Typed::NewAnswer(_) | Typed::Answer(..) => "What the player answers",
-            Typed::Person(_) | Typed::NewPerson(_) => "Who it is",
-            Typed::Thing(_) => "What it is",
-            Typed::NewEnding | Typed::Ending(_) => "How it ends",
-            Typed::NewFailure | Typed::Failure(_) => "How it goes wrong",
-            Typed::Tell(_) => "What they are told",
-            Typed::Note(_) => "What is noted",
-        })
+    /// What the player is asked while something is typed for the mission.
+    pub(super) fn question(&self) -> Option<&'static str> {
+        self.awaits.map(Typed::question)
     }
 
     /// Takes what was typed. Nothing leaves it as it was.

@@ -198,6 +198,12 @@ impl PlayServer {
             .then(|| format!("{name}. R chops at the fallen tree"))
     }
 
+    /// What somebody beside the tree that lies is told who has no axe in the hand.
+    pub(in crate::play::server) fn fallen_tree_words(&self, player: &Player) -> Option<String> {
+        self.is_by_tree(player)
+            .then(|| "An axe clears the fallen tree, or wait for the crew".to_owned())
+    }
+
     /// A blow with an axe at the tree that lies. Returns whether there is one in reach.
     pub(in crate::play::server) fn chops_windfall(
         &mut self,

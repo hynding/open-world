@@ -1520,9 +1520,7 @@ impl EarthViewer {
             // What is being typed to say stands where the way does.
             let guidance = match (play.controls.saying(), play.controls.naming()) {
                 (None, None) if play.controls.writing().is_some() => {
-                    let asked = self.maker.asks_for().unwrap_or("Words");
-                    let words = play.controls.writing().unwrap_or_default();
-                    format!("{asked}: {words}_")
+                    self.maker.asks(play.controls.writing().unwrap_or_default())
                 }
                 (Some(_), _) => String::new(),
                 (None, Some(name)) => format!("Name: {name}_"),

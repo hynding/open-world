@@ -44,6 +44,8 @@ pub(crate) use level::horizon;
 pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use ring::{Ring, is_wheel, on_ring, reach_px, toward};
 pub(crate) use server::town::inside as inside_footprint;
+#[cfg(test)]
+pub(crate) use server::whats_on_told;
 pub use server::{
     AdriftWatch, AskingWatch, BayWatch, BellKind, BellWatch, BenchWatch, Blackout, BlastWatch,
     BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain, COURT_KEPT_CLEAR_M, CabStop, CampWatch,
@@ -69,7 +71,7 @@ pub use server::{
 };
 pub use server::{ArmWatch, FunRunWatch, GalaWatch};
 pub(crate) use server::{
-    CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, look_of, own_color,
+    BUILDER_COLORS, CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, look_of, own_color,
 };
 pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;

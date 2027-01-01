@@ -91,13 +91,14 @@ impl Buckets {
     }
 
     /// What a pilot is told of the bucket of a flying helicopter, or nothing where there
-    /// are none.
-    pub(super) fn prompt(&self, helicopter: Entity) -> Option<&'static str> {
+    /// are none. Low down, where no parachute opens in time, jumping out is not offered.
+    pub(super) fn prompt(&self, helicopter: Entity, jumps: bool) -> Option<&'static str> {
         if self.rules.enabled < 0.5 {
             return None;
         }
         let bucket = self.hanging.iter().find(|one| one.under == helicopter);
         Some(match bucket {
+            None if !jumps => "Press F to let the water bucket down",
             None => "Press F to let the water bucket down, E to jump out",
             Some(bucket) if bucket.full > EMPTY_SHARE => "Press R to let the water go",
             Some(_) => "Dip the bucket in water. Press F to wind it in",
