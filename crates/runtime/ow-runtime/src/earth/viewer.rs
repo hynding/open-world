@@ -4323,6 +4323,7 @@ impl ClientModule for EarthViewer {
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
             Hud::fit_lines(&mut own, wide_px);
+            Hud::clear_bars(&mut own, wide_px, text_scale);
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
             } else {

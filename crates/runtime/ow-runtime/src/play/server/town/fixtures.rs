@@ -770,6 +770,7 @@ impl PlayServer {
             .cars
             .iter()
             .filter(|unit| !unit.gone && unit.driver.is_none())
+            .filter(|unit| !player.behind_walls.has(unit.net_id))
             .map(|unit| unit.away_m(here))
             .filter(|car_m| *car_m <= CAR_REACH_M)
             .fold(f64::INFINITY, f64::min);

@@ -457,6 +457,11 @@ impl PlayServer {
         nearest.map(|(_, on)| on)
     }
 
+    /// Whether a player stands at a swing, a seesaw or the top of a slide with room for them.
+    pub(super) fn stands_at_a_plaything(&self, player: &Player) -> bool {
+        player.at_play.is_none() && self.to_play_on(player).is_some()
+    }
+
     /// What the use control would do at a playground.
     pub(super) fn playground_prompt(&self, player: &Player) -> Option<String> {
         if let Some(play) = player.at_play {

@@ -31,6 +31,7 @@ mod adrift;
 mod alarms;
 mod balls;
 mod beast;
+mod behind_walls;
 mod bells;
 mod bench;
 mod berths;
@@ -753,6 +754,8 @@ struct Player {
     sprinting: bool,
     /// How warm and how wet they are.
     warmth: ow_character::Warmth,
+    /// The cars and craft near them that a wall keeps them from.
+    behind_walls: behind_walls::BehindWalls,
     /// What they stand on that is not the ground.
     stands: stands::Stands,
     /// Whether the player is on their feet or knocked down.
@@ -2657,6 +2660,7 @@ impl PlayServer {
                 ragdoll: None,
                 sprinting: false,
                 warmth: ow_character::Warmth::default(),
+                behind_walls: behind_walls::BehindWalls::default(),
                 stands: stands::Stands::default(),
             },
         );
@@ -3772,7 +3776,10 @@ impl PlayServer {
             .iter()
             .enumerate()
             .filter(|(_, unit)| {
-                !unit.gone && unit.driver.is_none() && !is_sunk(ground, sea_m, unit.place)
+                !unit.gone
+                    && unit.driver.is_none()
+                    && !player.behind_walls.has(unit.net_id)
+                    && !is_sunk(ground, sea_m, unit.place)
             })
             .map(|(index, unit)| (index, unit.away_m(here)))
             .min_by(|a, b| a.1.total_cmp(&b.1));
@@ -3952,15 +3959,17 @@ impl PlayServer {
 
     /// Whether a car that nobody drives stands within a player's reach.
     fn has_car_near(&self, player: &Player) -> bool {
-        self.free_car_m(player.place.to_ecef()) <= CAR_REACH_M
+        self.free_car_m(player) <= CAR_REACH_M
     }
 
     /// How far it is to the nearest car with nobody at its wheel, in metres, or infinity
     /// where there is none.
-    fn free_car_m(&self, here: DVec3) -> f64 {
+    fn free_car_m(&self, player: &Player) -> f64 {
+        let here = player.place.to_ecef();
         self.cars
             .iter()
             .filter(|unit| !unit.gone && unit.driver.is_none())
+            .filter(|unit| !player.behind_walls.has(unit.net_id))
             .map(|unit| unit.away_m(here))
             .fold(f64::INFINITY, f64::min)
     }
@@ -4123,6 +4132,7 @@ impl PlayServer {
             !unit.gone
                 && unit.driver.is_none()
                 && unit.away_m(here) <= CAR_REACH_M
+                && !player.behind_walls.has(unit.net_id)
                 && !is_sunk(ground, sea_m, unit.place)
         }) {
             if self.car_tow_near(player).is_some() {
@@ -4163,7 +4173,7 @@ impl PlayServer {
                 .or_else(|| self.flower_prompt(peer, player))
                 .or_else(|| self.friend_prompt(peer, player))
                 .or_else(|| self.company_prompt(peer, player))
-                .or_else(|| self.kerb_prompt(here))
+                .or_else(|| self.kerb_prompt(player))
                 .or_else(|| self.loose_prompt(physics, player))
                 .or_else(|| self.own_pet_prompt(player, peer, true))
                 .or_else(|| self.hand_prompt(peer, player))
@@ -5150,6 +5160,7 @@ impl ServerModule for PlayServer {
             self.step_window_cleaners(context.clock.simulated_seconds(), context);
             self.watch_drinks(context);
             self.step_warmth(dt, context);
+            self.step_behind_walls(context);
             self.step_trains(dt, context);
             self.step_landmarks(how, finished, context);
             self.step_bus_riders(&inputs, context);

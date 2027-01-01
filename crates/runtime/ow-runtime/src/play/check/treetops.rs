@@ -1,17 +1,21 @@
 //! The headless check of sitting in a tree.
 //!
 //! A player takes hold of a tree whose limbs begin a few metres up, climbs to them, sits down on a
-//! branch, climbs down again, and the next time jumps at it and off it.
+//! branch, climbs down again, and the next time jumps at it and off it. A helicopter some metres
+//! off does not take the press that was meant for the tree.
 
 use super::playground::goes_to;
 use super::strike::resource;
 use super::{Coast, Session, expect};
 use crate::play::TreetopWatch;
 use ow_port_physics::PhysicsPort;
-use ow_session::{PlayerActivity, StandIn};
+use ow_session::{KeptCraft, PlayerActivity, RideKind, SaveGame, StandIn};
+use ow_vehicles::Parts;
 
 /// Where the tree stands, east and north of the start, in metres.
 const TREE_AT_M: (f64, f64) = (0.0, 6.0);
+/// Where a helicopter stands, in the same way: near enough to be got into from the tree.
+const HELICOPTER_AT_M: (f64, f64) = (-5.6, 5.0);
 /// How far before the trunk the player jumps, in metres.
 const JUMPS_FROM_M: f64 = 0.8;
 
@@ -28,7 +32,28 @@ pub struct TreetopReport {
 pub fn check_treetops(physics: Box<dyn PhysicsPort>) -> Result<TreetopReport, String> {
     let mut coast = Coast::new()?;
     coast.spreading_tree_m = Some(TREE_AT_M);
+    let (start, parked) = (
+        coast.place(0.0, 0.0),
+        coast.place(HELICOPTER_AT_M.0, HELICOPTER_AT_M.1),
+    );
+    let save = SaveGame {
+        latitude_rad: start.latitude_rad,
+        longitude_rad: start.longitude_rad,
+        health: 1.0,
+        crafts: vec![KeptCraft {
+            kind: RideKind::Helicopter,
+            latitude_rad: parked.latitude_rad,
+            longitude_rad: parked.longitude_rad,
+            height_m: None,
+            heading_rad: 0.0,
+            fuel: 1.0,
+            health: 1.0,
+            parts: Parts::default(),
+        }],
+        ..SaveGame::default()
+    };
     let mut session = Session::start(physics, coast, |config| {
+        config.load = Some(save);
         let _ = config.rules.set("ecology.plants", 0.0);
     })?;
     let stood = session.until("standing on the ground", 20.0, |m| {
