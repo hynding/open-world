@@ -33,12 +33,7 @@ pub struct KerbReport {
 }
 
 fn watch(session: &Session) -> KerbWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<KerbWatch>())
-        .cloned()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Where the parked cars are, in metres east and north of the start.

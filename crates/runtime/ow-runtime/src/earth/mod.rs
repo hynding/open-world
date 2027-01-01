@@ -67,6 +67,7 @@ mod litter;
 mod low_deck;
 mod maker_layer;
 mod marks;
+mod materials;
 mod perchers;
 mod photo;
 mod pigeons;

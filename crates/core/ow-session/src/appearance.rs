@@ -977,6 +977,17 @@ impl PrimitiveShape {
 }
 
 impl Appearance {
+    /// An undented figure of this size in metres, standing with its middle where it is put.
+    pub fn figure(kind: StandIn, size: Vec3, color: [f32; 4]) -> Self {
+        Self::Figure {
+            kind,
+            size,
+            color,
+            ground_drop: 0.0,
+            dents: Dents::NONE,
+        }
+    }
+
     pub(crate) fn write(&self, w: &mut ByteWriter) {
         match self {
             Self::Hidden => w.u8(0),

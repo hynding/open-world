@@ -2,6 +2,7 @@
 //! light those throw on everything round about.
 
 use super::flames::{Piece, across, as_one, puff};
+use super::materials::once;
 use crate::ClientPorts;
 use crate::fireworks::{Display, Shape, Shell, spark_at, ways};
 use ow_geo::{Geodetic, LocalFrame};
@@ -207,18 +208,17 @@ impl SparkLayer {
     }
 
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
-        if self.material.is_none() {
-            self.material = render
-                .create_material(MaterialDesc {
-                    base_color: [1.0; 4],
-                    unlit: true,
-                    double_sided: true,
-                    alpha_blend: true,
-                    ..MaterialDesc::default()
-                })
-                .ok();
-        }
-        self.material
+        once(
+            &mut self.material,
+            render,
+            MaterialDesc {
+                base_color: [1.0; 4],
+                unlit: true,
+                double_sided: true,
+                alpha_blend: true,
+                ..MaterialDesc::default()
+            },
+        )
     }
 
     fn shine(

@@ -31,12 +31,7 @@ pub struct GolfReport {
 }
 
 fn watch(session: &Session) -> GolfWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<GolfWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Where a place in Earth-centred metres is, in metres east and north of the start.

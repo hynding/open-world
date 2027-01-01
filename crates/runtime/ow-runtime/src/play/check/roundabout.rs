@@ -51,12 +51,7 @@ pub struct RoundaboutReport {
 }
 
 fn traffic(session: &Session) -> TrafficWatch {
-    session
-        .simulation
-        .server()
-        .and_then(|server| server.world().resource::<TrafficWatch>())
-        .copied()
-        .unwrap_or_default()
+    session.watched()
 }
 
 /// Watches traffic at a roundabout whose road runs `radius_m` metres from its middle, on the

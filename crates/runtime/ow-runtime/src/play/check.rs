@@ -2482,6 +2482,24 @@ impl Moment {
 }
 
 impl Session {
+    /// What the server keeps count of in a `T`, or an empty one when it keeps none.
+    fn watched<T: Clone + Default + Send + Sync + 'static>(&self) -> T {
+        let server = self.simulation.server();
+        server
+            .and_then(|server| server.world().resource::<T>())
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The save the session keeps.
+    fn saved(&self) -> Result<ow_session::SaveGame, String> {
+        let server = self.simulation.server();
+        server
+            .and_then(|server| server.world().resource::<ow_session::SaveGame>())
+            .cloned()
+            .ok_or_else(|| "the session keeps no save".to_owned())
+    }
+
     /// Begins free play at the coast's start on `physics`, with everything
     /// else a null adapter. `adjust` may change how the session starts.
     fn start(
