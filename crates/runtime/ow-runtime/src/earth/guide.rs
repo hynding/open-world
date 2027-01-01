@@ -27,6 +27,10 @@ const RIBBON_STEP_M: f64 = 8.0;
 /// second: motorway, major, minor, residential and service.
 const DRIVING_M_S: [f64; 5] = [29.0, 18.0, 13.0, 11.0, 6.0];
 
+/// What stands so much higher or lower than a place, in metres, is on another level: on the deck
+/// of a pier or on the sand under it.
+const OTHER_LEVEL_M: f64 = 2.5;
+
 /// How far the ground has to be over the roadway for that to be in a tunnel, in metres.
 const IN_TUNNEL_FROM_M: f64 = 0.5;
 
@@ -136,7 +140,8 @@ fn class_of(kind: RoadKind) -> Option<WayClass> {
 }
 
 /// Works out the way from one place to another along `roads`. Where no
-/// road joins the two, the way is the straight line between them.
+/// road joins the two, the way is the straight line between them. A place whose height is zero
+/// is one whose height is not known.
 pub fn plan<'a>(
     name: &str,
     roads: impl Iterator<Item = &'a Road>,
@@ -190,7 +195,12 @@ pub fn plan<'a>(
     };
     let back = |point: (f64, f64)| raised(point, 0.0);
     let straight = end.0.hypot(end.1);
-    let found = graph.route((0.0, 0.0), end, travel).filter(|route| {
+    let known = |height_m: f64| Some(height_m).filter(|height_m| *height_m != 0.0);
+    let ends = (
+        ((0.0, 0.0), known(from.height_m)),
+        (end, known(target.height_m)),
+    );
+    let found = graph.route_at(ends.0, ends.1, travel).filter(|route| {
         // A way that starts further off than the place itself is no help.
         route
             .points
@@ -204,10 +214,18 @@ pub fn plan<'a>(
                 route.points.last().copied().unwrap_or(end),
             );
             let off_road = first.0.hypot(first.1) + (end.0 - last.0).hypot(end.1 - last.1);
-            let mut line = vec![back((0.0, 0.0))];
+            // The two ends are as high as the way next to them where they are on its level.
+            let level = |known_m: Option<f64>, way_m: Option<&f64>| {
+                let way_m = way_m.copied().unwrap_or(0.0);
+                let is_level = known_m.is_some_and(|it| (it - way_m).abs() < OTHER_LEVEL_M);
+                if is_level { way_m } else { 0.0 }
+            };
+            let first_m = level(ends.0.1, route.heights.first());
+            let last_m = level(ends.1.1, route.heights.last());
+            let mut line = vec![raised((0.0, 0.0), first_m)];
             let along = route.points.iter().zip(&route.heights);
             line.extend(along.map(|(point, height_m)| raised(*point, *height_m)));
-            line.push(back(end));
+            line.push(raised(end, last_m));
             Guide {
                 name: name.to_owned(),
                 target,
@@ -229,6 +247,17 @@ pub fn plan<'a>(
 }
 
 impl Guide {
+    /// Whether somebody has come to the place: near it over the ground, and on its level where
+    /// the way there leads to one. Nobody has before the way was worked out.
+    pub fn is_reached(&self, here: Geodetic, within_m: f64) -> bool {
+        let Some(end) = self.line.last() else {
+            return false;
+        };
+        let is_level =
+            end.height_m == 0.0 || (here.height_m - end.height_m).abs() < OTHER_LEVEL_M * 1.5;
+        is_level && flat_distance_m(here, self.target) <= within_m
+    }
+
     /// What to tell the player: the name, how far and how long.
     pub fn words(&self) -> String {
         let far = if self.length_m < 950.0 {
@@ -405,6 +434,36 @@ mod tests {
         let (name, _) = find("wave", labels.iter(), signs.iter(), here()).unwrap();
         assert_eq!(name, "Blue Wave Cafe");
         assert!(find("zebra", labels.iter(), signs.iter(), here()).is_none());
+    }
+
+    #[test]
+    fn a_place_on_a_deck_is_not_reached_from_the_sand_under_it() {
+        let raised = |kind, points: &[(f64, f64)], heights: &[f32]| {
+            let mut road = road(kind, points);
+            for (point, height_m) in road.points.iter_mut().zip(heights) {
+                point.height_m = *height_m;
+            }
+            road
+        };
+        let sand = raised(RoadKind::Path, &[(0.0, 0.0), (200.0, 0.0)], &[3.0, 3.0]);
+        let deck = raised(RoadKind::Path, &[(60.0, 1.0), (200.0, 1.0)], &[7.5, 7.5]);
+        let steps = raised(
+            RoadKind::Path,
+            &[(60.0, 1.0), (60.0, 9.0), (50.0, 0.0)],
+            &[7.5, 7.5, 3.0],
+        );
+        let roads = [sand, deck, steps];
+        let up =
+            |at: Geodetic, height_m| Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);
+        let target = up(at(150.0, 1.0), 7.5);
+        let guide = plan("Games", roads.iter(), up(here(), 3.0), target, false);
+        assert!(guide.line.iter().any(|at| at.height_m > 7.0));
+        assert!(!guide.is_reached(up(target, 3.0), 12.0));
+        assert!(guide.is_reached(up(target, 7.2), 12.0));
+        assert!(!guide.is_reached(up(here(), 7.2), 12.0));
+        // Where nothing is known of the level, being near is enough.
+        let ground = plan("Bench", roads.iter(), here(), at(150.0, 1.0), false);
+        assert!(ground.is_reached(up(target, 3.0), 12.0));
     }
 
     #[test]

@@ -139,11 +139,27 @@ impl TideRules {
     /// The highest the sea stood in the day before a Julian day, in metres over the zero of
     /// the ground's heights: within a centimetre or two, as it is looked at every half hour.
     pub fn highest_before_m(&self, julian_day: f64) -> f64 {
+        self.levels_before_m(julian_day).fold(f64::MIN, f64::max)
+    }
+
+    /// How far the sea stands above or below everything the tide did in the day before a
+    /// Julian day, in metres: 0 within it, more than 0 when a surge or a tsunami has it higher,
+    /// and less than 0 when it has drawn back. `level_m` is where it stands now.
+    pub fn beyond_m(&self, level_m: f64, julian_day: f64) -> f64 {
+        let (low, high) = self
+            .levels_before_m(julian_day)
+            .fold((f64::MAX, f64::MIN), |(low, high), level| {
+                (low.min(level), high.max(level))
+            });
+        (level_m - high).max(0.0) + (level_m - low).min(0.0)
+    }
+
+    /// Where the sea stood every half hour of the day before a Julian day, in metres.
+    fn levels_before_m(&self, julian_day: f64) -> impl Iterator<Item = f64> + '_ {
         // From one high tide to the same one a day later is 24 hours and 50 minutes.
         const HALF_HOURS: u32 = 50;
         (0..=HALF_HOURS)
-            .map(|before| self.level_at_julian_day_m(julian_day - f64::from(before) / 48.0))
-            .fold(f64::MIN, f64::max)
+            .map(move |before| self.level_at_julian_day_m(julian_day - f64::from(before) / 48.0))
     }
 }
 
@@ -215,5 +231,18 @@ mod tests {
             rules.level_at_julian_day_m(day - f64::from(hour) / 24.0) <= highest + 0.03
         }));
         assert!(highest > rules.mean_m + 0.3);
+    }
+
+    #[test]
+    fn the_tide_alone_is_never_beyond_itself_and_a_surge_is() {
+        let rules = TideRules::default();
+        let day = 2_460_300.25;
+        let (now, high) = (
+            rules.level_at_julian_day_m(day),
+            rules.highest_before_m(day),
+        );
+        assert_eq!(rules.beyond_m(now, day), 0.0);
+        assert!((rules.beyond_m(high + 1.5, day) - 1.5).abs() < 1e-9);
+        assert!(rules.beyond_m(now - 6.0, day) < -3.0);
     }
 }
