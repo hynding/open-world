@@ -662,6 +662,7 @@ struct Player {
     /// The stunts they do and the best they did.
     stunts: stunts::Stunts,
     strike_presses: u32,
+    picture_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
     /// What their lumber goes up as, and the second of play from which they can put up the
@@ -835,6 +836,7 @@ impl Player {
         self.push_presses = input.push_presses;
         self.phone_presses = input.phone_presses;
         self.strike_presses = input.strike_presses;
+        self.picture_presses = input.picture_presses;
     }
 
     /// The share of their usual speed they can move at, 0 to 1: taking
@@ -2693,6 +2695,7 @@ impl PlayServer {
                 stuck: stuck::Stuck::default(),
                 stunts: stunts::Stunts::new(bests),
                 strike_presses: 0,
+                picture_presses: 0,
                 digs_from_s: 0.0,
                 builds: ow_carpentry::PieceKind::Floor,
                 builds_from_s: 0.0,
@@ -4766,7 +4769,8 @@ impl PlayServer {
                         if self.golf.is_striking(peer) {
                             StandIn::Striking
                         } else {
-                            player.fighter.figure(&strike)
+                            let at_work = Self::figure_at_work(player);
+                            at_work.unwrap_or_else(|| player.fighter.figure(&strike))
                         }
                     };
                     *color = self.color_of(player, seconds);
@@ -5301,6 +5305,13 @@ impl ServerModule for PlayServer {
                 {
                     self.push_pressed(peer, input.seen_tick, context);
                 }
+            }
+            let Some(player) = self.players.get_mut(&peer) else {
+                continue;
+            };
+            if input.picture_presses != player.picture_presses {
+                player.picture_presses = input.picture_presses;
+                self.take_picture(peer, &input, context);
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;

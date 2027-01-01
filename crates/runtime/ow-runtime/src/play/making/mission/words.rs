@@ -1,9 +1,37 @@
 //! What is in a mission that is being made, in words for a list.
 
 use ow_scenario::{
-    Effect, Goal, Happening, MissionDraft, Need, Next, Part, Pose, StuntKind, minutes,
+    Effect, Goal, Happening, MissionDraft, Need, Next, Part, Pose, StuntKind, Subject, minutes,
 };
 
+/// The models that an object of a mission can have, by their words in the model library, and
+/// what they are called.
+pub(super) const MODELS: [(&str, &str); 24] = [
+    ("standby-generator", "Standby generator"),
+    ("drinking-fountain", "Drinking fountain"),
+    ("coffee-cart", "Coffee cart"),
+    ("lemonade-stand", "Lemonade stand"),
+    ("fruit-stand", "Fruit stand"),
+    ("phone-booth", "Phone booth"),
+    ("ticket-machine", "Ticket machine"),
+    ("snack-machine", "Snack machine"),
+    ("jukebox", "Jukebox"),
+    ("radio", "Old radio"),
+    ("street-piano", "Street piano"),
+    ("bandstand", "Bandstand"),
+    ("guard-booth", "Guard booth"),
+    ("light-tower", "Light tower"),
+    ("utility-box", "Utility box"),
+    ("pool-pump", "Water pump"),
+    ("large-dish-antenna", "Dish antenna"),
+    ("traffic-light", "Traffic light"),
+    ("balloon-arch", "Balloon arch"),
+    ("beach-tent", "Beach tent"),
+    ("rowing-boat", "Rowing boat"),
+    ("bear-statue", "Statue of a bear"),
+    ("dolphin-fountain", "Dolphin fountain"),
+    ("plaza-fountain", "Plaza fountain"),
+];
 /// The items a mission can have to do with, by their short names and what they are called.
 pub(super) const ITEMS: [(&str, &str); 31] = [
     ("parcel", "Parcel"),
@@ -49,12 +77,35 @@ pub(super) fn item_words(item: &str) -> &str {
     known.map_or(item, |(_, words)| words)
 }
 
+/// What a model is called.
+pub(super) fn model_words(model: &str) -> &str {
+    let known = MODELS.iter().find(|(id, _)| *id == model);
+    known.map_or(model, |(_, words)| words)
+}
+
 fn who(draft: &MissionDraft, person: usize) -> &str {
     draft.people().get(person).map_or("?", |it| &it.name)
 }
 
 fn thing(draft: &MissionDraft, thing: usize) -> &str {
     draft.things().get(thing).map_or("?", |it| &it.name)
+}
+
+fn object(draft: &MissionDraft, object: usize) -> &str {
+    draft.objects().get(object).map_or("?", |it| &it.name)
+}
+
+fn team(draft: &MissionDraft, team: usize) -> &str {
+    draft.teams().get(team).map_or("?", |it| &it.name)
+}
+
+/// What there is a picture of.
+fn subject(draft: &MissionDraft, subject: Subject) -> &str {
+    match subject {
+        Subject::Sight(sight) => draft.sights().get(sight).map_or("?", |it| &it.name),
+        Subject::Member(person) => who(draft, person),
+        Subject::Object(it) => object(draft, it),
+    }
 }
 
 fn dollars(cents: i64) -> String {
@@ -87,6 +138,15 @@ pub(super) fn when_words(draft: &MissionDraft, goal: Goal, item: &str) -> String
         Goal::Drive(_) => "After a drive".to_owned(),
         Goal::Speed(_) => "At that speed".to_owned(),
         Goal::Stunt(..) => "After a stunt".to_owned(),
+        Goal::Seen { member, .. } => format!("If {} sees them", who(draft, member)),
+        Goal::Photo(of) => format!("With a picture of {}", subject(draft, of)),
+        Goal::Repair(it) => format!("With {} mended", object(draft, it)),
+        Goal::Defend { object: it, .. } => format!("With {} kept whole", object(draft, it)),
+        Goal::Ruined(it) => format!("If {} is broken", object(draft, it)),
+        Goal::Direct { .. } => "With the traffic directed".to_owned(),
+        Goal::Score(points) => format!("Once a team has so many points: {points:.0}"),
+        Goal::Leads(it) => format!("If this team is ahead: {}", team(draft, it)),
+        Goal::Tasks(_) => "With all of it done".to_owned(),
         Goal::Look(_) | Goal::Script | Goal::Talk(_) => "Then".to_owned(),
     }
 }
@@ -102,9 +162,16 @@ pub(super) fn amount_words(goal: Goal) -> Option<String> {
         } => {
             format!("Within {within_m:.0} m, for {}", minutes(for_s))
         }
-        Goal::Wait(seconds) | Goal::Sprint(seconds) => format!("For {}", minutes(seconds)),
+        Goal::Wait(seconds)
+        | Goal::Sprint(seconds)
+        | Goal::Seen { for_s: seconds, .. }
+        | Goal::Defend { for_s: seconds, .. } => format!("For {}", minutes(seconds)),
         Goal::Far { beyond_m, .. } => format!("More than {beyond_m:.0} m away"),
-        Goal::Jump(count) | Goal::Have(count) | Goal::Stunt(StuntKind::Flips, count) => {
+        Goal::Jump(count)
+        | Goal::Have(count)
+        | Goal::Score(count)
+        | Goal::Direct { cars: count, .. }
+        | Goal::Stunt(StuntKind::Flips, count) => {
             format!("How many: {count:.0}")
         }
         Goal::Travel(metres)
@@ -156,6 +223,9 @@ pub(super) fn effect_words(draft: &MissionDraft, effect: &Effect) -> String {
         Effect::Weather(None) => "The weather goes its own way".to_owned(),
         Effect::Hour(hour) => format!("It is {}", clock(*hour)),
         Effect::Happen(happening) => event_words(*happening),
+        Effect::Score(points) => format!("Points for their team: {points}"),
+        Effect::Raid(person, it) => format!("{} goes to break {}", of(person), object(draft, *it)),
+        Effect::Break(it) => format!("This breaks: {}", object(draft, *it)),
     }
 }
 

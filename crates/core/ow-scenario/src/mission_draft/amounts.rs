@@ -22,6 +22,8 @@ const FAST_KMH: [f64; 12] = [
 ];
 /// How often or how many.
 const COUNT: [f64; 10] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0];
+/// How many cars to see through a junction.
+const CARS: [f64; 8] = [5.0, 10.0, 15.0, 20.0, 30.0, 40.0, 60.0, 100.0];
 /// How much money, in cents.
 const CENTS: [f64; 11] = [
     100.0, 200.0, 500.0, 1_000.0, 2_000.0, 4_000.0, 6_000.0, 10_000.0, 20_000.0, 50_000.0,
@@ -33,7 +35,7 @@ const KMH: f64 = 3.6;
 const SAME: f64 = 1e-6;
 
 /// The next of a list from a value on, or the one before it. The value itself at either end.
-fn beside(list: &[f64], value: f64, more: bool) -> f64 {
+pub(super) fn beside(list: &[f64], value: f64, more: bool) -> f64 {
     let slack = value.abs() * SAME;
     let next = if more {
         list.iter().find(|it| **it > value + slack)
@@ -48,11 +50,17 @@ pub(super) fn step_goal(goal: Goal, more: bool) -> Option<Goal> {
     let mut goal = goal;
     let (value, list): (&mut f64, &[f64]) = match &mut goal {
         Goal::Reach { within_m, .. } | Goal::Arrive { within_m, .. } => (within_m, &NEAR_M),
-        Goal::Near { for_s, .. } | Goal::Wait(for_s) | Goal::Sprint(for_s) => (for_s, &WAIT_S),
+        Goal::Near { for_s, .. }
+        | Goal::Wait(for_s)
+        | Goal::Sprint(for_s)
+        | Goal::Seen { for_s, .. }
+        | Goal::Defend { for_s, .. } => (for_s, &WAIT_S),
         Goal::Far { beyond_m, .. } => (beyond_m, &AWAY_M),
-        Goal::Jump(count) | Goal::Have(count) | Goal::Stunt(StuntKind::Flips, count) => {
-            (count, &COUNT)
-        }
+        Goal::Jump(count)
+        | Goal::Have(count)
+        | Goal::Score(count)
+        | Goal::Stunt(StuntKind::Flips, count) => (count, &COUNT),
+        Goal::Direct { cars, .. } => (cars, &CARS),
         Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) | Goal::Stunt(_, m) => (m, &FAR_M),
         Goal::Speed(m_s) => {
             *m_s = beside(&FAST_KMH, *m_s * KMH, more) / KMH;
@@ -64,6 +72,11 @@ pub(super) fn step_goal(goal: Goal, more: bool) -> Option<Goal> {
         | Goal::Script
         | Goal::Talk(_)
         | Goal::Harm(_)
+        | Goal::Photo(_)
+        | Goal::Repair(_)
+        | Goal::Ruined(_)
+        | Goal::Leads(_)
+        | Goal::Tasks(_)
         | Goal::Take(_) => return None,
     };
     *value = beside(list, *value, more);
@@ -79,6 +92,9 @@ pub(super) fn step_effect(effect: &mut Effect, more: bool) -> bool {
         }
         Effect::Give(_, count) | Effect::Take(_, count) => {
             *count = beside(&COUNT, f64::from(*count), more) as u32;
+        }
+        Effect::Score(points) => {
+            *points = beside(&COUNT, *points as f64, more) as i64;
         }
         Effect::Hour(hour) => {
             let by = if more { 1.0 } else { -1.0 };

@@ -2305,6 +2305,10 @@ impl EarthViewer {
                     let hour = Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours;
                     let name = photo.name(hour);
                     let kept = self.studio.picture(context, here(), name.clone());
+                    // What it is of may be asked for.
+                    if photo.is_in_hand() && !photo.is_of_self() {
+                        play.controls.takes_picture(photo.lens_rad);
+                    }
                     play.sound.takes_picture();
                     let words = match kept {
                         // The phone keeps it; the other camera makes a file as well.

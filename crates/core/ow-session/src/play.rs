@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 123;
+pub const PLAY_FORMAT_VERSION: u32 = 136;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -280,6 +280,10 @@ pub struct PlayerInput {
     /// How many times the strike control has been pressed: on foot, each
     /// strikes whoever stands just in front; at the legs when crouching.
     pub strike_presses: u32,
+    /// How many pictures the player has taken with their phone of what is before them.
+    pub picture_presses: u32,
+    /// How much such a picture shows from top to bottom, in radians: a long lens shows less.
+    pub lens_rad: f32,
     /// Hold a guard up against blows.
     pub guard: bool,
     /// The server's tick that the player was shown the others at when
@@ -329,6 +333,8 @@ impl PlayerInput {
         w.varint(u64::from(self.push_presses));
         w.varint(u64::from(self.phone_presses));
         w.varint(u64::from(self.strike_presses));
+        w.varint(u64::from(self.picture_presses));
+        w.f32(self.lens_rad);
         w.varint(self.seen_tick);
         w.into_bytes()
     }
@@ -368,6 +374,8 @@ impl PlayerInput {
         let push_presses = presses()?;
         let phone_presses = presses()?;
         let strike_presses = presses()?;
+        let picture_presses = presses()?;
+        let lens_rad = angle(r.f32()?).clamp(0.0, std::f32::consts::PI);
         Ok(Self {
             sequence,
             forward,
@@ -388,6 +396,8 @@ impl PlayerInput {
             push_presses,
             phone_presses,
             strike_presses,
+            picture_presses,
+            lens_rad,
             guard: flags & 8 != 0,
             seen_tick: r.varint()?,
         })
@@ -1346,6 +1356,8 @@ mod tests {
             push_presses: 5,
             phone_presses: 3,
             strike_presses: 7,
+            picture_presses: 8,
+            lens_rad: 0.5,
             guard: true,
             seen_tick: 7_200_123,
         };

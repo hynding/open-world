@@ -668,3 +668,9 @@ core crate, and any exception to the engineering standards.
 | [1570](1570-a-seventh-library-of-models.md) | A seventh library of models, for the unkept and the working parts of a town |
 | [1571](1571-rubbish-stands-behind-the-building-it-is-from.md) | Rubbish stands behind the building it is from |
 | [1590](1590-what-happens-is-told-and-what-goes-on-is-seen.md) | What happens at once is told by the server, and what goes on is worked out from what is shown |
+| [1650](1650-a-mission-has-things-to-do-side-by-side.md) | A mission has things to do side by side |
+| [1651](1651-who-is-followed-looks-round-and-has-to-see-you.md) | Somebody who is followed looks round, and has to see you |
+| [1652](1652-the-server-says-what-a-picture-is-of.md) | The server says what a picture is of |
+| [1653](1653-objects-of-a-mission-are-mended-broken-and-defended.md) | Objects of a mission are mended, broken and defended |
+| [1654](1654-a-player-directs-the-traffic-of-a-junction.md) | A player directs the traffic of a junction |
+| [1655](1655-a-mission-may-have-teams-that-score.md) | A mission may have teams that score |

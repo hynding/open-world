@@ -1,6 +1,7 @@
 //! Reading a scenario from text.
 
-use crate::plot_text::{PlotReader, mission_goal, mission_goal_words};
+use crate::plot_goals::{mission_goal, mission_goal_words};
+use crate::plot_text::PlotReader;
 use crate::{Goal, Medal, Plot, Prop, PropKind, Scenario, Start, Step, Timing};
 use ow_games::StuntKind;
 use ow_rules::RuleSet;

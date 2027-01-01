@@ -698,6 +698,9 @@ pub(super) struct Town {
     /// The numbers of the people who are in a shop to be served by a player.
     customers: Vec<u64>,
     thieves: thieves::Thieves,
+    /// Those whom nobody is blamed for stopping, by their numbers: they are after something
+    /// that a mission has players keep whole.
+    fair_game: std::collections::BTreeSet<u64>,
     /// How people remember what was done to them.
     regard: RegardRules,
     /// How music is played on the streets.
@@ -1069,6 +1072,7 @@ impl Town {
             trade,
             customers: Vec::new(),
             thieves: thieves::Thieves::new(theft),
+            fair_game: std::collections::BTreeSet::new(),
             regard,
             street,
             street_watch: StreetWatch::default(),

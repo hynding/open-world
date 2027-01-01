@@ -493,11 +493,13 @@ pub enum StandIn {
     HeavyHelicopterRunning,
     /// A part that has come off a heavy helicopter, given as one of a car is.
     HeavyHelicopterPart,
+    /// Somebody who directs traffic, with their arms out to both sides.
+    Directing,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 167] = [
+    pub const ALL: [Self; 168] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -665,6 +667,7 @@ impl StandIn {
         Self::HeavyHelicopter,
         Self::HeavyHelicopterRunning,
         Self::HeavyHelicopterPart,
+        Self::Directing,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

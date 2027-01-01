@@ -1,11 +1,15 @@
 //! What there is to choose on each sheet, and what it is called.
 
 use super::words::{
-    ITEMS, amount_words, effect_words, event_words, item_words, lead_words, need_words, next_words,
-    scene_words, when_words,
+    ITEMS, MODELS, amount_words, effect_words, event_words, item_words, lead_words, model_words,
+    need_words, next_words, scene_words, when_words,
 };
-use super::{About, Act, Asks, Desk, Gone, ItemFor, NoteFor, Placed, Sheet, Target, Typed};
-use ow_scenario::{Effect, Goal, Happening, Need, Next, Part, Pose, PropKind, StuntKind};
+use super::{
+    About, Act, Asks, Desk, Gone, ItemFor, NoteFor, ObjectFor, Placed, Sheet, Target, Typed,
+};
+use ow_scenario::{
+    Effect, Goal, Happening, MissionDraft, Need, Next, Part, Pose, PropKind, StuntKind, Subject,
+};
 use ow_weather::WeatherKind;
 
 /// How many choices a sheet has at the most: with what is over and under them they fit the
@@ -22,6 +26,8 @@ const RUN_S: f64 = 10.0;
 const SPEED_M_S: f64 = 50.0 / 3.6;
 /// How many metres a stunt goes on for to begin with.
 const STUNT_M: f64 = 10.0;
+/// How many points a team is to have.
+const POINTS: f64 = 5.0;
 const JUMPS: f64 = 3.0;
 const WAIT_S: f64 = 30.0;
 const TOO_LATE_S: f64 = 120.0;
@@ -63,16 +69,18 @@ fn listed(
 }
 
 /// What something has to be to be done, chosen for a scene, another way on or a happening.
-fn goal_kinds(target: Target) -> Vec<Offer> {
+fn goal_kinds(draft: &MissionDraft, target: Target) -> Vec<Offer> {
     let goal = |words: &str, goal: Goal| act(words, Act::Goal(target, goal, String::new()));
     let stunt = |words: &str, kind: StuntKind, size: f64| goal(words, Goal::Stunt(kind, size));
     let with = |words: &str, about: About| go(words, Sheet::Who(Asks::Goal(target, about), 0));
     let is_scene = matches!(target, Target::NewScene | Target::On(Part::Scene(_)));
+    let is_task = matches!(target, Target::NewTask(_) | Target::On(Part::Task(..)));
     let wait = if is_scene {
         goal("Wait a while", Goal::Wait(WAIT_S))
     } else {
         goal("Time goes by", Goal::Wait(TOO_LATE_S))
     };
+    let object = |words: &str, purpose: ObjectFor| go(words, Sheet::WhatObject(purpose, 0));
     let mut kinds = Vec::new();
     if is_scene {
         kinds.push(with("Talk to somebody", About::Talk));
@@ -80,6 +88,31 @@ fn goal_kinds(target: Target) -> Vec<Offer> {
     kinds.extend([
         act("Come to where you are now", Act::ComeHere(target)),
         go("Pick something up", Sheet::WhatThing(target, 0)),
+    ]);
+    if is_scene {
+        kinds.push(goal("Do several things in any order", Goal::Tasks(0.0)));
+    }
+    kinds.extend([
+        go("Take a picture", Sheet::Picture(target)),
+        object("Mend something", ObjectFor::Mend(target)),
+        object("Keep something whole", ObjectFor::Keep(target)),
+        act("Direct the traffic where you are", Act::DirectHere(target)),
+    ]);
+    if target == Target::NewScene {
+        let words = "Follow somebody unseen to where you are";
+        kinds.push(with(words, About::Follow));
+    }
+    if !is_scene && !is_task {
+        kinds.push(with("Be seen by somebody", About::Seen));
+        kinds.push(object("Something is broken", ObjectFor::Broken(target)));
+    }
+    if !draft.teams().is_empty() {
+        kinds.push(goal("Score for a team", Goal::Score(POINTS)));
+        if !is_task {
+            kinds.push(go("A team is ahead", Sheet::WhatTeam(target)));
+        }
+    }
+    kinds.extend([
         wait,
         goal("Get into a vehicle", Goal::Enter),
         goal("Get out of a vehicle", Goal::Exit),
@@ -119,6 +152,10 @@ fn deeds(target: Target, person: usize) -> Vec<Offer> {
         does("Stays behind", Effect::Stay(person)),
         act("Walks to where you are now", Act::SendHere(target, person)),
         does("Goes away", Effect::Go(person)),
+        go(
+            "Goes to break something",
+            Sheet::WhatObject(ObjectFor::Raid(target, person), 0),
+        ),
         does("Dances", Effect::Pose(person, Pose::Dances)),
         does("Stands still", Effect::Pose(person, Pose::Stands)),
         does("Is grateful", Effect::Thank(person)),
@@ -133,7 +170,11 @@ impl Desk {
         let draft = &self.draft;
         match sheet {
             Sheet::Root => {
-                let cast = draft.people().len() + draft.things().len() + draft.vehicles().len();
+                let cast = draft.people().len()
+                    + draft.things().len()
+                    + draft.vehicles().len()
+                    + draft.sights().len()
+                    + draft.objects().len();
                 let ends = draft.endings().len() + draft.failures().len();
                 vec![
                     go(
@@ -225,7 +266,11 @@ impl Desk {
                     Some(Effect::Happen(happening)) => happening.size().is_some(),
                     Some(effect) => matches!(
                         effect,
-                        Effect::Pay(_) | Effect::Give(..) | Effect::Take(..) | Effect::Hour(_)
+                        Effect::Pay(_)
+                            | Effect::Give(..)
+                            | Effect::Take(..)
+                            | Effect::Hour(_)
+                            | Effect::Score(_)
                     ),
                     None => return Vec::new(),
                 };
@@ -306,7 +351,92 @@ impl Desk {
                     format!("Vehicles: {}", draft.vehicles().len()),
                     Sheet::Vehicles,
                 ),
+                go(
+                    format!("Sights to take pictures of: {}", draft.sights().len()),
+                    Sheet::Sights(0),
+                ),
+                go(
+                    format!(
+                        "Objects to mend or to keep whole: {}",
+                        draft.objects().len()
+                    ),
+                    Sheet::Objects(0),
+                ),
+                act(
+                    if draft.teams().is_empty() {
+                        "Two teams that score: no"
+                    } else {
+                        "Two teams that score: yes"
+                    },
+                    Act::Teams,
+                ),
             ],
+            Sheet::Sights(from) => {
+                let all = (0..)
+                    .zip(draft.sights())
+                    .map(|(sight, it)| go(it.name.clone(), Sheet::Sight(sight)));
+                let add = act(
+                    "Add what is where you are now",
+                    Act::Type(Typed::NewSight(None)),
+                );
+                listed(all.collect(), from, vec![add], Sheet::Sights)
+            }
+            Sheet::Sight(sight) => vec![
+                act("Call it otherwise", Act::Type(Typed::Sight(sight))),
+                act(
+                    "Have it be where you are now",
+                    Act::Here(Placed::Sight(sight)),
+                ),
+                act("It is larger", Act::MoreSight(sight, true)),
+                act("It is smaller", Act::MoreSight(sight, false)),
+                act("Take it out", Act::Out(Gone::Sight(sight))),
+            ],
+            Sheet::Objects(from) => {
+                let all = (0..)
+                    .zip(draft.objects())
+                    .map(|(object, it)| go(it.name.clone(), Sheet::Object(object)));
+                let add = go("Put something new before you", Sheet::ObjectKinds(None, 0));
+                listed(all.collect(), from, vec![add], Sheet::Objects)
+            }
+            Sheet::Object(object) => {
+                let Some(it) = draft.objects().get(object) else {
+                    return Vec::new();
+                };
+                let broken = if it.broken {
+                    "Broken from the start: yes"
+                } else {
+                    "Broken from the start: no"
+                };
+                let needs = it.needs.as_deref().map_or("nothing", item_words);
+                vec![
+                    act("Call it otherwise", Act::Type(Typed::Object(object))),
+                    act("Put it before you", Act::Here(Placed::Object(object))),
+                    act(broken, Act::Broken(object)),
+                    go(
+                        format!("What it takes to mend it: {needs}"),
+                        Sheet::WhatItem(ItemFor::Mend(object), 0),
+                    ),
+                    act("Take it out", Act::Out(Gone::Object(object))),
+                ]
+            }
+            Sheet::Tasks(scene, from) => {
+                let all = (0..)
+                    .zip(draft.tasks(scene))
+                    .map(|(task, it)| go(it.text.clone(), Sheet::Task(scene, task)));
+                let add = go("Add a task", Sheet::GoalKinds(Target::NewTask(scene), 0));
+                let again = |from| Sheet::Tasks(scene, from);
+                listed(all.collect(), from, vec![add], again)
+            }
+            Sheet::Task(scene, task) => {
+                let part = Part::Task(scene, task);
+                vec![
+                    act("Say it otherwise", Act::Type(Typed::Task(scene, task))),
+                    self.goal_offer(part),
+                    self.effects_offer(part),
+                    self.needs_offer(part),
+                    act("Take it out", Act::Out(Gone::Task(scene, task))),
+                ]
+            }
             Sheet::People(from) => {
                 let all = (0..)
                     .zip(draft.people())
@@ -388,7 +518,7 @@ impl Desk {
         let draft = &self.draft;
         match sheet {
             Sheet::GoalKinds(target, from) => {
-                listed(goal_kinds(target), from, Vec::new(), |from| {
+                listed(goal_kinds(draft, target), from, Vec::new(), |from| {
                     Sheet::GoalKinds(target, from)
                 })
             }
@@ -420,6 +550,7 @@ impl Desk {
                     ItemFor::Thing(target) => {
                         Some(act("Something small that shines", Act::Thing(target, None)))
                     }
+                    ItemFor::Mend(object) => Some(act("Nothing", Act::MendWith(object, None))),
                     _ => None,
                 };
                 let items = ITEMS.iter().map(|(id, words)| {
@@ -431,6 +562,7 @@ impl Desk {
                             ItemFor::Have(target) => Act::Goal(target, Goal::Have(1.0), item),
                             ItemFor::Give(target) => Act::Effect(target, Effect::Give(item, 1)),
                             ItemFor::Take(target) => Act::Effect(target, Effect::Take(item, 1)),
+                            ItemFor::Mend(object) => Act::MendWith(object, Some(id)),
                             ItemFor::Need(part) => Act::Need(part, Need::Item(item, 1)),
                         },
                     )
@@ -490,12 +622,65 @@ impl Desk {
                 listed(kinds.chain([own]).collect(), from, Vec::new(), again)
             }
             Sheet::Events(target, from) => {
-                let all = Happening::ALL
-                    .iter()
+                let breaks = (!draft.objects().is_empty()).then(|| {
+                    let purpose = ObjectFor::Breaks(target);
+                    go("Something breaks", Sheet::WhatObject(purpose, 0))
+                });
+                let scores = (!draft.teams().is_empty())
+                    .then(|| act("Their team scores", Act::Effect(target, Effect::Score(1))));
+                let all = (Happening::ALL.iter())
                     .map(|it| act(event_words(*it), Act::Effect(target, Effect::Happen(*it))));
+                let all = breaks.into_iter().chain(scores).chain(all);
                 let again = |from| Sheet::Events(target, from);
                 listed(all.collect(), from, Vec::new(), again)
             }
+            Sheet::Picture(target) => vec![
+                go("Of a sight", Sheet::WhatSight(target, 0)),
+                go(
+                    "Of somebody",
+                    Sheet::Who(Asks::Goal(target, About::Picture), 0),
+                ),
+                go(
+                    "Of an object",
+                    Sheet::WhatObject(ObjectFor::Picture(target), 0),
+                ),
+            ],
+            Sheet::WhatSight(target, from) => {
+                let all = (0..).zip(draft.sights()).map(|(sight, it)| {
+                    let goal = Goal::Photo(Subject::Sight(sight));
+                    act(it.name.clone(), Act::Goal(target, goal, String::new()))
+                });
+                let add = act(
+                    "Add what is where you are now",
+                    Act::Type(Typed::NewSight(Some(target))),
+                );
+                let again = |from| Sheet::WhatSight(target, from);
+                listed(all.collect(), from, vec![add], again)
+            }
+            Sheet::WhatObject(purpose, from) => {
+                let all = (0..)
+                    .zip(draft.objects())
+                    .map(|(object, it)| act(it.name.clone(), Act::WithObject(purpose, object)));
+                let add = go(
+                    "Put something new before you",
+                    Sheet::ObjectKinds(Some(purpose), 0),
+                );
+                let again = |from| Sheet::WhatObject(purpose, from);
+                listed(all.collect(), from, vec![add], again)
+            }
+            Sheet::ObjectKinds(purpose, from) => {
+                let all = (MODELS.iter()).map(|(id, words)| act(*words, Act::Object(purpose, id)));
+                let again = |from| Sheet::ObjectKinds(purpose, from);
+                listed(all.collect(), from, Vec::new(), again)
+            }
+            Sheet::WhatTeam(target) => (0..)
+                .zip(draft.teams())
+                .map(|(team, it)| {
+                    let goal = Act::Goal(target, Goal::Leads(team), String::new());
+                    act(it.name.clone(), goal)
+                })
+                .take(MOST)
+                .collect(),
             Sheet::Notes(purpose, from) => {
                 let notes = draft.marks().into_iter();
                 let all = notes.map(|word| (word.clone(), Self::with_note(purpose, word)));
@@ -576,6 +761,12 @@ impl Desk {
                 offers.push(self.leads_offer(part));
             }
         }
+        if matches!(step.goal, Goal::Tasks(_)) {
+            let tasks = step.tasks.len();
+            offers.insert(0, go(format!("Tasks: {tasks}"), Sheet::Tasks(scene, 0)));
+            // What there is to do is in the tasks.
+            offers.remove(1);
+        }
         let ways = step.ways.len();
         offers.push(go(format!("Other ways on: {ways}"), Sheet::Ways(scene)));
         offers.push(go("Try, move or throw away", Sheet::SceneMore(scene)));
@@ -591,7 +782,10 @@ impl Desk {
             offers.push(act("Some more", Act::MoreGoal(part, true)));
             offers.push(act("Some less", Act::MoreGoal(part, false)));
         }
-        if matches!(goal, Goal::Reach { .. } | Goal::Arrive { .. }) {
+        if matches!(
+            goal,
+            Goal::Reach { .. } | Goal::Arrive { .. } | Goal::Direct { .. }
+        ) {
             let here = Act::Here(Placed::Goal(part));
             offers.push(act("Where you are now", here));
         }
@@ -735,6 +929,36 @@ impl Desk {
                     like.unwrap_or_default().to_owned(),
                 )
             }
+            Sheet::Sights(_) => heading("Sights", "To be in a picture"),
+            Sheet::Sight(sight) => {
+                let it = draft.sights().get(sight);
+                (
+                    it.map_or(String::new(), |it| it.name.clone()),
+                    it.map_or(String::new(), |it| {
+                        format!("About {:.0} m large, from the ground up", it.size_m)
+                    }),
+                )
+            }
+            Sheet::Objects(_) => heading("Objects", "To be mended or kept whole"),
+            Sheet::Object(object) => {
+                let it = draft.objects().get(object);
+                (
+                    it.map_or(String::new(), |it| it.name.clone()),
+                    it.map_or(String::new(), |it| model_words(&it.model).to_owned()),
+                )
+            }
+            Sheet::Tasks(number, _) => (
+                scene(number),
+                "Several players share them out among each other".to_owned(),
+            ),
+            Sheet::Task(number, task) => {
+                let it = draft.tasks(number).get(task);
+                let amount = it.and_then(|it| amount_words(it.goal));
+                (
+                    it.map_or(String::new(), |it| it.text.clone()),
+                    amount.unwrap_or_else(|| "In any order with the others".to_owned()),
+                )
+            }
             Sheet::Vehicles => heading("Vehicles", "They stand ready for whoever plays it"),
             Sheet::Vehicle(vehicle) => {
                 let kind = draft
@@ -750,14 +974,22 @@ impl Desk {
             Sheet::Ending(ending) => (lead_words(draft, Next::End(ending)), String::new()),
             Sheet::Failure(failure) => (lead_words(draft, Next::Fail(failure)), String::new()),
             Sheet::GoalKinds(target, _) => match target {
-                Target::NewScene | Target::On(Part::Scene(_)) => {
+                Target::NewScene
+                | Target::NewTask(_)
+                | Target::On(Part::Scene(_) | Part::Task(..)) => {
                     heading("What is there to do?", "Stand where it is to be")
                 }
                 _ => heading("When does it come about?", "Stand where it is to be"),
             },
             Sheet::Who(..) => heading("Who?", "Choose one"),
             Sheet::Does(_, number, _) => (person(number).to_owned(), "What do they do?".to_owned()),
-            Sheet::WhatThing(..) | Sheet::WhatItem(..) => heading("What?", "Choose one"),
+            Sheet::Picture(_) => heading("A picture of what?", "Choose one"),
+            Sheet::ObjectKinds(..) => heading("What?", "It stands before you then"),
+            Sheet::WhatTeam(_) => heading("Which team?", "Choose one"),
+            Sheet::WhatThing(..)
+            | Sheet::WhatItem(..)
+            | Sheet::WhatSight(..)
+            | Sheet::WhatObject(..) => heading("What?", "Choose one"),
             Sheet::EffectKinds(_) => heading("What happens?", "Choose one"),
             Sheet::Money(_) => heading("Money", "How much is said after that"),
             Sheet::Items(_) => heading("Something changes hands", "Which way?"),

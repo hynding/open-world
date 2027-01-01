@@ -530,8 +530,8 @@ fn every_sheet_of_a_mission_has_room_on_a_phone() {
     let mission = player.workshop.shelf.as_ref().unwrap().scenarios[0].clone();
     // Every line of every sheet, as far down as new ones come.
     let mut seen = std::collections::BTreeSet::new();
-    let mut ways = vec![Vec::<usize>::new()];
-    while let Some(way) = ways.pop() {
+    let mut ways = std::collections::VecDeque::from([Vec::<usize>::new()]);
+    while let Some(way) = ways.pop_front() {
         player.workshop = Workshop::default();
         player.with(|workshop, _, _| {
             let draft = MissionDraft::of(&mission).unwrap();
@@ -571,4 +571,65 @@ fn what_somebody_did_becomes_a_mission() {
     assert!(!player.workshop.is_following());
     player.choose("Scenes: 1");
     player.choose("Scene 1: Go where the marker is.");
+}
+
+#[test]
+fn a_mission_has_things_to_mend_to_photograph_and_to_do_side_by_side() {
+    let mut player = Player::new();
+    player.workshop.open();
+    player.choose_all(&["Make a mission from here", "People, things and"]);
+    player.choose("Two teams that score: no");
+    player.choose("Objects to mend or to keep whole: 0");
+    player.choose_all(&["Put something new", "Standby generator", "Broken from"]);
+    player.choose_all(&["What it takes to mend it: nothing", "More", "More"]);
+    player.choose("Repair kit");
+    assert_eq!(player.lines()[5], "4 What it takes to mend it: Repair kit");
+    player.back(3);
+
+    player.choose_all(&["Scenes: 0", "Add a scene", "Do several things"]);
+    assert_eq!(player.lines()[2], "1 Tasks: 0");
+    player.choose_all(&["Tasks: 0", "Add a task", "Mend something"]);
+    player.choose("the standby generator");
+    assert_eq!(player.lines()[0], "Mend the standby generator.");
+    player.choose_all(&["What happens then: 0", "Something else happens"]);
+    player.choose_all(&["Something happens around", "Their team scores"]);
+    assert_eq!(player.lines()[0], "Points for their team: 1");
+    player.back(3);
+    player.walk_to(40.0);
+    player.choose_all(&["Add a task", "Take a picture", "Of a sight"]);
+    player.write("Add what is where", "the big wheel");
+    assert_eq!(player.lines()[0], "Take a picture of the big wheel.");
+    player.back(1);
+    player.choose_all(&["Add a task", "Direct the traffic"]);
+    assert_eq!(player.lines()[1], "How many: 10");
+    player.back(3);
+
+    player.walk_to(90.0);
+    player.choose_all(&["Add a scene", "More", "Follow somebody unseen"]);
+    player.write("Put somebody new", "ann");
+    assert_eq!(player.lines()[1], "Follow Ann without being seen.");
+    player.choose("Other ways on: 2");
+    let ways = player.lines();
+    assert_eq!(
+        ways[2],
+        "1 If Ann sees them: It goes wrong: They saw that you follow them"
+    );
+    player.back(3);
+    assert_eq!(player.lines()[1], "It hangs together. Try it");
+    let (scenario, _) = player.tries(true);
+    assert_eq!(scenario.steps[0].tasks.len(), 3);
+    assert_eq!(
+        (scenario.plot.teams.len(), scenario.plot.sights.len()),
+        (2, 1)
+    );
+    assert_eq!(
+        scenario.plot.objects[0].needs.as_deref(),
+        Some("repair-kit")
+    );
+    assert!(scenario.steps[0].effects.len() == 1, "Ann sets out");
+
+    // Nothing that a scene is about is taken out, and no team that has to score.
+    player.choose_all(&["People, things and", "Objects to mend", "the standby"]);
+    player.choose("Take it out");
+    assert_eq!(player.lines()[1], "A scene is about it: change that first");
 }

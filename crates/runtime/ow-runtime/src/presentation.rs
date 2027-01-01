@@ -780,6 +780,7 @@ impl Presenter {
                     | StandIn::Strumming
                     | StandIn::Dancing
                     | StandIn::Filming
+                    | StandIn::Directing
                     | StandIn::Climbing
                     | StandIn::Vaulting
                     | StandIn::Crouching

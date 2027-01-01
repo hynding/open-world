@@ -1,7 +1,9 @@
 //! Following a player through a scenario.
 
+mod tasks;
+
 use crate::timing::minutes;
-use crate::{Effect, Goal, Leaves, Need, Next, Outcome, Scenario, Talk};
+use crate::{Effect, Goal, Leaves, Need, Next, Outcome, Scenario, Subject, Talk};
 use ow_games::StuntKind;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,6 +19,13 @@ const FAILURE_FOR_S: f64 = 6.0;
 
 /// Distances from here up are told in kilometres, in metres.
 const KILOMETRES_FROM_M: f64 = 1_000.0;
+
+/// How fast somebody who saw a player who follows them thinks no more of it, as a share of how
+/// fast they grew suspicious.
+const FORGETS_SHARE: f64 = 0.4;
+/// How far from where a mission has a player direct the traffic the junction may be that they
+/// do it at, in metres.
+const JUNCTION_M: f64 = 60.0;
 
 /// The eight compass directions, clockwise from north.
 const COMPASS: [&str; 8] = [
@@ -92,6 +101,10 @@ pub enum ScenarioEvent {
     Ended(usize),
     /// A mission was dropped before it ended.
     Left,
+    /// What a mission does from here on was brought about by this one of those who are on it:
+    /// 0 for whoever took it on, and the friends from 1 in the order they are told of in
+    /// [`Runner::see_friends`].
+    By(usize),
 }
 
 /// What is known of a member of a mission's cast.
@@ -106,6 +119,8 @@ pub struct KnownMember {
     pub harmed: bool,
     /// Whether they went along with the player and were left behind.
     pub lost: bool,
+    /// Whether they have the player or a friend who is on it as well in sight.
+    pub sees: bool,
 }
 
 /// What a mission has to know of its world.
@@ -132,21 +147,56 @@ pub struct Checkpoint {
     pub come_about: BTreeSet<usize>,
     /// How long it had been on, in seconds.
     pub on_for_s: f64,
+    /// Which of the tasks of its step had been done.
+    pub tasks: BTreeSet<usize>,
+    /// How whole each object was that was not as at the start, from 0 to 1.
+    pub objects: BTreeMap<usize, f64>,
+    /// The points of each team, where any had been scored.
+    pub scores: Vec<i64>,
+    /// Who of its cast was after which object.
+    pub raids: BTreeMap<usize, usize>,
+    /// Who of those had given up.
+    pub routed: BTreeSet<usize>,
 }
 
 /// What something that came about and how long a mission was on are kept under among the words
 /// that were noted. No word of a mission has a colon.
 const KEPT_WHEN: &str = "when:";
 const KEPT_FOR: &str = "for:";
+/// The same for tasks that were done, objects, points, and who was after what.
+const KEPT_TASK: &str = "task:";
+const KEPT_OBJECT: &str = "object:";
+const KEPT_SCORE: &str = "score:";
+const KEPT_RAID: &str = "raid:";
+const KEPT_ROUTED: &str = "routed:";
+
+/// Two numbers with a colon between them, such as `3:0.5`.
+fn pair<T: std::str::FromStr>(words: &str) -> Option<(usize, T)> {
+    let (one, other) = words.split_once(':')?;
+    Some((one.parse().ok()?, other.parse().ok()?))
+}
 
 impl Checkpoint {
     /// What was noted by then in words to keep, with what came about and how long it was on.
     pub fn kept_words(&self) -> Vec<String> {
         let whens = (self.come_about.iter()).map(|when| format!("{KEPT_WHEN}{when}"));
         let on_for = (self.on_for_s > 0.0).then(|| format!("{KEPT_FOR}{:.1}", self.on_for_s));
+        let tasks = self.tasks.iter().map(|it| format!("{KEPT_TASK}{it}"));
+        let objects = self.objects.iter();
+        let objects = objects.map(|(it, whole)| format!("{KEPT_OBJECT}{it}:{whole:.3}"));
+        let scores = self.scores.iter().enumerate();
+        let scores = scores.map(|(team, points)| format!("{KEPT_SCORE}{team}:{points}"));
+        let raids = self.raids.iter();
+        let raids = raids.map(|(who, object)| format!("{KEPT_RAID}{who}:{object}"));
+        let routed = self.routed.iter().map(|who| format!("{KEPT_ROUTED}{who}"));
         (self.marks.iter().cloned())
             .chain(whens)
             .chain(on_for)
+            .chain(tasks)
+            .chain(objects)
+            .chain(scores)
+            .chain(raids)
+            .chain(routed)
             .collect()
     }
 
@@ -163,6 +213,20 @@ impl Checkpoint {
             } else if let Some(on_for) = word.strip_prefix(KEPT_FOR) {
                 let on_for_s = on_for.parse().ok().filter(|s: &f64| s.is_finite());
                 checkpoint.on_for_s = on_for_s.unwrap_or(0.0).max(0.0);
+            } else if let Some(task) = word.strip_prefix(KEPT_TASK) {
+                checkpoint.tasks.extend(task.parse::<usize>());
+            } else if let Some(object) = word.strip_prefix(KEPT_OBJECT) {
+                let whole = pair::<f64>(object).filter(|(_, it)| it.is_finite());
+                checkpoint.objects.extend(whole);
+            } else if let Some(score) = word.strip_prefix(KEPT_SCORE) {
+                // They are kept in the order of the teams.
+                checkpoint
+                    .scores
+                    .extend(pair::<i64>(score).map(|(_, points)| points));
+            } else if let Some(raid) = word.strip_prefix(KEPT_RAID) {
+                checkpoint.raids.extend(pair::<usize>(raid));
+            } else if let Some(who) = word.strip_prefix(KEPT_ROUTED) {
+                checkpoint.routed.extend(who.parse::<usize>());
             } else {
                 checkpoint.marks.insert(word);
             }
@@ -207,6 +271,20 @@ pub struct Runner {
     known: Known,
     /// What friends who are on it as well were seen to do last.
     friends: Vec<Observation>,
+    /// The team of the player and then of each friend, by its number.
+    sides: Vec<usize>,
+    /// How far each of the tasks of the step in progress is done, and which are.
+    tasks: Vec<f64>,
+    tasks_done: BTreeSet<usize>,
+    /// Which task the player and then each friend is told of.
+    given: Vec<Option<usize>>,
+    /// How whole each of the mission's objects is, from 0 to 1.
+    objects: Vec<f64>,
+    scores: Vec<i64>,
+    raids: BTreeMap<usize, usize>,
+    routed: BTreeSet<usize>,
+    /// What was done since the last tick that only the world can tell.
+    deeds: tasks::Deeds,
 }
 
 /// The distance over the ground between two places, each a latitude and a
@@ -264,7 +342,17 @@ impl Runner {
             whens: Vec::new(),
             come_about: BTreeSet::new(),
             caught_up: Vec::new(),
+            sides: Vec::new(),
+            tasks: Vec::new(),
+            tasks_done: BTreeSet::new(),
+            given: Vec::new(),
+            objects: Vec::new(),
+            scores: Vec::new(),
+            raids: BTreeMap::new(),
+            routed: BTreeSet::new(),
+            deeds: tasks::Deeds::default(),
         };
+        runner.objects = runner.objects_at(&Checkpoint::default());
         if let Some(step) = taken_up {
             runner.catch_up(step);
         }
@@ -276,29 +364,38 @@ impl Runner {
         let Some(route) = self.scenario.route_to(step) else {
             return;
         };
-        let mut checkpoint = Checkpoint {
-            step,
-            ..Checkpoint::default()
-        };
         for (step, leaves) in &route {
-            let step = self.scenario.steps.get(*step);
-            match (leaves, step.map(|step| step.goal)) {
-                (Leaves::Done, Some(Goal::Take(thing))) => {
-                    checkpoint.taken.insert(thing);
+            let Some(step) = self.scenario.steps.get(*step) else {
+                continue;
+            };
+            match leaves {
+                Leaves::Done => {
+                    let tasks = step.tasks.iter().map(|task| task.goal);
+                    for goal in std::iter::once(step.goal).chain(tasks) {
+                        match goal {
+                            Goal::Take(thing) => {
+                                self.taken.insert(thing);
+                            }
+                            Goal::Repair(object) => {
+                                if let Some(whole) = self.objects.get_mut(object) {
+                                    *whole = 1.0;
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
                 }
-                (Leaves::When(when), _) => {
-                    checkpoint.come_about.insert(*when);
+                Leaves::When(when) => {
+                    self.come_about.insert(*when);
                 }
                 _ => {}
             }
         }
         self.caught_up = self.scenario.done_on(&route);
-        checkpoint
-            .marks
-            .extend(self.caught_up.iter().filter_map(|effect| match effect {
-                Effect::Mark(word) => Some(word.clone()),
-                _ => None,
-            }));
+        for effect in self.caught_up.clone() {
+            self.note(&effect, 0);
+        }
+        let checkpoint = Checkpoint { step, ..self.now() };
         self.go_on_from(checkpoint);
     }
 
@@ -329,6 +426,11 @@ impl Runner {
             taken: self.taken.clone(),
             come_about: self.come_about.clone(),
             on_for_s: self.clock_s,
+            tasks: self.tasks_done.clone(),
+            objects: self.changed_objects(),
+            scores: self.scores.clone(),
+            raids: self.raids.clone(),
+            routed: self.routed.clone(),
         }
     }
 
@@ -340,17 +442,15 @@ impl Runner {
     /// Whether this of the mission's things has been picked up, and whether
     /// the step in progress is about it.
     pub fn thing(&self, thing: usize) -> (bool, bool) {
-        let step = self.scenario.steps.get(self.step);
-        let is_asked = step.is_some_and(|step| {
-            step.goal == Goal::Take(thing)
-                || step.ways.iter().any(|way| way.goal == Goal::Take(thing))
-        });
+        let is_asked = self.asks(Goal::Take(thing));
         (self.taken.contains(&thing), is_asked)
     }
 
-    /// The player picks up this of the mission's things.
-    pub fn pick_up(&mut self, thing: usize) {
+    /// One of those who are on the mission picks up this of its things: 0 for whoever took it
+    /// on, and their friends from 1.
+    pub fn pick_up(&mut self, thing: usize, by: usize) {
         self.taken.insert(thing);
+        self.deeds.took.insert(thing, by);
     }
 
     /// Tells the runner how the mission's world stands.
@@ -361,8 +461,11 @@ impl Runner {
     /// Tells the runner what friends who are on the mission as well do. Where one of them
     /// comes to a place, gets into a vehicle or is near somebody, it counts for all. How far
     /// or how long somebody goes is counted for the player alone.
-    pub fn see_friends(&mut self, friends: Vec<Observation>) {
+    ///
+    /// `sides` has the team of the player and then of each friend, by its number.
+    pub fn see_friends(&mut self, friends: Vec<Observation>, sides: Vec<usize>) {
         self.friends = friends;
+        self.sides = sides;
     }
 
     /// Whether what an answer asks for is there.
@@ -408,21 +511,22 @@ impl Runner {
         };
         let (next, effects) = (given.next, given.effects.clone());
         self.failure = None;
-        self.go_on(next, effects)
+        self.go_on(next, effects, 0)
     }
 
     /// Leaves the step in progress of a mission for another.
-    fn go_on(&mut self, next: Option<Next>, effects: Vec<Effect>) -> Vec<ScenarioEvent> {
+    /// `by` is who brought that about, for the points.
+    fn go_on(&mut self, next: Option<Next>, effects: Vec<Effect>, by: usize) -> Vec<ScenarioEvent> {
         let mut events = vec![ScenarioEvent::StepDone(self.step)];
-        let mut is_kept = !effects.is_empty();
-        self.marks
-            .extend(effects.iter().filter_map(|effect| match effect {
-                Effect::Mark(word) => Some(word.clone()),
-                _ => None,
-            }));
+        let had_tasks = self.tasks_needed() > 0;
+        let mut is_kept = !effects.is_empty() || had_tasks;
+        for effect in &effects {
+            self.note(effect, by);
+        }
         events.extend(effects.into_iter().map(ScenarioEvent::Does));
         self.progress = 0.0;
         self.ways.clear();
+        self.forget_tasks();
         match next.unwrap_or(Next::Step(self.step + 1)) {
             Next::Step(step) => {
                 self.step = step;
@@ -460,24 +564,36 @@ impl Runner {
         self.whens.clear();
         self.progress = 0.0;
         self.ways.clear();
+        self.forget_tasks();
+        self.tasks_done.clone_from(&self.checkpoint.tasks);
+        self.objects = self.objects_at(&self.checkpoint);
+        self.scores.clone_from(&self.checkpoint.scores);
+        self.raids.clone_from(&self.checkpoint.raids);
+        self.routed.clone_from(&self.checkpoint.routed);
         self.ending = None;
         self.ended_for_s = 0.0;
         for member in &mut self.known.cast {
-            (member.harmed, member.lost) = (false, false);
+            (member.harmed, member.lost, member.sees) = (false, false, false);
         }
     }
 
     /// Where the step in progress puts a marker for everybody to see: its
     /// place, but not somebody who is followed.
     pub fn marker(&self) -> Option<(f64, f64)> {
-        let is_followed = match self.scenario.steps.get(self.step)?.goal {
+        self.marker_for(0)
+    }
+
+    /// The same for one of those who are on a mission: 0 for whoever took it on, and their
+    /// friends from 1. Each is shown the way to their own task.
+    pub fn marker_for(&self, who: usize) -> Option<(f64, f64)> {
+        let is_followed = match self.goal_for(who)? {
             Goal::Arrive { member, .. } | Goal::Near { member, .. } | Goal::Talk(member) => {
                 self.known.cast.get(member).is_some_and(|known| known.goes)
             }
             Goal::Take(_) => true,
             _ => false,
         };
-        let (latitude_deg, longitude_deg, _) = self.target().filter(|_| !is_followed)?;
+        let (latitude_deg, longitude_deg, _) = self.target_for(who).filter(|_| !is_followed)?;
         Some((latitude_deg, longitude_deg))
     }
 
@@ -517,7 +633,22 @@ impl Runner {
     /// Where the step in progress asks the player to go: a latitude and a
     /// longitude in degrees, and how near counts, in metres.
     pub fn target(&self) -> Option<(f64, f64, f64)> {
-        match self.scenario.steps.get(self.step)?.goal {
+        self.target_for(0)
+    }
+
+    /// The same for one of those who are on a mission, as [`Self::marker_for`] counts them.
+    pub fn target_for(&self, who: usize) -> Option<(f64, f64, f64)> {
+        self.target_of(self.goal_for(who)?)
+    }
+
+    /// Where a goal asks somebody to go.
+    fn target_of(&self, goal: Goal) -> Option<(f64, f64, f64)> {
+        let plot = &self.scenario.plot;
+        let object_at = |object: usize| {
+            let object = plot.objects.get(object)?;
+            Some((object.latitude_deg, object.longitude_deg, 0.0))
+        };
+        match goal {
             Goal::Reach {
                 latitude_deg,
                 longitude_deg,
@@ -538,7 +669,21 @@ impl Runner {
                 }) => Some((*latitude_deg, *longitude_deg, 0.0)),
                 _ => Some((latitude_deg, longitude_deg, within_m)),
             },
-            Goal::Talk(member) | Goal::Near { member, .. } => {
+            Goal::Photo(Subject::Sight(sight)) => {
+                let sight = plot.sights.get(sight)?;
+                Some((sight.latitude_deg, sight.longitude_deg, 0.0))
+            }
+            Goal::Photo(Subject::Object(object))
+            | Goal::Repair(object)
+            | Goal::Defend { object, .. } => object_at(object),
+            Goal::Direct {
+                latitude_deg,
+                longitude_deg,
+                ..
+            } => Some((latitude_deg, longitude_deg, 0.0)),
+            Goal::Talk(member)
+            | Goal::Near { member, .. }
+            | Goal::Photo(Subject::Member(member)) => {
                 let known = self.known.cast.get(member).and_then(|known| known.at);
                 let (latitude_deg, longitude_deg) = known.or_else(|| {
                     let member = self.scenario.plot.cast.get(member)?;
@@ -596,6 +741,11 @@ impl Runner {
     /// degrees: the step's text, how far off and which way its place is,
     /// and the clock.
     pub fn told(&self, latitude_deg: f64, longitude_deg: f64) -> String {
+        self.told_to(0, latitude_deg, longitude_deg)
+    }
+
+    /// The same for one of those who are on a mission, as [`Self::marker_for`] counts them.
+    pub fn told_to(&self, who: usize, latitude_deg: f64, longitude_deg: f64) -> String {
         let here = (latitude_deg, longitude_deg);
         if let Some(outcome) = self.outcome {
             let medal = outcome
@@ -623,7 +773,11 @@ impl Runner {
             return told;
         }
         told.push_str(&step.text);
-        if let Some((latitude_deg, longitude_deg, _)) = self.target() {
+        if let Some(task) = self.task_words(who) {
+            told.push(' ');
+            told.push_str(&task);
+        }
+        if let Some((latitude_deg, longitude_deg, _)) = self.target_for(who) {
             let there = (latitude_deg, longitude_deg);
             told.push_str(&format!(
                 " ({} {})",
@@ -642,6 +796,7 @@ impl Runner {
         if let Some(left_s) = self.left_s() {
             told.push_str(&format!("  {} left", minutes(left_s.ceil())));
         }
+        told.push_str(&self.standing_words(who));
         told
     }
 
@@ -706,6 +861,10 @@ impl Runner {
             Goal::Speed(m_s) => m_s,
             Goal::Near { for_s, .. } => for_s,
             Goal::Have(count) => count,
+            Goal::Defend { for_s, .. } | Goal::Seen { for_s, .. } => for_s,
+            Goal::Direct { cars, .. } => cars,
+            Goal::Score(points) => points,
+            Goal::Tasks(_) => return self.tasks_share(),
             Goal::Enter
             | Goal::Exit
             | Goal::Reach { .. }
@@ -715,6 +874,10 @@ impl Runner {
             | Goal::Arrive { .. }
             | Goal::Far { .. }
             | Goal::Harm(_)
+            | Goal::Photo(_)
+            | Goal::Repair(_)
+            | Goal::Ruined(_)
+            | Goal::Leads(_)
             | Goal::Take(_) => 1.0,
         };
         (self.progress / needed.max(f64::EPSILON)).clamp(0.0, 1.0)
@@ -722,6 +885,12 @@ impl Runner {
 
     /// Takes in one tick of what the player did.
     pub fn observe(&mut self, seen: &Observation) -> Vec<ScenarioEvent> {
+        let events = self.take_in(seen);
+        self.deeds = tasks::Deeds::default();
+        events
+    }
+
+    fn take_in(&mut self, seen: &Observation) -> Vec<ScenarioEvent> {
         let mut events = Vec::new();
         let was = self.was;
         self.was = seen.activity;
@@ -758,6 +927,10 @@ impl Runner {
         if let Goal::Reach { .. } = step.goal {
             self.lingers &= self.is_at_target((seen.latitude_deg, seen.longitude_deg));
         }
+        events.extend(self.do_tasks((seen, was)));
+        let Some(step) = self.scenario.steps.get(self.step) else {
+            return events;
+        };
         let mut progress = self.progress;
         let done =
             self.is_done((step.goal, &step.function), &mut progress, (seen, was)) && !self.lingers;
@@ -811,15 +984,13 @@ impl Runner {
             match next {
                 // The rest waits for the next tick: they may be somewhere else by then.
                 Some(next) => {
-                    events.extend(self.go_on(Some(next), effects));
+                    events.extend(self.go_on(Some(next), effects, 0));
                     break;
                 }
                 None => {
-                    self.marks
-                        .extend(effects.iter().filter_map(|effect| match effect {
-                            Effect::Mark(word) => Some(word.clone()),
-                            _ => None,
-                        }));
+                    for effect in &effects {
+                        self.note(effect, 0);
+                    }
                     events.extend(effects.into_iter().map(ScenarioEvent::Does));
                 }
             }
@@ -838,8 +1009,9 @@ impl Runner {
             return Vec::new();
         };
         if done {
-            let (next, effects) = (step.next, step.effects.clone());
-            return self.go_on(next, effects);
+            let (next, effects, goal) = (step.next, step.effects.clone(), step.goal);
+            let by = self.done_by(goal, seen.0);
+            return self.go_on(next, effects, by);
         }
         let mut ways = std::mem::take(&mut self.ways);
         ways.resize(step.ways.len(), 0.0);
@@ -848,11 +1020,12 @@ impl Runner {
         for (way, progress) in step.ways.iter().zip(&mut ways) {
             let is_done = self.is_done((way.goal, &way.function), progress, seen);
             if is_done && taken.is_none() {
-                taken = Some((way.next, way.effects.clone()));
+                taken = Some((way.next, way.effects.clone(), way.goal));
             }
         }
-        if let Some((next, effects)) = taken {
-            return self.go_on(Some(next), effects);
+        if let Some((next, effects, goal)) = taken {
+            let by = self.done_by(goal, seen.0);
+            return self.go_on(Some(next), effects, by);
         }
         // Nobody goes on with a player who harms them or leaves them behind,
         // unless the step says what comes of it.
@@ -866,6 +1039,7 @@ impl Runner {
                 (_, true) => Some(format!("You left {} behind.", member.name)),
                 _ => None,
             });
+        let reason = reason.or_else(|| self.lost_object());
         self.ways = ways;
         reason
             .and_then(|reason| self.fail(&reason))
@@ -962,6 +1136,54 @@ impl Runner {
             } => from_m(who).is_some_and(|away_m| away_m > beyond_m),
             Goal::Harm(who) => member(who).harmed,
             Goal::Take(thing) => self.taken.contains(&thing),
+            Goal::Seen { member: who, for_s } => {
+                // They forget again what they only caught a glimpse of.
+                let by = if member(who).sees {
+                    dt
+                } else {
+                    -dt * FORGETS_SHARE
+                };
+                *progress = (*progress + by).max(0.0);
+                *progress >= for_s
+            }
+            Goal::Photo(subject) => self.deeds.pictured.iter().any(|(it, _)| *it == subject),
+            Goal::Repair(object) => {
+                *progress = self.whole(object);
+                *progress >= 1.0
+            }
+            Goal::Defend { object, for_s } => {
+                let mut after = (self.raids.iter()).filter(|(_, it)| **it == object);
+                let is_over = self.raids.values().any(|it| *it == object)
+                    && after.all(|(who, _)| self.routed.contains(who));
+                let is_whole = self.whole(object) > 0.0;
+                if is_whole {
+                    *progress += dt;
+                }
+                is_whole && (*progress >= for_s || is_over)
+            }
+            Goal::Ruined(object) => self.whole(object) <= 0.0,
+            Goal::Direct {
+                latitude_deg,
+                longitude_deg,
+                cars,
+            } => {
+                let here = (latitude_deg, longitude_deg);
+                let through = self.deeds.cars.iter();
+                let through = through.filter(|(at, ..)| distance_m(*at, here) <= JUNCTION_M);
+                *progress += through.map(|(_, cars, _)| f64::from(*cars)).sum::<f64>();
+                *progress >= cars
+            }
+            Goal::Score(points) => {
+                let most = self.scores.iter().max().copied().unwrap_or(0);
+                *progress = (most as f64).max(0.0);
+                *progress >= points
+            }
+            Goal::Leads(team) => {
+                let points = |team: usize| self.scores.get(team).copied().unwrap_or(0);
+                let mut others = (0..self.scenario.plot.teams.len()).filter(|it| *it != team);
+                others.all(|other| points(team) > points(other))
+            }
+            Goal::Tasks(_) => self.tasks_done.len() >= self.tasks_needed(),
             Goal::Have(count) => {
                 *progress = f64::from(self.known.items.get(item).copied().unwrap_or(0));
                 *progress >= count
@@ -1251,20 +1473,20 @@ mod tests {
         let text = text.replace(" on_foot", "");
         let mut runner = Runner::new(Scenario::parse(&text).unwrap());
         assert!(runner.observe(&at(34.02)).is_empty());
-        runner.see_friends(vec![at(34.0101)]);
+        runner.see_friends(vec![at(34.0101)], vec![0, 0]);
         assert_eq!(runner.observe(&at(34.02)), [ScenarioEvent::StepDone(0)]);
         let drives = Observation {
             activity: Activity::Driving,
             ..at(34.0101)
         };
-        runner.see_friends(vec![drives]);
+        runner.see_friends(vec![drives], vec![0, 0]);
         assert_eq!(runner.observe(&at(34.02)), [ScenarioEvent::StepDone(1)]);
         // How far somebody walks is their own.
         let walks = Observation {
             moved_m: 5.0,
             ..at(34.02)
         };
-        runner.see_friends(vec![walks]);
+        runner.see_friends(vec![walks], vec![0, 0]);
         assert!(runner.observe(&at(34.02)).is_empty());
         assert!(!runner.observe(&walks).is_empty());
     }
