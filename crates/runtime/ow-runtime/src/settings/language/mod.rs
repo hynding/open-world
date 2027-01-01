@@ -11,7 +11,7 @@ use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use ow_session::PlayerStatus;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// The phrases in Spanish.
 const SPANISH: &str = include_str!("es.phrases");
@@ -88,19 +88,55 @@ impl Language {
         }
     }
 
-    fn book(self) -> Option<&'static Phrasebook> {
-        static BOOKS: [OnceLock<Phrasebook>; 2] = [const { OnceLock::new() }; 2];
-        let [spanish, arabic] = &BOOKS;
-        match self {
-            Self::English => None,
-            Self::Spanish => Some(spanish.get_or_init(|| Phrasebook::read(SPANISH))),
-            Self::Arabic => Some(arabic.get_or_init(|| Phrasebook::read(ARABIC))),
-        }
+    /// A line of the game in this language, by the game's own book alone.
+    pub fn line(self, text: &str) -> String {
+        static BOOKS: OnceLock<Phrasebooks> = OnceLock::new();
+        BOOKS.get_or_init(Phrasebooks::default).line(self, text)
+    }
+}
+
+/// The books of phrases that a player reads by: the game's own, and what the world they are in
+/// adds for its missions, its guides and its places.
+///
+/// A copy reads from the same books. A book is read when something is first looked up in it.
+#[derive(Debug, Clone, Default)]
+pub struct Phrasebooks {
+    added: Vec<(Language, Arc<str>)>,
+    read: Arc<[OnceLock<Phrasebook>; 2]>,
+}
+
+impl PartialEq for Phrasebooks {
+    fn eq(&self, other: &Self) -> bool {
+        self.added == other.added
+    }
+}
+
+impl Phrasebooks {
+    /// The same books with more phrases in one of them, a line `ENGLISH = SAID` for each.
+    /// English has no book, so that what is added to it is never looked at.
+    pub fn with(mut self, language: Language, phrases: &str) -> Self {
+        self.added.push((language, phrases.into()));
+        self.read = Arc::default();
+        self
     }
 
-    /// A line of the game in this language.
-    pub fn line(self, text: &str) -> String {
-        self.book()
+    fn book(&self, language: Language) -> Option<&Phrasebook> {
+        let [spanish, arabic] = &*self.read;
+        let (book, own) = match language {
+            Language::English => return None,
+            Language::Spanish => (spanish, SPANISH),
+            Language::Arabic => (arabic, ARABIC),
+        };
+        Some(book.get_or_init(|| {
+            let added = self.added.iter().filter(|(of, _)| *of == language);
+            let added = added.flat_map(|(_, phrases)| phrases.lines());
+            Phrasebook::read(own.lines().chain(added))
+        }))
+    }
+
+    /// A line of the game in a language.
+    pub fn line(&self, language: Language, text: &str) -> String {
+        self.book(language)
             .and_then(|book| book.say(text, 0))
             .unwrap_or_else(|| text.to_owned())
     }
@@ -110,14 +146,16 @@ impl Language {
 #[derive(Debug, Default)]
 pub(crate) struct Interpreter {
     language: Language,
+    books: Phrasebooks,
     said: RefCell<HashMap<String, String>>,
 }
 
 impl Interpreter {
-    /// Speaks a language from now on.
-    pub(crate) fn speak(&mut self, language: Language) {
-        if self.language != language {
+    /// Speaks a language from now on, by these books.
+    pub(crate) fn speak(&mut self, language: Language, books: &Phrasebooks) {
+        if self.language != language || self.books != *books {
             self.language = language;
+            self.books.clone_from(books);
             self.said.get_mut().clear();
         }
     }
@@ -135,7 +173,7 @@ impl Interpreter {
         if remembered.len() >= REMEMBERED {
             remembered.clear();
         }
-        let said = self.language.line(line);
+        let said = self.books.line(self.language, line);
         remembered.insert(std::mem::replace(line, said.clone()), said);
     }
 
@@ -216,11 +254,11 @@ struct Phrasebook {
 }
 
 impl Phrasebook {
-    fn read(text: &str) -> Self {
+    fn read<'a>(lines: impl Iterator<Item = &'a str>) -> Self {
         let mut whole = HashMap::new();
         let mut patterns = Vec::new();
         let mut twins: Vec<[&str; 4]> = Vec::new();
-        for line in text.lines() {
+        for line in lines {
             if line.starts_with('#') {
                 continue;
             }
