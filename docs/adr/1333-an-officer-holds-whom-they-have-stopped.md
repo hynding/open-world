@@ -14,6 +14,7 @@ The plan wants police who take hold of people and do not strike them.
 - **Nine jumps break free.** That is held against them as driving on is, and the same officer is
   after them again a moment later.
 - **Nobody is struck or hurt by an officer**, whatever a player does.
+- **Nobody strikes somebody an officer holds.** They could not guard themselves.
 
 ## Consequences
 

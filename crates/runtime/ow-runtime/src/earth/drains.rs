@@ -13,6 +13,9 @@ use ow_terrain::CaveNear;
 const LOOKS_EVERY_M: f64 = 0.08;
 /// The farthest the camera looks for a wall, in metres.
 const LOOKS_M: f64 = 12.0;
+/// How far the camera keeps from the walls and the ceiling, so that it does not see through
+/// them, in metres.
+const KEEPS_OFF_M: f32 = 0.24;
 /// How far a drain reaches into its chambers, so that there is no gap between, in metres.
 const INTO_CHAMBER_M: f32 = 0.5;
 
@@ -63,6 +66,24 @@ impl Piece {
         let placed = self.placed();
         let off = (at - placed.translation).as_vec3();
         placed.rotation.inverse().rotate(off)
+    }
+
+    /// Whether the camera has room at a place in it: farther from the walls than the place
+    /// itself need be. On the rungs there is none to keep.
+    fn takes_camera(&self, at: DVec3) -> bool {
+        let own = self.own(at);
+        let Some((floor_m, up_m)) = self.room_at(own) else {
+            return false;
+        };
+        let is_clear = match self {
+            Self::Chamber(..) if own.y > CHAMBER_HIGH_M as f32 => true,
+            Self::Chamber(..) => {
+                let out_m = (own.x * own.x + own.z * own.z).sqrt();
+                out_m < CHAMBER_M as f32 - KEEPS_OFF_M
+            }
+            Self::Drain(_, wide_m, ..) => own.x.abs() < wide_m * 0.5 - KEEPS_OFF_M,
+        };
+        is_clear && own.y > floor_m + 0.1 && own.y < floor_m + up_m - KEEPS_OFF_M
     }
 
     fn holds(&self, at: DVec3) -> bool {
@@ -132,7 +153,10 @@ impl DrainLayer {
         let steps = (far_m / LOOKS_EVERY_M).ceil() as u32;
         (1..=steps)
             .map(|step| (f64::from(step) * LOOKS_EVERY_M).min(far_m))
-            .find(|gone_m| !self.holds(from + way * *gone_m))
+            .find(|gone_m| {
+                let at = from + way * *gone_m;
+                !self.pieces.iter().any(|piece| piece.takes_camera(at))
+            })
             .map(|gone_m| gone_m - LOOKS_EVERY_M)
     }
 
@@ -233,7 +257,7 @@ mod tests {
         let head = at(0.0, 1.5, -20.0);
         assert_eq!(drains.wall_between(head, at(0.0, 1.7, -16.0)), None);
         let aside_m = drains.wall_between(head, at(4.0, 1.5, -20.0)).unwrap();
-        assert!((0.6..0.95).contains(&aside_m), "{aside_m}");
+        assert!((0.4..0.7).contains(&aside_m), "{aside_m}");
         let floor_m = drains.floor_m(head).unwrap();
         assert!((floor_m - 25.8).abs() < 0.01, "{floor_m}");
         // On the street over it nothing of this is there.

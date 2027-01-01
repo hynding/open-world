@@ -55,6 +55,8 @@ const TUNNEL_REACH_M: f32 = 24.0;
 const DRAINS_WITHIN_M: f64 = 150.0;
 const DRAIN_LIGHTS: usize = 5;
 const DRAIN_LUMENS: f32 = 2_200.0;
+/// How many times as much they give by day, to an eye that is used to daylight.
+const DRAIN_DAY_TIMES: f32 = 400.0;
 const DRAIN_REACH_M: f32 = 22.0;
 const TUNNEL_COLOR: [f32; 3] = [1.0, 0.88, 0.7];
 /// How far under a lamp of a tunnel its light starts, in metres.
@@ -291,7 +293,7 @@ impl StreetLamps {
             .into_iter())
         .map(|lamp| LightDesc {
             kind: LightKind::Point {
-                power_lumens: DRAIN_LUMENS * (1.0 + (TUNNEL_DAY_TIMES - 1.0) * bright(sky)),
+                power_lumens: DRAIN_LUMENS * (1.0 + (DRAIN_DAY_TIMES - 1.0) * bright(sky)),
                 range_m: DRAIN_REACH_M,
             },
             color: TUNNEL_COLOR,

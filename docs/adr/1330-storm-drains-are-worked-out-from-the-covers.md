@@ -17,8 +17,8 @@ nothing of what is under them, and a tunnel cut into the terrain would mean new 
   over.
 - **Only the client of whoever is below draws the drains**, near them, with lamps of their own; the
   sky, the rain and the street are left out as in a tunnel.
-- **Heavy rain floods them**: nobody climbs down, and whoever is below is washed out at the nearest
-  ladder for the price of a wet purse. Now and then somebody's purse lies in a chamber.
+- **Heavy rain floods them**: nobody climbs down, and whoever is below wades slowly and is told to
+  go to the nearest ladder. Now and then somebody's purse lies in a chamber.
 
 ## Consequences
 
