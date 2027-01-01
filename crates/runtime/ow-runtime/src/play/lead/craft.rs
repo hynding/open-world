@@ -22,8 +22,8 @@ use ow_math::{DQuat, DVec3, Quat, Vec3};
 use ow_rules::{RuleError, RuleSet};
 use ow_session::{PlayerActivity, PlayerInput, PlayerStatus};
 use ow_vehicles::{
-    Bike, BikeControls, BikeRules, Boat, BoatControls, Build, Dinghy, DinghyControls, Flight,
-    Footing, GroundRules, JetSki, Pace, Paddleboard, Parts, Sub, SubControls, Windsurfer,
+    Bike, BikeControls, BikeRules, Boat, BoatControls, Build, Dinghy, DinghyControls, Footing,
+    GroundRules, JetSki, Pace, Paddleboard, Parts, Sub, SubControls, Weight, Windsurfer,
 };
 use std::collections::VecDeque;
 
@@ -246,6 +246,25 @@ pub(crate) fn bike_controls(input: &PlayerInput) -> BikeControls {
     }
 }
 
+/// Whether something on wheels leaves the ground over a hump and goes on one wheel.
+pub(crate) fn flies(wheels: Wheels) -> bool {
+    matches!(
+        wheels,
+        Wheels::Motorcycle | Wheels::DirtBike | Wheels::Bicycle
+    )
+}
+
+/// What a rider does with their weight: the key for crouching puts it back, the one for
+/// sprinting forward.
+pub(crate) fn weight_of(input: &PlayerInput) -> Weight {
+    let controls = bike_controls(input);
+    Weight {
+        back: key(input.crouch) - key(input.sprint),
+        throttle: controls.throttle,
+        brake: controls.brake,
+    }
+}
+
 /// What a rider's keys ask of a horse: as of a motorcycle, but that the key for jumping
 /// has it jump instead of holding it back.
 pub(crate) fn reins(input: &PlayerInput) -> BikeControls {
@@ -293,8 +312,6 @@ enum Shadow {
         bike: Bike,
         position: DVec3,
         wheels: Wheels,
-        /// How it is off the ground, if it can be.
-        flight: Flight,
     },
     /// Someone hanging on a line, by their feet.
     Swinging {
@@ -456,14 +473,11 @@ impl Shadow {
                 let mut bike = Bike::new(heading_rad);
                 bike.speed_m_s = speed_m_s;
                 bike.lean_rad = bank_rad;
+                bike.flight.nose_rad = pitch_rad;
                 Self::Bike {
                     bike,
                     position,
                     wheels,
-                    flight: Flight {
-                        nose_rad: pitch_rad,
-                        ..Flight::default()
-                    },
                 }
             }
             PlayerActivity::Swinging => Self::Swinging {
@@ -542,7 +556,7 @@ impl Shadow {
                 bank_rad,
             ) => (boat.heading_rad, *pitch_rad, *bank_rad),
             Self::Sub(sub) => (sub.heading_rad, 0.0, 0.0),
-            Self::Bike { bike, flight, .. } => (bike.heading_rad, flight.nose_rad, bike.lean_rad),
+            Self::Bike { bike, .. } => (bike.heading_rad, bike.flight.nose_rad, bike.lean_rad),
         }
     }
 
@@ -597,14 +611,9 @@ impl Shadow {
                 sub.speed_m_s += along;
                 sub.climb_m_s += faster.y;
             }
-            Self::Bike {
-                bike,
-                position,
-                flight,
-                ..
-            } => {
+            Self::Bike { bike, position, .. } => {
                 *position = at;
-                flight.nose_rad = to.1;
+                bike.flight.nose_rad = to.1;
                 bike.heading_rad = to.0;
                 bike.lean_rad = to.2;
                 bike.speed_m_s = (bike.speed_m_s + along).max(0.0);
@@ -713,14 +722,16 @@ impl Shadow {
                 bike,
                 position,
                 wheels,
-                flight,
             } => {
-                if flight.is_up {
+                let weight = weight_of(input);
+                if bike.flight.is_up {
                     // It goes on as it left the ground.
                     let level = bike.velocity() * dt;
-                    *position += DVec3::new(level.x, flight.climb_m_s * dt, level.z);
+                    *position += DVec3::new(level.x, level.y, level.z);
+                    let flight = &mut bike.flight;
                     flight.climb_m_s -= rules.nature.gravity_m_s2 * dt;
                     position.y = position.y.max(around.floor_m);
+                    let _ = flight.tilt(dt, (0.0, bike.speed_m_s, false), &weight, &rules.stunts);
                     return;
                 }
                 let moving = match wheels {
@@ -751,6 +762,10 @@ impl Shadow {
                     let moving = moving.over(footing);
                     bike.step(dt, &moving, &controls, around.slope, &rules.nature)
                 };
+                if flies(*wheels) {
+                    let seen = (around.slope, bike.speed_m_s, false);
+                    let _ = bike.flight.tilt(dt, seen, &weight, &rules.stunts);
+                }
                 *position += DVec3::new(east, around.slope * east.hypot(south), south);
             }
             Self::Swinging {
@@ -1021,8 +1036,9 @@ impl CraftLead {
         if let Shadow::Plane { rigging, .. } = &mut shadow {
             *rigging = rigging_of(status);
         }
-        if let Shadow::Bike { wheels, flight, .. } = &mut shadow {
-            flight.is_up = *wheels == Wheels::DirtBike && status.above_m > LEAPS_FROM_M;
+        if let Shadow::Bike { wheels, bike, .. } = &mut shadow {
+            let flight = &mut bike.flight;
+            flight.is_up = flies(*wheels) && status.above_m > LEAPS_FROM_M;
             flight.climb_m_s = f64::from(status.climb_m_s);
         }
         if let Shadow::Swinging { rope, velocity, .. } = &mut shadow

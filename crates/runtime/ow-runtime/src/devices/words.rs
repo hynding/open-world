@@ -33,7 +33,8 @@ fn key_pressed(word: &str) -> Option<Key> {
     }
 }
 
-/// The letters a prompt says to press, as in "Press E to get out, Q to be there at once".
+/// The letters a prompt says to press, as in "Press E to get out, Q to be there at once" and "C
+/// with E to sleep in the car".
 pub(super) fn letters_in(prompt: &str) -> impl Iterator<Item = (&str, Key)> {
     let words = || prompt.split(' ');
     let before = std::iter::once("").chain(words());
@@ -41,7 +42,9 @@ pub(super) fn letters_in(prompt: &str) -> impl Iterator<Item = (&str, Key)> {
     before
         .zip(words())
         .zip(after)
-        .filter(|((before, _), after)| matches!(*before, "Press" | "press") || *after == "to")
+        .filter(|((before, _), after)| {
+            matches!(*before, "Press" | "press") || matches!(*after, "to" | "with")
+        })
         .filter_map(|((_, word), _)| {
             let letter = word.trim_end_matches([',', '.', ';', ':']);
             Some((letter, key_named(letter)?))
@@ -171,6 +174,8 @@ mod tests {
         let letters = |prompt: &'static str| letters_in(prompt).map(|it| it.0).collect::<Vec<_>>();
         let cab = "To the pier: 1.2 km. Press E to get out, Q to be there at once";
         assert_eq!(letters(cab), ["E", "Q"]);
+        let car = "Press E to get out, or C with E to sleep in the car";
+        assert_eq!(letters(car), ["E", "C", "E"]);
         assert_eq!(
             letters("Dip the bucket in water. Press F to wind it in"),
             ["F"]

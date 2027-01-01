@@ -36,7 +36,7 @@ mod homes;
 mod households;
 mod indoors;
 mod knock;
-mod law;
+pub(super) mod law;
 mod lookout;
 mod mail;
 mod mail_trucks;

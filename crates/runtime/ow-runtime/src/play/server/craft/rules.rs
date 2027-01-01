@@ -13,7 +13,7 @@ use ow_rules::{RuleError, RuleSet};
 use ow_vehicles::{
     BicycleRules, BikeRules, BoatRules, Build, DinghyRules, DirtBikeRules, DockRules, Handling,
     HorseRules, JetSkiRules, KayakRules, PaddleboardRules, PartRules, Parts, ScooterRules,
-    SkateRules, SkateboardRules, SubRules, WindsurferRules,
+    SkateRules, SkateboardRules, StuntRules, SubRules, WindsurferRules,
 };
 use ow_weather::Weather;
 
@@ -42,6 +42,7 @@ pub(crate) struct GearRules {
     pub(crate) kayak: KayakRules,
     pub(crate) bike: BikeRules,
     pub(crate) dirt_bike: DirtBikeRules,
+    pub(crate) stunts: StuntRules,
     pub(crate) bicycle: BicycleRules,
     pub(crate) scooter: ScooterRules,
     pub(crate) dock: DockRules,
@@ -81,6 +82,7 @@ impl GearRules {
                 kayak: KayakRules::arcade(),
                 bike: BikeRules::arcade(),
                 dirt_bike: DirtBikeRules::arcade(),
+                stunts: StuntRules::default(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
                 dock: DockRules::default(),
@@ -113,6 +115,7 @@ impl GearRules {
                 kayak: KayakRules::realistic(),
                 bike: BikeRules::realistic(),
                 dirt_bike: DirtBikeRules::realistic(),
+                stunts: StuntRules::default(),
                 bicycle: BicycleRules::default(),
                 scooter: ScooterRules::default(),
                 dock: DockRules::default(),
@@ -299,6 +302,7 @@ impl GearRules {
         self.sub.apply(rules)?;
         self.parts.apply(rules)?;
         self.nature.apply(rules)?;
+        self.stunts.apply(rules)?;
         self.bicycle.apply(rules)?;
         self.scooter.apply(rules)?;
         self.dock.apply(rules)?;
@@ -316,6 +320,7 @@ impl GearRules {
             self.canopy.rule_set(),
             self.jetpack.rule_set(),
             self.grapple.rule_set(),
+            self.stunts.rule_set(),
             self.plane.rule_set(),
             self.floats.rule_set(),
             self.jet.rule_set(),

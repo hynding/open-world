@@ -13,7 +13,7 @@ use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Vec3};
 use ow_session::NetId;
-use ow_vehicles::{Bike, Flight, GOLF_CART_PAINTS, Paddleboard};
+use ow_vehicles::{Bike, GOLF_CART_PAINTS, Paddleboard};
 
 /// How near a player comes before what waits in a yard is put out, in metres.
 const PUT_OUT_WITHIN_M: f64 = 250.0;
@@ -278,10 +278,7 @@ impl PlayServer {
     ) -> Option<NetId> {
         let ground_m = (self.ground).height_m(spot.latitude_rad, spot.longitude_rad)?;
         let craft = match yard.kind {
-            YardKind::DirtBikes => Craft::DirtBike {
-                bike: Bike::new(yard.heading_rad),
-                flight: Flight::default(),
-            },
+            YardKind::DirtBikes => Craft::DirtBike(Bike::new(yard.heading_rad)),
             YardKind::Kayaks => {
                 let sea_m = self.config.ocean.level_m();
                 Craft::Kayak(Paddleboard::new(DVec3::Y * sea_m, yard.heading_rad))

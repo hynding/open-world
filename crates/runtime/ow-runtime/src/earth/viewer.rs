@@ -4420,6 +4420,10 @@ impl ClientModule for EarthViewer {
             if turned_round {
                 Hud::mirror(&mut own, text_scale - 1.0);
             }
+            if self.play.is_some() {
+                let told = own.iter().chain(context.on_screen);
+                super::pins::clear_of_told(&mut widgets, told, (wide_px, high_px));
+            }
             widgets.append(&mut own);
             let mut interface = UiFrame {
                 widgets,
@@ -4480,8 +4484,8 @@ impl ClientModule for EarthViewer {
         let is_clear = weather.is_some_and(|weather| weather.cloud_cover < CLEAR_COVER);
         let is_photo = !self.map_on && self.roam.style() == MapStyle::Satellite;
         self.globe_clouds.update(
-            context.ports,
-            Geodetic::from_ecef(eye).height_m,
+            (context.ports, &mut self.inbox),
+            Geodetic::from_ecef(eye),
             world_s,
             is_photo && !is_clear,
         );

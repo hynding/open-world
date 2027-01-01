@@ -104,7 +104,7 @@ impl PlayServer {
                 } => 7,
                 Craft::Boat(_) | Craft::Helicopter { .. } => 3,
                 Craft::Bike(_)
-                | Craft::DirtBike { .. }
+                | Craft::DirtBike(_)
                 | Craft::JetSki(_)
                 | Craft::Plane { .. }
                 | Craft::Sub(_) => 1,

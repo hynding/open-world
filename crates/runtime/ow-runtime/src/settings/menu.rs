@@ -1059,8 +1059,8 @@ impl Menu {
                 // to be put right.
                 *settings = Settings {
                     look: settings.look,
-                    books: settings.books.clone(),
                     character: settings.character.take(),
+                    books: settings.books.clone(),
                     first_steps: std::mem::take(&mut settings.first_steps),
                     ..Settings::default()
                 };

@@ -14,7 +14,7 @@ use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_scenario::{Prop, PropKind, Scenario, ScenarioEvent};
 use ow_session::{Appearance, AttemptStatus, Finish, NetId, PrimitiveShape};
-use ow_vehicles::{Bike, Boat, Dinghy, Flight, JetSki, Paddleboard, Windsurfer};
+use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Paddleboard, Windsurfer};
 
 /// How often the markers are looked over, in ticks.
 const MARKERS_EVERY_TICKS: u64 = 30;
@@ -231,10 +231,7 @@ impl PlayServer {
                 (Craft::Kayak(kayak), sea_m)
             }
             _ if ground_m < sea_m => return None,
-            PropKind::DirtBike => {
-                let (bike, flight) = (Bike::new(heading), Flight::default());
-                (Craft::DirtBike { bike, flight }, ground_m)
-            }
+            PropKind::DirtBike => (Craft::DirtBike(Bike::new(heading)), ground_m),
             PropKind::Motorcycle => (Craft::Bike(Bike::new(heading)), ground_m),
             PropKind::Bicycle => (Craft::Cycle(Bike::new(heading)), ground_m),
             PropKind::Helicopter | PropKind::HeavyHelicopter => {

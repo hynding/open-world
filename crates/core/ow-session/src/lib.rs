@@ -70,7 +70,8 @@ pub use keepsake::{
     read_horizon, read_look, read_weather, write_horizon, write_look, write_weather,
 };
 pub use lasting::{
-    KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_MARKS, MAX_KEPT_PETS, MAX_KEPT_PLAYERS,
+    KEPT_STUNTS, KeptBearing, KeptMark, KeptPet, KeptPlayer, KeptStunts, MAX_KEPT_MARKS,
+    MAX_KEPT_PETS, MAX_KEPT_PLAYERS,
 };
 pub use laws::{LAWS_FORMAT_VERSION, LAWS_MAGIC, MOST_ASKED_BYTES, Wanted, WorldLaws};
 pub use lets::{LETS_FORMAT_VERSION, LETS_MAGIC, ShopLets};

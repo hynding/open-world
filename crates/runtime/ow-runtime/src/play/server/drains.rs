@@ -314,6 +314,11 @@ impl PlayServer {
         nearest.map(|(_, cover)| cover)
     }
 
+    /// Whether a player stands on an iron cover they could lift.
+    pub(super) fn stands_on_a_cover(&self, player: &Player) -> bool {
+        self.cover_under(player).is_some()
+    }
+
     /// What the use control would do on an iron cover, or below.
     pub(super) fn drain_prompt(&self, player: &Player) -> Option<String> {
         if let Some(On::Drain(below)) = player.at_play.map(|play| play.on) {

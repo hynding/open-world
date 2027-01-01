@@ -584,13 +584,6 @@ core crate, and any exception to the engineering standards.
 | [1300](1300-nobody-reaches-through-a-wall.md) | Nobody reaches through a wall to what stands outside |
 | [1301](1301-what-is-at-hand-comes-before-an-aircraft.md) | What is at hand comes before an aircraft some metres away |
 | [1310](1310-festivals-playgrounds-and-rips-are-heard.md) | Stations, playgrounds, festivals, coast sirens and rip currents have sounds |
-| [1340](1340-a-lift-lets-people-out-before-it-goes-on.md) | A lift lets people out before it goes on |
-| [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
-| [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |
-| [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |
-| [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
-| [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
-| [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
 | [1320](1320-collision-shapes-are-worked-out-by-an-errand.md) | Collision shapes are worked out by an errand |
 | [1321](1321-meshes-come-ready-for-the-renderer-from-an-errand.md) | Meshes come ready for the renderer from an errand |
 | [1322](1322-the-ground-under-the-eye-is-asked-for-at-once.md) | The ground under the eye is asked for all at once |
@@ -602,16 +595,26 @@ core crate, and any exception to the engineering standards.
 | [1334](1334-a-phone-has-no-signal-under-the-ground.md) | A phone has no signal under the ground or in a storm |
 | [1335](1335-dust-devils-are-the-same-for-the-server.md) | Dust devils are worked out by the server as well |
 | [1336](1336-solar-tables-lie-on-wide-flat-roofs.md) | Solar tables lie on wide flat roofs |
-| [1370](1370-old-houses-come-down-and-new-ones-go-up.md) | Old houses come down and new ones go up over the years, following from the day |
-| [1371](1371-each-festival-has-its-own-food-and-games.md) | Each festival has its own food, throwing booths and something to guess |
-| [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |
-| [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
-| [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
+| [1340](1340-a-lift-lets-people-out-before-it-goes-on.md) | A lift lets people out before it goes on |
+| [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
+| [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |
+| [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |
 | [1350](1350-a-mesh-can-hang-on-bones.md) | A mesh can hang on bones, and the runtime says where they are |
 | [1351](1351-players-look-like-characters-of-mods.md) | Players can look like characters that mods bring |
 | [1352](1352-pictures-may-stay-in-blocks.md) | Pictures in KTX2 files may stay in the blocks a graphics card reads |
 | [1353](1353-files-of-other-programs-come-through-the-import-port.md) | Files of other programs come in through the import port, and only into the tools |
 | [1354](1354-the-mod-maker-works-out-what-is-solid.md) | What is brought in becomes a mod, and its solids are worked out |
+| [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
+| [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
+| [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1370](1370-old-houses-come-down-and-new-ones-go-up.md) | Old houses come down and new ones go up over the years, following from the day |
+| [1371](1371-each-festival-has-its-own-food-and-games.md) | Each festival has its own food, throwing booths and something to guess |
+| [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |
+| [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
+| [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
+| [1390](1390-names-give-way-to-what-a-player-is-told.md) | The names of streets and shops give way to what a player is told |
+| [1410](1410-stunts-come-from-how-a-thing-rides.md) | Stunts come from how a thing rides, and are measured beside it |
+| [1411](1411-trouble-in-the-streets-uses-what-is-there.md) | Trouble in the streets uses the drivers, crews and figures that are there |
 | [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |
 | [1440](1440-wheels-fold-and-flaps-come-down.md) | A jet, a heavy helicopter, wheels that fold and flaps |
 | [1441](1441-loads-on-a-line-stay-bodies.md) | What a helicopter lifts stays a body in the physics |

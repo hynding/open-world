@@ -75,6 +75,8 @@ pub(super) struct Toll {
     pub(super) shoved: Vec<(BodyId, DVec3)>,
     /// What its engine gave, in watts.
     pub(super) power_w: f64,
+    /// How much higher than its place it is shown, in metres.
+    pub(super) lift_m: f64,
 }
 
 /// What a craft that is ridden on the ground goes on.
@@ -85,7 +87,7 @@ fn wheels_of(craft: &Craft) -> Wheels {
         Craft::Skateboard(_) => Wheels::Skateboard,
         Craft::Skates(_) => Wheels::Skates,
         Craft::Horse { .. } => Wheels::Hooves,
-        Craft::DirtBike { .. } => Wheels::DirtBike,
+        Craft::DirtBike(_) => Wheels::DirtBike,
         _ => Wheels::Motorcycle,
     }
 }
@@ -235,18 +237,16 @@ impl PlayServer {
                         self.horses.jumped.extend(rider);
                         astride::leap(horse, leap, rose_m, &tick)
                     } else {
-                        astride::step(horse, None, &going, &tick, &mut toll)
+                        astride::step(horse, &going, &tick, &mut toll)
                     }
                 }
-                Craft::DirtBike { bike, flight } => {
-                    astride::step(bike, Some(flight), &going, &tick, &mut toll)
-                }
                 Craft::Bike(bike)
+                | Craft::DirtBike(bike)
                 | Craft::Cycle(bike)
                 | Craft::DockCycle(bike)
                 | Craft::Scooter(bike)
                 | Craft::Skateboard(bike)
-                | Craft::Skates(bike) => astride::step(bike, None, &going, &tick, &mut toll),
+                | Craft::Skates(bike) => astride::step(bike, &going, &tick, &mut toll),
             };
             // Where nothing is known of the world under it, it holds still.
             let Some((position, rotation)) = placed else {
@@ -276,7 +276,8 @@ impl PlayServer {
                 unit.burn(toll.power_w, dt, &self.garage.fuel);
             }
             if let Some(transform) = context.world.get_mut::<Transform>(unit.entity) {
-                transform.translation = unit.place.to_ecef();
+                // On one wheel its middle is higher.
+                transform.translation = unit.place.to_ecef() + frame.up * toll.lift_m;
                 transform.rotation = rotation;
                 decks.extend(unit.solid.map(|solid| (solid, *transform)));
             }

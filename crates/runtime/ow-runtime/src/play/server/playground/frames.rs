@@ -78,6 +78,11 @@ impl Along {
         is_over
     }
 
+    /// Whether there are bars left ahead of them.
+    pub(super) fn can_go_on(&self) -> bool {
+        self.along_m * self.faces < ENDS_AT_M - AT_END_M
+    }
+
     pub(super) fn turned_rad(&self) -> f64 {
         if self.faces < 0.0 { PI } else { 0.0 }
     }
@@ -230,6 +235,7 @@ mod tests {
         let mut on = Along::from(-3.0, PI);
         let times = (0..300).filter(|_| on.goes(1.0, 1.0, 0.02)).count();
         assert_eq!((times, on.along_m), (1, ENDS_AT_M));
+        assert!(!on.can_go_on() && Along::from(-3.0, PI).can_go_on());
         let mut from_middle = Along::from(0.0, PI);
         assert!(!(0..300).any(|_| from_middle.goes(1.0, 1.0, 0.02)));
         assert_eq!(from_middle.along_m, -ENDS_AT_M);

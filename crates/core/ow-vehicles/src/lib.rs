@@ -28,13 +28,14 @@ mod kind;
 mod paddleboard;
 mod parts;
 mod sail;
+mod stunt;
 mod sub;
 mod tune;
 mod tyre;
 mod windsurfer;
 
 pub use bike::{
-    BicycleRules, Bike, BikeControls, BikeRules, DirtBikeRules, DockRules, Flight, ScooterRules,
+    BicycleRules, Bike, BikeControls, BikeRules, DirtBikeRules, DockRules, ScooterRules,
     SkateRules, SkateboardRules,
 };
 pub use boat::{Boat, BoatControls, BoatRules};
@@ -56,6 +57,7 @@ pub use parts::{
     car_part, helicopter_part, plane_part,
 };
 pub use sail::{Dinghy, DinghyControls, DinghyRules, boom_rad};
+pub use stunt::{Flight, Spill, StuntRules, Weight};
 pub use sub::{Sub, SubControls, SubRules};
 pub use tune::{FLAT, TUNED_PARTS, TuneRules, TuneStages, has_flat_tyres, with_tyres_flat};
 pub use windsurfer::{Windsurfer, WindsurferRules};

@@ -15,6 +15,7 @@ use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
+use crate::lasting::{read_stunts, write_stunts};
 use crate::lobby::{begin, open};
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
@@ -329,6 +330,8 @@ pub struct Handover {
     /// What people think of them: the number each is known by, and from -1
     /// for the worst to 1.
     pub regard: Vec<(u64, f32)>,
+    /// The best they did of each kind of stunt.
+    pub stunts: crate::KeptStunts,
     /// The houses they own.
     pub homes: Vec<KeptHome>,
     /// The people they have hired who are with them.
@@ -396,6 +399,7 @@ impl Handover {
         }
         write_errand(&mut w, self.errand.as_ref());
         write_regard(&mut w, &self.regard);
+        write_stunts(&mut w, &self.stunts);
         write_homes(&mut w, &self.homes);
         write_company(&mut w, &self.company);
         write_missions(&mut w, &self.missions);
@@ -481,6 +485,7 @@ impl Handover {
         }
         let errand = read_errand(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let regard = read_regard(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let stunts = read_stunts(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let missions = read_missions(&mut r)?.ok_or(HandoverError::OutOfRange)?;
@@ -584,6 +589,7 @@ impl Handover {
                 in_use,
                 errand,
                 regard,
+                stunts,
                 homes,
                 company,
                 missions,
@@ -749,6 +755,7 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            stunts: [1.0, 0.0, 2.5, 0.0, 0.0, 40.0, 0.0],
             company: vec![KeptCompanion {
                 id: 5,
                 left_s: 240.0,

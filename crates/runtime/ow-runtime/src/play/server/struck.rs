@@ -249,7 +249,7 @@ impl PlayServer {
             let heading_rad = velocity.x.atan2(-velocity.z);
             let (name, size) = match &unit.craft {
                 Craft::Bike(_) => ("a motorcycle", BIKE_SIZE_M),
-                Craft::DirtBike { .. } => ("a dirt bike", BIKE_SIZE_M),
+                Craft::DirtBike(_) => ("a dirt bike", BIKE_SIZE_M),
                 Craft::Kayak(_) => ("a kayak", KAYAK_SIZE_M),
                 Craft::Cycle(_) | Craft::DockCycle(_) => ("a bicycle", BIKE_SIZE_M),
                 Craft::Scooter(_) => ("a scooter", SCOOTER_SIZE_M),
