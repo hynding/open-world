@@ -4183,7 +4183,7 @@ impl ClientModule for EarthViewer {
         self.set_sharpness(context, error_scale);
         // Detail far off goes first, then some of the dots, then the shadows, which come back when
         // there is time to spare again.
-        if error_scale > NO_SHADOWS_FROM_SCALE {
+        if self.governor.scale() > NO_SHADOWS_FROM_SCALE {
             self.no_shadows_s = SHADOWS_BACK_AFTER_S;
         } else if self.governor.scale() <= 1.0 {
             self.no_shadows_s = (self.no_shadows_s - context.elapsed_seconds).max(0.0);

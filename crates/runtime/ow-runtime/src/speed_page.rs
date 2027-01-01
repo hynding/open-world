@@ -20,6 +20,10 @@ const LINE_PX: f32 = 17.0;
 /// the money and the hour.
 const MARGIN_PX: f32 = 12.0;
 const TOP_PX: f32 = 72.0;
+/// How far it is moved from the right edge on a screen that is wide enough, to leave the map
+/// there free, and from which width on, in logical pixels.
+const BESIDE_MAP_PX: f32 = 190.0;
+const WIDE_PX: f32 = 900.0;
 /// What is left free below it, for the names of who made the data.
 const BELOW_PX: f32 = 64.0;
 /// How wide the two columns of numbers are, and the least for the words.
@@ -159,8 +163,11 @@ fn lines(client: &Recent, health: &Health, drawn: &RenderStats, fineness: &Shown
     }
     let frames = f64::from(client.frames);
     let frame_ms = client.seconds * 1_000.0 / frames;
+    let rate = frames / client.seconds;
+    // Where there are few, the difference between one and two says much.
+    let decimals = usize::from(rate < 9.95);
     let mut lines = vec![Line::heading(
-        format!("{:.0} pictures a second", frames / client.seconds),
+        format!("{rate:.decimals$} pictures a second"),
         columns,
     )];
     let own_ms = client.span(WHOLE).map_or(0.0, |whole| whole.mean_ms);
@@ -206,7 +213,7 @@ fn lines(client: &Recent, health: &Health, drawn: &RenderStats, fineness: &Shown
         held("Ground", format!("{ground:.0}"), None);
         held("Buildings and streets", format!("{built:.0}"), None);
         held(
-            "Both of them, of what they may",
+            "The map in all, and allowed",
             format!("{:.0}", ground + built),
             Some(megabytes(fineness.tile_memory_bytes)),
         );
@@ -280,6 +287,14 @@ fn that_fit(mut lines: Vec<Line>, most: usize) -> Vec<Line> {
             // Only what says much is left: what stands last goes.
             _ => lines.truncate(most),
         }
+        // A heading over nothing goes with what was under it.
+        let is_bare = |line: &Line| line.color == HEADING && line.numbers[0].is_empty();
+        let empty = lines
+            .windows(2)
+            .position(|pair| is_bare(&pair[0]) && pair[1].color == HEADING);
+        if let Some(at) = empty {
+            lines.remove(at);
+        }
     }
     lines
 }
@@ -315,7 +330,14 @@ impl SpeedPage {
         }
         self.written_s = Some(0.0);
         let (client, drawn, fineness) = tell();
-        let high_px = viewport.height_px as f32 / viewport.scale_factor.max(0.1);
+        let dots = viewport.scale_factor.max(0.1);
+        let high_px = viewport.height_px as f32 / dots;
+        let is_wide = viewport.width_px as f32 / dots >= WIDE_PX * text_scale.max(1.0);
+        let beside_px = if is_wide {
+            BESIDE_MAP_PX * text_scale.max(1.0)
+        } else {
+            0.0
+        };
         // It has to be read beside the game, so it grows by half of what the other words do.
         let scale = 1.0 + (text_scale - 1.0) * 0.5;
         let (line_px, letter_px) = (LINE_PX * scale, LETTER_PX * scale);
@@ -348,7 +370,7 @@ impl SpeedPage {
                 }
                 self.widgets.push(PlacedWidget {
                     anchor: Anchor::TopRight,
-                    offset_px: [-MARGIN_PX - ends_px, y],
+                    offset_px: [-MARGIN_PX - beside_px - ends_px, y],
                     widget: Widget::Text {
                         text,
                         size_px: letter_px,
@@ -443,7 +465,7 @@ mod tests {
             .map(|line| line.worth)
             .collect();
         assert_eq!(rest, [1.0, 2.25]);
-        assert_eq!(number(&lines, "Both of them, of what they may"), "300");
+        assert_eq!(number(&lines, "The map in all, and allowed"), "300");
         assert_eq!(number(&lines, "Things in the world"), "812");
         assert_eq!(number(&lines, "Coarser, for the battery"), "x1.6");
     }
@@ -455,6 +477,8 @@ mod tests {
         let kept = that_fit(all.clone(), all.len() - 6);
         assert_eq!(kept.len(), all.len() - 6);
         assert!(kept.iter().all(|line| line.words != "Lights"));
+        // Nothing is left under that heading.
+        assert!(kept.iter().all(|line| line.words != "How much there is"));
         assert!(kept.iter().any(|line| line.words == "Townspeople"));
         assert_eq!(that_fit(all.clone(), 2), all[..2]);
     }
@@ -487,7 +511,9 @@ mod tests {
                 let low = shown.iter().map(|placed| placed.offset_px[1]);
                 assert!(low.fold(0.0, f32::max) < height_px as f32 - BELOW_PX);
                 assert!(shown.iter().all(|placed| placed.offset_px[0] < 0.0));
-                assert!(shown.iter().all(|placed| placed.offset_px[0] > -330.0));
+                // It leaves the left half to the game.
+                let half_px = width_px as f32 / 2.0;
+                assert!(shown.iter().all(|placed| placed.offset_px[0] > -half_px));
             }
         }
         assert_eq!(told, 4);

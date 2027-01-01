@@ -607,3 +607,8 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1470](1470-adapters-own-the-clock-of-what-is-measured.md) | What the parts of a frame take is gathered in the core and timed by the adapter |
+| [1471](1471-versions-are-held-against-each-other-by-turns.md) | Two versions are held against each other on one machine, by turns |
+| [1472](1472-a-long-run-is-judged-by-its-lows.md) | A run of hours is judged by its lowest values |
+| [1473](1473-a-report-of-a-stop-stays-with-the-player.md) | The report of a stop stays on the player's computer |
+| [1474](1474-detail-drops-on-battery.md) | Detail drops while a battery is run down |

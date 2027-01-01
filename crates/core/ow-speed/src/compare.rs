@@ -4,6 +4,9 @@ use crate::{SpeedRecord, Summary};
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
+/// Reads one share of how a value was spread.
+type Share = fn(&Summary) -> f64;
+
 /// How much worse something may be before it is called so.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Margins {
@@ -184,8 +187,7 @@ pub fn compare(
             }
         };
         let times = (margins.time, margins.least_ms);
-        let shares: [(&str, fn(&Summary) -> f64); 2] =
-            [("half", |sum| sum.half), ("95%", |sum| sum.p95)];
+        let shares: [(&str, Share); 2] = [("half", |sum| sum.half), ("95%", |sum| sum.p95)];
         for (share, of) in shares {
             add(
                 format!("{whole} ms, {share}"),
