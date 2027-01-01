@@ -10,7 +10,7 @@
 use super::super::traffic::OpenBus;
 use super::buskers::{is_in_building, is_on_road};
 use super::drivers::RoundCar;
-use super::{Person, Stretch, Town, apart, offset};
+use super::{Person, Stretch, Town, apart, apart_within, offset};
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
 use ow_agents::{Composure, Walker};
@@ -268,7 +268,9 @@ impl Town {
                 Some(AtStop::Waiting(waited_s)) => {
                     let door = open
                         .iter()
-                        .map(|bus| (apart(person.place, bus.door), bus))
+                        .filter_map(|bus| {
+                            Some((apart_within(person.place, bus.door, DOOR_WITHIN_M)?, bus))
+                        })
                         .filter(|((away_m, up_m), _)| {
                             *away_m < DOOR_WITHIN_M && up_m.abs() < DOOR_WITHIN_M
                         })
@@ -320,8 +322,9 @@ impl Town {
                     }
                     let within_m = WAIT_WITHIN_M + WAIT_APART_M * (person.id % WAIT_PLACES) as f64;
                     let stop = stops.iter().find(|stop| {
-                        let (away_m, up_m) = apart(here, **stop);
-                        away_m < within_m && up_m.abs() < DOOR_WITHIN_M
+                        apart_within(here, **stop, within_m).is_some_and(|(away_m, up_m)| {
+                            away_m < within_m && up_m.abs() < DOOR_WITHIN_M
+                        })
                     });
                     if let Some(stop) = stop.filter(|_| person.done_with.is_none()) {
                         person.at_stop = Some(AtStop::Waiting(0.0));
@@ -331,7 +334,9 @@ impl Town {
                     } else if person.done_with.is_none() {
                         let near = tram_stops
                             .iter()
-                            .map(|stop| (apart(here, *stop), stop))
+                            .filter_map(|stop| {
+                                Some((apart_within(here, *stop, SEES_TRAMS_WITHIN_M)?, stop))
+                            })
                             .filter(|((away_m, up_m), _)| {
                                 *away_m < SEES_TRAMS_WITHIN_M && up_m.abs() < DOOR_WITHIN_M
                             })

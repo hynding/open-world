@@ -12,7 +12,7 @@ use crate::earth::drives::DriveLayer;
 use crate::earth::flora::KnownFineness;
 use crate::earth::terrain::{TerrainLayer, picture_of};
 use crate::play::inside_footprint;
-use ow_built::{Building, GeoPoint, Planting, Road, planting_at, verge_beside_m};
+use ow_built::{Building, GeoPoint, Planting, Road, RoadPoint, planting_at, verge_beside_m};
 use ow_ecology::{Growth, looks_dry};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, SeededRng, Transform};
@@ -146,6 +146,13 @@ impl Covers {
         for road in roads {
             let reach_m = road.reaches_m() + CLEAR_M;
             let wide = area.expanded(reach_m / MEAN_RADIUS_M / area.south_rad.cos().max(0.1));
+            let comes_near = |pair: &[RoadPoint]| match pair {
+                [a, b] => touches(&wide, [a, b].map(|it| it.point).into_iter()),
+                _ => false,
+            };
+            if !road.points.windows(2).any(comes_near) {
+                continue;
+            }
             let strip_m = verge_beside_m(road.kind);
             let pieces: Vec<f64> = road
                 .points

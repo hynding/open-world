@@ -884,11 +884,30 @@ pub(super) fn apart(from: Geodetic, to: Geodetic) -> (f64, f64) {
     )
 }
 
+/// The same where it is no farther over the ground than `within_m`, and nothing where it is.
+/// Of what is surely farther, going by latitude and longitude alone, it is not worked out, for
+/// that takes time and most of what is asked about is.
+pub(super) fn apart_within(from: Geodetic, to: Geodetic, within_m: f64) -> Option<(f64, f64)> {
+    /// Less than how far the Earth's middle is from any place on it.
+    const LEAST_RADIUS_M: f64 = 6.3e6;
+    let off_rad = (from.latitude_rad - to.latitude_rad).abs();
+    let along_rad = (from.longitude_rad - to.longitude_rad).abs();
+    let lat_rad = from.latitude_rad.abs().max(to.latitude_rad.abs());
+    // A cosine is never less than this. Round the other side it is not worth it.
+    let narrow = 1.0 - lat_rad * lat_rad * 0.5;
+    let is_far = off_rad < 0.1 && off_rad * LEAST_RADIUS_M > within_m
+        || along_rad < 0.1 && along_rad * LEAST_RADIUS_M * narrow > within_m;
+    if is_far {
+        return None;
+    }
+    Some(apart(from, to)).filter(|(flat_m, _)| *flat_m <= within_m)
+}
+
 /// Whether a place is in one of the cars that stand at `parked`, or right beside it.
 fn is_by_a_car(parked: &[Geodetic], at: Geodetic) -> bool {
     parked.iter().any(|car| {
-        let (away_m, up_m) = apart(at, *car);
-        away_m < CLEAR_OF_CAR_M && up_m.abs() < REACH_HEIGHT_M
+        apart_within(at, *car, CLEAR_OF_CAR_M)
+            .is_some_and(|(away_m, up_m)| away_m < CLEAR_OF_CAR_M && up_m.abs() < REACH_HEIGHT_M)
     })
 }
 
@@ -2005,8 +2024,8 @@ impl Town {
             .iter()
             .enumerate()
             .filter(|(_, unit)| unit.is_set_up())
-            .map(|(index, unit)| (index, apart(place, unit.counter)))
-            .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
+            .filter_map(|(index, unit)| Some((index, apart_within(place, unit.counter, reach_m)?)))
+            .filter(|(_, (_, up))| up.abs() <= REACH_HEIGHT_M)
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
             .map(|(index, _)| index)
     }
@@ -2017,8 +2036,8 @@ impl Town {
         self.people
             .iter()
             .filter(|person| person.hired.is_none() && !person.is_asleep())
-            .map(|person| (person, apart(place, person.place)))
-            .filter(|(_, (flat, up))| *flat <= reach_m && up.abs() <= REACH_HEIGHT_M)
+            .filter_map(|person| Some((person, apart_within(place, person.place, reach_m)?)))
+            .filter(|(_, (_, up))| up.abs() <= REACH_HEIGHT_M)
             // Whoever plays comes before those who stand round them.
             .min_by(|(a, (a_m, _)), (b, (b_m, _))| {
                 b.plays().cmp(&a.plays()).then(a_m.total_cmp(b_m))
