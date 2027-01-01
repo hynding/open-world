@@ -53,6 +53,11 @@ impl Along {
         }
     }
 
+    /// Whether they have come to the end they face.
+    pub(super) fn is_across(&self) -> bool {
+        self.end != 0 && f64::from(self.end) * self.faces > 0.0
+    }
+
     fn end_at(along_m: f64) -> i8 {
         if along_m.abs() < ENDS_AT_M - AT_END_M {
             0

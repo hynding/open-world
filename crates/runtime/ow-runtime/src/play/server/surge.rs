@@ -190,9 +190,9 @@ const LOOKS_M: f64 = 40.0;
 /// Ground that climbs less than this lies level: water has no way to run
 /// over it, in metres up for each metre along.
 const LEVEL_BELOW: f64 = 0.002;
-/// How far out to sea there has to be water for the current of the tide to run at a place, in
-/// metres: none does in a harbour.
-const OPEN_FOR_M: [f64; 2] = [150.0, 400.0];
+/// How far out to sea there has to be water for the waves of the sea and its currents to come to
+/// a place, in metres: none do in a harbour.
+const OPEN_FOR_M: [f64; 3] = [150.0, 400.0, 800.0];
 /// Where the sea is shallower than this the current of the tide follows the shore, in metres.
 const FOLLOWS_SHORE_M: f64 = 12.0;
 
@@ -203,8 +203,12 @@ impl Inflow {
         let Some(depth_m) = sea_depth_m(place, ground, level_m) else {
             return DVec3::ZERO;
         };
-        let drift = self.drift(place, depth_m);
-        let floods_m_s = self.stream.floods_m_s(&self.tide, depth_m);
+        let (drift, floods_m_s) = if self.is_open(place, ground, level_m) {
+            let floods_m_s = self.stream.floods_m_s(&self.tide, depth_m);
+            (self.drift(place, depth_m), floods_m_s)
+        } else {
+            (Drift::default(), 0.0)
+        };
         if self.rises_m_s == 0.0 && drift == Drift::default() && floods_m_s == 0.0 {
             return DVec3::ZERO;
         }
@@ -226,14 +230,9 @@ impl Inflow {
         let stream = if floods_m_s == 0.0 {
             DVec3::ZERO
         } else {
-            // The open sea is to the left of the way the tide floods.
             let (east, north) = self.stream.floods_toward();
-            let is_open = OPEN_FOR_M.iter().all(|far_m| {
-                height_m(-north * far_m, -east * far_m).is_none_or(|bed_m| bed_m < level_m)
-            });
             let along = DVec3::new(east, 0.0, -north) * floods_m_s;
             match ashore {
-                _ if !is_open => DVec3::ZERO,
                 // Water does not run into a beach.
                 Some(ashore) => {
                     let near = (1.0 - depth_m / FOLLOWS_SHORE_M).clamp(0.0, 1.0);
@@ -248,6 +247,19 @@ impl Inflow {
         let runs_m_s = self.rules.inflow_m_s(self.rises_m_s, climb, depth_m);
         let right = DVec3::new(-ashore.z, 0.0, ashore.x);
         stream + ashore * (runs_m_s - drift.out_m_s) + right * drift.along_m_s
+    }
+
+    /// Whether the open sea lies before a place, with the sea at `level_m`: the way the waves
+    /// come from there is water. What is not known counts as water.
+    pub(super) fn is_open(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> bool {
+        let frame = LocalFrame::at(place);
+        let (east, north) = self.surf.toward();
+        OPEN_FOR_M.iter().all(|far_m| {
+            let out = DVec3::new(-east * far_m, 0.0, north * far_m);
+            let to = Geodetic::from_ecef(frame.to_world(out));
+            let bed_m = ground.height_m(to.latitude_rad, to.longitude_rad);
+            bed_m.is_none_or(|bed_m| bed_m < level_m)
+        })
     }
 
     /// What the breaking waves make of the water at a place where the sea is `depth_m` metres
@@ -278,6 +290,9 @@ impl Inflow {
     /// How fast the breaking waves carry the water at a place out to sea, in metres per second,
     /// with the sea at `level_m`.
     pub(super) fn out_m_s(&self, place: Geodetic, ground: &GroundTiles, level_m: f64) -> f64 {
+        if !self.is_open(place, ground, level_m) {
+            return 0.0;
+        }
         sea_depth_m(place, ground, level_m).map_or(0.0, |m| self.drift(place, m).out_m_s)
     }
 
@@ -302,6 +317,12 @@ impl PlayServer {
     pub(super) fn sea_runs_m_s(&self, place: Geodetic) -> DVec3 {
         let level_m = self.config.ocean.level_m();
         self.surges.inflow.at(place, &self.ground, level_m)
+    }
+
+    /// Whether waves come in from the open sea to a place: none do in a harbour.
+    pub(super) fn has_surf_at(&self, place: Geodetic) -> bool {
+        let level_m = self.config.ocean.level_m();
+        self.surges.inflow.is_open(place, &self.ground, level_m)
     }
 
     /// How fast a rip current runs out to sea at a place, in metres per second.

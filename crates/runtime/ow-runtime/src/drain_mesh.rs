@@ -18,6 +18,13 @@ const STAINED: f32 = 0.24;
 /// How long the pipes are that a drain is laid of, and the joint between two, in metres.
 const PIPE_M: f32 = 2.5;
 const JOINT_M: f32 = 0.05;
+/// How far a drain reaches into the chambers at its ends, in metres, and how large the opening
+/// for it there is, as a share of its own width and height. Both are made of straight pieces
+/// that do not meet, and nobody is to see out between them.
+const REACHES_IN_M: f32 = 0.1;
+const OPENING: f32 = 0.96;
+/// How far down the edges of its floor go at its ends, in metres.
+const SILL_M: f32 = 0.3;
 /// How many faces its vault has, and how far apart the corners of a chamber are, in radians.
 const VAULT: u32 = 8;
 const CORNERS_RAD: f32 = TAU / 24.0;
@@ -78,7 +85,8 @@ pub(crate) fn push_drain(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
     }
     round.extend([(-half, h * STAINED, STAIN), (-half, 0.04, FLOOR)]);
     let chamber_m = CHAMBER_M as f32;
-    let begins = |aside: f32| (chamber_m * chamber_m - aside * aside).max(0.0).sqrt();
+    let begins =
+        |aside: f32| (chamber_m * chamber_m - aside * aside).max(0.0).sqrt() - REACHES_IN_M;
     let pipes = ((l - chamber_m * 2.0) / PIPE_M).round().max(1.0);
     // Where a pipe begins, from its chamber or along the drain.
     let row = |number: f32, aside: f32| match number {
@@ -87,6 +95,19 @@ pub(crate) fn push_drain(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
         number => chamber_m + (l - chamber_m * 2.0) * number / pipes,
     };
     let at = |aside: f32, up: f32, along: f32| Vec3::new(aside, up - falls_m * along / l, -along);
+    // Its floor begins a little lower or higher than that of a chamber, for it falls all the
+    // way: what is under its edge is shut.
+    for (edge, chamber) in [(0.0, 0.0), (pipes, l)] {
+        let seen_from = Vec3::new(0.0, h * 0.5, -chamber);
+        for ends in [round.len() - 1, 0, 1].map(|index| [index, (index + 1) % round.len()]) {
+            let [a, b] = ends.map(|index| {
+                let (aside, up, _) = round[index];
+                at(aside, up, row(edge, aside))
+            });
+            let down = Vec3::Y * SILL_M;
+            push_seen(mesh, [a, b, b - down, a - down], seen_from, STAIN);
+        }
+    }
     for pipe in 0..pipes as u32 {
         let number = pipe as f32;
         let middle = at(0.0, h * 0.5, row(number + 0.5, 0.0));
@@ -131,7 +152,7 @@ pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 
     let high = size.y;
     let ceiling = (CHAMBER_HIGH_M as f32).min(high - 0.3);
     let (wide, tall) = (ow_built::DRAIN_WIDE_M as f32, ow_built::DRAIN_HIGH_M as f32);
-    let half_rad = (wide * 0.5 / radius).clamp(0.0, 1.0).asin();
+    let half_rad = (wide * 0.5 * OPENING / radius).clamp(0.0, 1.0).asin();
     let ways: Vec<f32> = drains[..3]
         .iter()
         .filter(|it| **it > 0.0)
@@ -159,7 +180,7 @@ pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 
             off.abs() < half_rad
         });
         let low = |angle: f32| match way {
-            Some(way) => vault_m(radius * (angle - way).sin(), wide, tall),
+            Some(way) => vault_m(radius * (angle - way).sin(), wide, tall) * OPENING,
             None => 0.0,
         };
         let band = |from: [f32; 2], to: f32, color| {
@@ -473,6 +494,19 @@ mod tests {
         });
         // The far end of a drain is open, for the next chamber is there.
         assert!(open <= 2, "{open} ways out");
+        // And closely round the mouth of each drain, from within a chamber.
+        for share in [0.3_f32, 0.72] {
+            for turn in -60_i32..=60 {
+                for tilt in -40..=20 {
+                    let (sin, cos) = (share * TAU + turn as f32 * 0.0131).sin_cos();
+                    let way =
+                        Vec3::new(-sin, tilt as f32 * 0.021 + 0.0003, -cos).normalize_or(Vec3::Y);
+                    let met = met_m(&mesh, Vec3::new(0.02, 1.4, 0.03), way);
+                    let is_out = met.is_none_or(|far| far > 39.0);
+                    assert!(!is_out || turn.abs() < 4, "out at {turn}, {tilt}");
+                }
+            }
+        }
     }
 
     #[test]

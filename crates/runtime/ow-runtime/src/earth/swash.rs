@@ -38,7 +38,7 @@ const STEEPEST: f64 = 0.4;
 /// Waves come in where the sea is this deep at so many metres out, both in metres: not in a
 /// harbour or on a pond.
 const OPEN_DEPTH_M: f64 = 0.5;
-const OPEN_OUT_M: [f64; 3] = [70.0, 130.0, 210.0];
+const OPEN_OUT_M: [f64; 5] = [70.0, 130.0, 210.0, 400.0, 800.0];
 /// How high over the sand the sheet lies at its edge, in metres, and how much of its depth
 /// is seen: the rest would show the squares it is made of.
 const LIES_M: f64 = 0.025;

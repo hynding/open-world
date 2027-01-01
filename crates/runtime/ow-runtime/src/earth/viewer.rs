@@ -1730,6 +1730,9 @@ impl EarthViewer {
         };
         let place = Geodetic::from_ecef(followed.transform.translation);
         self.drains.look(&context.snapshot.entities);
+        // In a storm drain the camera follows along its middle.
+        let mut seen_at = followed.transform;
+        seen_at.translation = (self.drains).followed(seen_at.translation, context.elapsed_seconds);
         let terrain = self.terrain.as_ref();
         let drains = &self.drains;
         let is_below = status.activity == PlayerActivity::InDrain;
@@ -1900,8 +1903,7 @@ impl EarthViewer {
         let feet = followed.transform.translation;
         play.plans.draw(context.ports, feet, status.planned);
         let (mut eye, mut heading_rad, mut pitch_rad) =
-            play.controls
-                .view(&followed.transform, status.activity, &room);
+            play.controls.view(&seen_at, status.activity, &room);
         if status.looks_through && !self.scope.1 {
             play.controls.look_level();
         }

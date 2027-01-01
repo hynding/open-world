@@ -67,6 +67,10 @@ const BACK_OUT_PER_S: f64 = 1.5;
 /// Nearer than this behind somebody who climbs the camera has no room, in metres, and how fast
 /// it goes round to the other side of them then, in radians per second.
 const CRAMPED_M: f64 = 1.6;
+/// In a storm drain the camera follows from this much lower, in metres, and looks down from
+/// behind no more steeply than this, in radians: the vault is a hand over their head.
+const DRAIN_LOWER_M: f64 = 0.35;
+const DRAIN_STEEPEST_RAD: f64 = 0.04;
 const ROUND_RAD_S: f64 = 3.0;
 /// How far right of the player the camera looks past them while they talk to somebody or have
 /// something to throw in the hand, in metres, how quickly it goes there and back, in metres
@@ -844,6 +848,10 @@ impl PlayControls {
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,
         };
+        if activity == PlayerActivity::InDrain && rig.kind == CameraKind::ThirdPerson {
+            at.height_m -= DRAIN_LOWER_M;
+            rig.pitch_rad = rig.pitch_rad.max(-DRAIN_STEEPEST_RAD);
+        }
         // Far enough back to see where it goes, above all when it is backed.
         let step_m = TOW_M_S * room.elapsed_s.max(0.0);
         self.towed_m += (room.towed_m - self.towed_m).clamp(-step_m, step_m);
@@ -934,7 +942,8 @@ impl PlayControls {
         } else {
             CLOSE_M
         };
-        self.is_close = !free && activity == PlayerActivity::OnFoot && near_m < limit_m;
+        let on_foot = matches!(activity, PlayerActivity::OnFoot | PlayerActivity::InDrain);
+        self.is_close = !free && on_foot && near_m < limit_m;
         if !free {
             rig.distance_m *= self.drawn_out;
         }
@@ -1073,6 +1082,32 @@ mod tests {
         let (eye, _, _) = controls.view(&followed, PlayerActivity::OnFoot, &room);
         let over_m = eye.height_m - place.height_m;
         assert!((1.5..2.15).contains(&over_m), "{over_m} m over the floor");
+    }
+
+    #[test]
+    fn whoever_walks_in_a_storm_drain_is_seen_from_behind() {
+        let mut controls = PlayControls::new(0.0);
+        controls.rig.pitch_rad = -0.5;
+        let feet = Geodetic::from_degrees(34.0, -118.5, 20.0);
+        let followed = Transform::from_translation(feet.to_ecef());
+        // A vault 2.15 m over the floor, which the camera keeps clear of by 0.24 m.
+        let vault = |from: Geodetic, to: Geodetic| {
+            let room_m = 21.91 - from.height_m;
+            let rises_m = to.height_m - from.height_m;
+            (rises_m > room_m)
+                .then(|| from.to_ecef().distance(to.to_ecef()) * (room_m / rises_m).max(0.0))
+        };
+        let room = CameraRoom {
+            wall_m: &vault,
+            ..open(&|_, _| Some(20.0))
+        };
+        let mut away_m = 0.0;
+        for _ in 0..40 {
+            let (eye, ..) = controls.view(&followed, PlayerActivity::InDrain, &room);
+            away_m = eye.to_ecef().distance(feet.to_ecef());
+            assert!(eye.height_m < 21.91);
+        }
+        assert!(away_m > 3.0, "{away_m}");
     }
 
     #[test]
