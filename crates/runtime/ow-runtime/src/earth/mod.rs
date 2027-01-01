@@ -77,6 +77,7 @@ mod rain;
 mod rainbow;
 mod ribbons;
 mod rim;
+mod rips;
 mod roam;
 mod run_layer;
 mod runoff;

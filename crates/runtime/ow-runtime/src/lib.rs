@@ -107,7 +107,7 @@ pub use airliners::{AirRoute, AirSort};
 pub use challenges::{ChallengeAsks, SharedChallenges};
 pub use client::{
     Client, ClientContext, ClientModule, DoorRequest, DoorStands, Entry, INVITATION_GAP, ModSound,
-    ModsHere, PlaceUp, SessionNews,
+    ModsHere, PlaceUp, SeaLaws, SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::run_errand;

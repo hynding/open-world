@@ -570,3 +570,6 @@ core crate, and any exception to the engineering standards.
 | [1261](1261-things-to-do-lists-everything.md) | "Things to do" lists everything there is |
 | [1262](1262-people-leave-a-beach-the-sea-floods.md) | People leave a beach the sea floods |
 | [1263](1263-platforms-tell-when-a-tram-comes.md) | Platforms tell when a tram comes |
+| [1280](1280-rip-currents-go-by-the-tide.md) | Rip currents are strong at low water and weak at high water, and take townspeople too |
+| [1281](1281-the-tide-runs-along-the-coast.md) | The tide runs up the coast while it rises and down while it falls |
+| [1282](1282-rip-currents-are-seen.md) | Sandy water, foam, signs and flags show a rip current |
