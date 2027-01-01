@@ -87,6 +87,7 @@ pub use camp::CampWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
 pub use deliveries::DeliveryWatch;
+pub(super) use deliveries::GOODS;
 pub use doings::DailyWatch;
 pub use fares::FareWatch;
 pub(super) use fares::Shift;
@@ -108,10 +109,12 @@ pub use nights::NightWatch;
 pub use parties::GroupWatch;
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
+pub(super) use quarrels::PROMPT as QUARREL_PROMPT;
 pub use quarrels::QuarrelWatch;
 pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
+pub(super) use rounds::ORDER;
 pub use rounds::RoundWatch;
 pub use shutters::ShutterWatch;
 pub(crate) use sites::BUILDER_COLORS;
@@ -123,7 +126,7 @@ pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
 pub(crate) use wheel::WHEEL_HEADING;
-pub(super) use work::Errand;
+pub(super) use work::{Errand, PARCEL};
 
 use self::street_turns::StreetTurns;
 use super::offered::{PERSON_M, Sight};
@@ -3235,7 +3238,7 @@ impl PlayServer {
         if let Some(prompt) = self.shutter_prompt(player.place) {
             return Some(prompt);
         }
-        if let Some(prompt) = self.quarrel_prompt(player) {
+        if let Some(prompt) = self.quarrel_prompt(player, seconds) {
             return Some(prompt);
         }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
@@ -3278,7 +3281,7 @@ impl PlayServer {
             ));
         }
         let is_said = |words: Option<String>| words.is_some_and(|words| words == prompt);
-        if is_said(self.quarrel_prompt(player)) {
+        if prompt == QUARREL_PROMPT {
             return self.quarrel_sight(player);
         }
         if is_said(self.shutter_prompt(player.place))

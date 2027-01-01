@@ -607,6 +607,11 @@ impl PlayServer {
             })
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .filter(|(_, distance)| *distance <= CAR_REACH_M || !self.is_at_something(player))
+            .filter(|(index, _)| {
+                let craft = &self.crafts[*index].craft;
+                let flies = matches!(craft, Craft::Plane { .. } | Craft::Helicopter { .. });
+                !flies || !self.is_by_quarrel_or_goods(player)
+            })
     }
 
     /// Whether a player holds on to something, or stands right at a tree to climb, a flower,

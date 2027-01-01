@@ -10,13 +10,13 @@
 use super::craft::GRIP_HEIGHT_M;
 use super::damage::{PaneKey, StandingKey};
 use super::offered::Sight;
-use super::town::{Arrival, ICE_CREAM_M, Target, ice_cream_color};
+use super::town::{Arrival, GOODS, ICE_CREAM_M, ORDER, PARCEL, Target, ice_cream_color};
 use super::{CAR_REACH_M, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
 use ow_flight::{Shot, ShotRules};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_inventory::{Effect, Item, Look, LookShape, Strike, WornAt};
+use ow_inventory::{Catalogue, Effect, Inventory, Item, Look, LookShape, Strike, WornAt};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
@@ -72,7 +72,7 @@ const TOLD_FOR_S: f64 = 4.0;
 /// metres.
 const NET_ROOM_M: (f32, f32, f32) = (0.35, 0.1, 0.45);
 /// What an item with no look of its own looks like: a small brown parcel.
-const PARCEL: Look = Look {
+const PLAIN: Look = Look {
     shape: LookShape::Model(Prop::Carton),
     size_m: [0.22, 0.14, 0.16],
     color: [0.45, 0.32, 0.18],
@@ -185,7 +185,7 @@ struct Drawn<'a> {
 
 impl<'a> Drawn<'a> {
     fn of(item: &'a Item) -> Self {
-        let look = item.look.unwrap_or(PARCEL);
+        let look = item.look.unwrap_or(PLAIN);
         Self {
             item: &item.id,
             shape: shape_of_look(&look),
@@ -242,9 +242,22 @@ fn shape_of_look(look: &Look) -> PrimitiveShape {
     }
 }
 
+/// What is seen in the arms of somebody with these belongings: a box of goods takes both, and
+/// what they bring to somebody is seen while they hold nothing else.
+fn in_their_arms<'a>(inventory: &Inventory, catalogue: &'a Catalogue) -> Option<&'a Item> {
+    let brought = |item: &str| {
+        let has = inventory.count(item) > 0;
+        has.then(|| catalogue.get(item)).flatten()
+    };
+    brought(GOODS)
+        .or_else(|| inventory.held(catalogue))
+        .or_else(|| brought(PARCEL))
+        .or_else(|| brought(ORDER))
+}
+
 /// What an item looks like as it lies about.
 pub(super) fn lying_look(item: &Item) -> Appearance {
-    let look = item.look.unwrap_or(PARCEL);
+    let look = item.look.unwrap_or(PLAIN);
     Appearance::Primitive {
         shape: shape_of_look(&look),
         size: Vec3::from_array(look.size_m),
@@ -324,7 +337,7 @@ impl Equipment {
         seconds: f64,
         world: &mut World,
     ) -> Entity {
-        let look = item.look.unwrap_or(PARCEL);
+        let look = item.look.unwrap_or(PLAIN);
         let (entity, _) = spawn_replicated(world, lies_at(place, turned, &look), lying_look(item));
         self.lying.push(Lying {
             item: item.id.clone(),
@@ -518,7 +531,7 @@ impl PlayServer {
             flight.radius_m,
             flight.drag,
         );
-        let look = item.look.unwrap_or(PARCEL);
+        let look = item.look.unwrap_or(PLAIN);
         let color = color_of_look(&look);
         let (entity, _) = spawn_replicated(
             context.world,
@@ -1039,7 +1052,7 @@ impl PlayServer {
         });
         for (peer, player) in players {
             let eats = self.equipment.eating_s.contains_key(peer);
-            let held = player.inventory.held(catalogue).filter(|_| !eats);
+            let held = in_their_arms(&player.inventory, catalogue).filter(|_| !eats);
             let shown = self.equipment.shown.entry(*peer).or_default();
             // A metal detector is held down to the ground, and all else up.
             let (down, up) = match held.map(Drawn::of) {
@@ -1142,7 +1155,7 @@ impl PlayServer {
             .filter(|ground_m| (ground_m - player.place.height_m).abs() < 1.0)
             .unwrap_or(player.place.height_m);
         // What is wide lies as the ground does under its two ends.
-        let half_m = f64::from(item.look.unwrap_or(PARCEL).size_m[0]) * 0.5;
+        let half_m = f64::from(item.look.unwrap_or(PLAIN).size_m[0]) * 0.5;
         let right = ow_character::heading_vector(facing_rad + FRAC_PI_2) * half_m;
         let frame = LocalFrame::at(place);
         let [left_m, right_m] = [-right, right].map(|end| {
