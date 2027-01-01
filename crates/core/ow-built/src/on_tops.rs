@@ -28,6 +28,17 @@ const LAID: &[(Prop, [u8; 3])] = &[
     (Prop::FoldedNewspaper, [226, 222, 210]),
     (Prop::NotebookAndMug, [44, 92, 104]),
     (Prop::SmallSeaShellsDish, [222, 226, 224]),
+    (Prop::SaltPepperAndNapkins, [236, 236, 234]),
+    (Prop::CakeOnAStand, [225, 149, 170]),
+    (Prop::BasketOfRolls, [197, 162, 111]),
+    (Prop::PotOfMeltedCheese, [206, 97, 69]),
+    (Prop::SushiOnABoard, [89, 89, 89]),
+    (Prop::PotOfSoupWithALadle, [97, 144, 188]),
+    (Prop::FlowersInALowBowl, [236, 236, 234]),
+    (Prop::HalfEatenPizza, [212, 184, 149]),
+    (Prop::HouseOfCards, [212, 63, 63]),
+    (Prop::MagnifierAndStamps, [149, 63, 89]),
+    (Prop::CoffeeToGoAndABun, [149, 108, 75]),
 ];
 /// What lies on sideboards, chests of drawers and desks.
 const LEFT: &[(Prop, [u8; 3])] = &[
@@ -40,6 +51,19 @@ const LEFT: &[(Prop, [u8; 3])] = &[
     (Prop::VaseOfSunflowers, [206, 198, 184]),
     (Prop::SmallSeaShellsDish, [222, 226, 224]),
     (Prop::FoldedNewspaper, [226, 222, 210]),
+    (Prop::FilesInATray, [89, 89, 97]),
+    (Prop::CalendarOnADesk, [196, 69, 63]),
+    (Prop::AddingMachine, [225, 223, 218]),
+    (Prop::StaplerAndClips, [200, 63, 63]),
+    (Prop::SmallFanOnADesk, [89, 162, 170]),
+    (Prop::CoffeeToGoAndABun, [149, 108, 75]),
+    (Prop::BowlOfSweets, [111, 162, 188]),
+    (Prop::SmallPlantInAMug, [236, 188, 89]),
+    (Prop::TowerOfFiles, [206, 177, 111]),
+    (Prop::TelephoneWithACord, [203, 48, 48]),
+    (Prop::CashBoxAndReceipts, [89, 144, 118]),
+    (Prop::RemoteAndGlasses, [89, 89, 97]),
+    (Prop::KnittingInABasket, [203, 173, 129]),
 ];
 
 /// What lies on tables where people read.
@@ -48,6 +72,9 @@ const READ: &[(Prop, [u8; 3])] = &[
     (Prop::FoldedNewspaper, [226, 222, 210]),
     (Prop::PensInAPot, [66, 98, 120]),
     (Prop::ReadingGlassesOnBook, [132, 48, 44]),
+    (Prop::SmallPlantInAMug, [236, 188, 89]),
+    (Prop::CalendarOnADesk, [196, 69, 63]),
+    (Prop::StaplerAndClips, [200, 63, 63]),
 ];
 
 /// The free parts of the top of a piece and what may lie there.

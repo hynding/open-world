@@ -22,6 +22,8 @@ use ow_math::polygon::{holds_point, signed_area_m2};
 use ow_math::{DVec3, hypot};
 use ow_props::Prop;
 
+mod things;
+
 /// A place, or a way, in metres east and north.
 type Plan = (f64, f64);
 
@@ -307,8 +309,10 @@ impl Garage {
         (self.floor_m, self.ceiling_m)
     }
 
-    /// Adds the inside of the garage, the doorway to the house and the ramp before it.
-    pub(crate) fn add(&self, mesh: &mut BuiltMesh, site: &Site) {
+    /// Adds the inside of the garage, the doorway to the house, the ramp before it and what is
+    /// kept in it: only what stops people unless it `sees`, and models for whoever is near.
+    pub(crate) fn add(&self, mesh: &mut BuiltMesh, site: &Site, (sees, near): (bool, bool)) {
+        self.add_things(mesh, site, (sees, near));
         let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
         let concrete = linear(CONCRETE, 1.0);
         let inside = linear(INSIDE_WALL, 1.0);

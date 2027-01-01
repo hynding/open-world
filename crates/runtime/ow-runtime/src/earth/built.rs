@@ -2061,7 +2061,7 @@ pub(crate) fn street_things(
 }
 
 /// What a shop sells, by the number tiles store for its kind.
-fn wares_of(kind: u8) -> Wares {
+pub(crate) fn wares_of(kind: u8) -> Wares {
     match ShopKind::from_index(kind) {
         Some(ShopKind::Food) => Wares::Kitchen,
         Some(ShopKind::Cafe) => Wares::Bakery,

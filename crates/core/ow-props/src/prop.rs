@@ -4067,7 +4067,7 @@ props! {
     /// Flowers that float in a low bowl.
     FlowersInALowBowl "flowers-in-a-low-bowl" (0.28, 0.057, 0.28) table_tops::flowers_in_a_low_bowl;
     /// A pizza in its box with slices gone.
-    HalfEatenPizza "half-eaten-pizza" (0.36, 0.36, 0.46) table_tops::half_eaten_pizza;
+    HalfEatenPizza "half-eaten-pizza" (0.36, 0.36, 0.415) table_tops::half_eaten_pizza;
     /// A house built of playing cards.
     HouseOfCards "house-of-cards" (0.306, 0.244, 0.134) table_tops::house_of_cards;
     /// Wool and needles in a basket.

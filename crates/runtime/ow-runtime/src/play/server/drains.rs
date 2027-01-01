@@ -23,6 +23,8 @@ use ow_session::{Appearance, Dents, StandIn, TakenFrom, TakenPlace};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
+mod things;
+
 /// How near the middle of a cover somebody stands who can lift it, and how slowly they go, in
 /// metres and in metres per second.
 const REACH_M: f64 = 1.1;
@@ -250,6 +252,7 @@ impl Net {
             let look = piece(StandIn::Drain, size, CONCRETE, falls_m);
             net.parts.push(spawn_replicated(world, at, look).0);
         }
+        net.put_things(world);
         net
     }
 

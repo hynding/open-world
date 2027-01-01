@@ -6,6 +6,7 @@
 //! the same tile.
 
 use crate::bays::{add_bays, bays_taken};
+use crate::ceilings::{Overhead, Under};
 use crate::entrance::{Doorway, OpenDoors};
 use crate::facade::Piece;
 use crate::finish::{add_banister, add_boards, add_step};
@@ -13,7 +14,7 @@ use crate::flats::Block;
 use crate::garage::Garage;
 use crate::glass::{HOLLOW_M, InWall, Pane, Walls, add_hollow, add_splinters_in, overlap};
 use crate::hall::{HallIn, add_solid_pieces, pieces_in};
-use crate::interior::{Seen, Story, furnish};
+use crate::interior::{Seen, Story, furnish, seed_of};
 use crate::mesh::{
     BuiltMesh, CEILING, FLOOR, FLOOR_LIFT_M, Hole, INSIDE_WALL, Site, WALL_THICKNESS_M, linear,
     wall_pieces,
@@ -74,6 +75,8 @@ const BAR_IN_M: f64 = 0.05;
 const LAMPS_APART_M: f64 = 6.5;
 const LAMP_UNDER_M: f64 = 0.35;
 const LAMP_M: (f64, f64) = (0.36, 0.07);
+/// Sets the lamps of a home apart from what stands in it.
+const LAMP_SEED: u64 = 0x1A_3B5;
 
 const STEP_COLOR: [u8; 3] = [176, 140, 102];
 const RAIL_COLOR: [u8; 3] = [112, 78, 52];
@@ -370,16 +373,16 @@ impl Home {
     }
 
     /// Adds its floors, its ceilings, the insides of its walls with `holes` in them, and its
-    /// lamps where it is a hall and nothing else is added.
+    /// lamps: models of what hangs in such a room where it is seen from near by.
     pub(crate) fn add_bare(
         &self,
         mesh: &mut BuiltMesh,
         site: &Site,
-        holes: &[(Plan, Plan, Hole)],
-        floor_color: [u8; 3],
+        (holes, floor_color): (&[(Plan, Plan, Hole)], [u8; 3]),
+        seen: Option<Under>,
     ) {
         add_rooms(mesh, site, self, holes, floor_color);
-        self.furnish(mesh, site, None);
+        self.hang_lamps(mesh, site, seen);
     }
 
     /// Adds the furniture of a flat, and boards and pictures for whoever sees them from near by.
@@ -416,17 +419,44 @@ impl Home {
         furnish(mesh, site, room, story, heights, seen);
     }
 
-    /// Adds the lamps of its rooms, and their furniture as it is `seen` where somebody lives.
-    fn furnish(&self, mesh: &mut BuiltMesh, site: &Site, seen: Option<Option<Seen<'_>>>) {
+    /// Adds the lamps of its rooms: models where they are `seen` from near by, and plain ones
+    /// where no model has room.
+    fn hang_lamps(&self, mesh: &mut BuiltMesh, site: &Site, seen: Option<Under>) {
         let lamps = self.lamps();
-        for (index, level) in self.levels.iter().enumerate() {
-            if let Some(seen) = seen {
-                self.furnish_level(mesh, site, index, seen);
-            }
-            for lamp in &lamps {
-                add_lamp(mesh, site, *lamp, level.ceiling_m);
+        for index in 0..self.levels.len() {
+            let plain = match seen {
+                Some(under) => self.hang_models(mesh, site, index, under),
+                None => lamps.clone(),
+            };
+            let Some(level) = self.levels.get(index) else {
+                continue;
+            };
+            for lamp in plain {
+                add_lamp(mesh, site, lamp, level.ceiling_m);
             }
         }
+    }
+
+    /// Adds models of what hangs from the ceiling of a storey. Gives the lamps that have none.
+    pub(crate) fn hang_models(
+        &self,
+        mesh: &mut BuiltMesh,
+        site: &Site,
+        index: usize,
+        under: Under,
+    ) -> Vec<Plan> {
+        let (lamps, taken) = (self.lamps(), self.stairs_taken());
+        let Some(level) = self.levels.get(index) else {
+            return lamps;
+        };
+        let room = Overhead {
+            outline: &self.outline,
+            taken: &taken,
+            heights_m: (level.floor_m, level.ceiling_m),
+            inward: self.inward,
+        };
+        let seed = seed_of(&self.outline) ^ LAMP_SEED ^ index as u64;
+        room.add(mesh, site, (under, &lamps), seed)
     }
 
     /// The middle of the front door and one metre in from it.
@@ -809,7 +839,7 @@ pub(crate) fn add_home(
     };
     if let Some(garage) = &home.garage {
         inner.extend(garage.hole_in_home());
-        garage.add(mesh, site);
+        garage.add(mesh, site, (around.sees, around.near));
         let (at, ceiling_m) = garage.lamp();
         add_lamp(mesh, site, at, ceiling_m);
     }
@@ -837,7 +867,13 @@ pub(crate) fn add_home(
         holes: &inner,
         is_finished,
     });
-    home.furnish(mesh, site, doorway.hall.is_none().then_some(seen));
+    if doorway.hall.is_none() {
+        for index in 0..home.levels.len() {
+            home.furnish_level(mesh, site, index, seen);
+        }
+    }
+    // In a hall they hang with its furniture.
+    home.hang_lamps(mesh, site, is_finished.then_some(Under::Home));
 }
 
 /// Adds a lamp under a ceiling.

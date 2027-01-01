@@ -506,8 +506,58 @@ const YOGA_CORNER: [Part; 1] = [part((0.0, 1.16), (0.0, 0.76), (0.0, 0.60), [120
 const HOME_OFFICE_PRINTER_STAND: [Part; 1] = [part((0.0, 0.69), (0.0, 0.56), (0.0, 0.94), WALNUT)];
 const TOY_SHELF: [Part; 1] = [part((0.0, 1.22), (0.0, 0.33), (0.0, 0.99), PINE)];
 
+const TALL_CUPBOARD_OF_BOOKS: [Part; 1] =
+    [part((0.0, 1.5), (0.0, 0.606), (0.0, 2.1), [173, 139, 105])];
+const CORNER_FOR_A_RECORD_PLAYER: [Part; 1] =
+    [part((0.0, 1.2), (0.0, 0.38), (0.0, 0.91), [188, 149, 111])];
+const TABLE_FOR_A_PUZZLE: [Part; 1] = [part((0.0, 0.8), (0.0, 0.8), (0.0, 0.571), [177, 149, 118])];
+const CABINET_OF_CURIOSITIES: [Part; 1] =
+    [part((0.0, 0.86), (0.0, 0.4), (0.0, 1.76), [149, 118, 89])];
+const BATH_OF_PLANTS: [Part; 1] = [part((0.0, 1.13), (0.0, 0.3), (0.0, 1.03), [206, 203, 194])];
+const KITCHEN_CART: [Part; 1] = [part(
+    (0.0, 0.89),
+    (0.0, 0.48),
+    (0.0, 0.989),
+    [188, 158, 124],
+)];
+const SOFA_FOR_A_DOG: [Part; 1] = [part((0.0, 0.88), (0.0, 0.58), (0.0, 0.39), [188, 149, 118])];
+const PAINTING_BY_THE_WINDOW: [Part; 1] =
+    [part((0.0, 1.1), (0.0, 0.599), (0.0, 1.61), [177, 144, 105])];
+const HOUSE_OF_BLANKETS: [Part; 1] = [part((0.0, 1.76), (0.0, 1.0), (0.0, 0.93), [188, 124, 134])];
+const SMALL_DESK_WITH_CRAYONS: [Part; 1] =
+    [part((0.0, 1.49), (0.0, 0.54), (0.0, 0.661), [236, 206, 97])];
+const BASKET_OF_SOFT_TOYS: [Part; 1] = [part(
+    (0.0, 0.54),
+    (0.0, 0.54),
+    (0.0, 0.695),
+    [197, 162, 118],
+)];
+const CHEST_AT_THE_FOOT_OF_A_BED: [Part; 1] =
+    [part((0.0, 1.1), (0.0, 0.451), (0.0, 0.62), [162, 124, 89])];
+const CHAIR_HEAPED_WITH_CLOTHES: [Part; 1] =
+    [part((0.0, 0.44), (0.0, 0.51), (0.0, 0.57), [173, 139, 105])];
+const FOLDING_TABLE_WITH_A_MACHINE: [Part; 1] =
+    [part((0.0, 1.2), (0.0, 0.57), (0.0, 1.12), [236, 236, 236])];
+const LADDER_WITH_TOWELS: [Part; 1] = [part(
+    (0.0, 0.478),
+    (0.0, 0.378),
+    (0.0, 1.71),
+    [197, 170, 134],
+)];
+const BED_LIKE_A_CAR: [Part; 1] = [part((0.0, 1.07), (0.0, 1.96), (0.0, 0.5), [212, 56, 48])];
+const SHELF_OF_SMALL_DOLLS: [Part; 1] =
+    [part((0.0, 1.0), (0.0, 0.26), (0.0, 0.9), [229, 173, 188])];
+const LADDER_OF_GROWING: [Part; 1] = [part(
+    (0.0, 0.28),
+    (0.0, 0.064),
+    (0.0, 1.73),
+    [236, 218, 170],
+)];
+const CLIMBING_WALL_FOR_A_ROOM: [Part; 1] =
+    [part((0.0, 1.3), (0.0, 0.725), (0.0, 2.0), [212, 181, 139])];
+
 /// What only some homes have besides, below and upstairs.
-const RARER_BELOW: [Piece; 51] = [
+const RARER_BELOW: [Piece; 62] = [
     boxed(
         Prop::Sideboard,
         (1.5, 0.44),
@@ -725,8 +775,49 @@ const RARER_BELOW: [Piece; 51] = [
         &HOME_OFFICE_PRINTER_STAND,
         &[(Prop::HomeOfficePrinterStand, PINE)],
     ),
+    boxed(
+        Prop::TallCupboardOfBooks,
+        (1.5, 0.606),
+        &TALL_CUPBOARD_OF_BOOKS,
+        &[],
+    ),
+    boxed(
+        Prop::CornerForARecordPlayer,
+        (1.2, 0.38),
+        &CORNER_FOR_A_RECORD_PLAYER,
+        &[],
+    ),
+    boxed(Prop::TableForAPuzzle, (0.8, 0.8), &TABLE_FOR_A_PUZZLE, &[]),
+    boxed(
+        Prop::CabinetOfCuriosities,
+        (0.86, 0.4),
+        &CABINET_OF_CURIOSITIES,
+        &[],
+    ),
+    boxed(Prop::BathOfPlants, (1.13, 0.3), &BATH_OF_PLANTS, &[]),
+    boxed(Prop::KitchenCart, (0.89, 0.48), &KITCHEN_CART, &[]),
+    boxed(Prop::SofaForADog, (0.88, 0.58), &SOFA_FOR_A_DOG, &[]),
+    boxed(
+        Prop::PaintingByTheWindow,
+        (1.1, 0.599),
+        &PAINTING_BY_THE_WINDOW,
+        &[],
+    ),
+    boxed(Prop::HouseOfBlankets, (1.76, 1.0), &HOUSE_OF_BLANKETS, &[]),
+    boxed(
+        Prop::SmallDeskWithCrayons,
+        (1.49, 0.54),
+        &SMALL_DESK_WITH_CRAYONS,
+        &[],
+    ),
+    boxed(
+        Prop::BasketOfSoftToys,
+        (0.54, 0.54),
+        &BASKET_OF_SOFT_TOYS,
+        &[],
+    ),
 ];
-const RARER_ABOVE: [Piece; 38] = [
+const RARER_ABOVE: [Piece; 50] = [
     boxed(
         Prop::DressingTable,
         (1.0, 0.65),
@@ -863,6 +954,68 @@ const RARER_ABOVE: [Piece; 38] = [
         &HOME_OFFICE_PRINTER_STAND,
         &[(Prop::HomeOfficePrinterStand, WALNUT)],
     ),
+    boxed(
+        Prop::ChestAtTheFootOfABed,
+        (1.1, 0.451),
+        &CHEST_AT_THE_FOOT_OF_A_BED,
+        &[],
+    ),
+    boxed(
+        Prop::ChairHeapedWithClothes,
+        (0.44, 0.51),
+        &CHAIR_HEAPED_WITH_CLOTHES,
+        &[],
+    ),
+    boxed(
+        Prop::FoldingTableWithAMachine,
+        (1.2, 0.57),
+        &FOLDING_TABLE_WITH_A_MACHINE,
+        &[],
+    ),
+    boxed(
+        Prop::LadderWithTowels,
+        (0.478, 0.378),
+        &LADDER_WITH_TOWELS,
+        &[],
+    ),
+    boxed(Prop::BedLikeACar, (1.07, 1.96), &BED_LIKE_A_CAR, &[]),
+    boxed(
+        Prop::ShelfOfSmallDolls,
+        (1.0, 0.26),
+        &SHELF_OF_SMALL_DOLLS,
+        &[],
+    ),
+    boxed(
+        Prop::LadderOfGrowing,
+        (0.28, 0.064),
+        &LADDER_OF_GROWING,
+        &[],
+    ),
+    boxed(
+        Prop::ClimbingWallForARoom,
+        (1.3, 0.725),
+        &CLIMBING_WALL_FOR_A_ROOM,
+        &[],
+    ),
+    boxed(Prop::HouseOfBlankets, (1.76, 1.0), &HOUSE_OF_BLANKETS, &[]),
+    boxed(
+        Prop::SmallDeskWithCrayons,
+        (1.49, 0.54),
+        &SMALL_DESK_WITH_CRAYONS,
+        &[],
+    ),
+    boxed(
+        Prop::BasketOfSoftToys,
+        (0.54, 0.54),
+        &BASKET_OF_SOFT_TOYS,
+        &[],
+    ),
+    boxed(
+        Prop::CabinetOfCuriosities,
+        (0.86, 0.4),
+        &CABINET_OF_CURIOSITIES,
+        &[],
+    ),
 ];
 /// The room between the least circles round one of those and round anything else, in metres:
 /// enough to walk through.
@@ -929,7 +1082,7 @@ pub(crate) fn touch(a: &Standing, b: &Standing) -> bool {
 }
 
 /// A number that is a home's own, from the way its walls run.
-fn seed_of(corners: &[Plan]) -> u64 {
+pub(crate) fn seed_of(corners: &[Plan]) -> u64 {
     corners.iter().fold(SEED, |seed, (east, north)| {
         let millimetres = |along_m: &f64| (along_m * 1_000.0).round() as i64 as u64;
         let mixed = (seed ^ millimetres(east)).wrapping_mul(MIX);
@@ -1196,7 +1349,7 @@ impl Looks<'_> {
         (stand, holes): (&[Stood], &[(Plan, Plan, Hole)]),
         rng: &mut SeededRng,
     ) {
-        const HUNG: [(Prop, [u8; 3]); 20] = [
+        const HUNG: [(Prop, [u8; 3]); 23] = [
             (Prop::PierPicture, [214, 122, 84]),
             (Prop::Portrait, [92, 108, 84]),
             (Prop::ShapesPicture, [196, 78, 60]),
@@ -1217,6 +1370,9 @@ impl Looks<'_> {
             (Prop::ShelfOfPlantsHanging, PINE),
             (Prop::GalleryOfHats, WALNUT),
             (Prop::NeonWave, [96, 196, 220]),
+            (Prop::GalleryOfSmallPlates, [226, 188, 89]),
+            (Prop::WineAndGlassesOnAWall, [149, 118, 89]),
+            (Prop::WallOfDrawings, [188, 153, 118]),
         ];
         let high = stand
             .iter()

@@ -11,17 +11,17 @@ use super::near_tiles::NearTiles;
 use super::road_marks;
 use super::server::{Afloat, Post, mail_on_foot, posts_afloat, posts_beside, posts_of};
 use crate::again::Again;
-use crate::earth::{put_cleared, read_cleared, street_things};
+use crate::earth::{put_cleared, read_cleared, street_things, wares_of};
 use crate::errands;
 use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, HallDoor, HouseDoor, KerbBins,
     Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, ShopWindow, StreetLight, StreetRoom,
-    barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid, door_steps,
-    drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks, house_doors,
-    is_fallen, kerb_bins_in, lifts, manholes, potholes, reach_of, shop_windows, solid_as,
-    street_lights_in,
+    add_solid_islands, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid,
+    door_steps, drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks,
+    house_doors, is_fallen, kerb_bins_in, lifts, manholes, potholes, reach_of, shop_windows,
+    solid_as, street_lights_in,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -284,6 +284,13 @@ fn solid_with(tile: &BuiltTile, open: &[Opened]) -> Option<Solid> {
         tile,
         &|index| of(index).map_or(0, |opened| opened.record),
         &|index| of(index).map_or(&[], |opened| opened.panes.as_slice()),
+    );
+    // Nobody runs through a table of jeans.
+    add_solid_islands(
+        &mut mesh,
+        tile,
+        &|index| of(index).map_or(0, |opened| opened.record),
+        &|place| wares_of(place.kind),
     );
     // Each is measured from the same middle of the tile.
     for more in [bridges_mesh(tile), barriers_mesh(tile)] {

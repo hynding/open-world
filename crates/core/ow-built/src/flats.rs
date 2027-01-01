@@ -7,6 +7,7 @@
 //! flats have rooms whose doors stand open. Which those are is in the building's record, so that
 //! everybody who holds the same tile walks into the same rooms.
 
+use crate::ceilings::Under;
 use crate::entrance::{Doorway, OpenDoors};
 use crate::finish::add_boards;
 use crate::garage::{DoorPart, GARAGE_UP, MOST_GARAGE_UP, Spot};
@@ -24,6 +25,8 @@ use crate::tile::BuiltTile;
 use ow_math::DVec3;
 use ow_math::polygon::{holds_point, signed_area_m2, triangulate};
 use std::f64::consts::PI;
+
+mod things;
 
 /// A place, or a way, in metres east and north, or in metres to the right of the left side of
 /// the halls and in from the street wall.
@@ -626,17 +629,28 @@ impl Block {
         for (storey, hall) in self.halls.iter().enumerate() {
             let mut holes = inner.to_vec();
             holes.extend(self.holes_in_hall(storey, false));
-            hall.add_bare(mesh, site, &holes, HALL_FLOOR);
+            hall.add_bare(
+                mesh,
+                site,
+                (&holes, HALL_FLOOR),
+                Some(Under::Stairwell).filter(|_| sees && near),
+            );
             if sees && near {
                 // No board runs across a door that is shut.
                 holes.extend(self.holes_in_hall(storey, true));
                 self.add_hall_boards(mesh, site, hall, &holes);
             }
         }
+        self.add_things(mesh, site, inner, (sees, near));
         for (flat, home) in &self.open {
             let mut holes = inner.to_vec();
             holes.extend(self.hole_in_flat(*flat));
-            home.add_bare(mesh, site, &holes, floor_color);
+            home.add_bare(
+                mesh,
+                site,
+                (&holes, floor_color),
+                Some(Under::Home).filter(|_| sees && near),
+            );
             home.add_things(mesh, site, &holes, (sees, near));
         }
         let within = Within {
@@ -1414,6 +1428,46 @@ mod tests {
         );
         // The first record is what is left when another takes its place.
         assert_eq!(with_hall(both, &[]), with_hall(OPEN, &[]));
+    }
+
+    #[test]
+    fn the_halls_have_things_by_the_walls_and_every_way_through_them_is_free() {
+        let tile = block();
+        let (_, block) = block_of(&tile, 0, with_hall(OPEN, &[])).expect("room for halls");
+        let mut count = 0;
+        for storey in 0..block.halls.len() {
+            let things = block.things(storey, &[]);
+            count += things.len();
+            let has_boxes = things
+                .iter()
+                .any(|it| it.look.0 == ow_props::Prop::WallOfLetterBoxes);
+            assert_eq!(has_boxes, storey == 0);
+            let frame = &block.frame;
+            let free = |(x0, x1): Plan, (y0, y1): Plan| {
+                [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|at| frame.at(at))
+            };
+            let wide_m = wide_m(block.stacks.iter().flatten().any(|it| it.door.across));
+            for thing in &things {
+                let ring = thing.ring(0.0);
+                assert!(
+                    ring.iter()
+                        .all(|at| holds_point(&block.halls[storey].outline, *at)),
+                    "{thing:?}"
+                );
+                // To the doors of the flats, the stairs and the lift.
+                for way in [
+                    free((0.15, wide_m - 0.5), (0.62, 1.4)),
+                    free((0.15, 3.9), (0.62, HALL_M)),
+                ] {
+                    assert!(!crate::interior::touch(&ring, &way), "{storey}: {thing:?}");
+                }
+                if storey == 0 {
+                    let way = free((block.door_m - 0.75, block.door_m + 0.75), (0.0, HALL_M));
+                    assert!(!crate::interior::touch(&ring, &way), "{thing:?}");
+                }
+            }
+        }
+        assert!(count > block.halls.len(), "{count}");
     }
 
     #[test]
