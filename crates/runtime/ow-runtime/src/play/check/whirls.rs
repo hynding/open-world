@@ -56,9 +56,10 @@ pub fn check_whirls(physics: Box<dyn PhysicsPort>) -> Result<WhirlReport, String
     let mut threw_up_m: f64 = 0.0;
     if is_solid {
         let loose = resource::<HaulWatch>(&session).loose;
-        let first = *loose.first().ok_or("nothing lies loose")?;
+        // The last are the balls; the crates are too heavy for it.
+        let ball = *loose.last().ok_or("nothing lies loose")?;
         let before = heights(&session);
-        raise(&mut session, first);
+        raise(&mut session, ball);
         for _ in 0..90 {
             session.step()?;
             let now = heights(&session);

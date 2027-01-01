@@ -9,9 +9,10 @@ use ow_port_net::PeerId;
 use ow_session::StandIn;
 use std::f64::consts::{FRAC_PI_2, PI};
 
-/// How far from the ends of the bars somebody can hang, how far apart their rungs are, and how
+/// How far along the bars somebody can hang, clear of the ladders at their ends, or they would
+/// stand in one when they let go; how far apart their rungs are, and how
 /// near an end counts as having been there, in metres.
-const ENDS_AT_M: f64 = BARS_HALF_M - 0.25;
+const ENDS_AT_M: f64 = BARS_HALF_M - 0.6;
 const RUNG_M: f64 = BARS_HALF_M / 5.0;
 const AT_END_M: f64 = 0.1;
 /// How far somebody on the bars swings to and fro from rung to rung, in radians.

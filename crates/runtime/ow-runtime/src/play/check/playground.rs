@@ -114,7 +114,8 @@ pub(super) fn goes_to(session: &mut Session, what: &str, to: (f64, f64)) -> Resu
     let (mut nearest_m, mut held_up_s) = (f64::MAX, 0.0);
     let mut aside_rad = FRAC_PI_2;
     let mut steps_aside_s: f64 = 0.8;
-    for _ in 0..(WITHIN_S * RATE_HZ) as u32 {
+    let until = session.frames + (WITHIN_S * RATE_HZ) as u32;
+    while session.frames < until {
         let Some(moment) = session.step()? else {
             continue;
         };
@@ -137,7 +138,7 @@ pub(super) fn goes_to(session: &mut Session, what: &str, to: (f64, f64)) -> Resu
             session.run("stepping aside", steps_aside_s)?;
             (nearest_m, held_up_s) = (f64::MAX, 0.0);
             aside_rad = -aside_rad;
-            steps_aside_s *= 1.8;
+            steps_aside_s = (steps_aside_s * 1.8).min(6.0);
             continue;
         }
         session.set(|input| {
@@ -266,7 +267,7 @@ fn goes_along_the_bars(session: &mut Session) -> Result<(), String> {
     let over = session.run("going along them", 7.0)?;
     let gone_m = over.distance_m(&hangs);
     expect(
-        gone_m > 2.0 && resource::<PlaygroundWatch>(session).bars == 1,
+        gone_m > 1.7 && resource::<PlaygroundWatch>(session).bars == 1,
         || format!("went {gone_m:.1} m along the bars"),
     )?;
     session.set(|input| input.forward = 0.0);
@@ -276,7 +277,12 @@ fn goes_along_the_bars(session: &mut Session) -> Result<(), String> {
 }
 
 fn climbs_the_dome(session: &mut Session) -> Result<(), String> {
-    let side = by(session, PlaythingKind::Dome, (-2.4, 0.0))?;
+    // To the side they come from.
+    let here = session.run("looking for the dome", 0.1)?;
+    let middle = by(session, PlaythingKind::Dome, (0.0, 0.0))?;
+    let (east, north) = (here.east_m - middle.0, here.north_m - middle.1);
+    let share = 2.4 / east.hypot(north).max(2.4);
+    let side = (middle.0 + east * share, middle.1 + north * share);
     let ground = goes_to(session, "walking to the dome", side)?;
     session.run("standing there", 0.5)?;
     let offered = session.status().prompt;
