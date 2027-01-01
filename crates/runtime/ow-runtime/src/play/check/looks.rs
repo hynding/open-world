@@ -1,6 +1,7 @@
 //! A test that players see each other look as each of them chose to.
 
 use super::together::{Table, table};
+use ow_mods::{Files, Mod};
 use ow_null::NullPhysics;
 use ow_session::{Appearance, Feature, Guise};
 
@@ -57,4 +58,44 @@ fn players_see_each_other_as_each_chose_to_look() {
         })
         .unwrap();
     assert_eq!(seen(&table, 1, 0).unwrap().0, own[1], "the other as before");
+}
+
+#[test]
+fn players_look_like_characters_that_the_world_has() {
+    let text = "mod zoo\ntitle Zoo\nversion 1\nfor 1\nfile cat.vrm\n\
+                character lion cat.vrm\ncharacter cat cat.vrm\n";
+    let mut zoo = Mod::parse(text).unwrap();
+    // A server looks no further into it than this.
+    zoo.bring(Files::from([("cat.vrm".to_owned(), b"glTF"[..].into())]))
+        .unwrap();
+    let mut table = table(Box::new(NullPhysics::new()), |config| {
+        config.mods = vec![zoo];
+    })
+    .unwrap();
+    table.sit_as("Ada", 11);
+    table.sit_as("Bo", 12);
+    table
+        .until("both standing in the world", 30.0, |table| {
+            table.everyone_sees(1)
+        })
+        .unwrap();
+    for (key, number) in [
+        ("zoo/cat", Some(1)),
+        ("zoo/dog", None),
+        ("zoo/lion", Some(0)),
+    ] {
+        let client = &mut table.seats[0].client;
+        let settings = crate::Settings {
+            character: Some(key.to_owned()),
+            ..client.settings().clone()
+        };
+        client.set_settings(settings);
+        assert_eq!(client.own_look().figure(), number, "{key}");
+        table
+            .until("the character being seen", SEEN_IN_S, |table| {
+                seen(table, 0, 1).is_some_and(|(guise, _)| guise.figure() == number)
+            })
+            .unwrap();
+    }
+    assert_eq!(seen(&table, 1, 0).unwrap().0.figure(), None);
 }

@@ -42,6 +42,17 @@ impl PartialEq for ReadyShape {
 /// another thread and holds nothing of the world.
 pub type ShapeMaker = Arc<dyn Fn(Shape) -> Shape + Send + Sync>;
 
+/// Turns what a [`ShapeMaker`] made into bytes and back, so that another copy of the same
+/// program, which shares nothing with this one, can do the working out. The bytes are no format
+/// to keep: both ends are always the same build.
+#[derive(Debug, Clone, Copy)]
+pub struct ShapePacker {
+    /// The bytes of a shape, or `None` for one that is not worth it or that another adapter made.
+    pub pack: fn(&Shape) -> Option<Vec<u8>>,
+    /// The shape that some bytes are of, or `None` when they are of none.
+    pub unpack: fn(&[u8]) -> Option<Shape>,
+}
+
 /// The geometry of a collider, in the body's local space.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shape {

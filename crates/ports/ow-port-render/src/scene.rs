@@ -129,6 +129,10 @@ pub struct CameraDesc {
     pub exposure_ev100: f32,
     /// What is sharp, if not all of it is. A renderer that cannot blur draws all of it sharp.
     pub focus: Option<Focus>,
+    /// How far ahead somebody stands whom the camera looks at the head of, in metres, or `None`
+    /// where it follows nobody. What is nearer than them and has a
+    /// [`crate::MaterialDesc::clear_within_m`] is thinned out where it would hide them.
+    pub follows_m: Option<f32>,
 }
 
 /// What a camera's lens is set to, so that things nearer and farther off are blurred.
@@ -156,6 +160,7 @@ impl Default for CameraDesc {
             },
             exposure_ev100: Self::SUNLIGHT_EV100,
             focus: None,
+            follows_m: None,
         }
     }
 }

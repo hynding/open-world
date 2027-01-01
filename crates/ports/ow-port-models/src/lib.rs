@@ -1,11 +1,15 @@
 //! The model port.
 //!
-//! glTF 2.0 is the only model format at run time. An adapter decodes the bytes
-//! of one file into plain meshes, materials and a node tree that the core can
-//! hand to any renderer.
+//! glTF 2.0 is the only model format at run time, and VRM, which is glTF with a
+//! person in it. An adapter decodes the bytes of one file into plain meshes,
+//! materials and a node tree that the core can hand to any renderer.
+
+mod character;
+
+pub use character::{CharacterNotes, HumanBone, ModelCharacter};
 
 use ow_math::Transform;
-use ow_port_render::{MaterialDesc, MeshData, TextureData};
+use ow_port_render::{BlockFormat, MaterialDesc, MeshData, TextureData};
 use std::fmt;
 
 /// Why a model could not be decoded.
@@ -45,17 +49,46 @@ pub struct ModelMaterial {
     pub emissive_texture: Option<usize>,
 }
 
+/// Which bones of a skin move the vertices of a mesh.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VertexBones {
+    /// The places in [`ModelSkin::bones`] of the bones of each vertex.
+    pub bones: Vec<[u16; 4]>,
+    /// How much it goes with each: shares that add up to 1.
+    pub shares: Vec<[f32; 4]>,
+}
+
+/// One bone of a skin.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SkinBone {
+    /// The node that is the bone, by its place in [`ModelData::nodes`].
+    pub node: usize,
+    /// What takes a vertex from where the mesh was made to the axes of the
+    /// bone: a matrix of four columns.
+    pub from_mesh: [[f32; 4]; 4],
+}
+
+/// The bones that meshes of a model are tied to.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ModelSkin {
+    /// The bones.
+    pub bones: Vec<SkinBone>,
+}
+
 /// One drawable piece of a model.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModelPrimitive {
     /// The geometry.
     pub mesh: MeshData,
+    /// Which bones of the skin of its node move it. `None` for what moves with
+    /// its node alone.
+    pub bones: Option<VertexBones>,
     /// The index into [`ModelData::materials`], if the piece has one.
     pub material: Option<usize>,
 }
 
 /// One node of a model's tree.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModelNode {
     /// The node's name in the file, used to find parts such as doors and wheels.
     pub name: String,
@@ -65,6 +98,9 @@ pub struct ModelNode {
     pub local_transform: Transform,
     /// The pieces drawn at this node.
     pub primitives: Vec<ModelPrimitive>,
+    /// The bones they are tied to, by their place in [`ModelData::skins`]. The
+    /// pieces are then where the bones are, and not where the node is.
+    pub skin: Option<usize>,
 }
 
 /// A decoded model.
@@ -76,6 +112,10 @@ pub struct ModelData {
     pub materials: Vec<ModelMaterial>,
     /// The decoded images.
     pub textures: Vec<TextureData>,
+    /// The sets of bones that meshes are tied to.
+    pub skins: Vec<ModelSkin>,
+    /// Who it is, where it is somebody.
+    pub character: Option<ModelCharacter>,
 }
 
 /// Limits that keep a hostile file from exhausting memory. They count what
@@ -94,6 +134,9 @@ pub struct ModelLimits {
     pub max_materials: usize,
     /// The most nodes.
     pub max_nodes: usize,
+    /// The blocks that pictures without holes may come in, where the renderer
+    /// takes any. It is no limit but goes the same way.
+    pub blocks: Option<BlockFormat>,
 }
 
 impl ModelLimits {
@@ -111,6 +154,7 @@ impl Default for ModelLimits {
             max_textures: 256,
             max_materials: 256,
             max_nodes: 16_384,
+            blocks: None,
         }
     }
 }

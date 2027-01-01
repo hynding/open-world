@@ -20,6 +20,8 @@ pub struct RenderCapabilities {
     /// How pictures can be handed over in blocks, which take an eighth of the memory. None
     /// when they cannot.
     pub block_pictures: Option<BlockFormat>,
+    /// Meshes can bend with bones ([`crate::MeshBones`]).
+    pub bones: bool,
     /// The largest texture side, in pixels.
     pub max_texture_size: u32,
     /// Graphics memory the renderer may use, in bytes, when it can tell.
@@ -39,6 +41,7 @@ impl RenderCapabilities {
             compute_shaders: false,
             light_masks: false,
             block_pictures: Some(BlockFormat::Bc1),
+            bones: false,
             max_texture_size: 0,
             graphics_memory_bytes: None,
             low_power_device: true,

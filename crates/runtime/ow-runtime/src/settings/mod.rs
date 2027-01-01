@@ -67,6 +67,8 @@ const NEEDS_PX: (f32, f32) = (640.0, 380.0);
 /// in logical pixels, and the least it is drawn at, as a share of the usual.
 const FITS_FROM_PX: f32 = 380.0;
 const SMALLEST: f32 = 0.7;
+/// The longest a character's mod and name may be together, in bytes.
+const LONGEST_CHARACTER: usize = 200;
 /// How often a store is asked for an answer before it is given up on.
 const ASKS: u32 = 4;
 
@@ -133,6 +135,9 @@ pub struct Settings {
     pub climbs: bool,
     /// How the player looks, once they have chosen.
     pub look: Option<Guise>,
+    /// The character of a mod that they look like in worlds that have it, by its mod and its
+    /// name.
+    pub character: Option<String>,
     /// Which of their own runs of a challenge they race.
     pub race: Race,
     /// How fast a world of the player's own goes, as percent of the usual.
@@ -178,6 +183,7 @@ impl Default for Settings {
             first_steps: FirstSteps::default(),
             climbs: false,
             look: None,
+            character: None,
             race: Race::Best,
             pace_percent: 100,
             world: OwnWorld::default(),
@@ -289,6 +295,9 @@ impl Settings {
         if let Some(look) = self.look {
             let _ = writeln!(text, "look {}", look.number());
         }
+        if let Some(character) = &self.character {
+            let _ = writeln!(text, "character {character}");
+        }
         self.world.write(&mut text);
         for word in &self.hints_seen {
             let _ = writeln!(text, "hint_seen {word}");
@@ -342,6 +351,12 @@ impl Settings {
             if name == "look" {
                 let number = value.trim().parse().ok();
                 self.look = number.and_then(Guise::numbered).or(self.look);
+                continue;
+            }
+            if name == "character" {
+                // Two identifiers, each of a few dozen letters.
+                let key = value.trim();
+                self.character = (key.len() <= LONGEST_CHARACTER).then(|| key.to_owned());
                 continue;
             }
             if name == "race" {

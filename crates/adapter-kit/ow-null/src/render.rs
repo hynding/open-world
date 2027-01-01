@@ -3,9 +3,9 @@
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
     CameraDesc, CopiedPicture, EnvironmentDesc, InstanceDesc, InstanceHandle, LightDesc,
-    LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, MeshPacker, PictureRequest,
-    ReadyMesh, RenderCapabilities, RenderError, RenderPort, RenderStats, SeaDesc, TextureData,
-    TextureHandle, sharpness_of, validate_look,
+    LightHandle, MaterialDesc, MaterialHandle, MeshBones, MeshData, MeshHandle, MeshPacker,
+    MeshSender, PictureRequest, ReadyMesh, RenderCapabilities, RenderError, RenderPort,
+    RenderStats, SeaDesc, TextureData, TextureHandle, check_bones, sharpness_of, validate_look,
 };
 use std::collections::BTreeMap;
 
@@ -15,6 +15,9 @@ use std::collections::BTreeMap;
 pub struct NullRender {
     next_handle: u64,
     meshes: BTreeMap<MeshHandle, u64>,
+    /// How many bones each mesh that bends has, and how each instance of one is bent.
+    boned: BTreeMap<MeshHandle, usize>,
+    bent: BTreeMap<InstanceHandle, Vec<Transform>>,
     textures: BTreeMap<TextureHandle, u64>,
     materials: BTreeMap<MaterialHandle, MaterialDesc>,
     instances: BTreeMap<InstanceHandle, InstanceDesc>,
@@ -56,6 +59,11 @@ impl NullRender {
     /// The description of a live instance, for tests.
     pub fn instance(&self, handle: InstanceHandle) -> Option<&InstanceDesc> {
         self.instances.get(&handle)
+    }
+
+    /// How a live instance of a mesh with bones was last bent, for tests.
+    pub fn bones(&self, handle: InstanceHandle) -> Option<&[Transform]> {
+        self.bent.get(&handle).map(Vec::as_slice)
     }
 
     /// Every live instance, ordered by handle.
@@ -107,7 +115,10 @@ fn checked_ahead(mesh: MeshData, within_m: f32) -> ReadyMesh {
 
 impl RenderPort for NullRender {
     fn capabilities(&self) -> RenderCapabilities {
-        RenderCapabilities::headless("null")
+        RenderCapabilities {
+            bones: true,
+            ..RenderCapabilities::headless("null")
+        }
     }
 
     fn create_mesh(&mut self, mesh: MeshData) -> Result<MeshHandle, RenderError> {
@@ -117,8 +128,35 @@ impl RenderPort for NullRender {
         Ok(handle)
     }
 
+    fn create_boned_mesh(
+        &mut self,
+        mesh: MeshData,
+        bones: MeshBones,
+    ) -> Result<MeshHandle, RenderError> {
+        bones.validate(&mesh)?;
+        let handle = self.create_mesh(mesh)?;
+        self.boned.insert(handle, bones.count);
+        Ok(handle)
+    }
+
     fn mesh_packer(&self) -> MeshPacker {
         checked_ahead
+    }
+
+    fn mesh_sender(&self) -> Option<MeshSender> {
+        Some(MeshSender {
+            pack: |mesh| {
+                let Checked(triangles) = mesh.own_ref()?;
+                Some([mesh.bytes(), *triangles].map(u64::to_le_bytes).concat())
+            },
+            unpack: |bytes| {
+                let ([bytes, triangles], []) = bytes.as_chunks::<8>() else {
+                    return None;
+                };
+                let triangles = Checked(u64::from_le_bytes(*triangles));
+                Some(ReadyMesh::own(u64::from_le_bytes(*bytes), triangles))
+            },
+        })
     }
 
     fn create_ready_mesh(&mut self, mesh: ReadyMesh) -> Result<MeshHandle, RenderError> {
@@ -139,6 +177,7 @@ impl RenderPort for NullRender {
     }
 
     fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), RenderError> {
+        self.boned.remove(&mesh);
         self.meshes
             .remove(&mesh)
             .map(|_| ())
@@ -224,6 +263,17 @@ impl RenderPort for NullRender {
         Ok(())
     }
 
+    fn set_instance_bones(
+        &mut self,
+        instance: InstanceHandle,
+        bones: &[Transform],
+    ) -> Result<(), RenderError> {
+        let desc = (self.instances.get(&instance)).ok_or(RenderError::UnknownHandle(instance.0))?;
+        check_bones(self.boned.get(&desc.mesh).copied(), bones)?;
+        self.bent.insert(instance, bones.to_vec());
+        Ok(())
+    }
+
     fn set_instance_visible(
         &mut self,
         instance: InstanceHandle,
@@ -238,6 +288,7 @@ impl RenderPort for NullRender {
     }
 
     fn despawn_instance(&mut self, instance: InstanceHandle) -> Result<(), RenderError> {
+        self.bent.remove(&instance);
         self.instances
             .remove(&instance)
             .map(|_| ())

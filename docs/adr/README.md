@@ -315,6 +315,7 @@ core crate, and any exception to the engineering standards.
 | [0358](0358-dust-devils-follow-from-place-and-clock.md) | Dust devils follow from the place and the clock |
 | [0359](0359-harbour-seals-where-sea-lions-might-be.md) | Harbour seals where sea lions might be |
 | [0360](0360-what-is-in-view-is-sent-again-by-turns.md) | What is in view is sent again by turns |
+| [0361](0361-leaves-thin-out-before-whom-the-camera-follows.md) | Leaves thin out before whom the camera follows |
 | [0400](0400-drop-towers.md) | Drop towers are rides whose seats go up and fall by the shared play time |
 | [0401](0401-townspeople-on-rides.md) | Townspeople line up, ride and walk off, worked out alike by every client and never sent |
 | [0402](0402-landmarks-break.md) | Landmarks break piece by piece, and what a broken piece held up comes down with it |
@@ -590,6 +591,10 @@ core crate, and any exception to the engineering standards.
 | [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
 | [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
 | [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |
+| [1320](1320-collision-shapes-are-worked-out-by-an-errand.md) | Collision shapes are worked out by an errand |
+| [1321](1321-meshes-come-ready-for-the-renderer-from-an-errand.md) | Meshes come ready for the renderer from an errand |
+| [1322](1322-the-ground-under-the-eye-is-asked-for-at-once.md) | The ground under the eye is asked for all at once |
+| [1323](1323-what-a-page-makes-first-is-spread-over-frames.md) | What a page makes first is spread over frames |
 | [1330](1330-storm-drains-are-worked-out-from-the-covers.md) | Storm drains are worked out from the covers in the streets |
 | [1331](1331-a-tent-stays-in-the-bag-that-it-came-from.md) | A tent stays in the bag it came from, and dreams are of the day |
 | [1332](1332-a-driver-who-goes-the-wrong-way-is-not-traffic.md) | A driver who goes the wrong way is a surprise and not traffic |
@@ -602,3 +607,8 @@ core crate, and any exception to the engineering standards.
 | [1372](1372-festivals-end-with-fireworks.md) | Festivals end with fireworks in their own colours |
 | [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
 | [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
+| [1350](1350-a-mesh-can-hang-on-bones.md) | A mesh can hang on bones, and the runtime says where they are |
+| [1351](1351-players-look-like-characters-of-mods.md) | Players can look like characters that mods bring |
+| [1352](1352-pictures-may-stay-in-blocks.md) | Pictures in KTX2 files may stay in the blocks a graphics card reads |
+| [1353](1353-files-of-other-programs-come-through-the-import-port.md) | Files of other programs come in through the import port, and only into the tools |
+| [1354](1354-the-mod-maker-works-out-what-is-solid.md) | What is brought in becomes a mod, and its solids are worked out |

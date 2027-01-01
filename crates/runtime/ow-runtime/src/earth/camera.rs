@@ -317,6 +317,7 @@ impl FlyCamera {
             },
             exposure_ev100,
             focus: None,
+            follows_m: None,
         }
     }
 }

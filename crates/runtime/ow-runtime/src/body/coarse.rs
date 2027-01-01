@@ -4,7 +4,7 @@ use super::{Looks, Part};
 use crate::errands::SOUNDS_PRIORITY;
 use ow_math::{DVec3, Vec3};
 use ow_port_render::MeshData;
-use ow_port_task::{TaskOutput, TaskPort};
+use ow_port_task::{SteppedJob, TaskPort};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -24,6 +24,8 @@ const FINER_BEFORE: f64 = 0.9;
 /// the sounds, for the first people are seen with the first street.
 const MADE_BESIDE: u64 = 200;
 const BESIDE_PRIORITY: f32 = SOUNDS_PRIORITY;
+/// The same where one thread does everything: before the ground, which those people stand on.
+const AT_ONCE_PRIORITY: f32 = 2.0e9;
 
 /// How fine somebody is drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -98,26 +100,40 @@ impl Fineness {
         keep(self, coarser(&whole, cell_m * by))
     }
 
-    /// Has what most people are made of made beside the frames, where there is another thread
-    /// for it, before the first of them come into sight. Asking again does nothing.
+    /// Has what most people are made of made beside the frames, or a part at a time where
+    /// there is no other thread, before the first of them come into sight. Asking again does
+    /// nothing.
     pub(crate) fn make_beside(task: &mut dyn TaskPort) {
         let able = task.capabilities();
-        if able.runs_inline || able.parallelism < 2 {
+        if able.runs_inline {
             return;
         }
         static ASKED: AtomicBool = AtomicBool::new(false);
         if ASKED.swap(true, Ordering::Relaxed) {
             return;
         }
-        let make = || -> TaskOutput {
-            for fineness in [Self::Far, Self::Middle] {
-                for (part, _) in (0..MADE_BESIDE).flat_map(|id| Part::all(Looks::of(id))) {
-                    let _ = fineness.of(part);
-                }
-            }
-            Box::new(())
+        let priority = if able.parallelism < 2 {
+            AT_ONCE_PRIORITY
+        } else {
+            BESIDE_PRIORITY
         };
-        task.spawn(BESIDE_PRIORITY, Box::new(make));
+        task.spawn_stepped(priority, Self::in_steps());
+    }
+
+    /// Makes what most people are made of, a part in a step.
+    fn in_steps() -> SteppedJob {
+        let mut parts = [Self::Far, Self::Middle].into_iter().flat_map(|fineness| {
+            let all = (0..MADE_BESIDE).flat_map(|id| Part::all(Looks::of(id)));
+            all.map(move |(part, _)| (fineness, part))
+        });
+        Box::new(move || {
+            // Many have the same parts, which takes no time.
+            let Some((fineness, part)) = parts.next() else {
+                return Some(Box::new(()));
+            };
+            let _ = fineness.of(part);
+            None
+        })
     }
 
     /// A part without what nobody can make out on somebody who is drawn this fine, so that as

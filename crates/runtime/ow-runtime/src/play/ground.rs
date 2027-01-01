@@ -10,7 +10,8 @@
 use super::road_marks;
 use super::server::{Post, mail_on_foot, posts_beside, posts_of};
 use crate::again::Again;
-use crate::earth::street_things;
+use crate::earth::{put_cleared, read_cleared, street_things};
+use crate::errands;
 use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
@@ -24,10 +25,13 @@ use ow_built::{
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_geodata::{GeodataError, GeodataPort, TileAddress, TileRequestId};
-use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker};
+use ow_port_physics::{
+    BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape, ShapeMaker, ShapePacker,
+};
 use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_terrain::{Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
+use ow_wire::{ByteReader, ByteWriter};
 use ow_world::TilesetIndex;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
@@ -69,19 +73,41 @@ const MOST_IN_TICK: usize = 1;
 const DOORS_APART_S: (f64, f64) = (0.4, 1.6);
 
 /// The triangles of a tile, from a centre in Earth-centred metres.
-type Solid = (ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>);
+pub(crate) type Solid = (ow_math::DVec3, Vec<[f32; 3]>, Vec<u32>);
 
 /// One step of working something out from a tile.
-type Work<T> = fn(&T, &mut <T as Collidable>::Worked);
+pub(crate) type Work<T> = fn(&T, &mut <T as Collidable>::Worked);
+
+/// What is done to a tile once it is read.
+struct Preparing<T> {
+    act: Box<dyn Fn(&mut T) + Send + Sync>,
+    /// Writes down what that goes by, for somebody elsewhere to do the same.
+    write: Box<dyn Fn(&mut ByteWriter) + Send + Sync>,
+}
+
+impl<T> Preparing<T> {
+    /// Nothing.
+    fn none() -> Self {
+        Self {
+            act: Box::new(|_| ()),
+            write: Box::new(|_| ()),
+        }
+    }
+}
 
 /// One kind of tile the simulation collides with.
-trait Collidable: Sized + Send + 'static {
+pub(crate) trait Collidable: Sized + Send + 'static {
     /// What else is worked out from a tile while it is made.
     type Worked: Default + Send + 'static;
     /// How that is worked out: each a step of its own, one after the other.
     const WORKING: &'static [Work<Self>];
 
+    /// The errand that works out what there is to run into in such a tile.
+    const SOLID: &'static str;
+
     fn decode(bytes: &[u8]) -> Result<Self, String>;
+    /// Makes a tile ready as its layer would, from what [`Preparing::write`] wrote.
+    fn prepare(&mut self, reader: &mut ByteReader<'_>) -> Option<()>;
     /// The triangles to collide with, relative to a centre, or `None` when
     /// the tile holds nothing solid.
     fn solid(&self) -> Option<Solid>;
@@ -90,9 +116,14 @@ trait Collidable: Sized + Send + 'static {
 impl Collidable for TerrainTile {
     type Worked = ();
     const WORKING: &'static [Work<Self>] = &[];
+    const SOLID: &'static str = errands::SOLID_GROUND;
 
     fn decode(bytes: &[u8]) -> Result<Self, String> {
         TerrainTile::decode(bytes).map_err(|error| error.to_string())
+    }
+
+    fn prepare(&mut self, _reader: &mut ByteReader<'_>) -> Option<()> {
+        Some(())
     }
 
     fn solid(&self) -> Option<Solid> {
@@ -118,7 +149,7 @@ impl Collidable for TerrainTile {
 /// What is worked out from a built tile once, beside the tick, for those who
 /// look at it as soon as it is there.
 #[derive(Default)]
-pub(super) struct BuiltWork {
+pub(crate) struct BuiltWork {
     /// What is in the way along its streets, while that is asked for.
     room: StreetRoom,
     /// What stands on a trunk or a post, but for the trees.
@@ -159,6 +190,7 @@ pub(super) struct BuiltWork {
 
 impl Collidable for BuiltTile {
     type Worked = BuiltWork;
+    const SOLID: &'static str = errands::SOLID_TOWN;
     const WORKING: &'static [Work<Self>] = &[
         |tile, work| {
             let lights = street_lights_in(tile, &work.room);
@@ -203,6 +235,13 @@ impl Collidable for BuiltTile {
         let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
         begin_sites(&mut tile);
         Ok(tile)
+    }
+
+    fn prepare(&mut self, reader: &mut ByteReader<'_>) -> Option<()> {
+        let cleared = read_cleared(reader).ok()?;
+        crate::landmarks::make_room(self, &cleared);
+        self.change(&Changes::read(reader).ok()?);
+        Some(())
     }
 
     fn solid(&self) -> Option<Solid> {
@@ -304,12 +343,65 @@ struct Made<T: Collidable> {
     solid: Option<(ow_math::DVec3, Shape)>,
 }
 
+/// A shape to run into, from a centre in Earth-centred metres.
+type Ready = (DVec3, Shape);
+/// Works one out.
+type MakeSolid = Box<dyn FnOnce() -> Ready + Send>;
+
+/// How a tile comes by what there is to run into in it.
+enum Solidly {
+    /// The physics adapter has no use for it.
+    NotAtAll,
+    /// It is worked out with this.
+    Made(ShapeMaker),
+    /// Somebody else has done it. There may be nothing solid in the tile.
+    Come(Option<Ready>),
+}
+
+/// Works out what there is to run into in a tile, from what [`solid_input`] wrote.
+pub(crate) fn solid_errand<T: Collidable>(
+    input: &[u8],
+    (make_ready, packer): &errands::Shapes,
+) -> Option<Vec<u8>> {
+    let mut reader = ByteReader::new(input);
+    let mut tile = T::decode(reader.own_bytes().ok()?).ok()?;
+    tile.prepare(&mut reader)?;
+    let mut writer = ByteWriter::new();
+    if let Some((center, vertices, indices)) = tile.solid() {
+        let ready = make_ready(Shape::TriangleMesh { vertices, indices });
+        errands::put_point(&mut writer, center);
+        writer.bytes(&(packer.pack)(&ready)?);
+    }
+    // Nothing at all would say that it failed.
+    writer.u8(0);
+    Some(writer.into_bytes())
+}
+
+/// What [`solid_errand`] goes by.
+fn solid_input<T>(bytes: &[u8], preparing: &Preparing<T>) -> Vec<u8> {
+    let mut writer = ByteWriter::new();
+    writer.bytes(bytes);
+    (preparing.write)(&mut writer);
+    writer.into_bytes()
+}
+
+/// Reads what [`solid_errand`] brought, or gives `None` if it failed.
+fn solid_brought(brought: &[u8], packer: &ShapePacker) -> Option<Option<Ready>> {
+    if brought.len() == 1 {
+        return Some(None);
+    }
+    let mut reader = ByteReader::new(brought);
+    let center = errands::point(&mut reader).ok()?;
+    let shape = (packer.unpack)(reader.own_bytes().ok()?)?;
+    Some(Some((center, shape)))
+}
+
 /// Reads a tile and says how to do all that takes time about it. It touches
 /// nothing of the world, so it can be done beside the tick.
 fn make<T: Collidable>(
     bytes: &[u8],
     prepare: &dyn Fn(&mut T),
-    shape_maker: Option<ShapeMaker>,
+    solid: Solidly,
 ) -> Step<Result<Made<T>, String>> {
     let mut tile = match T::decode(bytes) {
         Ok(tile) => tile,
@@ -317,12 +409,16 @@ fn make<T: Collidable>(
     };
     prepare(&mut tile);
     Step::more(move || {
-        let solid = shape_maker.and_then(|make_ready| Some((make_ready, tile.solid()?)));
+        let solid = match solid {
+            Solidly::NotAtAll => None,
+            Solidly::Come(solid) => solid.map(|ready| Box::new(move || ready) as MakeSolid),
+            Solidly::Made(make_ready) => tile.solid().map(|(center, vertices, indices)| {
+                let shape = Shape::TriangleMesh { vertices, indices };
+                Box::new(move || (center, make_ready(shape))) as MakeSolid
+            }),
+        };
         Step::more(move || {
-            let solid = solid.map(|(make_ready, (center, vertices, indices))| {
-                let shape = make_ready(Shape::TriangleMesh { vertices, indices });
-                (center, shape)
-            });
+            let solid = solid.map(|make| make());
             let made = Made {
                 tile,
                 worked: T::Worked::default(),
@@ -382,6 +478,8 @@ struct Layer<T: Collidable> {
     pending: BTreeMap<TileRequestId, TileId>,
     /// The tiles whose bytes have come and are not being made yet.
     arrived: VecDeque<(TileId, Vec<u8>)>,
+    /// The errands that work out what there is to run into in tiles, whose bytes wait here.
+    sent: BTreeMap<TaskId, (TileId, Vec<u8>)>,
     /// The jobs that are making tiles.
     making: BTreeMap<TaskId, TileId>,
     /// Tiles that have been made and are not in the world yet.
@@ -406,6 +504,7 @@ impl<T: Collidable> Layer<T> {
             tiles: BTreeMap::new(),
             pending: BTreeMap::new(),
             arrived: VecDeque::new(),
+            sent: BTreeMap::new(),
             making: BTreeMap::new(),
             made: VecDeque::new(),
             renewing: BTreeMap::new(),
@@ -591,14 +690,31 @@ impl<T: Collidable> Layer<T> {
         how: MakeTiles,
         finished: &mut Vec<(TaskId, TaskOutput)>,
         ports: &mut GroundPorts<'_>,
-        prepare: Arc<dyn Fn(&mut T) + Send + Sync>,
+        preparing: Preparing<T>,
     ) {
+        let preparing = Arc::new(preparing);
         let shape_maker = ports
             .physics
             .capabilities()
             .triangle_meshes
             .then(|| ports.physics.shape_maker());
+        let solidly = || shape_maker.clone().map_or(Solidly::NotAtAll, Solidly::Made);
+        let packer = ports.physics.shape_packer().filter(|_| {
+            shape_maker.is_some() && how == MakeTiles::AsTheyCome && ports.task.runs_errands_apart()
+        });
         for (job, output) in std::mem::take(finished) {
+            if let Some((id, bytes)) = self.sent.remove(&job) {
+                let (preparing, solidly) = (Arc::clone(&preparing), solidly());
+                let brought = errands::answer(output);
+                let rest = Box::new(move || {
+                    let come = packer.and_then(|packer| solid_brought(&brought, &packer));
+                    let solidly = come.map_or(solidly, Solidly::Come);
+                    Step::more(move || make::<T>(&bytes, preparing.act.as_ref(), solidly))
+                });
+                let job = steps::spawn(ports.task, MAKING_PRIORITY, rest);
+                self.making.insert(job, id);
+                continue;
+            }
             let Some(id) = self.making.remove(&job) else {
                 finished.push((job, output));
                 continue;
@@ -619,13 +735,17 @@ impl<T: Collidable> Layer<T> {
             let Some((id, bytes)) = self.arrived.pop_front() else {
                 break;
             };
-            if beside {
-                let (prepare, shape_maker) = (Arc::clone(&prepare), shape_maker.clone());
-                let rest = Box::new(move || make::<T>(&bytes, prepare.as_ref(), shape_maker));
+            if packer.is_some() {
+                let input = solid_input(&bytes, &preparing);
+                let job = errands::send_solid(ports.task, T::SOLID, input);
+                self.sent.insert(job, (id, bytes));
+            } else if beside {
+                let (preparing, solidly) = (Arc::clone(&preparing), solidly());
+                let rest = Box::new(move || make::<T>(&bytes, preparing.act.as_ref(), solidly));
                 let job = steps::spawn(ports.task, MAKING_PRIORITY, rest);
                 self.making.insert(job, id);
             } else {
-                let made = make(&bytes, prepare.as_ref(), shape_maker.clone()).finish();
+                let made = make(&bytes, preparing.act.as_ref(), solidly()).finish();
                 self.made.push_back((id, made));
             }
         }
@@ -723,6 +843,7 @@ impl<T: Collidable> Layer<T> {
                     geodata.cancel(request);
                 }
                 self.arrived.retain(|(arrived, _)| *arrived != id);
+                self.sent.retain(|_, (sent, _)| *sent != id);
                 self.making.retain(|_, making| *making != id);
                 self.made.retain(|(made, _)| *made != id);
             }
@@ -1303,18 +1424,25 @@ impl GroundTiles {
         self.built.receive(&mut arrived, ports.telemetry);
         let mut finished = ports.task.poll();
         self.terrain
-            .make_arrived(how, &mut finished, &mut ports, Arc::new(|_| ()));
+            .make_arrived(how, &mut finished, &mut ports, Preparing::none());
         self.terrain.placed.clear();
         let (cleared, changes) = (Arc::clone(&self.cleared), Arc::clone(&self.changes));
+        let (too_cleared, too_changes) = (Arc::clone(&cleared), Arc::clone(&changes));
         let renewing: Vec<TileId> = self.built.renewing.keys().copied().collect();
         self.built.make_arrived(
             how,
             &mut finished,
             &mut ports,
-            Arc::new(move |tile: &mut BuiltTile| {
-                crate::landmarks::make_room(tile, &cleared);
-                tile.change(&changes);
-            }),
+            Preparing {
+                act: Box::new(move |tile: &mut BuiltTile| {
+                    crate::landmarks::make_room(tile, &cleared);
+                    tile.change(&changes);
+                }),
+                write: Box::new(move |writer| {
+                    put_cleared(writer, &too_cleared);
+                    too_changes.write(writer);
+                }),
+            },
         );
         self.renew_changed(&renewing, ports.geodata);
         self.doors.clock_s += step_s;
@@ -1527,8 +1655,8 @@ impl GroundTiles {
 mod tests {
     use super::*;
     use crate::play::check::Coast;
-    use ow_null::{InlineTasks, NullPhysics, NullTelemetry};
-    use ow_port_task::{Job, TaskCapabilities};
+    use ow_null::{InlineTasks, NullCodec, NullPhysics, NullTelemetry};
+    use ow_port_task::{Errand, Job, TaskCapabilities};
 
     const STEP_S: f64 = 1.0 / 60.0;
 
@@ -1536,6 +1664,8 @@ mod tests {
     #[derive(Default)]
     struct LaterTasks {
         parallelism: u32,
+        /// Who runs errands apart, if anybody does, and how many they have run.
+        helper: Option<(errands::Tools<'static>, usize)>,
         next: u64,
         waiting: Vec<(TaskId, Job)>,
     }
@@ -1555,6 +1685,21 @@ mod tests {
             TaskId(self.next)
         }
 
+        fn runs_errands_apart(&self) -> bool {
+            self.helper.is_some()
+        }
+
+        fn spawn_errand(&mut self, priority: f32, errand: Errand) -> TaskId {
+            let Some((tools, run)) = &mut self.helper else {
+                return self.spawn(priority, Box::new(|| Box::new(Vec::<u8>::new())));
+            };
+            *run += 1;
+            // Every third is lost on the way.
+            let come = errands::run_errand(errand.name, &errand.input, tools);
+            let come = come.filter(|_| *run % 3 != 0).unwrap_or_default();
+            self.spawn(priority, Box::new(move || Box::new(come)))
+        }
+
         fn poll(&mut self) -> Vec<(TaskId, TaskOutput)> {
             let done = std::mem::take(&mut self.waiting).into_iter().rev();
             done.map(|(id, job)| (id, job())).collect()
@@ -1570,7 +1715,7 @@ mod tests {
     fn after(ticks: u32, how: MakeTiles, task: &mut dyn TaskPort) -> (GroundTiles, Vec<usize>) {
         let coast = Coast::with_town().unwrap();
         let mut geodata = coast.geodata();
-        let mut physics = NullPhysics::new();
+        let mut physics = NullPhysics::taking_meshes();
         let mut telemetry = NullTelemetry::new();
         let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
         let mut held = Vec::new();
@@ -1599,15 +1744,24 @@ mod tests {
             parallelism,
             ..LaterTasks::default()
         };
-        let mut tasks: [Box<dyn TaskPort>; 3] = [
+        let tools = errands::Tools {
+            codec: &NullCodec,
+            shapes: Some(plain_shapes()),
+            meshes: None,
+        };
+        let mut helped = later(1);
+        helped.helper = Some((tools, 0));
+        let mut tasks: [Box<dyn TaskPort>; 4] = [
             Box::new(InlineTasks::new()),
             Box::new(later(2)),
             Box::new(later(1)),
+            Box::new(helped),
         ];
         for task in &mut tasks {
             let (ground, held) = after(60, MakeTiles::AsTheyCome, task.as_mut());
             assert!(held.windows(2).all(|pair| pair[1] <= pair[0] + 1));
             assert!(ground.built_tiles().eq(at_once.built_tiles()));
+            assert_eq!(ground.body_count(), at_once.body_count());
             assert!(ground.is_ready_at(place.latitude_rad, place.longitude_rad));
             let here = ground.built_tiles().map(|tile| tile.id).find(|tile| {
                 let bounds = tile.bounds();
@@ -1622,6 +1776,62 @@ mod tests {
                 at_once.height_m(place.latitude_rad, place.longitude_rad)
             );
         }
+    }
+
+    fn plain_shapes() -> errands::Shapes {
+        let physics = NullPhysics::taking_meshes();
+        (physics.shape_maker(), physics.shape_packer().unwrap())
+    }
+
+    /// A tile made here, and with what somebody else worked out about it.
+    fn here_and_elsewhere<T: Collidable>(
+        bytes: &[u8],
+        preparing: &Preparing<T>,
+    ) -> [Option<Ready>; 2] {
+        let shapes = plain_shapes();
+        let brought = solid_errand::<T>(&solid_input(bytes, preparing), &shapes).unwrap();
+        let come = solid_brought(&brought, &shapes.1).unwrap();
+        [Solidly::Made(shapes.0), Solidly::Come(come)].map(|solidly| {
+            let made = make::<T>(bytes, preparing.act.as_ref(), solidly).finish();
+            made.unwrap_or_else(|error| panic!("{error}")).solid
+        })
+    }
+
+    #[test]
+    fn what_is_solid_is_the_same_wherever_it_is_worked_out() {
+        let coast = Coast::with_town().unwrap();
+        let house = coast.house_tile().unwrap();
+        let empty = BuiltTile::empty(house.id).encode();
+        let nothing = Preparing::<BuiltTile> {
+            write: Box::new(|writer| {
+                put_cleared(writer, &[]);
+                Changes::default().write(writer);
+            }),
+            ..Preparing::none()
+        };
+        let [here, elsewhere] = here_and_elsewhere(&house.encode(), &nothing);
+        assert!(here.is_some() && here == elsewhere);
+        assert_eq!(here_and_elsewhere(&empty, &nothing), [None, None]);
+        // Without the house there is less of it, here as there.
+        let corner = house.buildings[0].footprint[0];
+        let across = house.buildings[0].footprint[2];
+        let gone = [crate::Cleared {
+            at: GeoPoint {
+                longitude_deg: (corner.longitude_deg + across.longitude_deg) * 0.5,
+                latitude_deg: (corner.latitude_deg + across.latitude_deg) * 0.5,
+            },
+            most_m2: f64::MAX,
+            fences_m: 0.0,
+        }];
+        let without = Preparing::<BuiltTile> {
+            act: Box::new(move |tile| crate::landmarks::make_room(tile, &gone)),
+            write: Box::new(move |writer| {
+                put_cleared(writer, &gone);
+                Changes::default().write(writer);
+            }),
+        };
+        let [less, elsewhere] = here_and_elsewhere(&house.encode(), &without);
+        assert!(less == elsewhere && less != here);
     }
 
     #[test]

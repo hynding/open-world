@@ -251,6 +251,45 @@ impl TileStreamer {
         }
     }
 
+    /// Asks for all there is to come under the eye at once, from a tile that it is over down
+    /// to the finest. Each tile can only be drawn once the one above it is there. If it was
+    /// asked for only then, the ground that somebody stands on would take as many turns to come
+    /// as there are levels, and would be among the last.
+    fn ask_ahead(
+        &mut self,
+        root: TileId,
+        look: &Look<'_>,
+        max_error_px: f64,
+        wanted: &mut BTreeMap<TileId, f32>,
+    ) {
+        let (latitude_rad, longitude_rad) = (look.eye.latitude_rad(), look.eye.longitude_rad());
+        let mut under = Some(root);
+        while let Some(id) = under.take() {
+            let error = self.screen_error_px(id, look);
+            let is_refined = error > max_error_px
+                && self.index.has_children(id)
+                && !matches!(self.tiles.get(&id), Some(TileState::Failed))
+                && self.is_visible(id, look);
+            let Some(children) = id.children().filter(|_| is_refined) else {
+                return;
+            };
+            for child in children {
+                match self.tiles.get(&child) {
+                    Some(TileState::Ready { .. }) => self.touch(child),
+                    Some(TileState::Failed) => {}
+                    Some(TileState::Requested) | None => {
+                        let seen = self.is_visible(child, look);
+                        let factor = if seen { 1.0 } else { HIDDEN_PRIORITY_FACTOR };
+                        wanted.entry(child).or_insert(error as f32 * factor);
+                    }
+                }
+                if child.bounds().contains(latitude_rad, longitude_rad) {
+                    under = Some(child);
+                }
+            }
+        }
+    }
+
     /// Decides what to draw for a loaded tile and everything beneath it.
     fn visit(
         &mut self,
@@ -338,6 +377,12 @@ impl TileStreamer {
                 Some(TileState::Requested) | None => {
                     wanted.insert(root, priority);
                 }
+            }
+            if root
+                .bounds()
+                .contains(look.eye.latitude_rad(), look.eye.longitude_rad())
+            {
+                self.ask_ahead(root, &look, max_error_px, &mut wanted);
             }
         }
         self.plan_requests(&wanted, &mut update);
@@ -607,17 +652,55 @@ mod tests {
     }
 
     #[test]
+    fn what_is_under_the_eye_is_asked_for_at_once_and_nothing_more_in_the_end() {
+        let settings = QualityTier::Medium.settings(true);
+        let view = looking_down(34.0086, -118.4986, 800.0);
+        // Each tile takes three frames to come.
+        let mut streamer = TileStreamer::new(index(), settings);
+        let mut coming = std::collections::VecDeque::new();
+        let (latitude, longitude) = (34.0086_f64.to_radians(), (-118.4986_f64).to_radians());
+        let finest = TileId::containing(12, latitude, longitude);
+        let mut frames = 0;
+        while !streamer.is_ready(finest) {
+            frames += 1;
+            assert!(frames < 40, "one level after the other");
+            let update = streamer.update(&view, 1.0);
+            coming.push_back(update.requests);
+            if coming.len() > 3 {
+                for (id, _) in coming.pop_front().into_iter().flatten() {
+                    streamer.tile_ready(id, TILE_BYTES, 0.0, 500.0);
+                }
+            }
+        }
+        // The ground comes to be the same as when each was asked for in its turn.
+        for (id, _) in coming.into_iter().flatten() {
+            streamer.tile_ready(id, TILE_BYTES, 0.0, 500.0);
+        }
+        settle(&mut streamer, &view);
+        let all = streamer.update(&view, 1.0);
+        assert!(all.visible.contains(&finest));
+        assert!(all.cancellations.is_empty());
+        // Nothing was asked for that is not near what is drawn.
+        let drawn: BTreeSet<TileId> = (all.visible.iter())
+            .flat_map(|id| std::iter::successors(Some(*id), TileId::parent))
+            .collect();
+        let is_near = |id: &TileId| id.parent().is_none_or(|parent| drawn.contains(&parent));
+        assert!(streamer.tiles.keys().all(is_near));
+    }
+
+    #[test]
     fn nothing_is_drawn_until_the_hemispheres_arrive() {
         let mut streamer = TileStreamer::new(index(), QualityTier::High.settings(false));
         let view = looking_down(34.0086, -118.4986, 20_000_000.0);
         let first = streamer.update(&view, 1.0);
         assert!(first.visible.is_empty());
-        assert_eq!(
-            first.requests.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-            TileId::ROOTS.to_vec()
-        );
+        let asked: Vec<TileId> = first.requests.iter().map(|(id, _)| *id).collect();
+        assert_eq!(asked[..2], TileId::ROOTS);
         let second = streamer.update(&view, 1.0);
-        assert!(second.requests.is_empty(), "a tile is asked for once");
+        assert!(
+            second.requests.iter().all(|(id, _)| !asked.contains(id)),
+            "a tile is asked for once"
+        );
         streamer.tile_ready(TileId::ROOTS[0], TILE_BYTES, 0.0, 0.0);
         let third = streamer.update(&view, 1.0);
         assert!(third.visible.contains(&TileId::ROOTS[0]));

@@ -409,7 +409,8 @@ pub struct MaterialDesc {
     pub sway_m: f32,
     /// How near the camera the surface may come and still be seen, in metres:
     /// what is nearer is left out, and thinned out from twice as far, so that
-    /// a leaf before the lens does not fill the view. 0 leaves out nothing. A
+    /// a leaf before the lens does not fill the view. It is thinned out as well where it hides
+    /// whom the camera follows ([`crate::CameraDesc::follows_m`]). 0 leaves out nothing. A
     /// renderer that cannot do this draws all of it.
     pub clear_within_m: f32,
     /// Drawn as if there were no fog, however far off it is: for the sun, the

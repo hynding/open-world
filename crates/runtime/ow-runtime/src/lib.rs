@@ -86,6 +86,7 @@ mod slide_mesh;
 mod snake_mesh;
 mod stage_mesh;
 mod stall_mesh;
+mod stands;
 mod steps;
 mod surfboard_mesh;
 mod surprise_mesh;
@@ -112,7 +113,7 @@ pub use client::{
     ModsHere, PlaceUp, SeaLaws, SessionNews,
 };
 pub use devices::{Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
-pub use errands::run_errand;
+pub use errands::{Meshes, Shapes, Tools, run_errand};
 pub use fairground::PlacedWheel;
 pub use groups::{Groups, HouseInvitation, KnownDevices, SECRETS_KEPT, Secrets};
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};

@@ -9,7 +9,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_physics::{
     BodyDesc, BodyId, BodyKind, BodyState, ColliderDesc, ColliderId, ContactEvent, JointDesc,
     JointId, MassProperties, PhysicsCapabilities, PhysicsError, PhysicsPort, RayHit, Shape,
-    ShapeHit,
+    ShapeHit, ShapePacker,
 };
 use std::collections::BTreeMap;
 
@@ -58,12 +58,22 @@ pub struct NullPhysics {
     gravity: Vec3,
     bodies: BTreeMap<BodyId, Body>,
     colliders: BTreeMap<ColliderId, (BodyId, Option<Part>)>,
+    takes_meshes: bool,
 }
 
 impl NullPhysics {
     /// An empty world with no gravity until it is set.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// One that says it takes triangle meshes, for who gives it some to do all the work of
+    /// that. Nothing touches them either.
+    pub fn taking_meshes() -> Self {
+        Self {
+            takes_meshes: true,
+            ..Self::default()
+        }
     }
 
     fn allocate(&mut self) -> u64 {
@@ -183,6 +193,37 @@ fn integrate_rotation(rotation: Quat, angular_velocity: Vec3, dt: f32) -> Quat {
     }
 }
 
+/// A triangle mesh as bytes: how many vertices, those, and the indices, each in four bytes with
+/// the least first.
+fn mesh_bytes(shape: &Shape) -> Option<Vec<u8>> {
+    let Shape::TriangleMesh { vertices, indices } = shape else {
+        return None;
+    };
+    let count = u32::try_from(vertices.len()).ok()?;
+    let corners = vertices.iter().flatten().map(|side| side.to_le_bytes());
+    let indices = indices.iter().map(|index| index.to_le_bytes());
+    let all = std::iter::once(count.to_le_bytes());
+    Some(all.chain(corners).chain(indices).flatten().collect())
+}
+
+/// The mesh that [`mesh_bytes`] wrote.
+fn mesh_of(bytes: &[u8]) -> Option<Shape> {
+    let (count, rest) = bytes.split_first_chunk::<4>()?;
+    let corners = (u32::from_le_bytes(*count) as usize).checked_mul(12)?;
+    let (corners, indices) = rest.split_at_checked(corners)?;
+    let (indices, []) = indices.as_chunks::<4>() else {
+        return None;
+    };
+    let numbers = corners.as_chunks::<4>().0;
+    let vertices = numbers.as_chunks::<3>().0.iter();
+    Some(Shape::TriangleMesh {
+        vertices: vertices
+            .map(|corner| corner.map(f32::from_le_bytes))
+            .collect(),
+        indices: indices.iter().copied().map(u32::from_le_bytes).collect(),
+    })
+}
+
 impl PhysicsPort for NullPhysics {
     fn capabilities(&self) -> PhysicsCapabilities {
         PhysicsCapabilities {
@@ -190,11 +231,18 @@ impl PhysicsPort for NullPhysics {
             collisions: false,
             continuous_collision: false,
             cross_platform_deterministic: true,
-            triangle_meshes: false,
+            triangle_meshes: self.takes_meshes,
             height_fields: false,
             shape_casts: false,
             joints: false,
         }
+    }
+
+    fn shape_packer(&self) -> Option<ShapePacker> {
+        Some(ShapePacker {
+            pack: mesh_bytes,
+            unpack: mesh_of,
+        })
     }
 
     fn set_gravity(&mut self, gravity: Vec3) {

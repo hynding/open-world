@@ -4,6 +4,7 @@
 
 mod coarse;
 mod dress;
+mod figure;
 mod form;
 mod head;
 mod looks;
@@ -14,6 +15,9 @@ mod pose;
 mod worn;
 
 pub(crate) use coarse::Fineness;
+pub(crate) use figure::Figure;
+#[cfg(test)]
+pub(crate) use figure::tests::somebody;
 pub(crate) use looks::{Cloth, Looks};
 pub(crate) use mesh::{Part, body_mesh, head_mesh, limb_mesh, torso_mesh};
 pub(crate) use people::{Body, People};

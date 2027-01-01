@@ -193,6 +193,7 @@ impl ClientModule for TestSceneClient {
                 far_m: 5_000.0,
             },
             focus: None,
+            follows_m: None,
         });
     }
 }
