@@ -768,6 +768,7 @@ impl WeatherModel {
                 let covered = mix(under, open.min(WITHIN_CLOUD_M).ln(), within);
                 mix(covered, covered.min(WITHIN_DUST_M.ln()), dust).exp()
             },
+            swirl: (0.0, 0.0, 0.0),
             wind_east_m_s: steady_east * gust,
             wind_north_m_s: steady_north * gust,
             gust_m_s,

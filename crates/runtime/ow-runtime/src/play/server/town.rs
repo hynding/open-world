@@ -171,7 +171,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
-use ow_session::{Appearance, PrimitiveShape, ServerArea, StandIn};
+use ow_session::{Appearance, PlayerInput, PrimitiveShape, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use parties::Party;
 use riders::{AtStop, Rider};
@@ -295,6 +295,8 @@ const KEEPER_SALT: u64 = 0x6b65_6570_6572;
 pub(super) enum Panel {
     /// Nothing.
     Closed,
+    /// What the player's launcher hangs on things, and what was last said about it.
+    Lifters { said: String },
     /// The shelves of a shop, and what its keeper last said.
     Shop {
         shop: usize,
@@ -2673,6 +2675,10 @@ impl PlayServer {
             .filter(|(_, player)| player.panel == Panel::Job && self.is_in_talk(player))
             .map(|(peer, _)| *peer)
             .collect();
+        let with_lifters: Vec<PeerId> = (self.players.iter())
+            .filter(|(peer, player)| self.minds_lifters(**peer, player))
+            .map(|(peer, _)| *peer)
+            .collect();
         let by_friend: Vec<PeerId> = (self.players.iter())
             .filter(|(peer, player)| self.is_by_friend(**peer, player))
             .map(|(peer, _)| *peer)
@@ -2697,6 +2703,7 @@ impl PlayServer {
                     true
                 }
                 Panel::Job => talking.contains(peer),
+                Panel::Lifters { .. } => with_lifters.contains(peer),
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
                 Panel::Friend { .. } => by_friend.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
@@ -2902,7 +2909,13 @@ impl PlayServer {
     }
 
     /// Acts on a line chosen from the open panel: 0 closes it.
-    pub(super) fn choose(&mut self, peer: PeerId, choice: u8, context: &mut ServerContext<'_>) {
+    pub(super) fn choose(
+        &mut self,
+        peer: PeerId,
+        input: &PlayerInput,
+        context: &mut ServerContext<'_>,
+    ) {
+        let choice = input.choice;
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -2922,6 +2935,7 @@ impl PlayServer {
             }
             Panel::Closed => self.choose_aboard(peer, line, context),
             Panel::Job => self.answer_job(peer, line, context),
+            Panel::Lifters { .. } => self.choose_lifters(peer, line, input, context),
             Panel::Friend { friend, page, .. } => {
                 self.hand_to_friend(peer, (friend, page), line, context);
             }
@@ -3332,6 +3346,7 @@ impl PlayServer {
             Panel::OfMod { index, panel } => self.mod_panel_lines(peer, (*index, *panel)),
             Panel::Closed => Vec::new(),
             Panel::Job => self.job_lines(player),
+            Panel::Lifters { said } => self.lifter_lines(peer, said),
             Panel::Friend { friend, said, page } => self.friend_lines(player, *friend, said, *page),
             Panel::Ask { whom, page, said } => self.asking_lines_of(*whom, *page, said),
             Panel::Car { car } => self.car_panel_lines(player, *car),

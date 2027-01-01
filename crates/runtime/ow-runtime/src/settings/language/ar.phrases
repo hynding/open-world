@@ -2540,6 +2540,64 @@ Hook the other end to something else = علق الطرف الآخر بشيء آ�
 That is too far from the other end = هذا بعيد جدا عن الطرف الآخر
 A line is {} = طول الحبل {}
 
+## Balloons and thrusters
+R hooks a line where you look = R يعلق حبلا حيث تنظر
+Q with C: balloons and thrusters = Q مع C: البالونات والدافعات
+{}: {} balloons out = {}: البالونات المعلقة {}
+{}: {} thrusters out = {}: الدافعات المعلقة {}
+R hangs one = R يعلق واحدا
+C with Q for more = C مع Q للمزيد
+Press Q to fill them = اضغط Q لملئها
+Press Q to let the gas out = اضغط Q لإفراغ الغاز
+Press Q to fire them = اضغط Q لإشعالها
+Press Q to stop them = اضغط Q لإطفائها
+Press Q to fire your thrusters = اضغط Q لإشعال دافعاتك
+Press Q to stop your thrusters = اضغط Q لإطفاء دافعاتك
+Press Q to fill your balloons = اضغط Q لملء بالوناتك
+Press Q to let the gas out of your balloons = اضغط Q لإفراغ الغاز من بالوناتك
+You have no balloon out = ليس لديك بالون معلق
+You have no thruster out = ليس لديك دافع معلق
+R hangs one where you look = R يعلق واحدا حيث تنظر
+Your balloons fill = بالوناتك تمتلئ
+You let the gas out of your balloons = أفرغت الغاز من بالوناتك
+Your thrusters stop = توقفت دافعاتك
+Your thrusters are empty = دافعاتك فارغة
+They fill again by themselves = تمتلئ من جديد وحدها
+Your thrusters fire = دافعاتك تشتعل
+Your thrusters fire in {} seconds = تشتعل دافعاتك خلال {} ثوان
+Your thrusters fire as soon as something is knocked = تشتعل دافعاتك حالما يصطدم شيء
+Thrusters fire at once = الدافعات تشتعل فورا
+Thrusters fire after {} seconds = الدافعات تشتعل بعد {} ثوان
+Thrusters fire when knocked = الدافعات تشتعل عند الاصطدام
+{} balloon, {} thruster out = المعلق: البالونات {} والدافعات {}
+{} balloon, {} thrusters out = المعلق: البالونات {} والدافعات {}
+{} balloons, {} thruster out = المعلق: البالونات {} والدافعات {}
+{} balloons, {} thrusters out = المعلق: البالونات {} والدافعات {}
+Let the gas out of the balloons = إفراغ الغاز من البالونات
+Fill the balloons = ملء البالونات
+Stop the thrusters = إطفاء الدافعات
+Fire the thrusters = إشعال الدافعات
+Balloon strength: {} of {} = قوة البالونات: {} من {}
+Thruster strength: {} of {} = قوة الدافعات: {} من {}
+Point the thrusters where you look = توجيه الدافعات إلى حيث تنظر
+The launcher shoots lines = القاذف يطلق الحبال
+The launcher shoots balloons = القاذف يطلق البالونات
+The launcher shoots thrusters = القاذف يطلق الدافعات
+Let them all go = تركها كلها
+You have none out = ليس لديك شيء معلق
+You let them all go = تركتها كلها
+They push that way now = تدفع الآن في ذلك الاتجاه
+You let your thrusters go = تركت دافعاتك
+You let your balloons go = تركت بالوناتك
+There are no balloons or thrusters in this world = لا توجد بالونات ولا دافعات في هذا العالم
+A balloon holds on to cars and loose things only = لا يثبت البالون إلا بالسيارات والأشياء السائبة
+A thruster holds on to cars and loose things only = لا يثبت الدافع إلا بالسيارات والأشياء السائبة
+The thruster holds = ثبت الدافع
+Q fires it = Q يشعله
+The balloon holds and fills = ثبت البالون ويمتلئ
+The balloon holds = ثبت البالون
+Q fills it = Q يملؤه
+
 ## Pets
 Pet treats = مكافآت للحيوانات الأليفة
 Pet whistle = صافرة للحيوانات الأليفة
@@ -2590,6 +2648,13 @@ They come = إنها قادمة
 Do you want to give {} away for good? = هل تريد التخلي عن {} نهائيا؟
 {} goes to a good home = {} يذهب إلى بيت طيب
 {} has found you again = عثر عليك {} من جديد
+
+## Waterspouts
+Weather warning: a waterspout over the sea, {} km to the {} = تحذير جوي: عمود ماء دوار فوق البحر، على بعد {} كم إلى {}
+The waterspout is close = عمود الماء الدوار قريب
+Get away from it, and off the water = ابتعد عنه واخرج من الماء
+The waterspout throws you out of the sea! = عمود الماء يقذفك خارج البحر!
+The waterspout has the boat! Steer out of it = عمود الماء أمسك بالقارب! وجهه خارجا منه
 
 ## Weather warnings, pictures and films
 Camera, pictures and films = الكاميرا والصور والأفلام
@@ -5276,6 +5341,7 @@ The power fails for {} = تنقطع الكهرباء لمدة {}
 A slope slides down = ينزلق منحدر
 A water main bursts = ينفجر أنبوب ماء رئيسي
 Gas leaks in a street = يتسرب غاز في شارع
+A waterspout comes down over the sea = عمود ماء دوار ينزل فوق البحر
 A walker is missing = متنزه مفقود
 Bees settle in a tree = يستقر نحل في شجرة
 An aeroplane comes down on a beach = تهبط طائرة على شاطئ

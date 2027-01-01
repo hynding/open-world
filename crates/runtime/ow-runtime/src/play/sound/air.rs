@@ -155,6 +155,9 @@ const FOUNTAIN_DB: f32 = 9.0;
 /// howls than a gale, in decibels.
 const WHIRL_GRIT_DB: f32 = 12.0;
 const WHIRL_WIND_DB: f32 = 2.0;
+/// The same for the roar of a waterspout and the wind round it.
+const SPOUT_ROAR_DB: f32 = -14.0;
+const SPOUT_WIND_DB: f32 = 34.0;
 /// The hours that the bells of churches strike, from the first to the last of a day, and how
 /// long after one stroke the next comes, in seconds.
 const STRIKES_FROM_TO_H: (f64, f64) = (8.0, 20.0);
@@ -749,6 +752,20 @@ fn near_things(scene: &SoundScene<'_>, mixer: &mut Mixer) {
                 Sounding {
                     bus: AudioBus::Ambience,
                     ..Sounding::at(recipe, *whirl).louder(more_db)
+                },
+            );
+        }
+    }
+    for (index, foot) in scene.around.waterspouts.iter().enumerate() {
+        for (name, recipe, pitch, more_db) in [
+            ("spout", Recipe::GreatFall, 0.7, SPOUT_ROAR_DB),
+            ("spouts", Recipe::Gale, 0.8, SPOUT_WIND_DB),
+        ] {
+            mixer.hold(
+                (name, index as u64),
+                Sounding {
+                    bus: AudioBus::Ambience,
+                    ..Sounding::at(recipe, *foot).pitched(pitch).louder(more_db)
                 },
             );
         }

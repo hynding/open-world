@@ -133,6 +133,7 @@ mod laps;
 mod lasting;
 mod law;
 mod lift;
+mod lifters;
 #[cfg(test)]
 mod light_player;
 mod lines;
@@ -247,6 +248,7 @@ mod voyages;
 mod walls;
 mod warmth;
 mod water_main;
+mod waterspouts;
 mod waves;
 mod wheel;
 mod whirls;
@@ -368,6 +370,7 @@ pub use laps::{LapReport, check_laps};
 pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
+pub use lifters::{LiftersReport, check_lifters};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
 pub use machines::{MachinesReport, WorkersReport, check_machine_workers, check_machines};
@@ -473,6 +476,7 @@ pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
 pub use warmth::{WarmthReport, check_warmth};
 pub use water_main::{WaterMainReport, check_water_main};
+pub use waterspouts::{WaterspoutReport, check_waterspouts};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
 pub use whirls::{WhirlReport, check_whirls};
@@ -2245,6 +2249,8 @@ struct Shared {
     animals: (usize, usize),
     /// How many helicopters with a still rotor are drawn.
     helicopters: usize,
+    /// How many balloons that lift things are drawn.
+    lift_balloons: usize,
     /// How many aeroplanes on wheels are drawn.
     planes: usize,
     /// How many people are drawn at the bars, the helm or the tiller.
@@ -2432,6 +2438,7 @@ impl ClientModule for Scripted {
                 .count()
         };
         shared.helicopters = drawn_as(StandIn::Helicopter);
+        shared.lift_balloons = drawn_as(StandIn::LiftBalloon);
         shared.planes = drawn_as(StandIn::Plane);
         shared.riders = drawn_as(StandIn::Riding);
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));

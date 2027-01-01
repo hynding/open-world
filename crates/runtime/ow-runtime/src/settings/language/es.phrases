@@ -2541,6 +2541,64 @@ Hook the other end to something else = Engancha el otro extremo a otra cosa
 That is too far from the other end = Está demasiado lejos del otro extremo
 A line is {} = Un cabo mide {}
 
+## Balloons and thrusters
+R hooks a line where you look = R engancha un cabo donde miras
+Q with C: balloons and thrusters = Q con C: globos y propulsores
+{}: {} balloons out = {}: {} globos puestos
+{}: {} thrusters out = {}: {} propulsores puestos
+R hangs one = R cuelga uno
+C with Q for more = C con Q para más
+Press Q to fill them = Pulsa Q para inflarlos
+Press Q to let the gas out = Pulsa Q para sacarles el gas
+Press Q to fire them = Pulsa Q para encenderlos
+Press Q to stop them = Pulsa Q para apagarlos
+Press Q to fire your thrusters = Pulsa Q para encender tus propulsores
+Press Q to stop your thrusters = Pulsa Q para apagar tus propulsores
+Press Q to fill your balloons = Pulsa Q para inflar tus globos
+Press Q to let the gas out of your balloons = Pulsa Q para sacar el gas de tus globos
+You have no balloon out = No tienes ningún globo puesto
+You have no thruster out = No tienes ningún propulsor puesto
+R hangs one where you look = R cuelga uno donde miras
+Your balloons fill = Tus globos se inflan
+You let the gas out of your balloons = Sacas el gas de tus globos
+Your thrusters stop = Tus propulsores se apagan
+Your thrusters are empty = Tus propulsores están vacíos
+They fill again by themselves = Se vuelven a llenar solos
+Your thrusters fire = Tus propulsores se encienden
+Your thrusters fire in {} seconds = Tus propulsores se encienden en {} segundos
+Your thrusters fire as soon as something is knocked = Tus propulsores se encienden en cuanto algo reciba un golpe
+Thrusters fire at once = Los propulsores se encienden enseguida
+Thrusters fire after {} seconds = Los propulsores se encienden a los {} segundos
+Thrusters fire when knocked = Los propulsores se encienden con un golpe
+{} balloon, {} thruster out = {} globo y {} propulsor puestos
+{} balloon, {} thrusters out = {} globo y {} propulsores puestos
+{} balloons, {} thruster out = {} globos y {} propulsor puestos
+{} balloons, {} thrusters out = {} globos y {} propulsores puestos
+Let the gas out of the balloons = Sacar el gas de los globos
+Fill the balloons = Inflar los globos
+Stop the thrusters = Apagar los propulsores
+Fire the thrusters = Encender los propulsores
+Balloon strength: {} of {} = Fuerza de los globos: {} de {}
+Thruster strength: {} of {} = Fuerza de los propulsores: {} de {}
+Point the thrusters where you look = Apuntar los propulsores adonde miras
+The launcher shoots lines = El lanzacabos dispara cabos
+The launcher shoots balloons = El lanzacabos dispara globos
+The launcher shoots thrusters = El lanzacabos dispara propulsores
+Let them all go = Soltarlos todos
+You have none out = No tienes ninguno puesto
+You let them all go = Los has soltado todos
+They push that way now = Ahora empujan hacia allí
+You let your thrusters go = Has soltado tus propulsores
+You let your balloons go = Has soltado tus globos
+There are no balloons or thrusters in this world = En este mundo no hay globos ni propulsores
+A balloon holds on to cars and loose things only = Un globo solo se agarra a coches y cosas sueltas
+A thruster holds on to cars and loose things only = Un propulsor solo se agarra a coches y cosas sueltas
+The thruster holds = El propulsor está enganchado
+Q fires it = Q lo enciende
+The balloon holds and fills = El globo está enganchado y se infla
+The balloon holds = El globo está enganchado
+Q fills it = Q lo infla
+
 ## Pets
 Pet treats = Premios para mascotas
 Pet whistle = Silbato para mascotas
@@ -2591,6 +2649,13 @@ They come = Ya vienen
 Do you want to give {} away for good? = ¿Quieres regalar a {} para siempre?
 {} goes to a good home = {} se va a un buen hogar
 {} has found you again = {} te ha vuelto a encontrar
+
+## Waterspouts
+Weather warning: a waterspout over the sea, {} km to the {} = Aviso del tiempo: una tromba marina, a {} km al {}
+The waterspout is close = La tromba marina está cerca
+Get away from it, and off the water = Aléjate de ella y sal del agua
+The waterspout throws you out of the sea! = ¡La tromba marina te lanza fuera del mar!
+The waterspout has the boat! Steer out of it = ¡La tromba marina atrapa el barco! Sal de ella
 
 ## Weather warnings, pictures and films
 Camera, pictures and films = Cámara, fotos y películas
@@ -5276,6 +5341,7 @@ The power fails for {} = Se va la luz durante {}
 A slope slides down = Una ladera se desliza
 A water main bursts = Revienta una tubería de agua
 Gas leaks in a street = Hay una fuga de gas en una calle
+A waterspout comes down over the sea = Una tromba marina baja sobre el mar
 A walker is missing = Falta un excursionista
 Bees settle in a tree = Unas abejas se posan en un árbol
 An aeroplane comes down on a beach = Un avión baja en una playa

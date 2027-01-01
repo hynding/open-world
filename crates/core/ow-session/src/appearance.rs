@@ -495,11 +495,20 @@ pub enum StandIn {
     HeavyHelicopterPart,
     /// Somebody who directs traffic, with their arms out to both sides.
     Directing,
+    /// A balloon that lifts what it hangs on, as wide, high and deep as its size. The origin is
+    /// its neck, where its line begins, and it stands up from there along +Y.
+    LiftBalloon,
+    /// A thruster clamped onto something, as wide, high and long as its size. It pushes towards
+    /// -Z, its nozzle looks towards +Z, and the origin is the middle of its clamp.
+    GasThruster,
+    /// The gas that a thruster blows out, which begins at the origin and goes along +Z as far
+    /// as its size is long.
+    GasPlume,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 168] = [
+    pub const ALL: [Self; 171] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -668,6 +677,9 @@ impl StandIn {
         Self::HeavyHelicopterRunning,
         Self::HeavyHelicopterPart,
         Self::Directing,
+        Self::LiftBalloon,
+        Self::GasThruster,
+        Self::GasPlume,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

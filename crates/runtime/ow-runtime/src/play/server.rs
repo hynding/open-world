@@ -78,6 +78,7 @@ mod land_wind;
 mod landmarks;
 mod lasting;
 pub(crate) mod laws;
+mod lifters;
 mod lifts;
 mod lines;
 mod looks;
@@ -165,6 +166,7 @@ mod voyages;
 mod warmth;
 mod warnings;
 mod water_mains;
+mod waterspouts;
 pub(crate) mod weather;
 mod whats_on;
 mod whirls;
@@ -206,6 +208,7 @@ pub use kerb::KerbWatch;
 pub use landmarks::LandmarkWatch;
 pub use laps::LapWatch;
 pub use lasting::Lasting;
+pub use lifters::LifterWatch;
 pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, look_of, own_color};
 pub use pier::PierWatch;
@@ -284,6 +287,7 @@ pub use treetops::TreetopWatch;
 pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
 pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
+pub use waterspouts::{RaiseSpout, SpoutWatch};
 use weather::DEFAULT_START;
 pub use weather::TimeRules;
 pub use whirls::{RaiseWhirl, WhirlWatch};
@@ -1560,6 +1564,10 @@ pub struct PlayServer {
     camp: town::Camp,
     /// The dust devils near players.
     whirls: whirls::Whirls,
+    /// The waterspouts over the sea.
+    waterspouts: waterspouts::Waterspouts,
+    /// What hangs on things by balloons and is pushed by thrusters.
+    lifters: lifters::Lifters,
     flowers: flowers::Flowers,
     window_cleaners: window_cleaners::WindowCleaners,
     snakes: snakes::Snakes,
@@ -1860,6 +1868,8 @@ impl PlayServer {
         let mut march_rules = ow_agents::MarchRules::default();
         let mut surprise_rules = surprises::Rules::default();
         let mut whirl_rules = whirls::WhirlRules::default();
+        let mut spout_rules = ow_weather::SpoutRules::default();
+        let mut lifter_rules = ow_character::LifterRules::default();
         let mut time_rules = TimeRules::default();
         let mut inspect_rules = ow_inspect::InspectRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
@@ -2005,6 +2015,8 @@ impl PlayServer {
             .and_then(|()| surprise_rules.landing.apply(&rules))
             .and_then(|()| surprise_rules.sinkhole.apply(&rules))
             .and_then(|()| whirl_rules.apply(&rules))
+            .and_then(|()| spout_rules.apply(&rules))
+            .and_then(|()| lifter_rules.apply(&rules))
             .and_then(|()| surprise_rules.wrong_way.apply(&rules))
             .and_then(|()| surprise_rules.windfall.apply(&rules))
             .and_then(|()| surprise_rules.signals.apply(&rules))
@@ -2233,6 +2245,8 @@ impl PlayServer {
             underground: drains::Underground::new(drain_rules),
             camp: town::Camp::default(),
             whirls: whirls::Whirls::new(whirl_rules),
+            waterspouts: waterspouts::Waterspouts::new(spout_rules),
+            lifters: lifters::Lifters::new(lifter_rules),
             flowers: flowers::Flowers::default(),
             window_cleaners: window_cleaners::WindowCleaners::default(),
             snakes: snakes::Snakes::new(snake_rules),
@@ -2451,6 +2465,8 @@ impl PlayServer {
             self.surges.rules.rule_set(),
             self.surges.tsunami_rules.rule_set(),
             self.surges.inflow.rules.rule_set(),
+            self.waterspouts.rules.rule_set(),
+            self.lifters.rules.rule_set(),
             self.surges.inflow.rips.rule_set(),
             self.surges.inflow.stream.rule_set(),
             self.warmth_rules.rule_set(),
@@ -3646,6 +3662,7 @@ impl PlayServer {
         let (aboard, winching) = (self.cars_aboard(), self.winching());
         let mut towed: Vec<(BodyId, CarControls)> = self.hitched_cars().collect();
         towed.extend(self.towed_cars(context.ports.physics.as_ref()));
+        towed.extend(self.lifters.moved_cars());
         let gravity_m_s2 = self.nature().gravity_m_s2;
         let skies = self.skies();
         let potholes = self.traffic.rules.potholes.max(0.0);
@@ -4264,6 +4281,9 @@ impl PlayServer {
             return prompt;
         }
         if let Some(unit) = player.driving.and_then(|index| self.cars.get(index)) {
+            if let Some(prompt) = self.lifter_seat_prompt(peer) {
+                return prompt.to_owned();
+            }
             // Only offered while it can be done: nobody gets out at speed.
             if let Some(words) = unit.water_words() {
                 return words.to_owned();
@@ -4291,6 +4311,9 @@ impl PlayServer {
             };
         }
         if player.along.is_some() {
+            if let Some(prompt) = self.lifter_seat_prompt(peer) {
+                return prompt.to_owned();
+            }
             let prompt = self.along_prompt(peer, player);
             return prompt
                 .filter(|prompt| !prompt.is_empty())
@@ -5169,6 +5192,7 @@ impl PlayServer {
                 fireworks_of: fireworks.unwrap_or_default(),
                 has_air_show: self.has_air_show(seconds, &player.below),
                 line: Self::line(player),
+                spouts: self.waterspouts.now.clone(),
                 injuries: player.fighter.injuries.to_bytes(),
                 police: self.police_status(*peer, player),
                 slowed: (1.0 - player.pace(&self.town.strike) * self.thicket.pace_at(player.place))
@@ -5462,6 +5486,7 @@ impl ServerModule for PlayServer {
                     && !self.skip_ride(peer)
                     && !self.change_ends(peer)
                     && !self.change_panel(peer)
+                    && !self.lifters_pressed(peer, input.crouch, context)
                     && !self.turn_winches(peer)
                     && !(guards && self.take_hold(peer, input.seen_tick, context))
                 {
@@ -5501,7 +5526,7 @@ impl ServerModule for PlayServer {
             };
             if input.choice_presses != player.choice_presses {
                 player.choice_presses = input.choice_presses;
-                self.choose(peer, input.choice, context);
+                self.choose(peer, &input, context);
             }
         }
 
@@ -5574,6 +5599,7 @@ impl ServerModule for PlayServer {
             self.step_carpentry(context);
             self.step_detectors(context);
             self.step_surge(context);
+            self.step_waterspouts(context);
             self.step_brawl(|peer| inputs.of(peer).copied(), dt, context);
         });
         context.timed("play.town", |context| {
@@ -5584,6 +5610,7 @@ impl ServerModule for PlayServer {
             self.step_equipment(dt, context);
             self.step_lines(context);
             self.step_haul(&inputs, dt, context);
+            self.step_lifters(dt, context);
             self.step_slings(dt, context);
             self.step_machines(dt, context);
         });

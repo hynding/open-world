@@ -1240,6 +1240,7 @@ fn vehicle(
             hold("engine", Sounding::here(Recipe::Outboard).pitched(pitch));
             hold("wash", wash(speed));
         }
+        StandIn::GasPlume => hold("engine", Sounding::here(Recipe::Jet).louder(2.0)),
         StandIn::Jetpacker => hold("engine", Sounding::here(Recipe::Jet)),
         StandIn::Submersible if runs => hold("engine", Sounding::here(Recipe::Thrusters)),
         StandIn::Flier | StandIn::Wingsuit => {

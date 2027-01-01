@@ -895,14 +895,20 @@ impl PlayServer {
     pub(super) fn step_equipment(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let now = context.clock.simulated_seconds();
         let mut flying = std::mem::take(&mut self.equipment.flying);
+        let mut ways: Vec<(DVec3, DVec3)> = Vec::new();
         flying.retain_mut(|thing| {
+            let entity = thing.entity;
+            let at = |world: &World| world.get::<Transform>(entity).map(|at| at.translation);
+            let from = at(context.world);
             let flies = self.step_flying(thing, dt, context);
+            ways.extend(from.zip(at(context.world)));
             if !flies {
                 context.world.despawn(thing.entity);
             }
             flies
         });
         self.equipment.flying = flying;
+        self.burst_balloons(&ways, context.world);
 
         // Nets fall off those who are free of them.
         for mut net in std::mem::take(&mut self.equipment.wrapped) {
