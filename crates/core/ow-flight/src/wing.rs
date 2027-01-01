@@ -615,8 +615,9 @@ impl Flyer {
             if let Some(ground) = ground_m
                 && self.position.y <= ground
             {
-                if !on_ground && self.velocity.y < 0.0 {
-                    let sink = -self.velocity.y;
+                let sink = -self.velocity.y;
+                // The step before may have ended a hair above the ground.
+                if sink > if on_ground { MEETS_FROM_M_S } else { 0.0 } {
                     report.touchdown_m_s =
                         Some(report.touchdown_m_s.map_or(sink, |before| before.max(sink)));
                 }
@@ -720,6 +721,18 @@ mod tests {
         };
         fly(&mut plane, &wing, controls, 0.5, Some(0.0));
         assert!(plane.bank_rad < 0.05, "{}", plane.bank_rad);
+    }
+
+    #[test]
+    fn a_touch_is_told_when_the_step_before_ended_a_hair_above_the_ground() {
+        let wing = crate::JetRules::realistic().wing();
+        for gap_m in [0.0, 5e-4, 2e-2] {
+            let down = DVec3::new(0.0, -1.2, -60.0);
+            let mut plane = Flyer::new(DVec3::new(0.0, gap_m, 0.0), down, 0.0);
+            let report = fly(&mut plane, &wing, FlightControls::default(), DT, Some(0.0));
+            let sink = report.touchdown_m_s.unwrap_or(0.0);
+            assert!((0.8..1.4).contains(&sink), "{gap_m} m: {report:?}");
+        }
     }
 
     #[test]
