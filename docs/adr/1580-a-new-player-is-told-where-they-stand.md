@@ -11,6 +11,8 @@ riding on one wheel, what clears a fallen tree, what is on in town today.
 
 - The line at the bottom says the next step where somebody stands: the flap or wheel lever that is
   due, how far and which way a helicopter has to go to lift what lies below, what clears a tree.
+- Within 30 m of the ground a pilot who sinks too fast, or has a wing down, is told how to mend it
+  before it wrecks the aeroplane.
 - A trick is told only until it was done once, and only at the speed it works at.
 - Nothing is offered that would kill: nobody is told to jump out below 60 m.
 - What happens in town today is a page of the phone's messages, and the list of things to do leads

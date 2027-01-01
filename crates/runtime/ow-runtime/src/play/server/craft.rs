@@ -421,6 +421,8 @@ impl PlayServer {
                         "The tank is empty: come down. Press E to jump out".to_owned()
                     } else if rigging::wants_wheels(&unit.craft, player.above_m) {
                         "Your wheels are up. Press G to lower them before you land".to_owned()
+                    } else if let Some(words) = rigging::sink_prompt(&unit.craft, player.above_m) {
+                        words.to_owned()
                     } else if let Some(words) = rigging::lever_prompt(&unit.craft, player.above_m) {
                         words.to_owned()
                     } else if let Some(words) = self.sling_prompt(physics, player) {
@@ -437,18 +439,6 @@ impl PlayServer {
                     } else {
                         "Press E to jump out".to_owned()
                     }
-                }
-                Craft::Helicopter {
-                    ref machine,
-                    wrecked: false,
-                    ..
-                } if !unit.is_dry(&self.garage.fuel)
-                    && (SPINS_FROM..SPUN_UP).contains(&machine.rotor_share) =>
-                {
-                    format!(
-                        "The rotor is getting up to speed: {:.0}%. Hold Space to take off",
-                        machine.rotor_share * 100.0
-                    )
                 }
                 Craft::Sub(sub) if !sub.surfaced => "Space comes up, C goes down".to_owned(),
                 Craft::Boat(_) | Craft::JetSki(_) if unit.is_dry(&self.garage.fuel) => {
@@ -520,6 +510,16 @@ impl PlayServer {
                     } else {
                         format!("{words}. It may not fly")
                     }
+                }
+                Craft::Helicopter {
+                    ref machine,
+                    wrecked: false,
+                    ..
+                } if (SPINS_FROM..SPUN_UP).contains(&machine.rotor_share) => {
+                    format!(
+                        "The rotor is getting up to speed: {:.0}%. Hold Space to take off",
+                        machine.rotor_share * 100.0
+                    )
                 }
                 _ if let Some(words) = rigging::lever_prompt(&unit.craft, player.above_m) => {
                     if slow {

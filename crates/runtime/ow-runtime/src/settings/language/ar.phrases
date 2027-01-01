@@ -5975,6 +5975,8 @@ Press {} for flaps before you take off, {} to get out = اضغط {} لإنزال
 Press {} to fold the wheels away = اضغط {} لطي العجلات
 Press {} to take the flaps in = اضغط {} لرفع القلابات
 Press {} twice to take the flaps in = اضغط {} مرتين لرفع القلابات
+You sink too fast to land. Hold {} to lift the nose = أنت تهبط أسرع مما يجب. استمر بالضغط على {} لرفع المقدمة
+Let go of {} and {} to level the wings = اترك {} و{} ليستوي الجناحان
 Press {} for more flaps, to land slower = اضغط {} لإنزال القلابات أكثر والهبوط ببطء
 
 ## Over what a helicopter lifts

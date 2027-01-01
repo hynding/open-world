@@ -1059,6 +1059,8 @@ fn a_pilot_is_told_what_to_do_in_every_book() {
             "Press F twice to take the flaps in",
             "Press F to take the flaps in",
             "Press F for more flaps, to land slower",
+            "Let go of A and D to level the wings",
+            "You sink too fast to land. Hold Space to lift the nose",
             "Press F to let the water bucket down",
             "Hold W and C to lift the front wheel",
             "Missing: right wing tip. It may not fly",

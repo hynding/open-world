@@ -20,6 +20,13 @@ const REMINDED_BELOW_POWER: f64 = 0.6;
 /// From this far over the ground, in metres, with the engines at more than that, a pilot has
 /// taken off and is told what to take in.
 const AWAY_FROM_M: f32 = 25.0;
+/// A pilot of an aeroplane this near to the ground, in metres, who sinks faster than this, in
+/// metres per second, is told how to land softly.
+const SINKS_BELOW_M: f32 = 30.0;
+const SINKS_FROM_M_S: f64 = 3.5;
+/// The same when a wing is down by more than this, in radians: a bank not much steeper wrecks an
+/// aeroplane that touches the ground with it.
+const LEVELS_FROM_RAD: f64 = 0.3;
 /// A jet that comes down slower than this has its flaps all the way down, in metres per second.
 const LANDS_BELOW_M_S: f64 = 80.0;
 /// One that goes slower than this on the ground has yet to take off, in metres per second.
@@ -72,6 +79,26 @@ pub(super) fn wants_wheels(craft: &Craft, above_m: f32) -> bool {
         }
         _ => false,
     }
+}
+
+/// What the pilot of an aeroplane is told who is about to meet the ground too hard.
+pub(super) fn sink_prompt(craft: &Craft, above_m: f32) -> Option<&'static str> {
+    let Craft::Plane {
+        flyer,
+        on_ground: false,
+        wrecked: false,
+        ..
+    } = craft
+    else {
+        return None;
+    };
+    if above_m > SINKS_BELOW_M || flyer.velocity.y > 0.0 {
+        return None;
+    }
+    if flyer.velocity.y < -SINKS_FROM_M_S {
+        return Some("You sink too fast to land. Hold Space to lift the nose");
+    }
+    (flyer.bank_rad.abs() > LEVELS_FROM_RAD).then_some("Let go of A and D to level the wings")
 }
 
 /// What the pilot of a jet that flies `above_m` metres up had better do with its levers now,
