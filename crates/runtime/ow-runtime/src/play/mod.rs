@@ -7,6 +7,11 @@
 //! The client half sends controls and follows its player with a camera; it
 //! is part of the Earth viewer.
 
+/// How thick the line of a machine is that something hangs on, in metres, and its colour as
+/// linear red, green, blue and alpha: the camera finds the load by them.
+pub(crate) const MACHINE_LINE_THICK_M: f32 = 0.045;
+pub(crate) const MACHINE_LINE_COLOR: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
+
 pub(crate) mod building;
 mod chase;
 pub mod check;

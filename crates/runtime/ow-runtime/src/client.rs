@@ -2556,6 +2556,12 @@ pub(crate) fn towed_m(entities: &[ReplicatedEntity], own: NetId) -> f64 {
     let Some(ahead) = own_car.and_then(car_in) else {
         return 0.0;
     };
+    // What comes up onto a bed is to be seen before it is there.
+    let own_m = if ahead.0 == CarKind::CarCarrier {
+        LARGE_CRAFT_M * 0.5
+    } else {
+        0.0
+    };
     let others = entities.iter().filter(|entity| {
         let at = entity.transform.translation;
         entity.id != own && at.distance(ahead.2.translation) <= GOES_WITH_WITHIN_M
@@ -2564,6 +2570,7 @@ pub(crate) fn towed_m(entities: &[ReplicatedEntity], own: NetId) -> f64 {
         .filter_map(car_in)
         .find(|behind| held_at(&ahead, behind).is_some())
         .map_or(0.0, |(_, rules, ..)| rules.length_m)
+        .max(own_m)
 }
 
 /// Whether somebody is on a seat that the server moves, and which is drawn a little in the past

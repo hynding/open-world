@@ -1819,9 +1819,15 @@ impl EarthViewer {
         // In a storm drain the camera follows along its middle.
         let mut seen_at = followed.transform;
         seen_at.translation = (self.drains).followed(seen_at.translation, context.elapsed_seconds);
-        let hook = crate::machine_mesh::watched(followed);
-        if let Some((at, _)) = hook {
-            seen_at = at;
+        let hook = crate::machine_mesh::watched(followed, &context.snapshot.entities);
+        if let Some(hook) = &hook {
+            seen_at = hook.at;
+            let down = hook.bare_from.and_then(|from| {
+                let [top, end] = [from, seen_at.translation].map(Geodetic::from_ecef);
+                let roof_m = self.built.as_ref()?.wall_between(top, end)?;
+                Some(from + (seen_at.translation - from).normalize_or(DVec3::Y) * roof_m)
+            });
+            seen_at.translation = down.unwrap_or(seen_at.translation);
         }
         let terrain = self.terrain.as_ref();
         let drains = &self.drains;
@@ -1961,9 +1967,9 @@ impl EarthViewer {
                 || status.planned.is_some()
                 || !status.panel.is_empty(),
             low_m: low_m(&followed.appearance),
-            towed_m: hook.map_or_else(
+            towed_m: hook.as_ref().map_or_else(
                 || crate::client::towed_m(things, followed.id),
-                |(_, back_m)| back_m,
+                |hook| hook.back_m,
             ),
             leans: leans_out(followed).dot(heads_right(place, play.controls.rig().heading_rad)),
             is_beneath: place.height_m < self.sea_level_m

@@ -7,10 +7,11 @@ use super::{attitude, surface};
 use crate::play::server::Around;
 use crate::play::server::machines::{Lifted, Work};
 use ow_character::heading_vector;
+use ow_geo::LocalFrame;
 use ow_math::{DQuat, DVec3};
 use ow_port_physics::Shape;
 use ow_session::{Appearance, PlayerInput};
-use ow_vehicles::{Machine, MachineControls, MachineKind};
+use ow_vehicles::{Machine, MachineControls, MachineKind, hangs_from};
 
 /// Water deeper than this stops a machine, in metres, and so does ground that rises or falls
 /// more than this for each metre ahead.
@@ -31,6 +32,10 @@ const SWEPT_SHARE: f32 = 0.92;
 /// Pitching the view between these, in radians, reaches the arm of a digger in and out.
 const LOOKS_NEAR_RAD: f64 = -0.95;
 const LOOKS_FAR_RAD: f64 = -0.15;
+/// How far what hangs on a crane may be from below the end of its arm before the arm waits for
+/// it, in metres, and how much more for each metre of line.
+const LEANS_M: f64 = 0.5;
+const LEANS_SHARE: f64 = 0.1;
 
 /// A machine in the world, and what its driver has set besides its joints.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,7 +107,11 @@ pub(super) fn step(
     };
     let machine = &mut worked.machine;
     let before_rad = machine.heading_rad;
+    let before = *machine;
     machine.step(&controls, &gear.machine, work.held_share, dt);
+    if let Some(lifted) = work.lifted.as_ref().filter(|lifted| !lifted.is_on_forks) {
+        stands_for_load(machine, &before, lifted, (&around.frame, height_m));
+    }
     let mut placed = (
         DVec3::Y * height_m,
         attitude(&around.frame, machine.heading_rad, 0.0, 0.0),
@@ -117,6 +126,36 @@ pub(super) fn step(
         }
     }
     Some(placed)
+}
+
+/// Has the arm of a crane stand while what hangs on it is held back by a wall: it goes no
+/// farther from over its load, and only its winch turns.
+fn stands_for_load(
+    machine: &mut Machine,
+    before: &Machine,
+    lifted: &Lifted,
+    (frame, height_m): (&LocalFrame, f64),
+) {
+    if !machine.kind.is_crane() {
+        return;
+    }
+    let load = frame.to_local(lifted.at.translation);
+    let off_m = |machine: &Machine| {
+        let from = hangs_from(machine.kind, &machine.joints)?;
+        let turned = DQuat::from_rotation_y(-machine.heading_rad).rotate(from);
+        let off = turned + DVec3::Y * height_m - load;
+        Some(off.x.hypot(off.z) - LEANS_M - off.y.max(0.0) * LEANS_SHARE)
+    };
+    let (Some(was_m), Some(is_m)) = (off_m(before), off_m(machine)) else {
+        return;
+    };
+    if is_m > 0.0 && is_m > was_m {
+        let winch = (machine.joints[2], machine.going[2]);
+        *machine = *before;
+        machine.stop();
+        (machine.going[0], machine.going[1]) = (0.0, 0.0);
+        (machine.joints[2], machine.going[2]) = winch;
+    }
 }
 
 /// Rolls one over the ground, as far as what is in its way lets it.

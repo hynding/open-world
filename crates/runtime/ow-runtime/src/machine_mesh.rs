@@ -1,5 +1,6 @@
 //! Working machines drawn from their parts, each where the joints of the machine have it.
 
+use crate::play::{MACHINE_LINE_COLOR, MACHINE_LINE_THICK_M};
 use ow_math::{DVec3, Transform, Vec3};
 use ow_props::MachinePart;
 use ow_session::ReplicatedEntity;
@@ -14,7 +15,9 @@ const FOLLOWS_S: f64 = 0.06;
 /// in metres.
 const QUAY_CRANE_BACK_M: f64 = 4.0;
 const TOWER_CRANE_BACK_M: f64 = 11.0;
-const HOOK_OVER_M: f64 = 1.5;
+const HOOK_OVER_M: f64 = 0.4;
+/// How far the upper end of a line may be from where the arm is drawn, in metres.
+const FROM_TOP_M: f64 = 1.0;
 /// What is this far from there has been put there, in metres or radians.
 const PUT_THERE: f64 = 3.0;
 /// How large a part is drawn that is not to be seen.
@@ -124,9 +127,20 @@ impl Drawn {
     }
 }
 
-/// Where somebody looks who works a machine, and how much farther back from there the camera is
-/// in metres: at the hook of a crane, which is far from where they stand.
-pub(crate) fn watched(entity: &ReplicatedEntity) -> Option<(Transform, f64)> {
+/// What somebody looks at who works a machine.
+pub(crate) struct Watched {
+    /// Where it is.
+    pub(crate) at: Transform,
+    /// How much farther back from there the camera is, in metres.
+    pub(crate) back_m: f64,
+    /// Where a line with nothing on it hangs from, in Earth-centred metres: a roof on the way
+    /// down hides the rest of it.
+    pub(crate) bare_from: Option<DVec3>,
+}
+
+/// Where somebody looks who works a machine: at the hook of a crane, which is far from where they stand. Of all there is, the
+/// line that something hangs on says where the hook is then: the load may be held back.
+pub(crate) fn watched(entity: &ReplicatedEntity, all: &[ReplicatedEntity]) -> Option<Watched> {
     let (kind, told) = machine_of(entity)?;
     let back_m = match kind {
         MachineKind::QuayCrane => QUAY_CRANE_BACK_M,
@@ -135,15 +149,34 @@ pub(crate) fn watched(entity: &ReplicatedEntity) -> Option<(Transform, f64)> {
     };
     let joints = told.joints();
     let from = hangs_from(kind, &joints)?;
-    let hook = from - DVec3::Y * (joints[2].abs() - HOOK_OVER_M).max(0.0);
     let at = &entity.transform;
-    Some((
-        Transform {
-            translation: at.translation + (at.rotation * hook.as_vec3()).as_dvec3(),
+    let world = |local: DVec3| at.translation + (at.rotation * local.as_vec3()).as_dvec3();
+    let top = world(from);
+    let straight = world(from - DVec3::Y * (joints[2].abs() - HOOK_OVER_M).max(0.0));
+    let load = (all.iter()).find_map(|line| end_of_line(line, top));
+    let hook = load.map_or(straight, |end| {
+        end + (top - end).normalize_or(DVec3::Y) * HOOK_OVER_M
+    });
+    Some(Watched {
+        at: Transform {
+            translation: hook,
             ..*at
         },
         back_m,
-    ))
+        bare_from: load.is_none().then_some(top),
+    })
+}
+
+/// The lower end of a line that hangs from `top`, if that is what an entity is.
+fn end_of_line(entity: &ReplicatedEntity, top: DVec3) -> Option<DVec3> {
+    let ow_session::Appearance::Primitive { size, color, .. } = entity.appearance else {
+        return None;
+    };
+    let is_line = size.x == MACHINE_LINE_THICK_M && color == MACHINE_LINE_COLOR;
+    let long_m = f64::from(entity.transform.scale.z);
+    let half = entity.transform.translation - top;
+    let hangs = (half.length() - long_m * 0.5).abs() < FROM_TOP_M;
+    (is_line && hangs).then(|| top + half * 2.0)
 }
 
 /// Whether two looks are of the same machine, however its joints stand.

@@ -319,8 +319,8 @@ pub(crate) fn tower_crane_arm(it: &mut Solid, color: Color) {
         it.bar(at(x, 0.0, z), top, 0.07, 6, color);
     }
     for end in [
-        at(0.0, high, -11.0),
-        at(0.0, high, -22.0),
+        at(0.0, high * 0.93, -11.0),
+        at(0.0, high * 0.855, -22.0),
         at(0.0, 0.2, 9.0),
     ] {
         it.bar(top, end, 0.03, 5, IRON);

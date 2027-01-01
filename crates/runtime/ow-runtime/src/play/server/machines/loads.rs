@@ -47,8 +47,6 @@ const TURNS_ON: f32 = 0.95;
 /// The shortest and the longest chain round the bucket of a digger, in metres.
 const CHAIN_M: (f64, f64) = (0.35, 1.6);
 /// How thick a line is drawn, in metres, and its colour.
-const LINE_THICK_M: f32 = 0.045;
-const LINE_COLOR: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
 /// How high something falls that is set down, for the sound of it, in metres per second.
 const SET_DOWN_M_S: f64 = 0.5;
 
@@ -409,8 +407,12 @@ impl PlayServer {
             stretched(from, at),
             Appearance::Primitive {
                 shape: PrimitiveShape::Cuboid,
-                size: Vec3::new(LINE_THICK_M, LINE_THICK_M, 1.0),
-                color: LINE_COLOR,
+                size: Vec3::new(
+                    crate::play::MACHINE_LINE_THICK_M,
+                    crate::play::MACHINE_LINE_THICK_M,
+                    1.0,
+                ),
+                color: crate::play::MACHINE_LINE_COLOR,
             },
         );
         // The line is as long as it is now: nothing is jerked.
