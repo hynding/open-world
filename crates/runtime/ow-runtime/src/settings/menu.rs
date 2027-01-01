@@ -568,7 +568,7 @@ impl Menu {
                     format!("Text size: {}%", settings.text_percent),
                     format!("Dark ground behind text: {}", on(settings.contrast)),
                     format!("View: {} degrees", settings.view_deg),
-                    format!("The view: {}", settings.steady.words()),
+                    format!("Steady view: {}", settings.steady.words()),
                     format!(
                         "Units: {}",
                         match settings.units {

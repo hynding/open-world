@@ -1472,7 +1472,13 @@ impl Hud {
         }
         // What the player is told or offered, in the middle above the
         // bars: a sentence to a line when it is long, the last lowest.
-        let mut lines = prompt_lines(&status.prompt);
+        // The wheel is drawn there while it is open.
+        let prompt = if super::is_wheel(&status.panel) {
+            ""
+        } else {
+            &status.prompt
+        };
+        let mut lines = prompt_lines(prompt);
         if self.crowded {
             lines = packed(lines);
         }

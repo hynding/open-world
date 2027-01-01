@@ -29,10 +29,10 @@ impl Steadiness {
     /// What the settings call it.
     pub(super) fn words(self) -> &'static str {
         match self {
-            Self::Moves => "moves with you",
-            Self::NoShaking => "does not shake in earthquakes",
-            Self::Level => "nor rise and fall with waves",
-            Self::Horizon => "the same with the horizon drawn",
+            Self::Moves => "off",
+            Self::NoShaking => "without the shaking of earthquakes",
+            Self::Level => "without waves and bumps either",
+            Self::Horizon => "with the horizon drawn as well",
         }
     }
 

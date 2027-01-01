@@ -183,6 +183,9 @@ pub(super) struct Pad {
     /// Whether the stick of one hand was up or down when a list was last read: it goes one
     /// line for each push.
     has_stepped: bool,
+    /// Whether the stick that points round the wheel is still where it was when the wheel went:
+    /// it turns no view until it has come back to rest.
+    has_pointed: bool,
     /// Whether a list was open when last read, and what was being done.
     was: (bool, Option<Way>),
 }
@@ -574,9 +577,15 @@ impl Pad {
             if aims.0.hypot(aims.1) > PRESSED_FROM {
                 ring.point((aims.0, -aims.1), moment);
             }
+            self.has_pointed = true;
             (0.0, 0.0)
         } else {
-            (look_x, look_y)
+            self.has_pointed &= look_x != 0.0 || look_y != 0.0;
+            if self.has_pointed {
+                (0.0, 0.0)
+            } else {
+                (look_x, look_y)
+            }
         };
         let goes = listed && is_in_one && y.abs() > PRESSED_FROM;
         if goes && !self.has_stepped && !Ring::is_open(moment) {

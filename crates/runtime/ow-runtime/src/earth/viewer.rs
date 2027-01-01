@@ -167,6 +167,9 @@ const FAR_FOCUS_M: f64 = 300.0;
 const NAMED_WITHIN_M: f64 = 120.0;
 /// Something no farther than this over or under the land, in metres, stands on it.
 const ON_LAND_WITHIN_M: f64 = 0.9;
+/// How far across the window the lines of a list reach while the globe is looked at, in logical
+/// pixels. No name of a place is written there meanwhile.
+const LIST_WIDE_PX: f32 = 460.0;
 /// The weather is clear for whoever looks from space with less of the sky in cloud than this.
 const CLEAR_COVER: f64 = 0.1;
 /// Once detail is this many times coarser than the tier's own, because the
@@ -4482,6 +4485,12 @@ impl ClientModule for EarthViewer {
                 context.session,
                 context.snapshot,
             );
+            let is_listing = self.survey.is_open() || self.roam.is_busy() || self.menu.is_some();
+            if self.play.is_none() && is_listing {
+                // Names would stand among the lines of a list.
+                let clear_px = LIST_WIDE_PX * text_scale;
+                widgets.retain(|name| covers(name).is_none_or(|[left, ..]| left > clear_px));
+            }
             if self.play.is_none()
                 && let Some(lines) = settings.or_else(|| self.roam_list())
             {

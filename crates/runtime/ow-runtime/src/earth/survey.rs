@@ -21,7 +21,7 @@ const SLOPE_OVER_M: f64 = 20.0;
 const KEPT_S: f64 = 1.0;
 /// How far the picture is from the left and from the lower edge, and how large its words are,
 /// in logical pixels.
-const AT_PX: [f32; 2] = [14.0, -58.0];
+const AT_PX: [f32; 2] = [14.0, -92.0];
 const WORDS_PX: f32 = 14.0;
 /// The colours of what is behind, of the ground, of what is built and of the pins, in sRGB and
 /// alpha.
@@ -333,10 +333,9 @@ impl Survey {
             return Vec::new();
         };
         let [left, bottom] = AT_PX;
-        let top = bottom - HIGH_PX as f32;
         let mut widgets = vec![PlacedWidget {
             anchor: Anchor::BottomLeft,
-            offset_px: [left, top],
+            offset_px: [left, bottom],
             widget: Widget::Image {
                 width_px: *wide,
                 height_px: HIGH_PX,
@@ -348,10 +347,12 @@ impl Survey {
         let mut lines = self.profile.words();
         lines.insert(0, format!("Along the way {}", far(long_m)));
         let count = lines.len() as f32;
+        // What stands at the bottom is told where its own bottom is.
+        let over = bottom - HIGH_PX as f32 + WORDS_PX;
         for (at, text) in lines.into_iter().enumerate() {
             widgets.push(PlacedWidget {
                 anchor: Anchor::BottomLeft,
-                offset_px: [left, top - (count - at as f32) * WORDS_PX * 1.35 - 4.0],
+                offset_px: [left, over - (count - at as f32) * WORDS_PX * 1.35],
                 widget: Widget::Text {
                     text,
                     size_px: WORDS_PX,

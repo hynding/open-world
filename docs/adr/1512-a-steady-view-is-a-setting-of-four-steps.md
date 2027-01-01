@@ -10,8 +10,8 @@ off.
 
 ## Decision
 
-- **Four steps**, each with what the one before has: moves with you; does not shake in earthquakes;
-  does not rise and fall with what carries the player; the horizon is drawn.
+- **Four steps**, each with what the one before has: off; without the shaking of earthquakes;
+  without the rise and fall of what carries the player; with the horizon drawn.
 - The height of the camera follows slowly on water and sooner on land, is never more than 0.9 m
   from where it would be, and learns how fast the way climbs. The client alone does this. On foot
   and in the air nothing is smoothed, for there the height is all that is to be seen.

@@ -1333,6 +1333,160 @@ mod tests {
         assert_eq!(keys, vec![key(Key::Digit2, true), key(Key::Digit2, false)]);
     }
 
+    /// The wheel of somebody who carries two things.
+    const WHEEL: [&str; 6] = [
+        crate::play::WHEEL_HEADING,
+        "",
+        "1 Wooden bat",
+        "2 Binoculars",
+        "9 Empty hands",
+        "0 Close",
+    ];
+
+    fn bag_at(devices: &mut Devices, walking: &PlayerStatus) -> (f32, f32) {
+        let aside = Aside::default();
+        let moment = Moment::of(Some(walking), Viewport::default(), &aside);
+        let shown = devices.widgets(&moment);
+        let found = shown.iter().find_map(|placed| match &placed.widget {
+            ow_port_ui::Widget::Text { text, .. } if text == "Bag" => Some(placed.offset_px),
+            _ => None,
+        });
+        found.map(|[x, y]| (x + 10.0, y + 6.0)).expect("a button")
+    }
+
+    #[test]
+    fn a_finger_held_on_the_bag_slides_to_what_is_to_be_held() {
+        let mut devices = Devices::new(true);
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let wheel = status(PlayerActivity::OnFoot, "", &WHEEL);
+        let (x, y) = bag_at(&mut devices, &walking);
+        let mut keys = read(
+            &mut devices,
+            &walking,
+            &[touch(1, TouchPhase::Started, x, y)],
+        )
+        .0;
+        for _ in 0..6 {
+            keys.extend(read(&mut devices, &walking, &[]).0);
+        }
+        assert_eq!(keys, vec![key(Key::Tab, true)]);
+        read(&mut devices, &wheel, &[]);
+        read(
+            &mut devices,
+            &wheel,
+            &[touch(1, TouchPhase::Moved, 800.0, 420.0)],
+        );
+        let aside = Aside::default();
+        let moment = Moment::of(Some(&wheel), Viewport::default(), &aside);
+        assert_eq!(devices.at_line(&moment), Some(3));
+        let (keys, _) = read(
+            &mut devices,
+            &wheel,
+            &[touch(1, TouchPhase::Ended, 800.0, 420.0)],
+        );
+        assert!(keys.contains(&key(Key::Digit2, true)), "{keys:?}");
+    }
+
+    #[test]
+    fn what_is_on_the_wheel_is_tapped() {
+        let mut devices = Devices::new(true);
+        let wheel = status(PlayerActivity::OnFoot, "", &WHEEL);
+        for (at, wanted) in [
+            ((640.0, 210.0), Key::Digit1),
+            ((770.0, 435.0), Key::Digit2),
+            ((510.0, 435.0), Key::Digit9),
+            ((640.0, 360.0), Key::Digit0),
+        ] {
+            let tap = [
+                touch(1, TouchPhase::Started, at.0, at.1),
+                touch(1, TouchPhase::Ended, at.0, at.1),
+            ];
+            let (keys, _) = read(&mut devices, &wheel, &tap);
+            assert_eq!(keys, vec![key(wanted, true), key(wanted, false)]);
+        }
+    }
+
+    #[test]
+    fn a_stick_points_round_the_wheel_and_turns_the_view_only_after_it_rested() {
+        let mut devices = Devices::new(false);
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let wheel = status(PlayerActivity::OnFoot, "", &WHEEL);
+        let points = [
+            axis(GamepadAxis::RightStickX, 0.9),
+            axis(GamepadAxis::RightStickY, -0.4),
+        ];
+        let (_, steering) = read(&mut devices, &wheel, &points);
+        assert_eq!(steering.turn_rad, 0.0);
+        let (keys, _) = read(&mut devices, &wheel, &[button(GamepadButton::South, true)]);
+        assert!(keys.contains(&key(Key::Digit2, true)), "{keys:?}");
+        let (_, still) = read(&mut devices, &walking, &[]);
+        assert_eq!(still.turn_rad, 0.0);
+        let rests = [
+            axis(GamepadAxis::RightStickX, 0.0),
+            axis(GamepadAxis::RightStickY, 0.0),
+        ];
+        read(&mut devices, &walking, &rests);
+        let (_, turns) = read(
+            &mut devices,
+            &walking,
+            &[axis(GamepadAxis::RightStickX, 0.9)],
+        );
+        assert!(turns.turn_rad > 0.0);
+    }
+
+    #[test]
+    fn one_hand_on_a_gamepad_walks_looks_and_goes_through_lists() {
+        let mut settings = Settings::default();
+        settings.pads.every.hand = crate::settings::PadHand::Left;
+        let mut devices = Devices::new(false);
+        let aside = Aside::default();
+        let mut read = |status: &PlayerStatus, input: &[InputEvent]| {
+            let moment = Moment::of(Some(status), Viewport::default(), &aside);
+            devices.read(input, &moment, 0.1, &settings, (false, false))
+        };
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let push = [axis(GamepadAxis::LeftStickY, 0.9)];
+        let (_, walks) = read(&walking, &push);
+        assert!(walks.forward > 0.5 && walks.tilt_rad == 0.0);
+        let (_, looks) = read(&walking, &[button(GamepadButton::LeftTrigger, true)]);
+        assert!(looks.forward == 0.0 && looks.tilt_rad != 0.0, "{looks:?}");
+        read(
+            &walking,
+            &[
+                button(GamepadButton::LeftTrigger, false),
+                axis(GamepadAxis::LeftStickY, 0.0),
+            ],
+        );
+        // The shoulder uses what is near, as the button for it does with two hands.
+        let (keys, _) = read(&walking, &[button(GamepadButton::LeftShoulder, true)]);
+        assert_eq!(keys, vec![key(Key::E, true)]);
+        read(&walking, &[button(GamepadButton::LeftShoulder, false)]);
+        let shop = status(
+            PlayerActivity::OnFoot,
+            "",
+            &["Cafe", "", "1 Coffee", "2 Pie", "0 Leave"],
+        );
+        read(&shop, &[axis(GamepadAxis::LeftStickY, -0.9)]);
+        let (keys, _) = read(&shop, &[button(GamepadButton::LeftShoulder, true)]);
+        assert!(keys.contains(&key(Key::Digit2, true)), "{keys:?}");
+    }
+
+    #[test]
+    fn one_thumb_walks_and_turns() {
+        let mut settings = Settings::default();
+        settings.touch.one_thumb = true;
+        let mut devices = Devices::new(true);
+        let walking = status(PlayerActivity::OnFoot, "", &[]);
+        let aside = Aside::default();
+        let moment = Moment::of(Some(&walking), Viewport::default(), &aside);
+        let mut read = |input: &[InputEvent]| {
+            devices.read(input, &moment, 0.1, &settings, (false, false)).1
+        };
+        read(&[touch(1, TouchPhase::Started, 500.0, 450.0)]);
+        let moving = read(&[touch(1, TouchPhase::Moved, 540.0, 410.0)]);
+        assert!(moving.forward > 0.3 && moving.turn_rad > 0.0, "{moving:?}");
+    }
+
     #[test]
     fn a_camera_of_its_own_is_pulled_and_pinched() {
         let mut devices = Devices::new(true);
