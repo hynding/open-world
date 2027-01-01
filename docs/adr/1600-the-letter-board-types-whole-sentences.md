@@ -17,7 +17,8 @@ lay hidden under it, which typed a second letter.
   gamepad has it on Select. The last keys of two rows change with what is written: `/` is there only
   for what is said, where it begins something asked of the server.
 - The board sends Shift round such a letter, so that typing goes one way for every device.
-- While the board is up the round buttons under it are not there for a tap either.
+- While the board is up the round buttons under it are not there for a tap either, and the offers
+  and bars it would lie over are not drawn.
 - The line being typed says what is asked for, such as "What they say", and not always "Words".
 
 ## Consequences

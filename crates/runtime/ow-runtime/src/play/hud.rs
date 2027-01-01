@@ -176,25 +176,30 @@ pub(crate) fn text_width_px(text: &str, size_px: f32) -> f32 {
     text.chars().map(width_share).sum::<f32>() * size_px
 }
 
-/// How far from the right edge and from the bottom of a window a small map at its lower right
-/// begins, in logical pixels, the second counted down from the bottom and so less than nothing.
-fn low_map_px(widgets: &[PlacedWidget]) -> Option<[f32; 2]> {
+/// How far from the right edge of a window what is at its lower right reaches, such as the small
+/// map and the speed over it, between two heights. All are in logical pixels, and the heights are
+/// counted from the bottom down, so less than nothing.
+fn low_right_px(widgets: &[PlacedWidget], top_px: f32, bottom_px: f32) -> f32 {
     widgets
         .iter()
-        .find_map(|placed| match (placed.anchor, &placed.widget) {
-            (
-                Anchor::BottomRight,
+        .filter(|placed| placed.anchor == Anchor::BottomRight)
+        .filter_map(|placed| {
+            let (wide_px, tall_px) = match &placed.widget {
                 Widget::Image {
                     width_px,
                     height_px,
                     ..
-                },
-            ) => Some([
-                *width_px as f32 - placed.offset_px[0],
-                placed.offset_px[1] - *height_px as f32,
-            ]),
-            _ => None,
+                } => (*width_px as f32, *height_px as f32),
+                Widget::Text { text, size_px, .. } => {
+                    (text_width_px(text, *size_px), size_px * LINE_SHARE)
+                }
+                _ => return None,
+            };
+            let ends_px = placed.offset_px[1];
+            (top_px < ends_px && bottom_px > ends_px - tall_px)
+                .then_some(wide_px - placed.offset_px[0])
         })
+        .fold(0.0, f32::max)
 }
 
 /// How far across a window `high_px` logical pixels high the lines at its left reach, such as
@@ -977,8 +982,6 @@ impl Hud {
     /// their words. Those above are lifted by as much.
     pub fn break_lines(widgets: &mut Vec<PlacedWidget>, (wide_px, high_px): (f32, f32)) {
         let map = map_corner_px(widgets);
-        // In a usual window the map is in the other corner, at the lower right.
-        let low_map = low_map_px(widgets);
         let (mut lines, others): (Vec<_>, Vec<_>) =
             std::mem::take(widgets).into_iter().partition(|placed| {
                 placed.anchor == Anchor::BottomCenter
@@ -1004,16 +1007,26 @@ impl Hud {
             let taken_px = map
                 .filter(|map| top_px < map[1])
                 .map_or(0.0, |[right_px, _]| right_px);
-            let low_taken_px = low_map
-                .filter(|[_, map_top_px]| placed.offset_px[1] > *map_top_px)
-                .map_or(0.0, |[left_px, _]| left_px);
-            let room_px = wide_px - 2.0 * (taken_px.max(low_taken_px) + BESIDE_MAP_PX);
+            // In a usual window the map is in the other corner. A line that is broken reaches
+            // further up, where something else may stand.
+            let bottom_px = placed.offset_px[1];
+            let room_of = |lines: usize| {
+                let low_px = low_right_px(widgets, bottom_px - line_px * lines as f32, bottom_px);
+                wide_px - 2.0 * (taken_px.max(low_px) + BESIDE_MAP_PX)
+            };
+            let room_px = room_of(1);
             let fits = text_width_px(text, size_px) <= room_px;
             if fits || room_px < LEAST_ROOM_PX {
                 widgets.push(placed);
                 continue;
             }
-            let broken = broken_to(text, room_px, size_px);
+            let once = broken_to(text, room_px, size_px);
+            let broken = match room_of(once.len()) {
+                less_px if less_px < room_px && less_px >= LEAST_ROOM_PX => {
+                    broken_to(text, less_px, size_px)
+                }
+                _ => once,
+            };
             lift_px += line_px * broken.len().saturating_sub(1) as f32;
             for (above, text) in broken.into_iter().rev().enumerate() {
                 widgets.push(PlacedWidget {
@@ -1152,6 +1165,13 @@ impl Hud {
                 }
             }
         }
+    }
+
+    /// Leaves out what would show through the board of letters on a touch screen: what is at
+    /// the bottom and in its middle.
+    pub fn leave_to_board(widgets: &mut Vec<PlacedWidget>) {
+        widgets
+            .retain(|placed| !matches!(placed.anchor, Anchor::BottomCenter | Anchor::BottomLeft));
     }
 
     /// Breaks what was said, at the lower left of a window `wide_px` logical pixels wide, where
@@ -2202,20 +2222,21 @@ mod tests {
     fn a_long_offer_is_broken_beside_the_map_of_a_usual_window() {
         let status = PlayerStatus {
             activity: PlayerActivity::Boating,
-            prompt: "Missing: windscreen, foredeck, rear seat and 1 more. Press 2 to mend it for \
+            prompt: "Missing: windscreen, foredeck, rear seat. Loose: outboard motor, helm seat, seat and 1 more. Press 2 to mend it for \
                      $491.74 (you cannot pay), E to get out"
                 .to_owned(),
             ..PlayerStatus::default()
         };
         let mut widgets = Hud::new().widgets(&status, None, "");
-        let [from_right_px, top_px] = low_map_px(&widgets).unwrap();
         Hud::break_lines(&mut widgets, (960.0, 540.0));
         for placed in &widgets {
             if let (Anchor::BottomCenter, Widget::Text { text, size_px, .. }) =
                 (placed.anchor, &placed.widget)
             {
                 let right_px = 480.0 + placed.offset_px[0] + text_width_px(text, *size_px);
-                let is_clear = right_px < 960.0 - from_right_px || placed.offset_px[1] <= top_px;
+                let bottom_px = placed.offset_px[1];
+                let from_right_px = low_right_px(&widgets, bottom_px - size_px, bottom_px);
+                let is_clear = right_px < 960.0 - from_right_px;
                 assert!(is_clear, "{text}");
             }
         }

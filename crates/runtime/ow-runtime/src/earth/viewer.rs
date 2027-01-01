@@ -4620,6 +4620,11 @@ impl ClientModule for EarthViewer {
             }
             Hud::fit_lines(&mut own, (wide_px, high_px));
             Hud::clear_bars(&mut own, wide_px, text_scale);
+            let is_spelling =
+                (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
+            if is_spelling && !context.on_screen.is_empty() {
+                Hud::leave_to_board(&mut own);
+            }
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
             } else {
