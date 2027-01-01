@@ -42,6 +42,7 @@ ow-games.workspace = true
 ow-entity.workspace = true
 ow-time.workspace = true
 ow-session.workspace = true
+ow-speed.workspace = true
 ow-null.workspace = true
 ow-port-render.workspace = true
 ow-port-physics.workspace = true

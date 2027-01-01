@@ -633,6 +633,11 @@ core crate, and any exception to the engineering standards.
 | [1462](1462-players-tell-of-other-players.md) | Players tell of other players |
 | [1463](1463-watching-instead-of-playing.md) | Players watch instead of playing |
 | [1464](1464-places-where-nobody-can-be-harmed.md) | Places where nobody can be harmed |
+| [1470](1470-adapters-own-the-clock-of-what-is-measured.md) | What the parts of a frame take is gathered in the core and timed by the adapter |
+| [1471](1471-versions-are-held-against-each-other-by-turns.md) | Two versions are held against each other on one machine, by turns |
+| [1472](1472-a-long-run-is-judged-by-its-lows.md) | A run of hours is judged by its lowest values |
+| [1473](1473-a-report-of-a-stop-stays-with-the-player.md) | The report of a stop stays on the player's computer |
+| [1474](1474-detail-drops-on-battery.md) | Detail drops while a battery is run down |
 | [1480](1480-a-mod-changes-another-in-its-text.md) | A mod changes another in its text, before anybody is told of either |
 | [1481](1481-events-and-panels-of-mods.md) | Events and panels are lines of a mod, and what comes of them is its script's |
 | [1482](1482-a-bundle-is-a-zip-that-packs-nothing.md) | A bundle is a ZIP archive that packs nothing |
@@ -656,5 +661,6 @@ core crate, and any exception to the engineering standards.
 | [1522](1522-a-race-takes-a-morning-and-guests-come-by-car.md) | A race takes a whole morning, and a hall's guests come with the traffic |
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
+| [1530](1530-no-aircraft-stands-in-a-market.md) | No aircraft is parked where a market is held |
 | [1600](1600-the-letter-board-types-whole-sentences.md) | The letter board types whole sentences |
 | [1601](1601-what-is-told-keeps-off-lists-map-and-bars.md) | What is told keeps off lists, the map and the bars |

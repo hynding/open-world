@@ -21,7 +21,7 @@ use ow_port_platform::PlatformPort;
 use ow_port_render::RenderPort;
 use ow_port_script::ScriptPort;
 use ow_port_task::TaskPort;
-use ow_port_telemetry::TelemetryPort;
+use ow_port_telemetry::{SpanId, TelemetryPort};
 use ow_port_ui::UiPort;
 use ow_port_voice::{EchoPort, MicrophonePort, NarratorPort, VoiceCodecPort};
 use std::sync::Arc;
@@ -101,6 +101,20 @@ impl ClientPorts {
         let done = work(self);
         self.telemetry.end_span(span);
         done
+    }
+
+    /// Ends the timing span that is open, if one is, and begins the next, for work that is
+    /// told apart by where one part of it ends and another begins.
+    pub(crate) fn next_span(&mut self, open: &mut Option<SpanId>, name: &str) {
+        self.end_spans(open);
+        *open = Some(self.telemetry.begin_span(name));
+    }
+
+    /// Ends the timing span that is open, if one is.
+    pub(crate) fn end_spans(&mut self, open: &mut Option<SpanId>) {
+        if let Some(span) = open.take() {
+            self.telemetry.end_span(span);
+        }
     }
 
     /// A full set of null adapters, with a network endpoint connected to nobody.
