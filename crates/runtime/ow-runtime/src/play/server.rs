@@ -58,6 +58,7 @@ mod footing;
 mod friends;
 mod garage;
 mod grunion;
+mod guessing;
 mod handover;
 mod haul;
 mod haulout;
@@ -4761,6 +4762,7 @@ impl PlayServer {
             let craft = self.ridden(player);
             let along = player.along.map(|along| along.vehicle);
             let dressed_for = self.dressed_for(seconds);
+            let fireworks = self.fireworks_of(context.clock.simulated_seconds());
             let status = PlayerStatus {
                 tick,
                 follow: along.or(Some(craft.map_or_else(
@@ -4832,7 +4834,8 @@ impl PlayServer {
                 dressed_share: dressed_for.1,
                 looks_through: player.looks.is_some(),
                 close_up: self.close_up(player),
-                has_fireworks: self.has_fireworks(context.clock.simulated_seconds()),
+                has_fireworks: fireworks.is_some(),
+                fireworks_of: fireworks.unwrap_or_default(),
                 has_air_show: self.has_air_show(context.clock.simulated_seconds()),
                 line: Self::line(player),
                 injuries: player.fighter.injuries.to_bytes(),

@@ -472,6 +472,8 @@ pub(crate) struct Known {
     index: u32,
     number: u64,
     was: HouseNow,
+    /// Whether there was no room to change it, so that the map's house stands there still.
+    stays: bool,
 }
 
 /// What has become of the houses of one tile.
@@ -501,13 +503,16 @@ impl Rebuilt {
     /// How many houses stood where that of an index stands before it.
     pub fn turn_of(&self, index: u32) -> Option<i64> {
         let known = self.known.iter().find(|known| known.index == index);
-        known.map(|known| known.was.turn)
+        known.map(|known| if known.stays { 0 } else { known.was.turn })
     }
 
     /// How many houses there are that could be rebuilt, and how many of them are others than
     /// the map has.
     pub fn count(&self) -> (usize, usize) {
-        let others = self.known.iter().filter(|known| known.was.turn != 0);
+        let others = self
+            .known
+            .iter()
+            .filter(|known| known.was.turn != 0 && !known.stays);
         (self.known.len(), others.count())
     }
 }
@@ -672,14 +677,21 @@ impl BuiltTile {
                     index,
                     number,
                     was: was.unwrap_or_default(),
+                    stays: false,
                 }
             })
             .collect();
         // Where there is room is looked at before anything is changed.
-        let changed: Vec<(Known, Lot)> = (rebuilt.known.iter())
-            .filter(|known| known.was != HouseNow::default())
-            .filter_map(|known| Some((*known, lot_of(self, known.index)?)))
-            .collect();
+        let mut changed: Vec<(Known, Lot)> = Vec::new();
+        for known in &mut rebuilt.known {
+            if known.was == HouseNow::default() {
+                continue;
+            }
+            match lot_of(self, known.index) {
+                Some(lot) => changed.push((*known, lot)),
+                None => known.stays = true,
+            }
+        }
         for (known, lot) in changed {
             let HouseNow { turn, stage } = known.was;
             let Some(building) = self.buildings.get_mut(known.index as usize) else {

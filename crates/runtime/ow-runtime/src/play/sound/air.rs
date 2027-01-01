@@ -270,7 +270,9 @@ impl Air {
 
     /// Shells that burst since the frame before, as late as they are far.
     fn fireworks(&mut self, scene: &SoundScene<'_>, before_s: Option<f64>, mixer: &mut Mixer) {
-        self.display.note(scene.status.has_fireworks, scene.seconds);
+        let status = scene.status;
+        let on = status.has_fireworks.then_some(status.fireworks_of);
+        self.display.note(on, scene.seconds);
         let (Some(from), Some(before_s)) = (scene.fireworks_from, before_s) else {
             return;
         };

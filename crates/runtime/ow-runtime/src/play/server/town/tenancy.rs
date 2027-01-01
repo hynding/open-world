@@ -471,6 +471,10 @@ impl PlayServer {
         let begins = (self.town.festival)
             .on(day)
             .filter(|festival| self.town.festival.on(day - 1) != Some(*festival));
+        // Where every day is one it never ends.
+        let ends = (self.town.festival)
+            .closes_on(day)
+            .filter(|festival| self.town.festival.on(day + 1) != Some(*festival));
         let turnover = &mut self.town.turnover;
         let is_first = turnover.supply_day.is_none() && turnover.quake_at_s.is_none();
         let was_short = |good: Good| {
@@ -490,6 +494,9 @@ impl PlayServer {
         }
         if !is_first && let Some(festival) = begins {
             turnover.tell(festival.begins_words().to_owned());
+        }
+        if !is_first && let Some(festival) = ends {
+            turnover.tell(festival.ends_words().to_owned());
         }
         turnover.has_sales = supply.enabled >= 0.5 && supply.has_sales(date);
         turnover.shortages = shortages;
@@ -590,6 +597,7 @@ pub(super) fn everything_said_of_shops() -> Vec<String> {
             [
                 festival.is_on_words(),
                 festival.begins_words(),
+                festival.ends_words(),
                 festival.is_coming_words(),
             ]
             .map(str::to_owned),

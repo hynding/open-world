@@ -11,7 +11,7 @@ use super::town::{choice_for, choose};
 use super::{
     BACK_PATH_NORTH_M, Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, expect, lock,
 };
-use crate::play::{StreetWatch, TurnoverWatch};
+use crate::play::{PierWatch, StreetWatch, TurnoverWatch};
 use ow_built::Stage;
 use ow_economy::ShopKind;
 use ow_geo::Geodetic;
@@ -35,6 +35,8 @@ pub struct TurnoverReport {
     pub changed_after_days: u32,
     /// How many garlands hung over the footpath at the festival.
     pub garlands: usize,
+    /// How many booths with games stood there.
+    pub booths: usize,
     /// How many stalls stood there.
     pub stalls: usize,
     /// How many frames the sessions took.
@@ -269,6 +271,20 @@ pub fn check_turnover(
     expect(watch.stalls >= 5 && watch.concerts == 1, || {
         format!("there are no stalls or there is no band: {watch:?}")
     })?;
+    // Games are played among the stalls, and something is guessed.
+    let games: PierWatch = resource(&fair);
+    expect(
+        games.games.len() >= 2 && games.guesses.len() == 1 && games.games.len() <= 3,
+        || format!("there are no games: {games:?}"),
+    )?;
+    let clear = (games.places.iter().chain(&games.guesses)).all(|booth| {
+        let (east_m, north_m) = fair.around(&[*booth])[0];
+        let mut stalls = fair.stalls().into_iter();
+        stalls.all(|stall| (stall.0 - east_m).hypot(stall.1 - north_m) > 2.5)
+    });
+    expect(clear, || {
+        format!("a booth stands in a stall: {games:?}, {:?}", fair.stalls())
+    })?;
     // No stall stands where the band plays and people listen.
     let stages = fair.stages();
     let is_free = fair.stalls().iter().all(|stall| {
@@ -281,9 +297,28 @@ pub fn check_turnover(
         format!("stalls stand by the stage: {:?}, {stages:?}", fair.stalls())
     })?;
     frames += fair.frames;
+    // It ends with fireworks in its colours.
+    let closing = start(
+        physics(),
+        &[
+            ("time.fixed_hour", 21.05),
+            ("festival.every_day", 3.0),
+            ("show.rain_most_mm_h", 1_000.0),
+            ("show.wind_most_m_s", 1_000.0),
+        ],
+    )?;
+    let status = closing.status();
+    expect(status.has_fireworks && status.fireworks_of == 3, || {
+        format!("the festival does not end with its fireworks: {status:?}")
+    })?;
+    frames += closing.frames;
     let mut quiet = start(physics(), &[evening[0], ("festival.enabled", 0.0)])?;
     quiet.run("an evening without one", 6.0)?;
     let none: StreetWatch = resource(&quiet);
+    let none_to_play: PierWatch = resource(&quiet);
+    expect(none_to_play.games.is_empty(), || {
+        format!("booths stand there for nothing: {none_to_play:?}")
+    })?;
     expect(
         none.garlands == 0 && none.stalls == 0 && figures(&quiet, StandIn::Garland).is_empty(),
         || format!("the streets are decked for nothing: {none:?}"),
@@ -293,6 +328,7 @@ pub fn check_turnover(
         coffee_cents,
         changed_after_days,
         garlands: watch.garlands,
+        booths: games.games.len() + games.guesses.len(),
         stalls: watch.stalls,
         frames,
     })

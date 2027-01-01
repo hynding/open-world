@@ -12,6 +12,7 @@ mod asking;
 mod bay_doors;
 mod block;
 
+mod booths;
 mod brawl;
 mod buskers;
 mod chats;
@@ -317,6 +318,9 @@ pub(super) enum Panel {
     /// The counter where tickets are changed for prizes, by its place among the stands, and
     /// what was last said there.
     Prizes { counter: usize, said: String },
+    /// A booth of a festival where something is guessed, by its place among the stands, and what
+    /// came of the last guess.
+    Guess { counter: usize, said: String },
     /// The desk of a building people walk into, the question they are asked there, if any, and
     /// what was last said.
     Hall {
@@ -2262,8 +2266,12 @@ impl PlayServer {
                 Some(_) => self.town.stages(),
                 None => Vec::new(),
             };
+            if turn.festival.is_some() {
+                self.town.look_for_booths(&self.ground);
+            }
             let market = self.town.set_markets_out(
                 turn.has_market,
+                turn.festival.map(|held| held.festival),
                 &stages,
                 &players,
                 context.ports.physics.as_mut(),
@@ -2280,6 +2288,7 @@ impl PlayServer {
                     ),
                 );
             }
+            self.settle_booths(context);
             if turn.has_trucks {
                 self.town
                     .look_for_trucks(self.kerb.places(), &players, &self.ceded, &self.ground);
@@ -2510,7 +2519,9 @@ impl PlayServer {
             .collect();
         let at_prizes: Vec<(PeerId, usize)> = (self.players.iter())
             .filter_map(|(peer, player)| match player.panel {
-                Panel::Prizes { counter, .. } if self.is_at_prizes(player, counter) => {
+                Panel::Prizes { counter, .. } | Panel::Guess { counter, .. }
+                    if self.is_at_prizes(player, counter) =>
+                {
                     Some((*peer, counter))
                 }
                 _ => None,
@@ -2523,7 +2534,9 @@ impl PlayServer {
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
                 Panel::Friend { .. } => by_friend.contains(peer),
                 Panel::Chess { .. } => player.at_chess.is_some(),
-                Panel::Prizes { counter, .. } => at_prizes.contains(&(*peer, *counter)),
+                Panel::Prizes { counter, .. } | Panel::Guess { counter, .. } => {
+                    at_prizes.contains(&(*peer, *counter))
+                }
                 Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
                 Panel::Ask { whom, .. } => self.town.is_by_whom(player, *whom),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
@@ -2753,6 +2766,7 @@ impl PlayServer {
             Panel::Car { car } => self.choose_at_car(peer, car, line, context),
             Panel::Chess { picks, .. } => self.choose_at_chess(peer, picks, line, context),
             Panel::Prizes { counter, .. } => self.choose_prize(peer, counter, line, context),
+            Panel::Guess { counter, .. } => self.guess(peer, counter, line, context),
             Panel::Hall { hall, asks, .. } => {
                 self.choose_at_hall(peer, (hall, asks), line, context);
             }
@@ -3076,6 +3090,7 @@ impl PlayServer {
             Panel::Car { car } => self.car_panel_lines(player, *car),
             Panel::Chess { picks, said } => self.chess_lines(player, picks, said),
             Panel::Prizes { said, .. } => self.prize_lines(player, said),
+            Panel::Guess { counter, said } => self.guess_lines(*counter, said),
             Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::Pet { pet, said } => self.pet_lines(player, *pet, said),

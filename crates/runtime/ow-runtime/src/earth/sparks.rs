@@ -162,11 +162,11 @@ impl SparkLayer {
         &mut self,
         ports: &mut ClientPorts,
         from: Geodetic,
-        is_on: bool,
+        on: Option<u8>,
         eye: DVec3,
         seconds: f64,
     ) {
-        self.display.note(is_on, seconds);
+        self.display.note(on, seconds);
         let render = ports.render.as_mut();
         if let Some((mesh, instance)) = self.drawn.take() {
             let _ = render.despawn_instance(instance);
@@ -265,14 +265,14 @@ mod tests {
         let (mut most, mut lit) = (0, 0);
         for frame in 0..400 {
             let seconds = 50.0 + f64::from(frame) * 0.05;
-            layer.update(&mut ports, from, true, eye, seconds);
+            layer.update(&mut ports, from, Some(0), eye, seconds);
             let stats = ports.render.stats();
             most = most.max(stats.instances);
             lit += stats.lights;
         }
         assert_eq!(most, 1);
         assert!(lit > 100, "lit in {lit} of 400 frames");
-        layer.update(&mut ports, from, false, eye, 100.0);
+        layer.update(&mut ports, from, None, eye, 100.0);
         let stats = ports.render.stats();
         assert_eq!((stats.instances, stats.lights, stats.meshes), (0, 0, 0));
     }
@@ -280,8 +280,8 @@ mod tests {
     #[test]
     fn a_shell_goes_up_as_one_spark_and_bursts_into_many() {
         let mut display = Display::default();
-        display.note(true, 10.0);
-        display.note(true, 40.0);
+        display.note(Some(0), 10.0);
+        display.note(Some(0), 40.0);
         let shell = display.bursts(20.0, 30.0)[0];
         let eye = Vec3::new(300.0, 0.0, 300.0);
         assert_eq!(pieces(&shell, eye, shell.bursts_s - 0.2).len(), 1);
