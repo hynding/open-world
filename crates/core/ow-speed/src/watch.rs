@@ -1,6 +1,6 @@
 //! Gathering what a running program says of itself.
 
-use crate::Measured;
+use crate::{LongFrame, Measured};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -60,6 +60,8 @@ impl Recent {
 struct Sums {
     /// In this frame, in milliseconds.
     frame_ms: f64,
+    /// In this frame without the spans that lay within it.
+    alone_ms: f64,
     /// In all frames that are over.
     all_ms: f64,
     /// In the frame in which it took longest.
@@ -70,6 +72,8 @@ struct Open {
     id: u64,
     name: String,
     began_s: f64,
+    /// How long the spans within it took, in milliseconds.
+    within_ms: f64,
 }
 
 /// Gathers the spans, gauges and totals of a program. Times are seconds by any clock that
@@ -113,6 +117,7 @@ impl Watch {
             id,
             name: name.to_owned(),
             began_s: now_s,
+            within_ms: 0.0,
         });
     }
 
@@ -121,11 +126,23 @@ impl Watch {
         let Some(at) = self.open.iter().rposition(|open| open.id == id) else {
             return;
         };
-        let Open { name, began_s, .. } = self.open.remove(at);
+        let Open {
+            name,
+            began_s,
+            within_ms,
+            ..
+        } = self.open.remove(at);
         let milliseconds = (now_s - began_s).max(0.0) * 1_000.0;
+        // Whatever was opened before it and is still open lies around it.
+        let around = at.checked_sub(1).and_then(|at| self.open.get_mut(at));
+        if let Some(around) = around {
+            around.within_ms += milliseconds;
+        }
         let at_s = self.since_began(began_s);
         self.measured.span(&name, milliseconds, at_s);
-        self.sums.entry(name).or_default().frame_ms += milliseconds;
+        let sums = self.sums.entry(name).or_default();
+        sums.frame_ms += milliseconds;
+        sums.alone_ms += (milliseconds - within_ms).max(0.0);
     }
 
     /// Takes in the value of a gauge.
@@ -146,10 +163,12 @@ impl Watch {
         if let Some(marked_s) = self.marked_s.replace(now_s) {
             self.longest_ms = self.longest_ms.max((now_s - marked_s) * 1_000.0);
         }
+        self.keep_if_long(now_s);
         for sums in self.sums.values_mut() {
             sums.all_ms += sums.frame_ms;
             sums.most_ms = sums.most_ms.max(sums.frame_ms);
             sums.frame_ms = 0.0;
+            sums.alone_ms = 0.0;
         }
         let seconds = now_s - self.window_from_s;
         if seconds < WINDOW_S {
@@ -175,6 +194,23 @@ impl Watch {
         });
         self.window_from_s = now_s;
         self.frames = 0;
+    }
+
+    /// Keeps the frame that ends now if it is among the longest.
+    fn keep_if_long(&mut self, now_s: f64) {
+        let milliseconds = self.sums.values().map(|sums| sums.alone_ms).sum();
+        if !self.measured.longest.would_keep(milliseconds) {
+            return;
+        }
+        let at_s = self.since_began(now_s);
+        let parts = self.sums.iter().filter(|(_, sums)| sums.alone_ms > 0.0);
+        self.measured.longest.add(LongFrame {
+            at_s,
+            milliseconds,
+            parts: parts
+                .map(|(name, sums)| (name.clone(), sums.alone_ms))
+                .collect(),
+        });
     }
 
     /// What the last whole second was like. Empty until there has been one.
@@ -215,6 +251,28 @@ mod tests {
         assert_eq!(recent.gauge("held"), Some(10.0));
         assert_eq!((recent.span("sea"), recent.gauge("sea")), (None, None));
         assert_eq!(watch.measured().spans["town"].count(), 22);
+    }
+
+    #[test]
+    fn a_long_frame_says_what_took_it() {
+        let mut watch = Watch::new();
+        for frame in 0..50 {
+            let now = f64::from(frame);
+            let sound = if frame == 30 { 0.08 } else { 0.001 };
+            watch.begin_span(1, "game.frame", now);
+            watch.begin_span(2, "sound", now);
+            watch.end_span(2, now + sound);
+            watch.begin_span(3, "sky", now + sound);
+            watch.end_span(3, now + sound + 0.002);
+            watch.end_span(1, now + sound + 0.005);
+            watch.frame_mark(now + 0.5);
+        }
+        let longest = watch.measured().longest.iter().next().unwrap();
+        assert!((longest.milliseconds - 85.0).abs() < 1e-6, "{longest}");
+        let names: Vec<&str> = longest.parts.iter().map(|part| part.0.as_str()).collect();
+        assert_eq!(names, ["sound", "game.frame", "sky"]);
+        assert!((longest.parts[1].1 - 3.0).abs() < 1e-6);
+        assert!((longest.at_s - 30.5).abs() < 1e-9);
     }
 
     #[test]

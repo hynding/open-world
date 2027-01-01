@@ -681,3 +681,5 @@ core crate, and any exception to the engineering standards.
 | [1621](1621-goods-come-by-truck-in-the-morning.md) | Goods come to shops by truck in the morning |
 | [1622](1622-two-people-may-fall-out.md) | Two people may fall out, and a player can step in |
 | [1623](1623-what-a-player-has-done-is-kept-with-their-settings.md) | What a player has done is kept with their settings |
+| [1630](1630-the-longest-frames-are-kept-with-what-took-them.md) | The longest frames are kept with what took them |
+| [1631](1631-a-step-of-a-job-takes-a-page-a-few-milliseconds.md) | A step of a job takes a page a few milliseconds |

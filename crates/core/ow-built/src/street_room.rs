@@ -20,6 +20,12 @@ pub struct StreetRoom {
 }
 
 impl StreetRoom {
+    /// Finds where something may stand, which takes as long as what is then put there.
+    /// Whoever asks for the rest in steps begins with it.
+    pub fn prepare(&self, tile: &BuiltTile) {
+        self.clear(tile);
+    }
+
     /// Where something may stand.
     pub(crate) fn clear(&self, tile: &BuiltTile) -> &Arc<Clear> {
         self.clear.get_or_init(|| Arc::new(Clear::of(tile)))

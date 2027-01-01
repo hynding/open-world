@@ -21,6 +21,14 @@ pub fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// The sine of so many whole turns and `more_rad` radians. It is as good for thousands of
+/// turns as for one. A browser works out the sine of a large angle with long division, which
+/// takes it some ten times as long as that of a small one, and places on a map of the whole
+/// Earth make for large angles.
+pub fn sin_of_turns(turns: f64, more_rad: f64) -> f64 {
+    ((turns - turns.floor()) * std::f64::consts::TAU + more_rad).sin()
+}
+
 /// The length of the flat vector `(x, y)`, in the unit of its parts. It is
 /// exact to the last digit or two for anything measured on the Earth, and many
 /// times quicker in a browser than `f64::hypot`, which guards against numbers
@@ -170,6 +178,14 @@ mod tests {
             assert_eq!(hypot_unfused(x, y), f64::hypot(x, y));
         }
         assert!(hypot_unfused(f64::NAN, 1.0).is_nan());
+    }
+
+    #[test]
+    fn the_sine_of_many_turns_is_that_of_the_part_over() {
+        for (turns, more_rad) in [(0.0, 0.3), (12.3, 0.0), (-4.7, 2.0), (9.0e5 + 0.25, 1.0)] {
+            let plain = (turns * std::f64::consts::TAU + more_rad).sin();
+            assert!(approx_eq(sin_of_turns(turns, more_rad), plain, 1e-9));
+        }
     }
 
     #[test]
