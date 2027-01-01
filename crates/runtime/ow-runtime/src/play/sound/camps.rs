@@ -289,7 +289,7 @@ impl Camps {
         for (index, (_, id, at)) in near.into_iter().take(2).enumerate() {
             let is_within = in_tent && index == 0;
             let out_db = if is_within { 0.0 } else { OUTSIDE_DB };
-            let from = Some((at, Vec3::ZERO)).filter(|_| !is_within);
+            let from = (!is_within).then_some((at, Vec3::ZERO));
             let ambient = |sounding: Sounding| Sounding {
                 bus: AudioBus::Ambience,
                 from,

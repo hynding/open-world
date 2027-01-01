@@ -1199,7 +1199,7 @@ mod tests {
             for (foot, top_m) in found {
                 let foot = frame.to_local(foot.to_ecef());
                 assert!((foot.x - (east - 1.75)).abs() < 0.2, "{foot:?}");
-                assert!((top_m..top_m + 2.0).contains(&f64::from(high.y)), "{top_m}");
+                assert!((top_m..top_m + 2.0).contains(&high.y), "{top_m}");
             }
             masts += u32::from(high.y > 10.0);
         }
