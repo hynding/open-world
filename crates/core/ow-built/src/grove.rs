@@ -290,7 +290,7 @@ impl Grove {
 
     /// Takes over what a part of another says: its day, its pace, and all of each tile that is
     /// in it. A tile with none in it has none any more, which [`Grove::write`] leaves out and
-    /// [`write_changed`](Self::write_changed) does not.
+    /// [`GroveChange::write`] does not.
     pub fn take_over(&mut self, changed: GroveChange) {
         (self.day, self.pace) = (changed.day, changed.pace);
         for (tile, of) in changed.tiles {
