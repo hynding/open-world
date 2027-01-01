@@ -802,6 +802,8 @@ mod tests {
         }
         for spoil in [
             |save: &mut SaveGame| save.players[0].token = 0,
+            |save: &mut SaveGame| save.players[0].stunts[0] = -1.0,
+            |save: &mut SaveGame| save.stunts[1] = f32::NAN,
             |save: &mut SaveGame| save.players[0].latitude_rad = 2.0,
             |save: &mut SaveGame| save.players[0].bearing.hurt[0] = 2.0,
             |save: &mut SaveGame| save.bearing.heat = f32::NAN,
@@ -815,8 +817,14 @@ mod tests {
             spoil(&mut odd);
             assert!(SaveGame::decode(&odd.encode()).is_err(), "{odd:?}");
         }
-        // One of version 15 knows of one dog, and has no look, name or trust of it.
+        // One of version 16 says nothing of stunts, of the player or of anybody else.
         let mut before = save.clone();
+        before.players[0].stunts = crate::KeptStunts::default();
+        let mut bytes = before.encode();
+        bytes.truncate(bytes.len() - STUNT_BYTES * 2);
+        bytes[4..8].copy_from_slice(&16_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
+        // One of version 15 knows of one dog, and has no look, name or trust of it.
         before.pets.truncate(1);
         let mut bytes = before.encode();
         let mut without = before.clone();
@@ -824,12 +832,13 @@ mod tests {
         let without = without.encode();
         let count_at = (8..).find(|at| bytes[*at] != without[*at]).unwrap();
         bytes.drain(count_at + 1..count_at + 8);
+        bytes.truncate(bytes.len() - STUNT_BYTES * 2);
         bytes[4..8].copy_from_slice(&15_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // One of version 13 says nothing of anybody's work.
         let before = sample();
         let mut bytes = before.encode();
-        bytes.truncate(bytes.len() - WORK_BYTES);
+        bytes.truncate(bytes.len() - WORK_BYTES - STUNT_BYTES);
         bytes[4..8].copy_from_slice(&13_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // Without all that, it is one of version 12.
@@ -868,7 +877,9 @@ mod tests {
     const WORK_BYTES: usize = 2;
     /// The bytes that nobody else, no pets and nothing known of what is broken take, which came
     /// with version 13, and all that has come since.
-    const LASTING_BYTES: usize = 1 + 5 * 4 + 1 + 1 + 1 + WORK_BYTES;
+    const LASTING_BYTES: usize = 1 + 5 * 4 + 1 + 1 + 1 + WORK_BYTES + STUNT_BYTES;
+    /// The bytes the best stunts of one player take, which came with version 19.
+    const STUNT_BYTES: usize = crate::KEPT_STUNTS * 4;
     /// What nothing built leaves, which came with version 12: how many structures there are.
     const BUILT_BYTES: usize = 1;
     /// The bytes no missions take, which came with version 11, and all that has come since.

@@ -589,3 +589,5 @@ core crate, and any exception to the engineering standards.
 | [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |
 | [1380](1380-a-world-says-what-its-place-is-like.md) | A world says what its place is like, and a check keeps real places out of the framework |
 | [1381](1381-the-runtime-holds-only-ports-it-calls.md) | The runtime holds only the ports it calls |
+| [1410](1410-stunts-come-from-how-a-thing-rides.md) | Stunts come from how a thing rides, and are measured beside it |
+| [1411](1411-trouble-in-the-streets-uses-what-is-there.md) | Trouble in the streets uses the drivers, crews and figures that are there |

@@ -1044,6 +1044,26 @@ mod tests {
     }
 
     #[test]
+    fn a_stunt_counts_when_it_is_of_the_kind_and_large_enough() {
+        let text = "scenario s\nstep stunt wheelie 40 | Ride on the back wheel.\n\
+                    step stunt flips 1 | Turn right over.\n";
+        let scenario = Scenario::parse(text).unwrap();
+        assert_eq!(Scenario::parse(&scenario.to_text()).unwrap(), scenario);
+        assert!(Scenario::parse("scenario s\nstep stunt dance 4 | No.\n").is_err());
+        let mut runner = Runner::new(scenario);
+        let did = |kind, amount| Observation {
+            stunt: Some((kind, amount)),
+            ..tick()
+        };
+        assert!(runner.observe(&did(StuntKind::Wheelie, 39.0)).is_empty());
+        assert!(runner.observe(&did(StuntKind::Drift, 90.0)).is_empty());
+        let done = runner.observe(&did(StuntKind::Wheelie, 41.0));
+        assert_eq!(done, [ScenarioEvent::StepDone(0)]);
+        assert!(!runner.observe(&did(StuntKind::Flips, 1.0)).is_empty());
+        assert!(runner.is_finished());
+    }
+
+    #[test]
     fn free_play_never_finishes() {
         let mut runner = Runner::new(Scenario::parse("scenario free-play").unwrap());
         assert!(runner.observe(&tick()).is_empty());
