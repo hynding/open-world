@@ -612,3 +612,4 @@ core crate, and any exception to the engineering standards.
 | [1352](1352-pictures-may-stay-in-blocks.md) | Pictures in KTX2 files may stay in the blocks a graphics card reads |
 | [1353](1353-files-of-other-programs-come-through-the-import-port.md) | Files of other programs come in through the import port, and only into the tools |
 | [1354](1354-the-mod-maker-works-out-what-is-solid.md) | What is brought in becomes a mod, and its solids are worked out |
+| [1420](1420-drains-tents-docks-and-sites-are-heard.md) | Storm drains, tents, fireworks, docks, squares and building sites have sounds |

@@ -118,10 +118,10 @@ pub use collection::{
     BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before, kerb_bins_in,
 };
 pub use display::{Goods, Sells, add_displays};
-pub use dock_things::{DockThing, dock_things};
+pub use dock_things::{DockThing, dock_things, floats};
 pub use docks::{
     BerthedBoat, BoatPiece, OpenBoat, berthed_boats, boat_under_way, dock_piles, docks_mesh,
-    docks_solid, has_docks, is_a_boat, open_boat, open_boat_in_pieces,
+    docks_solid, has_docks, is_a_boat, moored_masts, open_boat, open_boat_in_pieces,
 };
 pub use drains::{
     CHAMBER_HIGH_M, CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, Leg, Shaft, WALKS_OFF_WALL_M,

@@ -2,6 +2,7 @@
 
 use crate::airliners::AirSort;
 use crate::{ModSound, ModsHere};
+use ow_built::HouseStage;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform};
 use ow_port_audio::Space;
@@ -84,6 +85,28 @@ pub struct Block {
     pub is_a_hall: bool,
 }
 
+/// A house near by that is being taken down or built.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HouseWork {
+    /// How it goes with it.
+    pub stage: HouseStage,
+    /// Where those who work on it stand when they are there, in Earth-centred metres, the first
+    /// of them in its middle.
+    pub posts: Vec<DVec3>,
+}
+
+/// What is heard of the docks near by.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Harbor {
+    /// Places along the docks that float, in Earth-centred metres at the height of the sea.
+    pub floats: Vec<DVec3>,
+    /// The masts of the sailing boats that are moored there: halfway up each, in Earth-centred
+    /// metres.
+    pub masts: Vec<DVec3>,
+    /// What stands on the docks: what it is and its middle, in Earth-centred metres.
+    pub things: Vec<(Prop, DVec3)>,
+}
+
 /// What stands and grows around the player. It is worked out now and then,
 /// not every frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -122,6 +145,13 @@ pub struct Around {
     pub bells: Vec<DVec3>,
     /// The shops near by that are being fitted out to open soon, in Earth-centred metres.
     pub fitted_out: Vec<DVec3>,
+    /// The houses near by that are being taken down or built.
+    pub works: Vec<HouseWork>,
+    /// What stands outdoors near by and makes a sound of its own: what it is and its middle, in
+    /// Earth-centred metres.
+    pub things: Vec<(Prop, DVec3)>,
+    /// The docks near by.
+    pub harbor: Harbor,
     /// The nearest place of a rip current near by, in Earth-centred metres, and how strong it is,
     /// 0 to 1.
     pub rip: Option<(DVec3, f32)>,
@@ -158,6 +188,9 @@ impl Default for Around {
             whirls: Vec::new(),
             bells: Vec::new(),
             fitted_out: Vec::new(),
+            works: Vec::new(),
+            things: Vec::new(),
+            harbor: Harbor::default(),
             rip: None,
             trees: Vec::new(),
             town: 0.0,

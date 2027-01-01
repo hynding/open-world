@@ -200,7 +200,7 @@ impl DrainLayer {
         Some(CaveNear {
             mouth: raised(mouth),
             end: raised(end),
-            long_m: mouth.distance(end).max(6.0),
+            long_m: mouth.distance(end).max(7.5),
             mouth_m: [ow_built::DRAIN_WIDE_M, DRAIN_HIGH_M],
             // No street is heard as one would hear it from the mouth of a cave.
             in_m: Some(mouth.distance(here).max(12.0)),
