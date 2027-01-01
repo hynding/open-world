@@ -488,6 +488,56 @@ pub enum Recipe {
     Growl,
     /// Hens in their run.
     Clucks,
+    /// Glasses, bottles and ice in a bar.
+    BarGlasses,
+    /// Many people who dance on a floor of boards.
+    DanceFeet,
+    /// A few people who laugh at a story.
+    Laughs,
+    /// Somebody who throws angry words at another.
+    Argues,
+    /// Onlookers who draw in their breath.
+    Gasp,
+    /// A carton that is taken off a pile.
+    BoxUp,
+    /// The machine that keeps the box of a truck cold.
+    TruckCooler,
+    /// The fuse of a transformer that blows.
+    FuseBlows,
+    /// Current that jumps a gap where a line or a transformer is broken.
+    Arcing,
+    /// All that ran in the houses of a street stops at once.
+    WindsDown,
+    /// A street takes up its hum again.
+    WindsUp,
+    /// The pumps that bring a quarter its water.
+    WaterPumps,
+    /// Water that comes out of a broken main, for a little more than a second.
+    MainLeaks,
+    /// The tones of a telephone that reaches nobody.
+    NoService,
+    /// Seeds that are sown, and the earth drawn over them.
+    Sows,
+    /// A watering can that is emptied over a bed.
+    Watering,
+    /// Something picked from its stalk.
+    Picks,
+    /// A limb torn off a tree, and its fall.
+    LimbFalls,
+    /// The tracks of a digger, at [`Recipe::made_at`] metres a second.
+    Tracks,
+    /// The ring that a crane turns on, and its motor.
+    CraneTurns,
+    /// The horn of a crane that is about to lift.
+    CraneHorn,
+    /// A small generator with a petrol engine.
+    Generator,
+    /// A balloon that fills with gas.
+    GasFills,
+    /// A large balloon that pulls at its line.
+    SkinStrains,
+    /// Two short blasts on a whistle, from somebody who directs traffic.
+    WhistlePips,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -521,7 +571,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 235] = [
+        const PLAIN: [Recipe; 260] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -753,6 +803,31 @@ impl Recipe {
             Chitter,
             Growl,
             Clucks,
+            BarGlasses,
+            DanceFeet,
+            Laughs,
+            Argues,
+            Gasp,
+            BoxUp,
+            TruckCooler,
+            FuseBlows,
+            Arcing,
+            WindsDown,
+            WindsUp,
+            WaterPumps,
+            MainLeaks,
+            NoService,
+            Sows,
+            Watering,
+            Picks,
+            LimbFalls,
+            Tracks,
+            CraneTurns,
+            CraneHorn,
+            Generator,
+            GasFills,
+            SkinStrains,
+            WhistlePips,
             Tick,
             Open,
             Coins,
@@ -865,6 +940,14 @@ impl Recipe {
                 | Blower
                 | VaneSqueak
                 | Clucks
+                | BarGlasses
+                | DanceFeet
+                | TruckCooler
+                | WaterPumps
+                | Tracks
+                | CraneTurns
+                | Generator
+                | SkinStrains
         )
     }
 
@@ -1115,6 +1198,31 @@ impl Recipe {
             Chitter => 78.0,
             Growl => 82.0,
             Clucks => 66.0,
+            BarGlasses => 64.0,
+            DanceFeet => 68.0,
+            Laughs => 80.0,
+            Argues => 82.0,
+            Gasp => 72.0,
+            BoxUp => 66.0,
+            TruckCooler => 76.0,
+            FuseBlows => 126.0,
+            Arcing => 86.0,
+            WindsDown => 56.0,
+            WindsUp => 57.0,
+            WaterPumps => 74.0,
+            MainLeaks => 82.0,
+            NoService => 54.0,
+            Sows => 58.0,
+            Watering => 62.0,
+            Picks => 58.0,
+            LimbFalls => 108.0,
+            Tracks => 86.0,
+            CraneTurns => 82.0,
+            CraneHorn => 108.0,
+            Generator => 80.0,
+            GasFills => 84.0,
+            SkinStrains => 62.0,
+            WhistlePips => 98.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1506,6 +1614,36 @@ impl Recipe {
             Yowl => like((1.2, 2.4), (500.0, 2_200.0), (0.0, 0.3)),
             Chitter => like((0.8, 1.8), (700.0, 3_000.0), (0.0, 0.4)),
             Growl => like((1.2, 2.6), (180.0, 1_500.0), (0.0, 0.5)),
+            BarGlasses => like((5.0, 12.0), (900.0, 4_500.0), (0.0, 0.5)),
+            DanceFeet => like((3.5, 4.5), (110.0, 900.0), (0.0, 0.6)),
+            Laughs => like((1.2, 2.4), (250.0, 1_600.0), (0.0, 0.3)),
+            Argues => like((1.0, 1.8), (300.0, 1_700.0), (0.0, 0.3)),
+            Gasp => like((0.6, 1.3), (500.0, 3_000.0), (0.0, 0.8)),
+            BoxUp => like((0.4, 1.0), (150.0, 1_500.0), (0.0, 0.6)),
+            TruckCooler => like((3.0, 6.0), (100.0, 900.0), (0.0, 0.5)),
+            FuseBlows => like((1.2, 3.0), (100.0, 2_500.0), (0.0, 0.8)),
+            Arcing => like((0.9, 2.0), (500.0, 4_000.0), (0.0, 0.8)),
+            WindsDown => like((1.5, 3.5), (120.0, 900.0), (0.0, 0.5)),
+            WindsUp => like((1.5, 3.5), (120.0, 1_000.0), (0.0, 0.5)),
+            WaterPumps => like((3.0, 6.0), (200.0, 1_000.0), (0.0, 0.5)),
+            MainLeaks => like((1.0, 1.4), (500.0, 4_000.0), (0.02, 1.0)),
+            NoService => pitched((0.8, 1.5), (900.0, 1_900.0), (850.0, 1_850.0), (0.0, 0.1)),
+            Sows => like((1.0, 1.8), (200.0, 3_000.0), (0.0, 1.0)),
+            Watering => like((1.2, 2.4), (900.0, 5_000.0), (0.02, 1.0)),
+            Picks => like((0.3, 0.9), (900.0, 5_000.0), (0.0, 1.0)),
+            LimbFalls => like((1.5, 3.2), (150.0, 2_500.0), (0.0, 0.8)),
+            Tracks => like((2.0, 4.0), (250.0, 2_000.0), (0.0, 0.7)),
+            CraneTurns => like((3.0, 6.0), (200.0, 1_300.0), (0.0, 0.5)),
+            CraneHorn => pitched((0.7, 1.4), (380.0, 2_200.0), (380.0, 2_200.0), (0.0, 0.1)),
+            Generator => like((1.5, 3.0), (90.0, 1_300.0), (0.0, 0.6)),
+            GasFills => like((1.2, 2.4), (400.0, 3_500.0), (0.0, 1.0)),
+            SkinStrains => like((4.0, 9.0), (90.0, 1_500.0), (0.0, 0.5)),
+            WhistlePips => pitched(
+                (0.4, 0.9),
+                (2_400.0, 3_500.0),
+                (2_600.0, 3_200.0),
+                (0.0, 0.2),
+            ),
             Clucks => like((5.0, 10.0), (450.0, 1_800.0), (0.0, 0.4)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -1756,6 +1894,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 229 + 28);
+        assert_eq!(Recipe::all().count(), 254 + 28);
     }
 }
