@@ -63,7 +63,7 @@ const ALSO_IN_A_BAR: [(Prop, [f32; 4]); 5] = [
     (Prop::BarrelTable, [0.3, 0.16, 0.07, 1.0]),
     (Prop::KaraokeCorner, [0.1, 0.12, 0.3, 1.0]),
     (Prop::HighBarTable, [0.2, 0.1, 0.05, 1.0]),
-    (Prop::MirrorBall, [0.45, 0.47, 0.53, 1.0]),
+    (Prop::MirrorBall, [0.7, 0.72, 0.76, 1.0]),
 ];
 const ALSO_ROOM_M: f64 = 0.85;
 const ALSO_APART_M: f64 = 1.6;

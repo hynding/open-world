@@ -228,13 +228,13 @@ pub(crate) fn hand_drawn_fire_pump(it: &mut Solid, color: Color) {
 }
 
 /// A ball of lamps that shows the stars.
-pub(crate) fn planetarium_projector(it: &mut Solid, _color: Color) {
+pub(crate) fn planetarium_projector(it: &mut Solid, color: Color) {
     upright(
         it,
         at(0.0, 0.0, 0.0),
         &[(0.0, 0.6), (0.15, 0.55), (0.2, 0.2), (0.7, 0.15)],
         16,
-        IRON,
+        color,
     );
     boxes(
         it,

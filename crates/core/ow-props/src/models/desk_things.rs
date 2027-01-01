@@ -80,7 +80,7 @@ pub(crate) fn pens_in_a_pot(it: &mut Solid, color: Color) {
 }
 
 /// Letters nobody has opened yet.
-pub(crate) fn pile_of_post(it: &mut Solid, _color: Color) {
+pub(crate) fn pile_of_post(it: &mut Solid, color: Color) {
     for number in 0..6_u8 {
         let (a, b) = strewn(number);
         turned(
@@ -93,7 +93,7 @@ pub(crate) fn pile_of_post(it: &mut Solid, _color: Color) {
                     if number % 3 == 1 {
                         shade(CRUST, 1.2)
                     } else {
-                        WHITE
+                        color
                     },
                     &[[0.0, 0.0, 0.0, 0.22, 0.004, 0.11]],
                 );

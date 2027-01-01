@@ -70,7 +70,7 @@ pub(crate) fn model_of_a_mountain(it: &mut Solid, color: Color) {
 }
 
 /// A great globe of the stars.
-pub(crate) fn globe_of_the_night_sky(it: &mut Solid, _color: Color) {
+pub(crate) fn globe_of_the_night_sky(it: &mut Solid, color: Color) {
     boxes(
         it,
         WOOD,
@@ -94,9 +94,7 @@ pub(crate) fn globe_of_the_night_sky(it: &mut Solid, _color: Color) {
         24,
         WOOD,
     );
-    it.ball(at(0.0, 0.85, 0.0), at(1.24, 1.24, 1.24), 22, &|_| {
-        [0.06, 0.09, 0.22, 1.0]
-    });
+    it.ball(at(0.0, 0.85, 0.0), at(1.24, 1.24, 1.24), 22, &|_| color);
     rings(it, Vec3::X, (0.65, 0.02), BRASS, &[[0.0, 0.85, 0.0]]);
     for (way, piece) in at_each(38) {
         if way.y > -0.1 {

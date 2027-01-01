@@ -158,10 +158,10 @@ pub(crate) fn tripod_lamp(it: &mut Solid, color: Color) {
 }
 
 /// A tall lamp of paper.
-pub(crate) fn paper_globe_lamp(it: &mut Solid, _color: Color) {
+pub(crate) fn paper_globe_lamp(it: &mut Solid, color: Color) {
     boxes(
         it,
-        WOOD,
+        color,
         &[
             [0.15, 0.0, 0.15, 0.025, 1.3, 0.025],
             [-0.15, 0.0, 0.15, 0.025, 1.3, 0.025],
@@ -171,7 +171,7 @@ pub(crate) fn paper_globe_lamp(it: &mut Solid, _color: Color) {
     );
     boxes(
         it,
-        WOOD,
+        color,
         &[
             [0.0, 0.0, 0.15, 0.32, 0.03, 0.025],
             [0.0, 0.0, -0.15, 0.32, 0.03, 0.025],
@@ -179,7 +179,7 @@ pub(crate) fn paper_globe_lamp(it: &mut Solid, _color: Color) {
     );
     boxes(
         it,
-        WOOD,
+        color,
         &[
             [0.15, 0.0, 0.0, 0.025, 0.03, 0.32],
             [-0.15, 0.0, 0.0, 0.025, 0.03, 0.32],
@@ -188,7 +188,7 @@ pub(crate) fn paper_globe_lamp(it: &mut Solid, _color: Color) {
     for level in 0..3_u8 {
         boxes(
             it,
-            WOOD,
+            color,
             &[
                 [0.0, 0.43 + f32::from(level) * 0.42, 0.15, 0.32, 0.02, 0.02],
                 [0.0, 0.43 + f32::from(level) * 0.42, -0.15, 0.32, 0.02, 0.02],
@@ -196,7 +196,7 @@ pub(crate) fn paper_globe_lamp(it: &mut Solid, _color: Color) {
         );
         boxes(
             it,
-            WOOD,
+            color,
             &[
                 [0.15, 0.43 + f32::from(level) * 0.42, 0.0, 0.02, 0.02, 0.32],
                 [-0.15, 0.43 + f32::from(level) * 0.42, 0.0, 0.02, 0.02, 0.32],

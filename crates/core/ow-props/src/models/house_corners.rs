@@ -336,8 +336,8 @@ pub(crate) fn gallery_of_hats(it: &mut Solid, color: Color) {
 }
 
 /// A wave of light on the wall.
-pub(crate) fn neon_wave(it: &mut Solid, _color: Color) {
-    boxes(it, DARK, &[[0.0, 0.0, 0.02, 0.9, 0.5, 0.02]]);
+pub(crate) fn neon_wave(it: &mut Solid, color: Color) {
+    boxes(it, shade(color, 0.3), &[[0.0, 0.0, 0.02, 0.9, 0.5, 0.02]]);
     for (shift, tone) in [
         (0.0_f32, PARTY_LIGHTS[0]),
         (0.1, PARTY_LIGHTS[1]),

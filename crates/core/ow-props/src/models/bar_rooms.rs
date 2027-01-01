@@ -243,7 +243,7 @@ pub(crate) fn karaoke_corner(it: &mut Solid, color: Color) {
 }
 
 /// A mirror ball on a stand, with lamps.
-pub(crate) fn mirror_ball(it: &mut Solid, _color: Color) {
+pub(crate) fn mirror_ball(it: &mut Solid, color: Color) {
     cans(it, IRON, &[[0.0, 0.0, 0.0, 0.3, 0.03]]);
     cans(it, IRON, &[[0.0, 0.03, 0.0, 0.025, 2.2]]);
     rods(
@@ -258,7 +258,7 @@ pub(crate) fn mirror_ball(it: &mut Solid, _color: Color) {
     rods(it, 0.006, STEEL, &[[0.0, 2.27, -0.38, 0.0, 2.06, -0.38]]);
     it.ball(at(0.0, 1.88, -0.38), at(0.38, 0.38, 0.38), 16, &|way| {
         shade(
-            [0.7, 0.72, 0.76, 1.0],
+            color,
             0.5 + 0.9 * (way.x * 37.0 + way.y * 53.0 + way.z * 29.0).sin().abs(),
         )
     });

@@ -11534,7 +11534,7 @@ end model
 # A tall lamp of paper
 model paper-globe-lamp
 made-of plastic
-prop paper-globe-lamp 0 0 0 0.95 0.92 0.85 lit
+prop paper-globe-lamp 0 0 0 0.52 0.34 0.17 lit
 end model
 
 # A coat stand with coats on it

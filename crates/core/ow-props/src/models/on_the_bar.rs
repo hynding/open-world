@@ -81,8 +81,8 @@ pub(crate) fn ice_bucket(it: &mut Solid, color: Color) {
 }
 
 /// A tray of small glasses.
-pub(crate) fn shot_glasses(it: &mut Solid, _color: Color) {
-    boxes(it, WOOD, &[[0.0, 0.0, 0.0, 0.36, 0.015, 0.2]]);
+pub(crate) fn shot_glasses(it: &mut Solid, color: Color) {
+    boxes(it, color, &[[0.0, 0.0, 0.0, 0.36, 0.015, 0.2]]);
     for (x, z, number) in each(4, 2) {
         upright(
             it,

@@ -7,6 +7,7 @@ use ow_props::Prop;
 pub(super) type Rarer = (Prop, &'static [[u8; 3]]);
 
 const LIGHT_BLUE: [[u8; 3]; 2] = [[122, 166, 186], [150, 180, 160]];
+const NIGHT: [[u8; 3]; 1] = [[68, 85, 129]];
 const BRASS: [[u8; 3]; 2] = [[188, 150, 72], [150, 116, 60]];
 const BLACK: [[u8; 3]; 1] = [[56, 58, 62]];
 const MAMMOTH: [[u8; 3]; 1] = [[124, 88, 62]];
@@ -73,7 +74,7 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::FilmReader, &METAL),
             (Prop::StoryMat, &CLOTH),
             (Prop::RowOfTypewriters, &DARK),
-            (Prop::GlobeOfTheNightSky, &BRASS),
+            (Prop::GlobeOfTheNightSky, &NIGHT),
             (Prop::ModelOfAMountain, &WOOD),
             (Prop::IronPrintingPress, &BLACK),
         ],
@@ -87,7 +88,7 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::SamuraiArmour, &RED),
             (Prop::StoneTablet, &STONE),
             (Prop::VikingBoatProw, &WOOD),
-            (Prop::GlobeOfTheNightSky, &BRASS),
+            (Prop::GlobeOfTheNightSky, &NIGHT),
             (Prop::ModelOfAMountain, &WOOD),
             (Prop::WeavingLoom, &WOOD),
             (Prop::RowOfTypewriters, &DARK),
@@ -131,7 +132,7 @@ pub(super) fn rarer(hall: Hall) -> &'static [Rarer] {
             (Prop::BookBins, &PAPER),
             (Prop::PottersWheel, &PALE_WOOD),
             (Prop::ChemistryHood, &CLEAN),
-            (Prop::GlobeOfTheNightSky, &BRASS),
+            (Prop::GlobeOfTheNightSky, &NIGHT),
             (Prop::ModelOfAMountain, &WOOD),
             (Prop::WeavingLoom, &WOOD),
             (Prop::PlanetariumProjector, &BLACK),

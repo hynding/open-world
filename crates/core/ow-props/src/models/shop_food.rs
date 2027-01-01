@@ -86,7 +86,7 @@ pub(crate) fn soup_in_a_cup(it: &mut Solid, color: Color) {
 }
 
 /// Cut fruit in a clear cup.
-pub(crate) fn fruit_cup(it: &mut Solid, _color: Color) {
+pub(crate) fn fruit_cup(it: &mut Solid, color: Color) {
     upright(
         it,
         at(0.0, 0.0, 0.0),
@@ -108,12 +108,12 @@ pub(crate) fn fruit_cup(it: &mut Solid, _color: Color) {
             ]],
         );
     }
-    rods(it, 0.003, WHITE, &[[0.01, 0.08, 0.0, 0.05, 0.17, -0.01]]);
+    rods(it, 0.003, color, &[[0.01, 0.08, 0.0, 0.05, 0.17, -0.01]]);
 }
 
 /// Fried fish and chips in paper.
-pub(crate) fn fish_and_chips(it: &mut Solid, _color: Color) {
-    boxes(it, WHITE, &[[0.0, 0.0, 0.0, 0.2, 0.03, 0.14]]);
+pub(crate) fn fish_and_chips(it: &mut Solid, color: Color) {
+    boxes(it, color, &[[0.0, 0.0, 0.0, 0.2, 0.03, 0.14]]);
     two_sided(
         it,
         &[

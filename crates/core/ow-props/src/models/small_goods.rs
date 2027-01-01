@@ -61,7 +61,7 @@ pub(crate) fn pack_of_batteries(it: &mut Solid, color: Color) {
 }
 
 /// Cases for phones in a row.
-pub(crate) fn phone_cases_row(it: &mut Solid, _color: Color) {
+pub(crate) fn phone_cases_row(it: &mut Solid, color: Color) {
     for a in 0..4_u8 {
         let x = -0.15 + f32::from(a) * 0.1;
         boxes(
@@ -82,7 +82,7 @@ pub(crate) fn phone_cases_row(it: &mut Solid, _color: Color) {
             ]],
         );
     }
-    boxes(it, WHITE, &[[0.0, 0.0, 0.03, 0.4, 0.05, 0.04]]);
+    boxes(it, color, &[[0.0, 0.0, 0.03, 0.4, 0.05, 0.04]]);
 }
 
 /// Small animals of wood.
