@@ -662,6 +662,9 @@ core crate, and any exception to the engineering standards.
 | [1523](1523-some-animals-hold-their-ground.md) | Some animals hold their ground against their own kind |
 | [1524](1524-trim-and-holidays-are-worked-out-on-both-sides.md) | A boat's trim and the school holidays are worked out on both sides |
 | [1530](1530-no-aircraft-stands-in-a-market.md) | No aircraft is parked where a market is held |
+| [1560](1560-light-from-all-around-has-a-direction.md) | Light from all around has a direction, and corners are darker |
+| [1561](1561-fingers-close-round-what-is-held.md) | Fingers bend, and close round what is held |
+| [1562](1562-light-aircraft-are-round-and-shops-in-brick-have-painted-fronts.md) | Light aircraft are round, and shops in brick have painted fronts |
 | [1570](1570-a-seventh-library-of-models.md) | A seventh library of models, for the unkept and the working parts of a town |
 | [1571](1571-rubbish-stands-behind-the-building-it-is-from.md) | Rubbish stands behind the building it is from |
 | [1590](1590-what-happens-is-told-and-what-goes-on-is-seen.md) | What happens at once is told by the server, and what goes on is worked out from what is shown |

@@ -275,6 +275,16 @@ pub struct EnvironmentDesc {
     pub ambient_color: [f32; 3],
     /// The strength of ambient light, in lux.
     pub ambient_lux: f32,
+    /// From where more of it comes than from elsewhere, along the world's axes: a surface that
+    /// faces the way this points gets one more than its length times as much as one that stands
+    /// across it, and one that faces away so much less. Shorter than 1.
+    pub ambient_from: Vec3,
+    /// The colour of it on what faces down, beside that on what faces up, channel by channel:
+    /// the ground throws back other colours than the sky.
+    pub ambient_below: [f32; 3],
+    /// How much less of it gets into corners and under things than onto what is open, from 0
+    /// for none to 1. A renderer that cannot tell where corners are leaves it out.
+    pub corner_shade: f32,
     /// The colour distant objects fade towards.
     pub fog_color: [f32; 3],
     /// The distance in metres at which fog hides half of an object. `None` turns fog off.
@@ -290,6 +300,9 @@ impl Default for EnvironmentDesc {
             clear_color: [0.45, 0.65, 0.9],
             ambient_color: [1.0, 1.0, 1.0],
             ambient_lux: 8_000.0,
+            ambient_from: Vec3::ZERO,
+            ambient_below: [1.0; 3],
+            corner_shade: 0.0,
             fog_color: [0.7, 0.8, 0.9],
             fog_half_distance_m: None,
             shimmer: None,
