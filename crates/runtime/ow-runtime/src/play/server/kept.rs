@@ -29,7 +29,7 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         Craft::Windsurfer(_) => RideKind::Windsurfer,
         Craft::Kayak(_) => RideKind::Kayak,
         Craft::Bike(_) => RideKind::Motorcycle,
-        Craft::DirtBike { .. } => RideKind::DirtBike,
+        Craft::DirtBike(_) => RideKind::DirtBike,
         Craft::Cycle(_) => RideKind::Bicycle,
         Craft::Scooter(_) => RideKind::Scooter,
         Craft::DockCycle(_) => RideKind::DockBicycle,

@@ -59,6 +59,8 @@ const STRONG_RIP_M_S: f64 = 0.8;
 const TELLS_STREAM_M_S: f64 = 0.02;
 /// What a phone says that cannot reach a mast.
 const NO_SIGNAL: &str = "There is no signal.";
+/// The line that leads to what somebody did best.
+const STUNTS_LINE: &str = "8 Your best stunts";
 /// How long what the phone says is shown, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
 
@@ -82,6 +84,7 @@ pub(super) enum Page {
     Cab,
     Messages,
     Jobs,
+    Stunts,
 }
 
 /// Where a cab goes.
@@ -266,6 +269,8 @@ impl PlayServer {
                 lines.push(self.way_out_line(player).to_owned());
                 if self.missions.has_any() {
                     lines.push("8 Jobs".to_owned());
+                } else {
+                    lines.push(STUNTS_LINE.to_owned());
                 }
                 lines.push(PHONE_CAMERA_LINE.to_owned());
             }
@@ -320,7 +325,11 @@ impl PlayServer {
                     format!("{} {name}, {}", line + 1, money_text(*cents))
                 }));
             }
-            Page::Jobs => lines.extend(self.jobs_lines(player)),
+            Page::Jobs => {
+                lines.extend(self.jobs_lines(player));
+                lines.push(STUNTS_LINE.to_owned());
+            }
+            Page::Stunts => lines.extend(player.stunts.lines()),
             Page::Messages => {
                 if player.phone.messages.is_empty() {
                     lines.push("No messages.".to_owned());
@@ -402,6 +411,7 @@ impl PlayServer {
                 return;
             }
             (Page::Home, 7) if self.missions.has_any() => (Page::Jobs, String::new()),
+            (Page::Home | Page::Jobs, 7) => (Page::Stunts, String::new()),
             (_, 8) => (Page::Home, String::new()),
             (Page::Jobs, _) => {
                 self.choose_job(peer, line, context);

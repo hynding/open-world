@@ -4418,3 +4418,25 @@ group of rocks = مجموعة صخور
 fallen log = جذع ساقط
 advertising screen = شاشة إعلانات طولية
 borrowed bicycles = دراجات للإيجار
+
+# Stunts
+Lift the front wheel or flip back in the air = ارفع العجلة الأمامية أو انقلب إلى الخلف في الهواء
+Lean forward = مل إلى الأمام
+8 Your best stunts = 8 أفضل حركاتك البهلوانية
+On the back wheel: {} m = على العجلة الخلفية: {} م
+On the front wheel: {} m = على العجلة الأمامية: {} م
+Longest jump: {} m = أطول قفزة: {} م
+Turned over in one jump: {} times = دورات في قفزة واحدة: {}
+Longest drift: {} m = أطول انجراف: {} م
+Deepest jump with a parachute: {} m = أعلى قفزة بالمظلة: {} م
+Close to the ground in a wingsuit: {} m = قريبا من الأرض ببدلة الأجنحة: {} م
+None yet. Ride on one wheel, jump off a hump, drift, = لا شيء بعد. سر على عجلة واحدة أو اقفز من فوق تلة أو انجرف
+or leap off a high roof with a parachute = أو اقفز من سطح عال بالمظلة
+Wheelie: {} m = على عجلة واحدة: {} م
+Jump: {} m, {} seconds in the air = قفزة: {} م و{} ثانية في الهواء
+Jump: {} m, turned right over = قفزة: {} م مع دورة كاملة
+Jump: {} m, turned over {} times = قفزة: {} م مع {} دورات كاملة
+Drift: {} m = انجراف: {} م
+You jumped {} m deep and opened {} m up = هبطت {} م وفتحت المظلة على ارتفاع {} م
+Close to the ground for {} m = قريبا من الأرض لمسافة {} م
+Your best yet = أفضل ما حققته حتى الآن

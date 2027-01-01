@@ -7,7 +7,8 @@ use crate::fit::{CarFit, read_parts, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{
     KeptBearing, KeptMark, KeptPet, KeptPlayer, MAX_KEPT_PLAYERS, read_bearing, read_dog,
-    read_marks, read_pets, read_players, write_bearing, write_marks, write_pets, write_players,
+    read_marks, read_pets, read_players, read_stunts, write_bearing, write_marks, write_pets,
+    write_players, write_stunts,
 };
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
@@ -19,7 +20,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 16;
+pub const SAVE_FORMAT_VERSION: u32 = 19;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -128,6 +129,8 @@ pub struct SaveGame {
     /// How they are besides their health. Sound and unnoticed in a save from before that
     /// was kept.
     pub bearing: KeptBearing,
+    /// The best they did of each kind of stunt.
+    pub stunts: crate::KeptStunts,
     /// Everyone else who plays or has played in this world. Empty in a save from before
     /// they were kept.
     pub players: Vec<KeptPlayer>,
@@ -246,6 +249,10 @@ impl SaveGame {
         write_work(&mut to, &self.work);
         for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
             write_work(&mut to, &player.work);
+        }
+        write_stunts(&mut to, &self.stunts);
+        for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
+            write_stunts(&mut to, &player.stunts);
         }
         to.into_bytes()
     }
@@ -417,6 +424,14 @@ impl SaveGame {
                 player.work = read_work(&mut from)?.ok_or(CANNOT_BE)?;
             }
         }
+        let mut stunts = crate::KeptStunts::default();
+        if version >= 19 {
+            const CANNOT_BE: SaveError = SaveError::BadValue("a stunt that cannot be");
+            stunts = read_stunts(&mut from)?.ok_or(CANNOT_BE)?;
+            for player in &mut players {
+                player.stunts = read_stunts(&mut from)?.ok_or(CANNOT_BE)?;
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -456,6 +471,7 @@ impl SaveGame {
             pets,
             marks,
             work,
+            stunts,
         })
     }
 }
@@ -630,6 +646,7 @@ mod tests {
             built: Vec::new(),
             is_a_servers: false,
             bearing: KeptBearing::default(),
+            stunts: crate::KeptStunts::default(),
             players: Vec::new(),
             pets: Vec::new(),
             marks: Vec::new(),
@@ -756,6 +773,7 @@ mod tests {
             height_m: Some(4.0),
             facing_rad: 1.0,
             health: 0.5,
+            stunts: [30.5, 0.0, 12.0, 1.0, 0.0, 120.0, 0.0],
             bearing: KeptBearing {
                 hurt: [0.0, 0.25, 0.0, 1.0],
                 heat: 0.0,

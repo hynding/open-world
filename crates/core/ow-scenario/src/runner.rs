@@ -2,6 +2,7 @@
 
 use crate::timing::minutes;
 use crate::{Effect, Goal, Need, Next, Outcome, Scenario, Talk};
+use ow_games::StuntKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The mean radius of the Earth in metres, for distances between two places.
@@ -68,6 +69,8 @@ pub struct Observation {
     /// True when the scenario's script says the step in progress is
     /// done. Only a `script` step reads it.
     pub script_done: bool,
+    /// A stunt that ended, and how large it was, in metres, or turns for flips.
+    pub stunt: Option<(StuntKind, f64)>,
 }
 
 /// Something the runner has to tell.
@@ -615,6 +618,7 @@ impl Runner {
             | Goal::Exit
             | Goal::Reach { .. }
             | Goal::Script
+            | Goal::Stunt(..)
             | Goal::Talk(_)
             | Goal::Arrive { .. }
             | Goal::Far { .. }
@@ -766,6 +770,9 @@ impl Runner {
                 }
                 *progress >= m_s
             }
+            Goal::Stunt(kind, amount) => all()
+                .filter_map(|one| one.stunt)
+                .any(|(did, how_much)| did == kind && how_much >= amount),
             Goal::Script => seen.script_done,
             Goal::Enter => all().any(|one| one.activity == Activity::Driving),
             Goal::Exit => was == Activity::Driving && seen.activity != Activity::Driving,

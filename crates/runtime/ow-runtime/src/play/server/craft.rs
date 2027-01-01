@@ -897,7 +897,7 @@ impl PlayServer {
                 ground_drop: 0.0,
                 dents: ow_session::Dents::NONE,
             },
-            Craft::DirtBike { .. } => Appearance::Figure {
+            Craft::DirtBike(_) => Appearance::Figure {
                 kind: StandIn::Bike,
                 size: Vec3::new(
                     self.gear.dirt_bike.width_m as f32,
@@ -1237,7 +1237,7 @@ impl PlayServer {
             | Craft::Windsurfer(_)
             | Craft::Kayak(_)
             | Craft::Bike(_)
-            | Craft::DirtBike { .. }
+            | Craft::DirtBike(_)
             | Craft::Cycle(_)
             | Craft::DockCycle(_)
             | Craft::Scooter(_)
@@ -1509,6 +1509,10 @@ impl PlayServer {
                     player.above_m =
                         (player.place.height_m - self.config.ocean.level_m()).min(0.0) as f32;
                 }
+                if unit.craft.flight().is_some_and(|flight| !flight.is_up) {
+                    // On its wheels, be it on a bridge.
+                    player.above_m = 0.0;
+                }
                 let moved_m = before.to_ecef().distance(player.place.to_ecef());
                 player.did(&Observation {
                     dt_seconds: dt,
@@ -1521,6 +1525,7 @@ impl PlayServer {
                     latitude_deg: player.place.latitude_rad.to_degrees(),
                     longitude_deg: player.place.longitude_rad.to_degrees(),
                     script_done: player.script_done,
+                    stunt: None,
                 });
                 continue;
             }
@@ -1740,6 +1745,7 @@ impl PlayServer {
                 latitude_deg: player.place.latitude_rad.to_degrees(),
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
+                stunt: None,
             });
         }
     }

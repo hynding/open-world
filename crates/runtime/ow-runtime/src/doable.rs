@@ -147,6 +147,8 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Steer", SIDES, Use::Hold),
                 ("Handbrake", UP, Use::Hold),
                 ("Get off", USE, Use::Press),
+                ("Lift the front wheel or flip back in the air", DOWN, Use::Hold),
+                ("Lean forward", &[Key::ShiftLeft], Use::Hold),
             ],
         ),
         PlayerActivity::Boating
