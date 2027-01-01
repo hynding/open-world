@@ -169,7 +169,7 @@ mod tests {
     use crate::{Climate, WeatherKind, WeatherRules};
 
     fn model() -> WeatherModel {
-        WeatherModel::new(Climate::santa_monica(), 7, WeatherRules::default())
+        WeatherModel::new(Climate::sample(), 7, WeatherRules::default())
     }
 
     /// A sea that no wind raises.

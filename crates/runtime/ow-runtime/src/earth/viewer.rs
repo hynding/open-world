@@ -130,7 +130,7 @@ use ow_sound::NoiseKind;
 use ow_terrain::{Ground, TerrainTile};
 use ow_traffic::Lamp;
 use ow_viewer::MapStyle;
-use ow_weather::Weather;
+use ow_weather::{Climate, Weather};
 use ow_wildlife::Outdoors;
 use ow_world::{DeviceReport, Governor, QualitySettings, QualityTier, Resolution};
 use std::cell::RefCell;
@@ -284,6 +284,9 @@ pub struct EarthViewerConfig {
     pub start: CameraPose,
     /// The moment the sun and sky start at.
     pub start_time: WorldTime,
+    /// What the weather is like there, and where the land ends. When playing, the server must
+    /// be given the same.
+    pub climate: Climate,
     /// World seconds that pass per real second: 1 is real time and 0 holds
     /// the moment still.
     pub time_rate: f64,
@@ -346,6 +349,7 @@ impl EarthViewerConfig {
             state: "base".to_owned(),
             start,
             start_time,
+            climate: Climate::sample(),
             time_rate: 1.0,
             tier: None,
             adaptive_detail: true,
@@ -932,7 +936,7 @@ impl EarthViewer {
             labels_on: config.labels,
             map_on: false,
             pins: Pins::default(),
-            roam: Roam::new(config.start_time, config.style),
+            roam: Roam::new(config.start_time, config.style, config.climate.clone()),
             atlas: AtlasLayer::new(&config.state),
             pins_said: (String::new(), 0.0),
             holding_start_height: true,
@@ -945,7 +949,8 @@ impl EarthViewer {
             sea_seconds: 0.0,
             sea_level_m: 0.0,
             wet: 0.0,
-            flora: FloraLayer::new().keeping_clear(config.beach_kept_clear.clone()),
+            flora: FloraLayer::new(config.climate.clone())
+                .keeping_clear(config.beach_kept_clear.clone()),
             drives: DriveLayer::default(),
             skirting: SkirtingLayer::default(),
             litter: LitterLayer::default(),
@@ -969,8 +974,8 @@ impl EarthViewer {
             bay: BayLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
-            low_deck: LowDeck::default(),
-            curtains: Curtains::default(),
+            low_deck: LowDeck::off(config.climate.coast.clone()),
+            curtains: Curtains::off(config.climate.coast.clone()),
             wisps: Wisps::default(),
             bolts: Bolts::default(),
             airliners: AirlinerLayer::default(),
@@ -4192,7 +4197,8 @@ impl ClientModule for EarthViewer {
         }
         self.credits_aside = false;
         let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
-        self.interpreter.speak(context.settings.language);
+        self.interpreter
+            .speak(context.settings.language, &context.settings.books);
         let interface = if let Some(photo) = picturing {
             let place = self.camera.pose().position;
             let hour = context.status.map_or(0.0, |status| {

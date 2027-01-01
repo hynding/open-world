@@ -11,7 +11,7 @@ use super::{Person, Slot, Town, apart, is_by_a_car, offset};
 use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
-use ow_agents::{Composure, Group, GroupKind, GroupRules, company_line, guide_line};
+use ow_agents::{Composure, Group, GroupKind, GroupRules, Lore, company_line};
 use ow_built::RoadKind;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
@@ -782,7 +782,7 @@ impl Town {
     }
 
     /// What guides who have stopped say now, where they are, and their names.
-    fn guides_speak(&mut self) -> Vec<(Geodetic, String)> {
+    fn guides_speak(&mut self, lore: &Lore) -> Vec<(Geodetic, String)> {
         let mut said = Vec::new();
         for person in &mut self.people {
             let Some(Music::Halts(halt)) = &mut person.music else {
@@ -794,8 +794,9 @@ impl Town {
                 continue;
             }
             halt.said += 1;
-            if let Some(party) = &mut person.party {
-                let line = guide_line(&person.identity, party.told);
+            if let Some(party) = &mut person.party
+                && let Some(line) = lore.guide_line(&person.identity, party.told)
+            {
                 party.told += 1;
                 let name = super::given(&person.identity);
                 said.push((person.place, format!("{name}: {line}")));
@@ -860,7 +861,7 @@ impl Slot {
 impl PlayServer {
     /// Has players near a guide who speaks hear it, at so many seconds of play.
     pub(super) fn hear_guides(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
-        for (at, line) in self.town.guides_speak() {
+        for (at, line) in self.town.guides_speak(&self.config.lore) {
             self.noise.make(NoiseKind::Says, at.to_ecef(), 0.0);
             for player in self.players.values_mut() {
                 let (away_m, up_m) = apart(at, player.place);
@@ -901,11 +902,6 @@ pub(super) fn everything_said_of_company() -> Vec<String> {
     use ow_agents::{Change, Occupation};
     let mut lines: Vec<String> = vec![AT_THE_GATE.to_owned()];
     lines.extend(super::moving::SAID.map(str::to_owned));
-    lines.extend(
-        ow_agents::guide_lines()
-            .iter()
-            .map(|line| (*line).to_owned()),
-    );
     for kind in [
         GroupKind::Pair,
         GroupKind::Family,

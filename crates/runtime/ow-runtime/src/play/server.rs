@@ -453,6 +453,8 @@ pub struct PlayConfig {
     pub start_time: WorldTime,
     /// The climate the weather is drawn from.
     pub climate: Climate,
+    /// What guides, teachers and books tell of the world.
+    pub lore: ow_agents::Lore,
     /// What players start with besides the usual: items, by what the
     /// catalogue calls them, and how many of each. What can be held or worn
     /// is in the hand or on them, the last named where two would be.
@@ -545,7 +547,8 @@ impl PlayConfig {
             aloft_m: None,
             deck_m: None,
             start_time: DEFAULT_START,
-            climate: Climate::santa_monica(),
+            climate: Climate::sample(),
+            lore: ow_agents::Lore::sample(),
             carries: Vec::new(),
             weather_seed: 0,
             lockstep: false,
