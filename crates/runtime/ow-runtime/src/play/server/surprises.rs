@@ -216,6 +216,15 @@ impl PlayServer {
         ) && weather.rain_mm_h <= 0.0
     }
 
+    /// One of the places where something could happen, so that not everything does near whoever
+    /// came first.
+    fn place_among(&mut self, places: &[Geodetic]) -> Option<Geodetic> {
+        match places {
+            [] | [_] => places.first().copied(),
+            _ => places.get(self.surprises.rng.index(places.len())).copied(),
+        }
+    }
+
     /// Whether a player stands or walks somewhere outside with nothing else to do.
     fn is_about(player: &Player) -> bool {
         player.world_known && player.is_on_own_feet() && player.character.mode == Mode::OnFoot

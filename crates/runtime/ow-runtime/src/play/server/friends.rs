@@ -62,6 +62,19 @@ impl PlayServer {
         }
     }
 
+    /// A player and those of their friends who are so near them, in metres, and alive.
+    pub(super) fn with_friends_within(&self, peer: PeerId, within_m: f64) -> Vec<PeerId> {
+        let here = self.players.get(&peer).map(|player| player.place);
+        let friends = self.friends.of(peer).iter().map(|(friend, _)| *friend);
+        let near = friends.filter(|friend| {
+            let it = self.players.get(friend);
+            it.zip(here).is_some_and(|(it, here)| {
+                it.character.is_alive() && apart(it.place, here).0 <= within_m
+            })
+        });
+        std::iter::once(peer).chain(near).collect()
+    }
+
     /// Tells the friends of a player something about them: `words` follow their name.
     pub(super) fn tell_friends(&mut self, peer: PeerId, words: &str, seconds: f64) {
         for (friend, _) in self.friends.of(peer) {

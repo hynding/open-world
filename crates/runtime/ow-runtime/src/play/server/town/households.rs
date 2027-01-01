@@ -9,7 +9,7 @@
 
 use super::flats::HomeKey;
 use super::property::House;
-use super::residents::{About, Rooms};
+use super::residents::{About, Rooms, is_within};
 use super::{Panel, Person, REACH_HEIGHT_M, apart, given, homes};
 use crate::ServerContext;
 use crate::play::server::bells::BellKind;
@@ -26,6 +26,9 @@ use ow_port_telemetry::Severity;
 use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 
+/// Homes farther than this from a door take none of its room to stand open, in metres: whoever
+/// visits them is not in sight.
+const COUNTS_WITHIN_M: f64 = 250.0;
 /// A home is forgotten, and its door shut, once nobody is within this of it, in metres.
 const FORGOTTEN_BEYOND_M: f64 = 34.0;
 /// How long a player is told what somebody at home says, in seconds.
@@ -201,6 +204,16 @@ impl Households {
         open.map(|home| home.key)
     }
 
+    /// The step before the street door of the home that a place is in.
+    pub(super) fn step_before(&self, at: Geodetic) -> Option<Geodetic> {
+        let mut homes = self.homes.iter().filter(|home| !home.is_sold);
+        let is_in = |home: &&Household| {
+            let inside = home.inside.as_ref();
+            home.key.1 == 0 && inside.is_some_and(|inside| is_within(inside, at))
+        };
+        homes.find(is_in).map(|home| home.door)
+    }
+
     fn at(&self, key: HomeKey) -> Option<&Household> {
         self.homes.iter().find(|home| home.key == key)
     }
@@ -321,12 +334,21 @@ impl PlayServer {
         Some(RINGS.to_owned())
     }
 
-    /// Whether one more home may stand open, and people could walk into this one.
+    /// Whether one more home may stand open hereabouts, and people could walk into this one.
     fn could_open(&mut self, key: HomeKey) -> bool {
-        let open = self.households.homes.iter().filter(|home| home.is_open);
+        let Some(door) = self.households.at(key).map(|home| home.door) else {
+            return false;
+        };
+        let is_near = |at: Geodetic| apart(door, at).0 < COUNTS_WITHIN_M;
+        let homes = self.households.homes.iter();
+        let open = homes.filter(|home| home.is_open && is_near(home.door));
+        // Everyone who plays here has one more of their own.
+        let players = self.players.values().filter(|player| is_near(player.place));
+        let others = players.count().saturating_sub(1) as f64;
+        let may = (open.count() as f64) < self.households.rules.most_open + others;
         // A flat that somebody is in stands open though nobody lives there now.
         let has_room = self.block_has_room(key);
-        (open.count() as f64) < self.households.rules.most_open && has_room && self.can_walk_in(key)
+        may && has_room && self.can_walk_in(key)
     }
 
     /// Has somebody come to a door where a player rang.

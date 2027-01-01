@@ -566,3 +566,7 @@ core crate, and any exception to the engineering standards.
 | [1250](1250-awnings-are-kept-by-the-dozen.md) | Awnings and balconies are kept by the dozen, with a ball round each dozen |
 | [1251](1251-the-room-in-a-street-is-looked-for-once.md) | The room in a tile's streets is looked for once |
 | [1252](1252-far-off-things-are-ruled-out-before-they-are-measured.md) | Tunnels, pools and roads far off are ruled out before they are measured |
+| [1340](1340-a-lift-lets-people-out-before-it-goes-on.md) | A lift lets people out before it goes on |
+| [1341](1341-whoever-leaves-on-the-way-comes-back-beside-it.md) | Whoever leaves on the way comes back beside it |
+| [1342](1342-what-only-one-can-have.md) | What only one can have is asked of everybody at once |
+| [1343](1343-what-goes-on-is-for-every-player.md) | What goes on round about is for every player, not the first |

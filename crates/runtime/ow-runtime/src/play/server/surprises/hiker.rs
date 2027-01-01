@@ -37,6 +37,11 @@ const KEEPS_M: f64 = 1.8;
 /// they do, in seconds.
 const TOO_FAR_M: f64 = 16.0;
 const SAYS_EVERY_S: f64 = 12.0;
+/// Whoever goes farther ahead than this has left them behind, in metres: they sit down and wait
+/// for somebody else.
+const LEFT_BEHIND_M: f64 = 90.0;
+/// How near whoever brings them back their friends are to have their share in it, in metres.
+const HELPS_WITHIN_M: f64 = 60.0;
 /// Nobody calls who has somebody this near, in metres.
 const SEES_THEM_M: f64 = 7.0;
 /// How far from every player both have to be to be gone, in metres.
@@ -118,8 +123,9 @@ impl PlayServer {
             .values()
             .filter(|player| Self::is_about(player))
             .map(|player| player.place)
+            .filter(|at| self.is_wild(*at))
             .collect();
-        let Some(near) = walkers.into_iter().find(|at| self.is_wild(*at)) else {
+        let Some(near) = self.place_among(&walkers) else {
             return;
         };
         let rules = self.surprises.rules.hiker;
@@ -280,9 +286,14 @@ impl PlayServer {
                     .players
                     .get(&peer)
                     .filter(|player| player.character.is_alive())
-                    .map(|player| player.place);
+                    .map(|player| player.place)
+                    .filter(|leads| way_to(hiker, *leads).0 < LEFT_BEHIND_M);
                 match leads {
-                    None => search.stage = Stage::Missing,
+                    None => {
+                        search.stage = Stage::Missing;
+                        (search.since_s, search.calls_in_s) = (0.0, 1.0);
+                        search.hiker.becomes(StandIn::Sitting, context.world);
+                    }
                     Some(leads) => {
                         let (from_m, to_rad) = way_to(hiker, leads);
                         if from_m > KEEPS_M {
@@ -344,14 +355,17 @@ impl PlayServer {
     fn is_brought_back(&mut self, peer: PeerId, id: u64, context: &mut ServerContext<'_>) {
         self.surprises.watch.hikers_back.0 += 1;
         let cents = (self.surprises.rules.hiker.reward_dollars.max(0.0) * 100.0).round() as i64;
-        if let Some(player) = self.players.get_mut(&peer) {
-            player.inventory.money_cents += cents;
-        }
         let said = format!(
             "{}! I was so worried. Take this for your trouble: {}.",
             given_name(id),
             ow_inventory::money_text(cents)
         );
-        self.tell_of_occasion(peer, said, context);
+        // Each of those who went with them has the whole of it, as on a mission.
+        for helper in self.with_friends_within(peer, HELPS_WITHIN_M) {
+            if let Some(player) = self.players.get_mut(&helper) {
+                player.inventory.money_cents += cents;
+            }
+            self.tell_of_occasion(helper, said.clone(), context);
+        }
     }
 }

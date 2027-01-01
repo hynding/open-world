@@ -136,6 +136,7 @@ mod laps;
 mod occasions;
 mod orchard;
 mod sandcastle;
+mod set_down;
 mod sport;
 mod stations;
 mod telescopes;
@@ -2716,6 +2717,7 @@ impl PlayServer {
             ragdoll.end(context.ports.physics.as_mut(), context.world);
         }
         self.leave_props(peer);
+        let place = self.kept_place(&player);
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             eyes.forget(peer);
@@ -2740,8 +2742,8 @@ impl PlayServer {
             self.parked.insert(
                 token,
                 Parked {
-                    place: player.stood_at(),
-                    deck_m: player.world_known.then_some(player.stood_at().height_m),
+                    place,
+                    deck_m: player.world_known.then_some(place.height_m),
                     facing_rad: player.character.facing_rad,
                     health: player.character.health,
                     injuries: player.fighter.injuries,
@@ -4211,12 +4213,15 @@ impl PlayServer {
                 .players
                 .get(&peer)
                 .is_some_and(|player| !player.world_known);
-            let deck_wait_ticks =
-                if is_new && (self.is_in_a_home(peer) || self.is_in_open_flats(peer)) {
-                    FLOOR_WAIT_TICKS
-                } else {
-                    DECK_WAIT_TICKS
-                };
+            let deck_wait_ticks = if is_new
+                && (self.is_in_a_home(peer)
+                    || self.is_in_open_flats(peer)
+                    || self.opens_halls_for(peer))
+            {
+                FLOOR_WAIT_TICKS
+            } else {
+                DECK_WAIT_TICKS
+            };
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
             };

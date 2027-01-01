@@ -452,7 +452,12 @@ impl PlayServer {
             return None;
         }
         let here = player.place.to_ecef();
-        self.carriers().find_map(|carrier| {
+        self.carriers().find_map(|mut carrier| {
+            // Somebody may have got in a moment ago.
+            let mut seats = self.players.values().filter_map(|player| player.bus);
+            if seats.any(|seat| seat.bus == carrier.id && seat.drives.is_some()) {
+                carrier.cab = None;
+            }
             let door_m = carrier
                 .nearest_door(here)
                 .filter(|_| carrier.is_open)
@@ -460,6 +465,18 @@ impl PlayServer {
             let cab_m = carrier.cab_away_m(here).unwrap_or(f64::MAX);
             (door_m.min(cab_m) <= DOOR_REACH_M).then_some((carrier, cab_m < door_m))
         })
+    }
+
+    /// Where whoever rides in a seat at a place would stand who got off there and then.
+    pub(in crate::play::server) fn beside_carrier(
+        &self,
+        seat: BusSeat,
+        at: Geodetic,
+    ) -> Option<Geodetic> {
+        let carrier = self.carriers().find(|carrier| carrier.id == seat.bus)?;
+        let cab = carrier.cab.filter(|_| seat.drives.is_some());
+        cab.and_then(|cab| cab.doors.first().copied())
+            .or_else(|| carrier.nearest_door(at.to_ecef()).map(|(door, _)| door))
     }
 
     /// What a player on a bus or a tram or at the door of one is told.

@@ -289,11 +289,13 @@ impl PlayServer {
         let hour = self
             .local_hours(context.clock.simulated_seconds())
             .rem_euclid(24.0);
-        let is_time = (GARDENS_FROM_H.0..GARDENS_FROM_H.1).contains(&hour)
-            && self.weather.rain_mm_h < RAINED_OFF_MM_H;
+        let is_time = (GARDENS_FROM_H.0..GARDENS_FROM_H.1).contains(&hour);
         let share = self.refresh_rules.gardeners.clamp(0.0, 1.0);
         let mut wanted: BTreeMap<(TileId, u32), &Blossom> = BTreeMap::new();
-        for beds in self.flowers.beds.values().filter(|_| is_time) {
+        for beds in self.flowers.beds.values() {
+            if !is_time || self.weather_near(beds.at).rain_mm_h >= RAINED_OFF_MM_H {
+                continue;
+            }
             for ((tile, building, _), blossom) in &beds.found {
                 let Some(building) = building else { continue };
                 let words = [
@@ -318,10 +320,10 @@ impl PlayServer {
         }
         let size = self.person_size();
         for (house, blossom) in wanted {
-            if self.flowers.gardeners.len() >= MOST_GARDENERS {
-                break;
-            }
-            if self.flowers.gardeners.contains_key(&house) {
+            // Those near one player leave room for others near another.
+            let near = (self.flowers.gardeners.values())
+                .filter(|one| one.place.distance(blossom.foot) < 2.0 * KNOWN_WITHIN_M);
+            if near.count() >= MOST_GARDENERS || self.flowers.gardeners.contains_key(&house) {
                 continue;
             }
             let foot = Geodetic::from_ecef(blossom.foot + blossom.out * KNEELS_OUT_M);

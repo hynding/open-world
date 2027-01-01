@@ -11,7 +11,7 @@ use super::fixtures::NO_RECORD;
 use super::property::{House, LOOKS_AT_M, counts_as_m};
 use super::residents::is_within;
 use super::shelves::{NEXT_PAGE, PER_PAGE, page_after, page_of};
-use super::{Panel, apart};
+use super::{Panel, apart, offset};
 use crate::play::server::breach::BuildingKey;
 use crate::play::server::noise::is_said_anew;
 use crate::play::server::{PlayServer, Player};
@@ -40,6 +40,9 @@ const LOOK_EVERY_TICKS: u64 = 5;
 /// How long the doors of a lift take to open, and how long they stand open, in seconds.
 const OPENS_IN_S: f64 = 1.1;
 const STANDS_OPEN_S: f64 = 7.0;
+/// How long they stand open at the least while it is wanted on another floor, in seconds: whoever
+/// rides to this one has to get out first, and whoever called it here to get in.
+const LETS_OUT_S: f64 = 4.0;
 /// How thick the doors are, and how much of its width each goes aside, 0 to 1.
 const DOOR_THICK_M: f64 = 0.05;
 const GOES_ASIDE: f64 = 0.96;
@@ -53,6 +56,8 @@ const STOREY_APART_M: f64 = 1.4;
 /// the doors from shutting, in metres.
 const IN_WAY_M: (f64, f64) = (0.5, 0.45);
 /// How far behind a street door, and from it, somebody is within the building, in metres.
+/// How far before the door of a flat somebody stands in the hall who was in it, in metres.
+const BEFORE_FLAT_M: f64 = 0.7;
 const BEHIND_DOOR_M: f64 = 0.6;
 const WITHIN_BLOCK_M: f64 = 16.0;
 /// How far over the roof somebody is put down, in metres.
@@ -179,10 +184,57 @@ struct Lift {
     /// How far the doors there stand open, 0 to 1, and how much longer they are to, in seconds.
     open: f64,
     stays_s: f64,
+    /// How much longer they are to at the least, wherever else it is wanted, in seconds.
+    lets_out_s: f64,
     ride: Option<Ride>,
     called: VecDeque<Stop>,
     /// The two halves of the doors of every storey.
     doors: Vec<[Leaf; 2]>,
+}
+
+impl Lift {
+    /// Has the doors open where it is, for as long as people take to get out and in.
+    fn opens_here(&mut self) {
+        self.stays_s = STANDS_OPEN_S;
+        self.lets_out_s = LETS_OUT_S;
+    }
+
+    /// Takes a stop into the list. The roof comes last: whoever is in the lift gets out there.
+    fn call(&mut self, stop: Stop) {
+        if self.called.contains(&stop) {
+            return;
+        }
+        match self.called.back() {
+            Some(Stop::Roof) => self.called.insert(self.called.len() - 1, stop),
+            _ => self.called.push_back(stop),
+        }
+    }
+
+    /// Opens, holds or shuts the doors for `dt` seconds, with somebody in the way of them or
+    /// not. Returns where it is wanted next, if that is not where it is, and whether the doors
+    /// begin to move.
+    fn step_doors(&mut self, is_blocked: bool, dt: f64) -> (Option<Stop>, bool) {
+        let here = Stop::Storey(self.at);
+        if self.called.contains(&here) {
+            self.called.retain(|stop| *stop != here);
+            self.opens_here();
+        }
+        let next = self.called.front().copied();
+        if is_blocked {
+            self.stays_s = self.stays_s.max(1.0);
+        } else if next.is_some() {
+            self.stays_s = self.stays_s.min(self.lets_out_s);
+        }
+        let was = self.open;
+        let wanted = if self.stays_s > 0.0 { 1.0 } else { 0.0 };
+        if was == wanted {
+            self.stays_s = (self.stays_s - dt).max(0.0);
+            self.lets_out_s = (self.lets_out_s - dt).max(0.0);
+        }
+        let most = dt / OPENS_IN_S;
+        self.open += (wanted - was).clamp(-most, most);
+        (next, was != wanted && (was <= 0.0 || was >= 1.0))
+    }
 }
 
 /// A building of flats whose street door stands open.
@@ -378,6 +430,25 @@ impl Blocks {
         }
     }
 
+    /// Where in the halls somebody would stand who is in the cabin of a lift, or in a flat,
+    /// which is shut once nobody is in it.
+    pub(super) fn in_hall_of(&self, at: Geodetic) -> Option<Geodetic> {
+        self.known.values().find_map(|block| {
+            if let Some(storey) = block.cabin_of(at) {
+                let storey = block.inside.storeys.get(storey)?;
+                return Some(Geodetic::from_ecef(storey.before_lift));
+            }
+            let (number, _) = block.open.iter().find(|(_, home)| is_within(home, at))?;
+            let mut flats = block.inside.flats.iter();
+            let flat = flats.find(|flat| flat.number == *number)?;
+            let (east, north) = flat.outward_rad.sin_cos();
+            let door = Geodetic::from_ecef(flat.door);
+            let frame = LocalFrame::at(door);
+            let (east_m, north_m) = (east * BEFORE_FLAT_M, north * BEFORE_FLAT_M);
+            Some(offset(&frame, east_m, north_m, door.height_m))
+        })
+    }
+
     /// Where somebody waits for the lift who has to ride to a roof or from one to get from one
     /// place to another, and where it lets them out.
     pub(super) fn roof_ride(&self, from: Geodetic, to: Geodetic) -> Option<(Geodetic, Geodetic)> {
@@ -446,6 +517,42 @@ impl PlayServer {
             let mut places = players.chain(self.town.officers_inside());
             places.any(|at| is_within(inside, at))
         })
+    }
+
+    /// Where somebody at a place indoors stands who leaves: in the hall, or outside the home of
+    /// somebody else, for that is shut once they have gone. `None` for where they can stay.
+    pub(in crate::play::server) fn outside_of(&self, at: Geodetic) -> Option<Geodetic> {
+        let in_hall = self.blocks.in_hall_of(at);
+        in_hall.or_else(|| self.households.step_before(at))
+    }
+
+    /// Has the street door of a building of flats open for somebody who comes back to a place
+    /// that may be on one of its floors. Returns whether it may, or that the doors there are
+    /// not known yet.
+    pub(in crate::play::server) fn opens_halls_for(&mut self, peer: PeerId) -> bool {
+        let Some(player) = self.players.get(&peer) else {
+            return false;
+        };
+        let (at, deck_m) = (player.place, player.deck_m);
+        let may_be_in = self.houses.in_street().filter(|house| {
+            let local = LocalFrame::at(house.door).to_local(at.to_ecef());
+            let out_m = local.x * house.outward_rad.sin() - local.z * house.outward_rad.cos();
+            house.is_flat
+                && out_m < -BEHIND_DOOR_M
+                && hypot(local.x, local.z) < WITHIN_BLOCK_M
+                && deck_m.is_some_and(|deck_m| deck_m > house.door.height_m - STOREY_APART_M)
+        });
+        let keys: Vec<BuildingKey> = may_be_in.map(House::key).collect();
+        let mut is_any = !self
+            .houses
+            .are_known(self.ground.built_tiles().map(|tile| tile.id));
+        for key in keys {
+            if self.can_walk_in((key, 0)) {
+                self.blocks.asked.insert(key);
+                is_any = true;
+            }
+        }
+        is_any
     }
 
     /// Takes up the buildings of flats that have come to stand open and lets go of the others.
@@ -522,6 +629,7 @@ impl PlayServer {
                     at: 0,
                     open: 0.0,
                     stays_s: 0.0,
+                    lets_out_s: 0.0,
                     ride: None,
                     called: VecDeque::new(),
                     doors,
@@ -582,28 +690,11 @@ impl PlayServer {
             }
             return;
         }
-        let lift = &block.lift;
-        let next = lift.called.front().copied();
-        let is_here = next == Some(Stop::Storey(lift.at));
-        let is_blocked =
-            lift.open > 0.0 && (self.players.values()).any(|player| block.is_in_way(player.place));
+        let is_blocked = block.lift.open > 0.0
+            && (self.players.values()).any(|player| block.is_in_way(player.place));
         let lift = &mut block.lift;
-        if is_here {
-            lift.called.pop_front();
-            lift.stays_s = STANDS_OPEN_S;
-        } else if is_blocked {
-            lift.stays_s = lift.stays_s.max(1.0);
-        } else if next.is_some() {
-            lift.stays_s = 0.0;
-        }
         let was = lift.open;
-        let wanted = if lift.stays_s > 0.0 { 1.0 } else { 0.0 };
-        if was == wanted {
-            lift.stays_s = (lift.stays_s - dt).max(0.0);
-        }
-        let most = dt / OPENS_IN_S;
-        lift.open += (wanted - was).clamp(-most, most);
-        let begins = was != wanted && (was <= 0.0 || was >= 1.0);
+        let (next, begins) = lift.step_doors(is_blocked, dt);
         if begins && let Some(storey) = block.inside.storeys.get(lift.at) {
             let door = Block::lift_door(storey);
             self.noise.make(NoiseKind::LiftDoors, door, 0.0);
@@ -621,7 +712,7 @@ impl PlayServer {
                 *at = pose(&leaf.part, &leaf.frame, leaf.aside, lift.open);
             }
         }
-        if let Some(to) = next.filter(|_| !is_here && lift.open <= 0.0) {
+        if let Some(to) = next.filter(|_| lift.open <= 0.0 && lift.stays_s <= 0.0) {
             lift.called.pop_front();
             let from = Stop::Storey(lift.at);
             let rise_m = block.height_m(to) - block.height_m(from);
@@ -715,7 +806,7 @@ impl PlayServer {
         match to {
             Stop::Storey(storey) => {
                 block.lift.at = storey;
-                block.lift.stays_s = STANDS_OPEN_S;
+                block.lift.opens_here();
                 if let Some(storey) = block.inside.storeys.get(storey) {
                     self.noise
                         .make(NoiseKind::LiftBell, storey.before_lift, 0.0);
@@ -841,8 +932,8 @@ impl PlayServer {
             return false;
         }
         let is_coming = lift.ride.is_some_and(|ride| ride.to == stop);
-        if !is_coming && !lift.called.contains(&stop) {
-            lift.called.push_back(stop);
+        if !is_coming {
+            lift.call(stop);
         }
         true
     }
@@ -931,6 +1022,68 @@ fn open_homes(
 mod tests {
     use super::*;
     use crate::settings::Language;
+
+    /// Runs the doors of a lift until it wants to set off. Returns how long they stood wide
+    /// open, in seconds, and where it goes.
+    fn stands(lift: &mut Lift) -> (f64, Option<Stop>) {
+        let dt = 1.0 / 60.0;
+        let mut open_s = 0.0;
+        for _ in 0..3_000 {
+            let (next, _) = lift.step_doors(false, dt);
+            open_s += if lift.open >= 1.0 { dt } else { 0.0 };
+            if lift.open <= 0.0 && lift.stays_s <= 0.0 {
+                lift.called.pop_front();
+                return (open_s, next);
+            }
+        }
+        (open_s, None)
+    }
+
+    fn lift() -> Lift {
+        Lift {
+            at: 2,
+            open: 0.0,
+            stays_s: 0.0,
+            lets_out_s: 0.0,
+            ride: None,
+            called: VecDeque::new(),
+            doors: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_lift_lets_people_out_before_it_goes_on_to_another_floor() {
+        let mut lift = lift();
+        lift.called.push_back(Stop::Storey(4));
+        lift.opens_here();
+        let (open_s, next) = stands(&mut lift);
+        assert!((open_s - LETS_OUT_S).abs() < 0.1, "{open_s}");
+        assert_eq!(next, Some(Stop::Storey(4)));
+    }
+
+    #[test]
+    fn whoever_waits_where_a_lift_is_gets_in_before_it_goes_on() {
+        let mut lift = lift();
+        lift.call(Stop::Storey(4));
+        lift.call(Stop::Storey(2));
+        let (open_s, next) = stands(&mut lift);
+        assert!((open_s - LETS_OUT_S).abs() < 0.1, "{open_s}");
+        assert_eq!(next, Some(Stop::Storey(4)));
+        // With nobody elsewhere they stand open longer.
+        lift.call(Stop::Storey(2));
+        let (open_s, next) = stands(&mut lift);
+        assert!((open_s - STANDS_OPEN_S).abs() < 0.1, "{open_s}");
+        assert_eq!(next, None);
+    }
+
+    #[test]
+    fn a_lift_goes_to_the_roof_last() {
+        let mut lift = lift();
+        for stop in [Stop::Roof, Stop::Storey(4), Stop::Storey(5), Stop::Roof] {
+            lift.call(stop);
+        }
+        assert_eq!(lift.called, [Stop::Storey(4), Stop::Storey(5), Stop::Roof]);
+    }
 
     #[test]
     fn everything_said_in_a_lift_is_in_every_book() {
