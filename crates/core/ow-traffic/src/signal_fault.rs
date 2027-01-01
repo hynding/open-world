@@ -11,6 +11,8 @@ rule_struct! {
         enabled: 1.0,
         /// About how many seconds pass between two while somebody is near lights; 0 for never.
         every_s: 1_500.0,
+        /// How many seconds of play go by before the first.
+        not_before_s: 120.0,
         /// How many times as often they fail while it rains hard.
         rain_times: 3.0,
         /// How much rain counts as hard, in millimetres an hour.

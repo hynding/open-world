@@ -60,7 +60,7 @@ impl PlayServer {
                 .surprises
                 .failing
                 .due
-                .step(looked_s, (every_s, 120.0), lot);
+                .step(looked_s, (every_s, rules.not_before_s), lot);
         if !is_asked && !is_due {
             return;
         }
