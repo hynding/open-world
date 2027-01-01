@@ -29,16 +29,17 @@ use ow_built::{
     Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, Escalator, FLAGPOLE_M, Fitting,
     FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U,
     PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
-    SpeedSign, StreetLight, StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind,
-    Wings, add_buildings_part, add_displays, add_entrances, add_fitting_models, add_fittings,
-    add_house_numbers, add_porches, add_shop_names, add_shop_notices, add_speed_signs, add_stock,
-    add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down,
-    cornice_shade_mesh, dock_piles, dock_things, door_of, door_steps, escalators, fittings_in,
-    gardens_look_alike, hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile,
-    is_fallen, is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, parasols,
-    paved_areas, paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts,
-    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
-    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    SpeedSign, Stocking, StreetLight, StreetLightMeshes, StreetRoom, StreetSign, Tree, TreeLook,
+    TreeSpecies, Wares, WayKind, Wings, add_buildings_part, add_displays, add_entrances,
+    add_fitting_models, add_fittings, add_house_numbers, add_next_stand, add_porches,
+    add_shop_names, add_shop_notices, add_speed_signs, add_street_signs, balconies,
+    barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
+    dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
+    hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
+    is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, parasols, paved_areas,
+    paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts, street_lights_in,
+    street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
+    trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{InnerWall, Stage};
 use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
@@ -680,26 +681,44 @@ fn lights_of(
     (down, out): (&[u32], &[u32]),
     modelled: &[u32],
 ) -> [(Part, BuiltMesh); 4] {
-    let is_modelled = |number: u32| modelled.binary_search(&number).is_ok();
-    let mut meshes = street_lights_meshes(
-        &BuiltTile::empty(id),
-        lights,
-        &|number| !down.contains(&number),
-        &|number| !out.contains(&number),
-    );
-    add_fittings(&mut meshes.posts, fittings, &|number| {
-        !down.contains(&number) && !is_modelled(number)
-    });
+    let mut meshes = lamps_of(id, lights, (down, out));
+    add_boxes(&mut meshes.posts, fittings, down, modelled);
     let mut models = BuiltMesh::new(&BuiltTile::empty(id));
-    add_fitting_models(&mut models, fittings, &|number| {
-        !down.contains(&number) && is_modelled(number)
-    });
+    add_models(&mut models, fittings, down, modelled);
     [
         (Part::Posts, meshes.posts),
         (Part::Models, models),
         (Part::Lamps, meshes.lamps),
         (Part::Pools, meshes.pools),
     ]
+}
+
+/// The street lights of those, less the ones that are down and the lamps that are out.
+fn lamps_of(
+    id: TileId,
+    lights: &[StreetLight],
+    (down, out): (&[u32], &[u32]),
+) -> StreetLightMeshes {
+    street_lights_meshes(
+        &BuiltTile::empty(id),
+        lights,
+        &|number| !down.contains(&number),
+        &|number| !out.contains(&number),
+    )
+}
+
+/// Adds what else stands there and is not among the numbers `modelled`.
+fn add_boxes(posts: &mut BuiltMesh, fittings: &[Fitting], down: &[u32], modelled: &[u32]) {
+    add_fittings(posts, fittings, &|number| {
+        !down.contains(&number) && modelled.binary_search(&number).is_err()
+    });
+}
+
+/// Adds what is among them, with all there is to it.
+fn add_models(models: &mut BuiltMesh, fittings: &[Fitting], down: &[u32], modelled: &[u32]) {
+    add_fitting_models(models, fittings, &|number| {
+        !down.contains(&number) && modelled.binary_search(&number).is_ok()
+    });
 }
 
 /// The buildings of a tile that have holes in them or a door open, in the order of their places in
@@ -1792,20 +1811,58 @@ impl DrawnBuilt {
         let (lights, fittings) = (Arc::clone(&self.lights), Arc::clone(&self.fittings));
         let (down, out) = (self.lights_down.clone(), self.lamps_out.clone());
         Box::new(move || {
-            let meshes = lights_of(id, (&lights, &fittings), (&down, &out), &modelled);
             // The lamps stay as they are.
-            let changed = meshes
-                .into_iter()
-                .filter(|(part, _)| matches!(part, Part::Posts | Part::Models));
-            let cut = changed
-                .map(|(part, mesh)| (part, Cutting::of(mesh, Vec::new())))
-                .collect();
-            Packing::of(packer, id.level).ready_all(cut, |ready| {
-                Step::Done(MadeModels {
-                    modelled,
-                    down,
-                    ready,
-                })
+            let mut posts = lamps_of(id, &lights, (&down, &out)).posts;
+            add_boxes(&mut posts, &fittings, &down, &modelled);
+            let seen = |thing: &&Fitting| modelled.binary_search(&thing.number).is_ok();
+            let things: Vec<Fitting> = fittings.iter().filter(seen).cloned().collect();
+            let making = MakingModels {
+                id,
+                modelled,
+                down,
+                posts,
+                models: BuiltMesh::new(&BuiltTile::empty(id)),
+            };
+            making.add(things, packer)
+        })
+    }
+}
+
+/// How many things along a street are drawn with all there is to them in one step: a few
+/// milliseconds of a page.
+const MODELS_AT_A_TIME: usize = 6;
+
+/// [`MadeModels`] before it is ready for the renderer.
+struct MakingModels {
+    id: TileId,
+    modelled: Vec<u32>,
+    down: Vec<u32>,
+    posts: BuiltMesh,
+    models: BuiltMesh,
+}
+
+impl MakingModels {
+    /// Adds the models of the `things`, some in each step.
+    fn add(mut self, mut things: Vec<Fitting>, packer: MeshPacker) -> Step<MadeModels> {
+        Step::more(move || {
+            if things.is_empty() {
+                return self.pack(packer);
+            }
+            let rest = things.split_off(things.len().min(MODELS_AT_A_TIME));
+            add_models(&mut self.models, &things, &self.down, &self.modelled);
+            self.add(rest, packer)
+        })
+    }
+
+    fn pack(self, packer: MeshPacker) -> Step<MadeModels> {
+        let cut = [(Part::Posts, self.posts), (Part::Models, self.models)]
+            .map(|(part, mesh)| (part, Cutting::of(mesh, Vec::new())));
+        let (modelled, down) = (self.modelled, self.down);
+        Packing::of(packer, self.id.level).ready_all(cut.into(), |ready| {
+            Step::Done(MadeModels {
+                modelled,
+                down,
+                ready,
             })
         })
     }
@@ -1931,37 +1988,53 @@ impl MakingGoods {
                 return next(self.mesh);
             };
             self.tile.places = places;
-            self.add();
+            if self.part == Part::Stock {
+                return self.stock(Stocking::default(), left, next);
+            }
+            self.add_displays();
             self.fill(left, next)
         })
     }
 
-    /// Adds the goods of the shops that the tile has now, and what stands in its halls.
-    fn add(&mut self) {
-        let Self {
-            tile,
-            part,
-            shown,
-            mesh,
-        } = self;
+    /// Adds the goods of the shop that the tile has now, a stand in each step, and then what
+    /// stands in its halls.
+    fn stock<T: 'static>(
+        mut self,
+        mut so_far: Stocking,
+        left: std::vec::IntoIter<Vec<Place>>,
+        next: impl FnOnce(BuiltMesh) -> Step<T> + Send + 'static,
+    ) -> Step<T> {
+        let shown = &self.shown;
         let lost = |index| shown.breached.lost(index);
-        let sells = |place: &Place| {
-            let is_near = shown.near.binary_search(&place.building).is_ok();
-            (wares_of(place.kind), is_near)
-        };
-        if *part == Part::Stock {
-            add_stock(mesh, tile, &lost, &sells);
-            // What stands in the rooms of the halls.
-            for place in tile.places.iter().filter(|place| place.hall().is_some()) {
-                if let Some(inside) = hall_looks(tile, place.building, &lost) {
-                    mesh.append(inside);
-                }
-            }
-        } else {
-            add_displays(mesh, tile, &lost, &sells);
-            add_shop_names(mesh, tile, &lost, &name_of);
-            add_shop_notices(mesh, tile, &lost);
+        let sells = |place: &Place| shown.sells(place);
+        let (mesh, tile) = (&mut self.mesh, &self.tile);
+        if add_next_stand(mesh, tile, &lost, &sells, &mut so_far) {
+            return Step::more(move || self.stock(so_far, left, next));
         }
+        for place in tile.places.iter().filter(|place| place.hall().is_some()) {
+            if let Some(inside) = hall_looks(tile, place.building, &lost) {
+                mesh.append(inside);
+            }
+        }
+        self.fill(left, next)
+    }
+
+    /// Adds what the shops that the tile has now show in their windows and say on them.
+    fn add_displays(&mut self) {
+        let (mesh, tile, shown) = (&mut self.mesh, &self.tile, &self.shown);
+        let lost = |index| shown.breached.lost(index);
+        add_displays(mesh, tile, &lost, &|place| shown.sells(place));
+        add_shop_names(mesh, tile, &lost, &name_of);
+        add_shop_notices(mesh, tile, &lost);
+    }
+}
+
+impl ShownGoods {
+    /// What a shop sells, and whether somebody is so near that it is drawn with all there is
+    /// to it.
+    fn sells(&self, place: &Place) -> (Wares, bool) {
+        let is_near = self.near.binary_search(&place.building).is_ok();
+        (wares_of(place.kind), is_near)
     }
 }
 
@@ -2135,7 +2208,10 @@ impl MadeBuilt {
     ) -> Step<Result<Self, String>> {
         if !modelled.is_empty() {
             let models = self.drawn.models_look(id, modelled, packer);
-            self.models = Some(models().finish());
+            return Step::More(models).then(move |models| {
+                self.models = Some(models);
+                self.looking_as_before(id, (near, Vec::new()), packer)
+            });
         }
         if !near {
             return Step::Done(Ok(self));
@@ -2239,7 +2315,8 @@ impl Making {
 /// What takes time about a built tile, in the order it is done. Each should
 /// take a few milliseconds at most, since a page cannot stop one halfway. First
 /// what stands in its streets is found, which its meshes are made of.
-const LOOKING: [Act<Making>; 3] = [
+const LOOKING: [Act<Making>; 4] = [
+    |making| making.room.prepare(&making.tile),
     |making| {
         making.lights = street_lights_in(&making.tile, &making.room);
         making.marks = road_marks(&making.tile);
@@ -2256,11 +2333,15 @@ const LOOKING: [Act<Making>; 3] = [
 ];
 
 /// Then its meshes are made, here or by an errand.
-const DRAWING: [Act<Making>; 5 + BUILDING_PARTS] = [
+const DRAWING: [Act<Making>; 6 + BUILDING_PARTS] = [
     Making::build::<0>,
     Making::build::<1>,
     Making::build::<2>,
     Making::build::<3>,
+    Making::build::<4>,
+    Making::build::<5>,
+    Making::build::<6>,
+    Making::build::<7>,
     |making| {
         let mesh = laid_flat(streets_mesh(&making.tile, &making.marks));
         making.meshes.push((Part::Roads, mesh));
@@ -2280,16 +2361,23 @@ const DRAWING: [Act<Making>; 5 + BUILDING_PARTS] = [
         making.meshes.push((Part::Trees, mesh));
     },
     |making| {
-        let things = (making.lights.as_slice(), making.things.as_slice());
-        let lamps = lights_of(
-            making.id,
-            things,
-            (&making.damaged.lights_down, &making.damaged.lamps_out),
-            &[],
+        let broken = (
+            making.damaged.lights_down.as_slice(),
+            making.damaged.lamps_out.as_slice(),
         );
-        // Nothing is drawn with all there is to it before the eye is there.
-        let plain = lamps.into_iter().filter(|(part, _)| *part != Part::Models);
-        making.meshes.extend(plain);
+        let lamps = lamps_of(making.id, &making.lights, broken);
+        making.meshes.extend([
+            (Part::Posts, lamps.posts),
+            (Part::Lamps, lamps.lamps),
+            (Part::Pools, lamps.pools),
+        ]);
+    },
+    |making| {
+        let mut meshes = making.meshes.iter_mut();
+        if let Some((_, posts)) = meshes.find(|(part, _)| *part == Part::Posts) {
+            // Nothing is drawn with all there is to it before the eye is there.
+            add_boxes(posts, &making.things, &making.damaged.lights_down, &[]);
+        }
     },
     |making| {
         let boards = boards_of(&making.tile, &making.damaged.breached);
