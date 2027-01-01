@@ -257,7 +257,9 @@ fn try_line(
             steps += usize::from(!is_turning);
             if is_turning {
                 // Whoever turns round stands still for a moment.
-            } else if step_m < least_m * 0.2 || step_m > most_m * 2.0 + STILL_M {
+            } else if (least_m > STILL_M && step_m < least_m * 0.2)
+                || step_m > most_m * 2.0 + STILL_M
+            {
                 uneven += 1;
             }
         }
