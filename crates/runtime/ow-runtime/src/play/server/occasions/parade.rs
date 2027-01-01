@@ -341,8 +341,8 @@ impl PlayServer {
             .filter(|at| goes_at(at).is_some())
             .collect();
         let Some(goes) = fair.first().and_then(goes_at) else {
-            // One that begins later on begins before the eyes of whoever is there.
-            self.occasions.parade.seen = true;
+            // One that begins later on begins before the eyes of whoever is there, if anybody is.
+            self.occasions.parade.seen = !players.is_empty();
             return;
         };
         let route = self
