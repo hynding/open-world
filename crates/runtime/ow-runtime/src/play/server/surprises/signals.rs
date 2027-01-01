@@ -54,7 +54,7 @@ impl PlayServer {
         let is_asked = asked == Some(Surprise::FailingLights);
         let every_s = rules.every_s(self.weather.rain_mm_h);
         let lot = self.surprises.rng.next_f64();
-        let can = rules.enabled >= 0.5 && self.power.is_on() && !players.is_empty();
+        let can = rules.enabled >= 0.5 && !players.is_empty();
         let is_due = can
             && self
                 .surprises
@@ -67,6 +67,10 @@ impl PlayServer {
         let Some((junction, at)) = self.traffic.lights_near(&players, WITHIN_M) else {
             return;
         };
+        // Those that are dark cannot fail.
+        if !self.has_power_at(at) {
+            return;
+        }
         let next_s = self.surprises.waits_s(every_s);
         self.surprises.failing.due.in_s = Some(next_s);
         self.surprises.failing.now = Some((at, now_s + rules.mended_s.max(0.0)));

@@ -95,6 +95,7 @@ pub(crate) mod street_posts;
 pub(crate) mod street_pots;
 pub(crate) mod street_seats;
 pub(crate) mod street_set;
+pub(crate) mod substation;
 pub(crate) mod sweets_and_drinks;
 pub(crate) mod tools;
 pub(crate) mod trade;

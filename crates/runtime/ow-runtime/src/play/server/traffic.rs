@@ -1404,7 +1404,7 @@ impl Traffic {
 
     /// The rules traffic keeps, and whether its lights are out.
     pub(super) fn lights_rules(&self) -> (TrafficRules, Dark) {
-        (self.rules, self.dark)
+        (self.rules, self.dark.clone())
     }
 
     /// The bodies of its cars, for those near enough to have one.
@@ -2164,7 +2164,7 @@ impl Traffic {
             }
         }
         let merging = self.merging();
-        let mut junctions = Junctions::of(&self.cars, &self.lanes, self.dark);
+        let mut junctions = Junctions::of(&self.cars, &self.lanes, &self.dark);
         let (mut at_line, mut let_go) = (0_usize, 0_u32);
         let mut finished: Vec<usize> = Vec::new();
         let mut towed: Vec<usize> = Vec::new();
@@ -2664,7 +2664,7 @@ impl Traffic {
                             && room_m < own_length_m + ROOM_BEYOND_M
                     })
                 });
-            let told = match (lane.stop.map(|stop| stop.run(self.dark)), turn) {
+            let told = match (lane.stop.map(|stop| stop.run(&self.dark)), turn) {
                 (Some(_), None) if hurries => Order::Go,
                 (Some(_), None) if bus_stop.is_some() => Order::Go,
                 (Some(stop), None) => {
@@ -2956,7 +2956,7 @@ impl Traffic {
                     let_go += 1;
                     self.watch.right_on_red += u32::from(
                         lane.stop
-                            .is_some_and(|stop| stop.run(self.dark).has_lights()),
+                            .is_some_and(|stop| stop.run(&self.dark).has_lights()),
                     );
                 }
             }
@@ -3271,7 +3271,7 @@ impl PlayServer {
     /// Keeps the traffic in step with the tiles and the hour, and drives
     /// it for `dt` seconds.
     pub(super) fn step_traffic(&mut self, dt: f64, context: &mut ServerContext<'_>) {
-        self.traffic.dark.everywhere = !self.power.is_on();
+        self.traffic.dark.grid = self.grid();
         self.step_collisions(dt, context);
         self.step_fallen_riders(dt, context);
         let seconds = context.clock.simulated_seconds();

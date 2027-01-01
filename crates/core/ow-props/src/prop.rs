@@ -11,9 +11,9 @@ use crate::models::{
     rooms_play, rooms_show, rooms_work, sand, sand_play, sculptures, services, serving, shed,
     shelf, shiphouse, shore_finds, sidewalk, signals, signs_rules, signs_warn, signs_ways,
     site_kit, skate_park, smallcraft, stable_things, statues_beasts, statues_people, strand,
-    street, street_posts, street_pots, street_seats, street_set, sweets_and_drinks, tools, trade,
-    trade_carts, trail_things, walls_and_gates, wear, wilds, winter_holidays, workshop,
-    workshop_kit, worktop, world_feasts, world_food, yard, young_trees,
+    street, street_posts, street_pots, street_seats, street_set, substation, sweets_and_drinks,
+    tools, trade, trade_carts, trail_things, walls_and_gates, wear, wilds, winter_holidays,
+    workshop, workshop_kit, worktop, world_feasts, world_food, yard, young_trees,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -2755,6 +2755,14 @@ props! {
     RedCarpet "red-carpet" (1.4, 0.14, 4.05) evening_things::red_carpet;
     /// A mirror ball on a stand of lights.
     DanceLights "dance-lights" (1.54, 2.34, 0.78) evening_things::dance_lights;
+    /// A large transformer with its coolers.
+    SubstationTransformer "substation-transformer" (2.6, 2.83, 2.0) substation::substation_transformer;
+    /// A steel frame that power lines come down to.
+    SubstationGantry "substation-gantry" (4.7, 6.2, 0.7) substation::substation_gantry;
+    /// A row of cabinets with switches.
+    SwitchCabinets "switch-cabinets" (2.5, 1.96, 0.9) substation::switch_cabinets;
+    /// A small brick house with water pumps.
+    PumpHouse "pump-house" (3.2, 2.71, 2.69) substation::pump_house;
 }
 
 impl Prop {

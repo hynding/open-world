@@ -186,6 +186,8 @@ pub enum MessageKind {
     Laws,
     /// A [`crate::ShopLets`]: who has the shops today.
     Lets,
+    /// A [`crate::SupplyNews`]: which quarters are without power or water.
+    Supply,
     /// A [`crate::LineReport`]: what a client has heard of late.
     LineReport,
 }
@@ -221,6 +223,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
         magic if magic == crate::LETS_MAGIC => Some(MessageKind::Lets),
+        magic if magic == crate::SUPPLY_MAGIC => Some(MessageKind::Supply),
         magic if magic == crate::LINE_REPORT_MAGIC => Some(MessageKind::LineReport),
         _ => None,
     }

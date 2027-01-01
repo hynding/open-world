@@ -120,7 +120,8 @@ impl PlayServer {
         let rules = self.hydrants.rules;
         for place in std::mem::take(&mut self.damage.hydrants_off) {
             self.hydrants.watch.broken += 1;
-            if rules.enabled < 0.5 {
+            // None comes out where the quarter has no water.
+            if rules.enabled < 0.5 || !self.has_water_at(place) {
                 continue;
             }
             let frame = LocalFrame::at(place);

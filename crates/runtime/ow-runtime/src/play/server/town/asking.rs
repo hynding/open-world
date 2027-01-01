@@ -512,7 +512,7 @@ impl PlayServer {
         found.extend(plays.map(|person| (Happening::Guitar, Some(way(from, person.place)))));
         found.retain(|(_, way)| way.is_none_or(|(_, away_m)| away_m <= KNOWS_WITHIN_M));
         for (is_so, what) in [
-            (!self.power.is_on(), Happening::PowerOut),
+            (!self.has_power_at(from), Happening::PowerOut),
             (self.has_parade(seconds), Happening::Parade),
             (self.has_march(seconds), Happening::March),
             (self.has_air_show(seconds), Happening::AirShow),

@@ -21,7 +21,7 @@ use ow_port_render::{
 };
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
-use ow_session::{Appearance, Dents, NetId, ReplicatedEntity, StandIn};
+use ow_session::{Appearance, Dents, NetId, ReplicatedEntity, StandIn, SupplyNews};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -215,6 +215,8 @@ pub struct LandmarkLayer {
     /// pieces that is.
     kept: Vec<Kept>,
     lost: Vec<BTreeSet<u32>>,
+    /// Where there is power.
+    supply: SupplyNews,
     /// The change of the damage that `lost` was last read from.
     read: Option<u64>,
     /// Where those that mods put up begin, and how far over the ground each
@@ -310,6 +312,7 @@ impl LandmarkLayer {
             dressed: Vec::new(),
             ruined: BTreeSet::new(),
             mods_read: (0, 0),
+            supply: SupplyNews::default(),
             up_from: landmarks.len(),
             up: Vec::new(),
             up_read: 0,
@@ -672,6 +675,13 @@ impl LandmarkLayer {
         found
     }
 
+    /// Takes over which quarters have power.
+    pub(crate) fn show_supply(&mut self, supply: &SupplyNews) {
+        if self.supply != *supply {
+            self.supply.clone_from(supply);
+        }
+    }
+
     /// Takes over what is broken of them. `change` counts the changes of the
     /// damage.
     pub(crate) fn show_damage(&mut self, (damage, change): (&DamageBook, u64)) {
@@ -712,7 +722,8 @@ impl LandmarkLayer {
         let rides = drawn.flat_map(|((landmark, lost), drawn)| {
             let running = drawn.iter().flat_map(|drawn| &drawn.rides);
             let rides = landmark.model.rides.iter().zip(running);
-            let powered = moment.powered && lost.is_empty();
+            let powered = self.supply.has_power_at(landmark.foot) && moment.powered;
+            let powered = powered && lost.is_empty();
             rides.map(move |(ride, running)| (landmark, ride, running, powered))
         });
         for (number, (landmark, ride, running, powered)) in rides.enumerate() {
@@ -850,6 +861,7 @@ impl LandmarkLayer {
             };
             drawn.make_again(render, landmark, meshes, &gone, paint)?;
         }
+        let has_power = moment.powered && self.supply.has_power_at(landmark.foot);
         let slack = if matches!(drawn.look, Look::Whole(_)) {
             WHOLE_SLACK
         } else {
@@ -861,7 +873,7 @@ impl LandmarkLayer {
         } else if away >= whole_m {
             Look::Plain
         } else {
-            Look::Whole(moment.powered && moment.sun_rad < LAMPS_BELOW_RAD)
+            Look::Whole(has_power && moment.sun_rad < LAMPS_BELOW_RAD)
         };
         if look != drawn.look {
             let lit = match look {
@@ -879,7 +891,7 @@ impl LandmarkLayer {
             // indoors, and its lamps are on whenever there is power.
             let (within_m, lit) = match ride {
                 Ride::Train(_) | Ride::Drop(_) => (RUNS_WITHIN_M, look == Look::Whole(true)),
-                Ride::Carousel(_) => (TURNS_WITHIN_M, moment.powered),
+                Ride::Carousel(_) => (TURNS_WITHIN_M, has_power),
             };
             let indoors = matches!(ride, Ride::Carousel(_));
             let hidden = look == Look::Hidden || (indoors && away > TURNS_WITHIN_M * slack);
@@ -894,7 +906,7 @@ impl LandmarkLayer {
                 continue;
             }
             let gone = {
-                let powered = moment.powered && lost.is_empty();
+                let powered = has_power && lost.is_empty();
                 running.run.step(ride, moment.seconds, powered)
             };
             if running.gone == Some(gone) {

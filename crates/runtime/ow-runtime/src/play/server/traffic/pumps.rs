@@ -668,7 +668,11 @@ impl Traffic {
             let slows_in_m = (car.driver.speed_m_s.powi(2) - goes_m_s.powi(2)).max(0.0)
                 / (2.0 * braking_m_s2)
                 + DECIDES_BEFORE_M;
-            let found = self.pumps.list.iter().find_map(|station| {
+            // Nothing comes out of the pumps without power.
+            let grid = &self.dark.grid;
+            let lit = self.pumps.list.iter();
+            let mut lit = lit.filter(|it| grid.is_on_at(Geodetic::from_ecef(it.frame.origin)));
+            let found = lit.find_map(|station| {
                 let next = car
                     .next
                     .into_iter()

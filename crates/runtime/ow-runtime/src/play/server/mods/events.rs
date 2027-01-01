@@ -353,11 +353,13 @@ impl PlayServer {
         if !self.mods.loaded.iter().any(|loaded| loaded.wants_to_know) {
             return;
         }
+        let mut places = self.players.values().map(|player| player.place);
+        let is_dark = !self.power.is_on() || places.any(|place| !self.has_power_at(place));
         let now = [
             self.fires().0 > 0,
             self.quakes.shaking_m_s() > FELT_M_S,
             self.surges.rise_m() > FLOOD_M,
-            !self.power.is_on(),
+            is_dark,
             self.weather.rain_mm_h > RAIN_MM_H,
         ];
         let words: [[&str; 2]; 5] = [

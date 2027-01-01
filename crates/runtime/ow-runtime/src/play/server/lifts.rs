@@ -181,7 +181,7 @@ impl PlayServer {
             return None;
         }
         let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
-        Some(if !self.power.is_on() {
+        Some(if !self.has_power_at(player.place) {
             "The lift is dark: there is no power".to_owned()
         } else if is_up {
             format!("Press E to take the lift to the roof, {rise_m:.0} m up")
@@ -248,7 +248,7 @@ impl PlayServer {
     pub(super) fn lift_line(&self, player: &super::Player) -> Option<String> {
         let (lift, _) = self.lift_in_reach(player).filter(|(_, is_up)| *is_up)?;
         let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
-        Some(if self.power.is_on() {
+        Some(if self.has_power_at(player.place) {
             format!("Take the lift to the roof, {rise_m:.0} m up")
         } else {
             "The lift is dark: there is no power".to_owned()
@@ -267,7 +267,7 @@ impl PlayServer {
 
     /// Lets a player into a lift, unless the power is off.
     fn board_lift(&mut self, peer: PeerId, lift: Lift, is_up: bool) -> bool {
-        if !self.power.is_on() {
+        if !self.has_power_at(lift.street.0) {
             return false;
         }
         let rise_m = lift.roof.0.height_m - lift.street.0.height_m;
@@ -298,11 +298,12 @@ impl PlayServer {
         inputs: &PlayerInputs,
         context: &mut ServerContext<'_>,
     ) {
-        let is_dark = !self.power.is_on();
+        let grid = self.grid();
         for (peer, player) in &mut self.players {
             let Some(ride) = &mut player.hoist else {
                 continue;
             };
+            let is_dark = !grid.is_on_at(ride.lift.street.0);
             ride.dark_s = is_dark.then(|| ride.dark_s.map_or(0.0, |dark_s| dark_s + dt));
             let at = player.place.to_ecef();
             if let Some(stuck) = ride.stuck_now() {

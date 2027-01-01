@@ -217,6 +217,9 @@ impl PlayServer {
         if unit.electric {
             return Some(self.charging_line(unit));
         }
+        if !self.has_power_at(unit.place) {
+            return Some("The pumps are dead: there is no power".to_owned());
+        }
         let price = self.fuel_costs(self.garage.fuel.filling_cents(self.litres_in(unit)));
         let cannot = if money_cents < price {
             " (you cannot pay)"
@@ -237,6 +240,9 @@ impl PlayServer {
         };
         if unit.electric {
             self.plug_in_or_out(peer, index, context);
+            return;
+        }
+        if !self.has_power_at(unit.place) {
             return;
         }
         let price = self.fuel_costs(self.garage.fuel.filling_cents(self.litres_in(unit)));
@@ -264,7 +270,8 @@ impl PlayServer {
     /// and has room for it: by a filling station, an aircraft on a pad, or a boat at a pier.
     pub(super) fn can_fill_craft_up(&self, unit: &CraftUnit) -> bool {
         let rules = &self.garage.fuel;
-        if unit.tank_l(rules).is_none() || unit.fuel >= FULL_ENOUGH {
+        let is_full = unit.tank_l(rules).is_none() || unit.fuel >= FULL_ENOUGH;
+        if is_full || !self.has_power_at(unit.place) {
             return false;
         }
         let flies = matches!(unit.craft, Craft::Plane { .. } | Craft::Helicopter { .. });

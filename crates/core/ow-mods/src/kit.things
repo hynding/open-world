@@ -7279,6 +7279,32 @@ made-of plastic
 prop pipeline-marker 0 0 0 0.85 0.5 0.01
 end model
 
+# == Power yards and pumps
+
+# A transformer of a power yard
+model substation-transformer
+made-of steel
+prop substation-transformer 0 0 0 0.2 0.24 0.26
+end model
+
+# A frame with the wires of a power yard
+model substation-gantry
+made-of steel
+prop substation-gantry 0 0 0 0.4 0.42 0.44
+end model
+
+# Cabinets with switches
+model switch-cabinets
+made-of steel
+prop switch-cabinets 0 0 0 0.4 0.44 0.4
+end model
+
+# A small house with water pumps
+model pump-house
+made-of stone
+prop pump-house 0 0 0 0.4 0.2 0.13
+end model
+
 # === Trees, bushes and flowers
 
 # == Flowering bushes

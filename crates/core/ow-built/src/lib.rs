@@ -86,6 +86,7 @@ mod street_room;
 mod street_sign;
 mod style;
 mod sun_roof;
+mod supply;
 mod tall_walls;
 mod terrace;
 mod tile;
@@ -214,6 +215,7 @@ pub use street_room::StreetRoom;
 pub use street_sign::{StreetSign, add_street_signs, street_signs, street_signs_in};
 pub use style::Style;
 pub use sun_roof::add_sun_roofs;
+pub use supply::{Supply, lay_supplies};
 pub use tall_walls::{TallWall, tall_walls};
 pub use terrace::{CHAIR_OUT_M, parasols, street_tables, street_tables_in};
 pub use tile::{

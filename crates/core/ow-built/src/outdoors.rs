@@ -835,6 +835,14 @@ outdoors! {
     BaitTank = 381, "bait tank", 110.0, [89, 149, 170], [((0.00, 0.00, 0.53), (1.2, 1.1, 1.26), [89, 149, 170])];
     /// A cleat.
     DockCleat = 382, "dock cleat", 6.0, [149, 151, 153], [];
+    /// A large transformer of a substation.
+    SubstationTransformer = 383, "substation transformer", 6500.0, [124, 135, 139], [((0.00, 0.00, 1.10), (1.9, 1.5, 2.0), [124, 135, 139]), ((-0.36, 0.00, 2.45), (1.2, 0.4, 0.4), [124, 135, 139]), ((0.00, 0.00, 0.10), (2.6, 2.0, 0.25), STONE)];
+    /// A steel frame that power lines come down to.
+    SubstationGantry = 384, "substation frame", 900.0, [170, 174, 177], [((0.00, -2.00, 2.90), (0.4, 0.4, 5.8), [170, 174, 177]), ((0.00, 2.00, 2.90), (0.4, 0.4, 5.8), [170, 174, 177]), ((0.00, 0.00, 5.45), (4.4, 0.4, 0.35), [170, 174, 177]), ((0.00, 0.00, 5.85), (2.6, 0.2, 0.5), STONE), ((0.00, 0.00, 1.90), (3.0, 0.2, 0.2), IRON)];
+    /// A row of cabinets with switches.
+    SwitchCabinets = 385, "switch cabinets", 1400.0, [172, 178, 170], [((0.00, 0.00, 0.95), (2.4, 0.84, 1.95), [172, 178, 170])];
+    /// A small brick house with water pumps.
+    PumpHouse = 386, "pump house", 9000.0, BRICK, [((-0.20, 0.00, 1.25), (2.8, 2.1, 2.5), BRICK), ((-0.20, 0.00, 2.58), (3.1, 2.4, 0.25), IRON), ((1.10, 0.70, 0.50), (0.9, 0.2, 0.2), [48, 105, 188])];
 }
 
 /// The colours that some things come in besides their own, as sRGB.

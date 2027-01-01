@@ -1,13 +1,14 @@
 //! Where roads meet: the lights and stop lines there, who may go, and the
 //! way a car takes round a corner.
 
+use super::super::supply::Grid;
 use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar, Way};
 use crate::play::GroundTiles;
 use crate::play::lamps::{Shows, lamp_color};
 use crate::spawn_replicated;
 use ow_built::{BuiltTile, RoadMark};
 use ow_entity::{Entity, World};
-use ow_geo::{Geodetic, LocalFrame, TileId};
+use ow_geo::{Geodetic, LocalFrame, Quarter, TileId};
 use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::{Appearance, StandIn};
@@ -99,6 +100,8 @@ pub(in crate::play::server) struct Stop {
     pub(super) junction: u64,
     /// Its middle, in Earth-centred metres.
     middle: DVec3,
+    /// The quarter its power comes from.
+    quarter: Quarter,
     control: Control,
     /// How far from the middle the stop line is, in metres.
     pub(super) back_m: f64,
@@ -109,7 +112,7 @@ pub(in crate::play::server) struct Stop {
 impl Stop {
     /// How the junction is run now: one whose lights are out or fail is one where everyone
     /// stops.
-    pub(super) fn run(mut self, dark: Dark) -> Self {
+    pub(super) fn run(mut self, dark: &Dark) -> Self {
         if dark.is_at(&self) && matches!(self.control, Control::Lights(_)) {
             self.control = Control::AllStop;
         }
@@ -156,10 +159,10 @@ impl Stop {
 }
 
 /// Which traffic lights do not run the junctions they stand at.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub(in crate::play::server) struct Dark {
-    /// Whether the power is out, and every one is dark.
-    pub(super) everywhere: bool,
+    /// Where the power is out, and every one is dark.
+    pub(super) grid: Grid,
     /// The junction whose lights fail, if any do, and how.
     fails: Option<(u64, SignalFaultRules)>,
 }
@@ -167,7 +170,7 @@ pub(in crate::play::server) struct Dark {
 impl Dark {
     /// Whether the lights do not run the junction of a stop.
     pub(in crate::play::server) fn is_at(&self, stop: &Stop) -> bool {
-        self.everywhere
+        !self.grid.is_on_in(stop.quarter)
             || self
                 .fails
                 .is_some_and(|(junction, _)| junction == stop.junction)
@@ -274,6 +277,7 @@ pub(super) fn class_of(kind: ow_built::RoadKind) -> Option<RoadClass> {
 
 /// Finds where the roads of a tile meet and how each end there is run.
 pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, Stop> {
+    let quarter = Quarter::of(tile.id);
     // A place on the map to about a tenth of a metre. Roads that meet
     // share the very point.
     let key = |point: &ow_built::RoadPoint| {
@@ -391,6 +395,7 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
                 Stop {
                     junction,
                     middle,
+                    quarter,
                     control: run[index],
                     back_m: widest_m * 0.5 + CROSSWALK_M,
                     ring: meeting.ring.map(|(ring, _)| ring),
@@ -649,7 +654,11 @@ struct GoingRound {
 
 impl Junctions {
     /// Notes where the cars are. `dark` is whether the lights are out.
-    pub(super) fn of(cars: &[TrafficCar], lanes: &BTreeMap<TileId, Vec<Lane>>, dark: Dark) -> Self {
+    pub(super) fn of(
+        cars: &[TrafficCar],
+        lanes: &BTreeMap<TileId, Vec<Lane>>,
+        dark: &Dark,
+    ) -> Self {
         let mut found = Self::default();
         let lane_of = |(tile, number): (TileId, usize)| lanes.get(&tile)?.get(number);
         for car in cars.iter().filter(|car| !car.is_off_the_lanes()) {
@@ -1004,7 +1013,7 @@ impl Traffic {
                 .iter()
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
-            let shows = if self.dark.everywhere {
+            let shows = if !self.dark.grid.is_on_in(light.stop.quarter) {
                 Shows::default()
             } else if let Some((_, faults)) =
                 self.dark.fails.filter(|_| self.dark.is_at(&light.stop))
@@ -1123,6 +1132,7 @@ mod tests {
         let stop = Stop {
             junction: 77,
             middle: DVec3::ZERO,
+            quarter: Quarter::at(Geodetic::new(0.0, 0.0, 0.0)),
             control: Control::Lights(0),
             back_m: 9.0,
             ring: None,

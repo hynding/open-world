@@ -2897,6 +2897,7 @@ impl PlayServer {
             .players
             .get(&peer)
             .map_or(Customer::Anybody, |player| self.customer_of(player, shop));
+        let grid = self.grid();
         let (Some(unit), Some(player)) =
             (self.town.shops.get_mut(shop), self.players.get_mut(&peer))
         else {
@@ -2904,6 +2905,17 @@ impl PlayServer {
         };
         let keeper = unit.keeper.clone();
         let name = unit.shop.name.clone();
+        if unit.is_indoors() && !grid.is_on_at(player.place) {
+            let reason = "the power is out and the till does not work";
+            let said = say(&keeper, &Topic::CannotSell { reason });
+            player.panel = Panel::Shop {
+                shop,
+                said,
+                page,
+                doing: AtCounter::Buying,
+            };
+            return;
+        }
         let outcome = unit.shop.sell_as_to(
             (line, of),
             &mut player.inventory,

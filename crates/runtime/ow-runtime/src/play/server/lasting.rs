@@ -307,6 +307,7 @@ impl PlayServer {
             marks: self.mending.marks(),
             life: self.life_number,
             ended_lives: Vec::new(),
+            faults: self.supplies.kept(),
         })
     }
 

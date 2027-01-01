@@ -39,6 +39,8 @@ pub(super) const TAP_M: Size = (0.3, 0.3, 0.3);
 pub(super) const BED_M: Size = (1.6, 0.8, 2.1);
 pub(super) const THING_M: Size = (0.6, 0.5, 0.6);
 /// A front door, and how far behind the step before it that is, in metres.
+/// What somebody mends who has walked up to it.
+const SUPPLY_SIGHT_M: Size = (0.9, 1.6, 0.9);
 const DOOR_M: Size = (1.05, 2.15, 0.2);
 const DOOR_BEHIND_STEP_M: f64 = 0.75;
 
@@ -188,6 +190,10 @@ impl PlayServer {
         }
         if is(self.surprise_prompt(player)) {
             return self.surprise_sight(player);
+        }
+        if is(self.supply_prompt(peer, player)) {
+            let at = self.supply_place(player)?;
+            return Some(Sight::spot(at, 0.0, SUPPLY_SIGHT_M));
         }
         if is(self.lying_prompt(player)) {
             return self.lying_sight(player);
