@@ -1,6 +1,6 @@
 //! A motorcycle.
 
-use crate::Footing;
+use crate::{Flight, Footing};
 use ow_math::DVec3;
 use ow_nature::NatureRules;
 use ow_rules::rule_struct;
@@ -9,6 +9,9 @@ use ow_rules::rule_struct;
 const LEAN_PER_S: f64 = 4.0;
 /// Below this speed the brakes hold the bike still, in metres per second.
 const HOLD_SPEED_M_S: f64 = 0.2;
+/// How fast the ground may fall away under the wheels of a dirt bike and its springs still
+/// follow it down, in metres per second.
+const DIRT_SPRINGS_FOLLOW_M_S: f64 = 0.8;
 
 rule_struct! {
     /// One motorcycle with its rider. The defaults are a middleweight road
@@ -40,6 +43,12 @@ rule_struct! {
         max_lean_rad: 0.8,
         /// How much soft ground holds it back, against what it does to a car.
         sinks: 1.0,
+        /// How fast the ground may fall away under the wheels and the springs still follow it
+        /// down, in metres per second.
+        springs_follow_m_s: 2.5,
+        /// How fast it may come down on the ground and its rider stay on, in metres per
+        /// second.
+        lands_at_m_s: 7.5,
     }
 }
 
@@ -61,6 +70,7 @@ impl BikeRules {
             drive_n: 4_500.0,
             braking_m_s2: 14.0,
             max_lean_rad: 1.0,
+            lands_at_m_s: 14.0,
             ..Self::default()
         }
     }
@@ -163,6 +173,8 @@ impl DirtBikeRules {
             max_steer_rad: self.max_steer_rad,
             max_lean_rad: self.max_lean_rad,
             sinks: self.sinks,
+            springs_follow_m_s: DIRT_SPRINGS_FOLLOW_M_S,
+            lands_at_m_s: self.lands_at_m_s,
         }
     }
 
@@ -172,83 +184,6 @@ impl DirtBikeRules {
         Footing {
             grip: footing.grip + lost * self.knobs.clamp(0.0, 1.0) as f32,
             ..footing
-        }
-    }
-}
-
-/// How fast the ground may fall away under the wheels and the springs still follow it down,
-/// in metres per second.
-const SPRINGS_FOLLOW_M_S: f64 = 0.8;
-/// The fastest rise that the wheels hand on to the bike, in metres per second: a kerb is
-/// taken up by the springs.
-const HANDS_ON_M_S: f64 = 6.0;
-/// How quickly how fast the ground rises under the wheels is taken in, per second.
-const TAKES_IN_PER_S: f64 = 14.0;
-
-/// How quickly its front follows the ground, and its way in the air, per second.
-const NOSE_ON_GROUND_PER_S: f64 = 12.0;
-const NOSE_IN_AIR_PER_S: f64 = 1.6;
-
-/// How something on two wheels is off the ground: over the lip of a slope it goes on as it
-/// went up.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct Flight {
-    /// How fast it rises, in metres per second, or falls when below 0.
-    pub climb_m_s: f64,
-    /// Whether its wheels are off the ground.
-    pub is_up: bool,
-    /// How far its front is up, in radians.
-    pub nose_rad: f64,
-}
-
-impl Flight {
-    /// Moves on by `dt_seconds` from `height_m` over ground that is at `ground_m` where it
-    /// gets to. Gives how high it is then, in metres, and how fast it met the ground if it
-    /// came down, in metres per second.
-    pub fn step(
-        &mut self,
-        dt_seconds: f64,
-        height_m: f64,
-        ground_m: f64,
-        gravity_m_s2: f64,
-    ) -> (f64, Option<f64>) {
-        if !(dt_seconds > 0.0 && dt_seconds.is_finite()) {
-            return (height_m, None);
-        }
-        let falls_to =
-            height_m + self.climb_m_s * dt_seconds - 0.5 * gravity_m_s2 * dt_seconds * dt_seconds;
-        if self.is_up {
-            self.climb_m_s -= gravity_m_s2 * dt_seconds;
-            if falls_to > ground_m {
-                return (falls_to, None);
-            }
-            // The slope it comes down on takes it in as fast as it falls away.
-            let slopes_m_s = (ground_m - height_m) / dt_seconds;
-            let met_m_s = slopes_m_s.min(0.0).max(self.climb_m_s) - self.climb_m_s;
-            (self.climb_m_s, self.is_up) = (0.0, false);
-            return (ground_m, Some(met_m_s));
-        }
-        if falls_to > ground_m + SPRINGS_FOLLOW_M_S * dt_seconds {
-            self.is_up = true;
-            self.climb_m_s -= gravity_m_s2 * dt_seconds;
-            return (falls_to, None);
-        }
-        let rises_m_s = ((ground_m - height_m) / dt_seconds).clamp(-HANDS_ON_M_S, HANDS_ON_M_S);
-        self.climb_m_s += (rises_m_s - self.climb_m_s) * (TAKES_IN_PER_S * dt_seconds).min(1.0);
-        (ground_m, None)
-    }
-
-    /// Turns its front up or down for `dt_seconds` at `speed_m_s`: with the ground, which
-    /// rises by `slope` for each metre ahead, and in the air slowly along its way.
-    pub fn tilt(&mut self, dt_seconds: f64, slope: f64, speed_m_s: f64) {
-        let (to_rad, per_s) = if self.is_up {
-            (self.climb_m_s.atan2(speed_m_s.max(1.0)), NOSE_IN_AIR_PER_S)
-        } else {
-            (slope.atan(), NOSE_ON_GROUND_PER_S)
-        };
-        let step = (per_s * dt_seconds).clamp(0.0, 1.0);
-        if to_rad.is_finite() {
-            self.nose_rad += (to_rad - self.nose_rad) * step;
         }
     }
 }
@@ -287,6 +222,12 @@ rule_struct! {
         max_lean_rad: 0.6,
         /// How much soft ground holds it back, against what it does to a car: it is light.
         sinks: 0.5,
+        /// How fast the ground may fall away under the wheels and they still follow it down,
+        /// in metres per second: its rider's legs are its springs.
+        springs_follow_m_s: 1.6,
+        /// How fast it may come down on the ground and its rider stay on, in metres per
+        /// second.
+        lands_at_m_s: 6.5,
     }
 }
 
@@ -312,6 +253,8 @@ impl BicycleRules {
             max_steer_rad: self.max_steer_rad,
             max_lean_rad: self.max_lean_rad,
             sinks: self.sinks,
+            springs_follow_m_s: self.springs_follow_m_s,
+            lands_at_m_s: self.lands_at_m_s,
         }
     }
 }
@@ -383,6 +326,7 @@ impl ScooterRules {
             max_steer_rad: self.max_steer_rad,
             max_lean_rad: self.max_lean_rad,
             sinks: self.sinks,
+            ..BikeRules::default()
         }
     }
 }
@@ -466,6 +410,7 @@ impl SkateboardRules {
             max_steer_rad: self.max_steer_rad,
             max_lean_rad: self.max_lean_rad,
             sinks: self.sinks,
+            ..BikeRules::default()
         }
     }
 }
@@ -528,6 +473,7 @@ impl SkateRules {
             max_steer_rad: self.max_steer_rad,
             max_lean_rad: self.max_lean_rad,
             sinks: self.sinks,
+            ..BikeRules::default()
         }
     }
 }
@@ -556,6 +502,8 @@ pub struct Bike {
     pub speed_m_s: f64,
     /// How far it leans, in radians; positive is to the right.
     pub lean_rad: f64,
+    /// How it is off the ground, or on one of its wheels.
+    pub flight: Flight,
 }
 
 impl Bike {
@@ -565,13 +513,19 @@ impl Bike {
             heading_rad,
             speed_m_s: 0.0,
             lean_rad: 0.0,
+            flight: Flight::default(),
         }
     }
 
-    /// How the bike is moving over level ground, in metres per second.
+    /// How the bike is moving over level ground or through the air, in metres per second.
     pub fn velocity(&self) -> DVec3 {
         let (sin, cos) = self.heading_rad.sin_cos();
-        DVec3::new(sin, 0.0, -cos) * self.speed_m_s
+        let climb_m_s = if self.flight.is_up {
+            self.flight.climb_m_s
+        } else {
+            0.0
+        };
+        DVec3::new(sin, 0.0, -cos) * self.speed_m_s + DVec3::Y * climb_m_s
     }
 
     /// What its engine gives now under these controls, in watts.
@@ -638,7 +592,8 @@ impl Bike {
             }
             self.speed_m_s = (self.speed_m_s + acceleration * dt).max(0.0);
 
-            let turn = steer * rules.tightest_turn_per_m(self.speed_m_s, gravity);
+            let turn =
+                steer * rules.tightest_turn_per_m(self.speed_m_s, gravity) * self.flight.steers();
             self.heading_rad = ow_math::wrap_angle(self.heading_rad + turn * self.speed_m_s * dt);
             // A bike leans until gravity balances the turn.
             let balanced = (self.speed_m_s * self.speed_m_s * turn / gravity).atan();
@@ -675,18 +630,6 @@ mod tests {
         brake: 0.0,
         steer: 0.0,
     };
-
-    #[test]
-    fn a_bike_that_flies_into_rising_ground_meets_it_as_it_climbs() {
-        let mut flight = Flight {
-            climb_m_s: 3.0,
-            is_up: true,
-            nose_rad: 0.0,
-        };
-        let (height_m, met) = flight.step(1.0 / 60.0, 10.0, 11.0, 9.81);
-        assert_eq!((height_m, met), (11.0, Some(0.0)));
-        assert!(!flight.is_up);
-    }
 
     #[test]
     fn it_reaches_100_km_h_in_a_few_seconds_and_tops_out() {
@@ -926,7 +869,13 @@ mod tests {
         let (mut up_s, mut over_m, mut met) = (0.0, 0.0_f64, 0.0_f64);
         while x < 60.0 {
             x += speed_m_s * DT;
-            let (now, landed) = flight.step(DT, height, hump(x), EARTH_GRAVITY_M_S2);
+            let (now, landed) = flight.step(
+                DT,
+                height,
+                hump(x),
+                EARTH_GRAVITY_M_S2,
+                DIRT_SPRINGS_FOLLOW_M_S,
+            );
             height = now;
             assert!(height >= hump(x) - 1e-9);
             if flight.is_up {
@@ -951,7 +900,15 @@ mod tests {
         let (mut flight, mut height, mut highest_m) = (Flight::default(), 0.0, 0.0_f64);
         for step in 0..60 {
             let ground = if step > 10 { 0.15 } else { 0.0 };
-            height = flight.step(DT, height, ground, EARTH_GRAVITY_M_S2).0;
+            height = flight
+                .step(
+                    DT,
+                    height,
+                    ground,
+                    EARTH_GRAVITY_M_S2,
+                    DIRT_SPRINGS_FOLLOW_M_S,
+                )
+                .0;
             highest_m = highest_m.max(height);
         }
         assert!(highest_m < 0.3 && !flight.is_up, "{highest_m}");
@@ -959,7 +916,9 @@ mod tests {
         let (mut flight, mut fell_s) = (Flight::default(), 0.0);
         let mut height = 5.0;
         while height > 0.0 {
-            height = flight.step(DT, height, 0.0, EARTH_GRAVITY_M_S2).0;
+            height = flight
+                .step(DT, height, 0.0, EARTH_GRAVITY_M_S2, DIRT_SPRINGS_FOLLOW_M_S)
+                .0;
             fell_s += DT;
         }
         assert!((0.95..1.05).contains(&fell_s), "{fell_s}");

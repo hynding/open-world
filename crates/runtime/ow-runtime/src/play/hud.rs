@@ -1737,7 +1737,7 @@ fn sailing(how: &str, status: &PlayerStatus) -> String {
 fn police_words(police: Police) -> &'static str {
     match police {
         Police::Calm => "",
-        Police::Warned => "The police have been called",
+        Police::Warned => "The police have an eye on you",
         Police::Sought {
             wanted: 0..=1,
             is_seen: true,

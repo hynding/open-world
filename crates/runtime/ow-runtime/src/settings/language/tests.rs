@@ -910,6 +910,22 @@ fn what_nobody_planned_is_told() {
             "Pulsa E para preguntar si hay heridas",
         ),
         ("The road has fallen in!", "¡La calzada se ha hundido!"),
+        (
+            "The wind has blown a tree down over the road, 40 m to the north.",
+            "El viento ha tirado un árbol sobre la calzada, a 40 m al norte.",
+        ),
+        (
+            "The traffic lights 60 m to the north-east flash red. Stop there and go in turn.",
+            "Los semáforos a 60 m al noreste parpadean en rojo. Detente y pasa por turnos.",
+        ),
+        (
+            "The police are after a car, 90 m to the west. Keep out of its way, or stop it.",
+            "La policía persigue un coche, a 90 m al oeste. Apártate de su camino o páralo.",
+        ),
+        (
+            "14:20  The driver has got away from the police.",
+            "14:20  Quien huía ha escapado de la policía.",
+        ),
     ] {
         assert_eq!(spanish(text), said);
     }

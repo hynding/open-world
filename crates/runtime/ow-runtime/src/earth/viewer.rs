@@ -154,6 +154,8 @@ const FOUNTAIN_SEEN_M: f64 = 400.0;
 const FOUNTAIN_HEARD_M: f64 = 60.0;
 /// The farthest off a dust devil is heard, in metres.
 const WHIRL_HEARD_M: f64 = 60.0;
+/// The farthest off docks, masts and what stands there are heard, in metres.
+const HARBOR_HEARD_M: f64 = 70.0;
 /// How long something said stays on the screen, in seconds.
 const TALK_SHOWN_S: f64 = 10.0;
 /// How tall most of what shadows fall on is, in metres.
@@ -2341,6 +2343,7 @@ impl EarthViewer {
         around.go_by_a_cave(cave);
         around.rip = self.rips.heard(ear.translation);
         around.placed = (self.landmarks).library_models_near(ear.translation, MACHINES_HEARD_M);
+        around.harbor = self.docks.heard(ear.translation, HARBOR_HEARD_M);
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });
@@ -4485,8 +4488,8 @@ impl ClientModule for EarthViewer {
         let is_clear = weather.is_some_and(|weather| weather.cloud_cover < CLEAR_COVER);
         let is_photo = !self.map_on && self.roam.style() == MapStyle::Satellite;
         self.globe_clouds.update(
-            context.ports,
-            Geodetic::from_ecef(eye).height_m,
+            (context.ports, &mut self.inbox),
+            Geodetic::from_ecef(eye),
             world_s,
             is_photo && !is_clear,
         );

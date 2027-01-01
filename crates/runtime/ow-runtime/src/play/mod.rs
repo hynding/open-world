@@ -55,7 +55,7 @@ pub use server::{
     QuakeWatch, RailwayWatch, RefreshWatch, RefuelWatch, Refuge, RescueStations, RescueWatch,
     RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek, SeenFrom,
     Shake, SiteWatch, SkunkWatch, SleepWatch, SlideWatch, Slip, SnakeWatch, SportWatch, Stable,
-    StreetWatch, StrikeWatch, SurfWatch, SurgeWatch, Surprise, SurpriseWatch, TakeIll,
+    StreetWatch, StrikeWatch, StuntWatch, SurfWatch, SurgeWatch, Surprise, SurpriseWatch, TakeIll,
     TelescopeWatch, TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch,
     TramWatch, TreetopWatch, TsunamiWave, TurnoverWatch, VisitWatch, VisitedHome, VolleyWatch,
     VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch, WishWatch, WorksWatch, Yard,

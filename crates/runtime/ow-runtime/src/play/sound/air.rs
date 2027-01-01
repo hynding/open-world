@@ -4,12 +4,12 @@ use super::mixer::{Mixer, Sounding};
 use super::own::with_speed;
 use super::scene::{Shut, SoundScene, Underfoot};
 use crate::airliners::AirSort;
-use crate::fireworks::Display;
+use crate::fireworks::{Display, Shape};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Vec3, smoothstep};
 use ow_port_audio::AudioBus;
 use ow_props::Prop;
-use ow_session::PlayerActivity;
+use ow_session::{NetId, PlayerActivity};
 use ow_sound::Recipe;
 use ow_weather::strikes_where;
 use std::f64::consts::{PI, TAU};
@@ -136,6 +136,15 @@ const QUAKE_M_S: f32 = 0.3;
 const QUAKE_LOUDER_DB: f32 = 8.0;
 /// How far the sparks fly of a firework that its sound was made for, in metres.
 const FIREWORK_M: f32 = 62.0;
+/// One of so many shells whistles on its way up, and at one of so many people who watch marvel.
+const WHISTLES_ONE_IN: u64 = 5;
+const MARVELS_ONE_IN: u64 = 7;
+/// How long after a shell bursts its sparks crackle, in seconds, and how much quieter those of a
+/// willow do, in decibels.
+const CRACKLES_AFTER_S: f64 = 0.7;
+const WILLOW_DB: f32 = -7.0;
+/// So many people near by are a crowd.
+const CROWD_FROM: usize = 4;
 /// The most fires that are heard one by one.
 const MOST_FIRES: usize = 4;
 /// How much louder a creek is with each stage its water rises by, in decibels.
@@ -170,6 +179,8 @@ pub(super) struct Air {
     before_s: Option<f64>,
     /// The fireworks there are.
     display: Display,
+    /// Whether fireworks were let off at the frame before.
+    had_fireworks: bool,
     /// The hour of the day at the frame before.
     hour: Option<f64>,
     /// When the bells last began to strike, in seconds of play, and how often each strikes.
@@ -184,7 +195,13 @@ fn dealt(salt: u64, which: u64, turn: f64, every_s: f64) -> (f64, SeededRng) {
 }
 
 impl Air {
-    pub(super) fn sound(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+    /// Sounds all of it. `standing` are the people who stand or sit near by, and where.
+    pub(super) fn sound(
+        &mut self,
+        scene: &SoundScene<'_>,
+        standing: &[(NetId, DVec3)],
+        mixer: &mut Mixer,
+    ) {
         let before_s = self.before_s.replace(scene.seconds);
         let under = matches!(
             scene.status.activity,
@@ -218,7 +235,7 @@ impl Air {
             }
             birds(scene, since, mixer);
         }
-        self.fireworks(scene, before_s, mixer);
+        self.fireworks(scene, before_s, standing, mixer);
         self.bells(scene, before_s, mixer);
         if scene.status.shaking_m_s > 0.0 {
             let recipe = Recipe::Quake;
@@ -273,7 +290,13 @@ impl Air {
     }
 
     /// Shells that burst since the frame before, as late as they are far.
-    fn fireworks(&mut self, scene: &SoundScene<'_>, before_s: Option<f64>, mixer: &mut Mixer) {
+    fn fireworks(
+        &mut self,
+        scene: &SoundScene<'_>,
+        before_s: Option<f64>,
+        standing: &[(NetId, DVec3)],
+        mixer: &mut Mixer,
+    ) {
         let status = scene.status;
         let on = status.has_fireworks.then_some(status.fireworks_of);
         self.display.note(on, scene.seconds);
@@ -281,8 +304,43 @@ impl Air {
             return;
         };
         let frame = LocalFrame::at(from);
+        let outdoors = |recipe: Recipe, at: DVec3| Sounding {
+            bus: AudioBus::Ambience,
+            ..Sounding::at(recipe, at)
+        };
+        for shell in self.display.launches(before_s, scene.seconds) {
+            let from = frame.to_world(shell.from.as_dvec3());
+            mixer.once(outdoors(Recipe::Mortar, from));
+            if shell.seed.is_multiple_of(WHISTLES_ONE_IN) {
+                let halfway = frame.to_world((shell.from + shell.at).as_dvec3() * 0.5);
+                mixer.once(outdoors(Recipe::ShellWhistle, halfway));
+            }
+        }
+        // The sparks crackle as they begin to go out.
+        let later = |seconds: f64| seconds - CRACKLES_AFTER_S;
+        for shell in self.display.bursts(later(before_s), later(scene.seconds)) {
+            let more_db = match shell.shape {
+                Shape::Glitter => 0.0,
+                Shape::Willow => WILLOW_DB,
+                Shape::Ball | Shape::Ring => continue,
+            };
+            let place = frame.to_world(shell.at.as_dvec3());
+            mixer.once(outdoors(Recipe::Crackle, place).louder(more_db));
+        }
+        let crowd = (standing.len() >= CROWD_FROM).then(|| {
+            let sum = (standing.iter()).fold(DVec3::ZERO, |sum, (_, at)| sum + *at);
+            sum / standing.len() as f64
+        });
+        let has_ended = std::mem::replace(&mut self.had_fireworks, status.has_fireworks)
+            && !status.has_fireworks;
+        if let Some(crowd) = crowd.filter(|_| has_ended) {
+            mixer.once(outdoors(Recipe::Cheer, crowd));
+        }
         for shell in self.display.bursts(before_s, scene.seconds) {
             let place = frame.to_world(shell.at.as_dvec3());
+            if let Some(crowd) = crowd.filter(|_| shell.seed.is_multiple_of(MARVELS_ONE_IN)) {
+                mixer.once(outdoors(Recipe::Ooh, crowd));
+            }
             // The larger one is, the deeper.
             let pitch = (FIREWORK_M / shell.reach_m).clamp(0.75, 1.3);
             mixer.once(Sounding {

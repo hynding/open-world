@@ -393,6 +393,7 @@ dependencies = [
 name = "ow-scenario"
 version = "0.1.0"
 dependencies = [
+ "ow-games",
  "ow-rules",
 ]
 
