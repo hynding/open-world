@@ -15,7 +15,7 @@ use crate::mesh::{
     BuiltMesh, FLOOR_LIFT_M, OPEN_DOOR, Site, WALL_THICKNESS_M, door_in_wall, is_reversed, linear,
     local_corners,
 };
-use crate::on_tops::on_top_of;
+use crate::on_tops::{on_top_of, read_on_top_of};
 use crate::own_walls::add_nave_inside;
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::ruin::is_fallen;
@@ -1393,7 +1393,11 @@ pub fn hall_looks(
                 site.world(at.0, at.1, level.floor_m + f64::from(up))
             };
             mesh.model(&piece.prop.solid(linear(piece.color, 1.0)), &place);
-            for (thing, color, [right, up, back]) in on_top_of(piece.prop, &mut rng) {
+            let on_it = match within.hall {
+                Hall::Library => read_on_top_of(piece.prop, &mut rng),
+                _ => on_top_of(piece.prop, &mut rng),
+            };
+            for (thing, color, [right, up, back]) in on_it {
                 let solid = thing.solid(linear(color, 1.0));
                 mesh.model(&solid, &|[x, y, z]| place([right + x, up + y, back + z]));
             }

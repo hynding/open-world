@@ -42,6 +42,14 @@ const LEFT: &[(Prop, [u8; 3])] = &[
     (Prop::FoldedNewspaper, [226, 222, 210]),
 ];
 
+/// What lies on tables where people read.
+const READ: &[(Prop, [u8; 3])] = &[
+    (Prop::ReadingGlassesOnBook, [62, 92, 78]),
+    (Prop::FoldedNewspaper, [226, 222, 210]),
+    (Prop::PensInAPot, [66, 98, 120]),
+    (Prop::ReadingGlassesOnBook, [132, 48, 44]),
+];
+
 /// The free parts of the top of a piece and what may lie there.
 fn spots(piece: Prop) -> (&'static [Spot], &'static [(Prop, [u8; 3])]) {
     match piece {
@@ -93,6 +101,16 @@ fn spots(piece: Prop) -> (&'static [Spot], &'static [(Prop, [u8; 3])]) {
 /// What lies on a piece of furniture, as `rng` draws it, to be put where the piece is.
 pub(crate) fn on_top_of(piece: Prop, rng: &mut SeededRng) -> Vec<OnTop> {
     let (spots, things) = spots(piece);
+    drawn(spots, things, rng)
+}
+
+/// What lies on a piece of furniture in a library, where nobody eats.
+pub(crate) fn read_on_top_of(piece: Prop, rng: &mut SeededRng) -> Vec<OnTop> {
+    drawn(spots(piece).0, READ, rng)
+}
+
+/// Some of `things` in `spots`.
+fn drawn(spots: &[Spot], things: &[(Prop, [u8; 3])], rng: &mut SeededRng) -> Vec<OnTop> {
     let mut found: Vec<OnTop> = Vec::new();
     for (at, [wide, deep]) in spots {
         let (is_wanted, first) = (rng.chance(SHARE), rng.index(things.len()));
@@ -190,5 +208,18 @@ mod tests {
         }
         assert!((180..300).contains(&count), "{count}");
         assert!(on_top_of(Prop::Couch, &mut rng).is_empty());
+    }
+
+    #[test]
+    fn nobody_eats_in_a_library() {
+        let mut rng = SeededRng::new(8);
+        let all = (0..200).flat_map(|_| read_on_top_of(Prop::TableForTwo, &mut rng));
+        let found: Vec<Prop> = all.map(|(thing, ..)| thing).collect();
+        assert!((180..300).contains(&found.len()), "{}", found.len());
+        assert!(
+            found
+                .iter()
+                .all(|thing| READ.iter().any(|(read, _)| read == thing))
+        );
     }
 }
