@@ -1,12 +1,15 @@
 //! The names of the models.
 
 use crate::models::{
-    attire, backyard, balls, building_site, burrows, children, civic, decor, dress, dwelling,
-    feast, fixtures, food, gadgets, gates, gear, harbor, home, house, kerb, larder, leisure,
-    living, machines, monuments, music, outdoors, pantry, parkland, pastimes, patio, pavement,
-    pier, play, porch, public, rooms, rooms_bath, rooms_play, rooms_show, rooms_work, sand,
-    serving, shed, shelf, sidewalk, site_kit, strand, street, sweets_and_drinks, tools, trade,
-    wear, wilds, workshop, workshop_kit, worktop, world_food, yard,
+    attire, backyard, balls, beach_service, building_site, burrows, children, civic, decor,
+    dockside, dress, dwelling, exercise, feast, fixtures, food, food_carts, fountains, gadgets,
+    gates, gear, harbor, home, house, kerb, larder, leisure, living, lounging, machines, monuments,
+    music, outdoors, pantry, parkland, pastimes, patio, pavement, pier, play, porch, public,
+    quayside, roadworks, rooms, rooms_bath, rooms_play, rooms_show, rooms_work, sand, sand_play,
+    sculptures, serving, shed, shelf, shiphouse, shore_finds, sidewalk, site_kit, smallcraft,
+    statues_beasts, statues_people, strand, street, street_posts, street_pots, street_seats,
+    sweets_and_drinks, tools, trade, trade_carts, wear, wilds, workshop, workshop_kit, worktop,
+    world_food, yard,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -1810,6 +1813,413 @@ props! {
     SphereSculpture "sphere-sculpture" (2.09, 2.5, 2.05) monuments::sphere_sculpture;
     /// Tall chess pieces on a board.
     GiantChess "giant-chess" (3.6, 1.28, 3.6) monuments::giant_chess;
+    // The fifth library.
+    /// A small sailing boat.
+    SailingDinghy "sailing-dinghy" (1.37, 4.67, 3.8) smallcraft::sailing_dinghy;
+    /// A fishing boat with a small cabin.
+    FishingSkiff "fishing-skiff" (2.16, 3.0, 5.02) smallcraft::fishing_skiff;
+    /// A pedal boat like a swan.
+    SwanPedalBoat "swan-pedal-boat" (1.55, 2.06, 3.23) smallcraft::swan_pedal_boat;
+    /// A long sea kayak.
+    SeaKayak "sea-kayak" (2.44, 0.49, 4.6) smallcraft::sea_kayak;
+    /// A rowing shell on trestles.
+    RacingShell "racing-shell" (4.74, 1.21, 5.81) smallcraft::racing_shell;
+    /// A rack of kayaks.
+    KayakRack "kayak-rack" (1.15, 2.0, 3.1) smallcraft::kayak_rack;
+    /// A boat on stands under a cover.
+    BoatOnStands "boat-on-stands" (2.83, 2.32, 5.37) smallcraft::boat_on_stands;
+    /// A boat trailer.
+    DinghyTrailer "dinghy-trailer" (1.66, 1.03, 3.7) smallcraft::dinghy_trailer;
+    /// A rack of paddles and life vests.
+    PaddleRack "paddle-rack" (1.7, 1.9, 0.7) smallcraft::paddle_rack;
+    /// A ladder for swimmers on a dock.
+    DockLadder "dock-ladder" (0.56, 1.84, 0.645) dockside::dock_ladder;
+    /// Steps to climb aboard.
+    DockSteps "dock-steps" (0.66, 1.54, 0.84) dockside::dock_steps;
+    /// A cart to take things to a boat.
+    DockCart "dock-cart" (0.94, 0.9, 1.53) dockside::dock_cart;
+    /// A rope coiled flat.
+    RopeMat "rope-mat" (1.02, 0.036, 0.862) dockside::rope_mat;
+    /// A rack of boat fenders.
+    BoatFenders "boat-fenders" (1.28, 0.973, 0.44) dockside::boat_fenders;
+    /// A table to clean fish on.
+    FishCleaningTable "fish-cleaning-table" (1.6, 1.38, 0.72) dockside::fish_cleaning_table;
+    /// A life ring on a post.
+    LifeRingPost "life-ring-post" (0.8, 1.77, 0.28) dockside::life_ring_post;
+    /// A water tap with a hose.
+    WaterHosePost "water-hose-post" (0.709, 1.04, 0.363) dockside::water_hose_post;
+    /// A fuel pump for boats.
+    FuelDockPump "fuel-dock-pump" (0.992, 1.62, 0.6) dockside::fuel_dock_pump;
+    /// A tank of live bait.
+    BaitTank "bait-tank" (1.3, 1.26, 1.2) dockside::bait_tank;
+    /// A scale to weigh a catch.
+    FishScale "fish-scale" (1.5, 2.36, 0.9) dockside::fish_scale;
+    /// A gate to a dock.
+    GangwayGate "gangway-gate" (2.0, 2.73, 0.12) dockside::gangway_gate;
+    /// A pile with a pelican.
+    MooringPile "mooring-pile" (0.414, 2.69, 0.835) dockside::mooring_pile;
+    /// A small crane on a quay.
+    QuayCrane "quay-crane" (1.3, 4.21, 3.51) quayside::quay_crane;
+    /// A hoist that lifts boats out of the water.
+    BoatHoist "boat-hoist" (4.68, 4.31, 4.7) quayside::boat_hoist;
+    /// A stack of lobster traps.
+    LobsterTrapStack "lobster-trap-stack" (1.19, 1.35, 0.92) quayside::lobster_trap_stack;
+    /// A heap of net floats.
+    BuoyHeap "buoy-heap" (1.32, 0.831, 1.14) quayside::buoy_heap;
+    /// A large ship's propeller.
+    GiantPropeller "giant-propeller" (1.99, 2.35, 0.8) quayside::giant_propeller;
+    /// A heap of anchor chain.
+    ChainHeap "chain-heap" (1.22, 0.523, 1.25) quayside::chain_heap;
+    /// A marker of a channel.
+    ChannelMarker "channel-marker" (0.95, 3.27, 0.407) quayside::channel_marker;
+    /// A small harbor light.
+    HarborLight "harbor-light" (2.5, 5.69, 2.5) quayside::harbor_light;
+    /// A hut that sells boat trips.
+    TicketHut "ticket-hut" (2.8, 2.75, 2.3) quayside::ticket_hut;
+    /// Nets hung up to dry.
+    NetRack "net-rack" (3.0, 2.02, 1.08) quayside::net_rack;
+    /// Sails rolled up on a rack.
+    SailRack "sail-rack" (2.65, 1.4, 0.63) quayside::sail_rack;
+    /// A board with the tides.
+    TideBoard "tide-board" (1.61, 2.37, 0.4) quayside::tide_board;
+    /// Baskets of oysters.
+    OysterBaskets "oyster-baskets" (1.2, 0.736, 0.61) quayside::oyster_baskets;
+    /// A barrel full of ropes.
+    RopeBarrel "rope-barrel" (0.944, 0.915, 0.692) quayside::rope_barrel;
+    /// A stone with an iron ring.
+    MooringRingStone "mooring-ring-stone" (1.07, 0.734, 0.965) quayside::mooring_ring_stone;
+    /// A bell on a frame.
+    HarborBell "harbor-bell" (1.4, 2.05, 0.8) quayside::harbor_bell;
+    /// Fish hung up to dry.
+    FishDryingRack "fish-drying-rack" (2.04, 1.76, 0.867) quayside::fish_drying_rack;
+    /// A mast with signal flags.
+    SignalMast "signal-mast" (3.09, 5.88, 0.68) quayside::signal_mast;
+    /// A ship's bell on a stand.
+    ShipBell "ship-bell" (0.24, 0.35, 0.18) shiphouse::ship_bell;
+    /// A sextant.
+    Sextant "sextant" (0.3, 0.312, 0.16) shiphouse::sextant;
+    /// A ship's compass in a box.
+    CompassBox "compass-box" (0.22, 0.309, 0.269) shiphouse::compass_box;
+    /// A ship in a bottle.
+    ShipInABottle "ship-in-a-bottle" (0.372, 0.161, 0.127) shiphouse::ship_in_a_bottle;
+    /// A large fish on a board.
+    MountedFish "mounted-fish" (1.27, 0.56, 0.171) shiphouse::mounted_fish;
+    /// Rolled sea charts.
+    SeaChart "sea-chart" (0.634, 0.076, 0.49) shiphouse::sea_chart;
+    /// A barometer.
+    Barometer "barometer" (0.24, 0.509, 0.086) shiphouse::barometer;
+    /// A yellow rain hat.
+    OilSkinHat "oil-skin-hat" (0.4, 0.172, 0.499) shiphouse::oil_skin_hat;
+    /// A life jacket.
+    LifeJacket "life-jacket" (0.5, 0.56, 0.264) shiphouse::life_jacket;
+    /// Two loungers under a parasol.
+    LoungerPair "lounger-pair" (2.57, 2.5, 2.7) lounging::lounger_pair;
+    /// A cabana with curtains.
+    BeachCabana "beach-cabana" (2.21, 2.75, 2.0) lounging::beach_cabana;
+    /// A parasol of straw.
+    StrawParasol "straw-parasol" (2.8, 2.83, 2.8) lounging::straw_parasol;
+    /// A wicker beach chair with a hood.
+    HoodedBeachChair "hooded-beach-chair" (1.29, 1.71, 1.14) lounging::hooded_beach_chair;
+    /// A low beach chair.
+    LowBeachChair "low-beach-chair" (0.62, 0.85, 0.832) lounging::low_beach_chair;
+    /// A towel with a bag and a book.
+    TowelAndBag "towel-and-bag" (1.3, 0.489, 1.8) lounging::towel_and_bag;
+    /// A sail for shade on poles.
+    SunShelter "sun-shelter" (4.76, 2.21, 3.86) lounging::sun_shelter;
+    /// An air bed for the water.
+    AirBed "air-bed" (0.75, 0.226, 1.8) lounging::air_bed;
+    /// A swim ring like a flamingo.
+    SwimRing "swim-ring" (1.18, 1.09, 1.54) lounging::swim_ring;
+    /// A great castle of sand.
+    SandCastleLarge "sand-castle-large" (1.85, 1.78, 1.82) sand_play::sand_castle_large;
+    /// Two dolphins of sand.
+    SandDolphins "sand-dolphins" (1.92, 0.495, 1.76) sand_play::sand_dolphins;
+    /// Boards to throw bean bags at.
+    BeanBagBoards "bean-bag-boards" (0.784, 0.343, 4.38) sand_play::bean_bag_boards;
+    /// A small round net to bounce a ball on.
+    BounceNet "bounce-net" (1.08, 0.388, 1.04) sand_play::bounce_net;
+    /// Paddles and a ball.
+    PaddleBallSet "paddle-ball-set" (0.525, 0.07, 0.436) sand_play::paddle_ball_set;
+    /// A goal for beach soccer.
+    BeachGoal "beach-goal" (3.0, 1.85, 1.18) sand_play::beach_goal;
+    /// Pegs to throw rings at.
+    RingToss "ring-toss" (0.898, 0.386, 0.848) sand_play::ring_toss;
+    /// A sled to slide down dunes.
+    SandSled "sand-sled" (0.607, 0.21, 1.59) sand_play::sand_sled;
+    /// A rack of surfboards.
+    SurfboardRack "surfboard-rack" (2.3, 2.49, 0.9) beach_service::surfboard_rack;
+    /// A rescue board on a stand.
+    RescueBoard "rescue-board" (0.846, 0.837, 3.1) beach_service::rescue_board;
+    /// Flags that tell of the surf.
+    WarningFlags "warning-flags" (1.1, 3.48, 0.48) beach_service::warning_flags;
+    /// A sign that tells of currents.
+    RipCurrentSign "rip-current-sign" (1.1, 1.82, 0.126) beach_service::rip_current_sign;
+    /// A tap to wash sand off feet.
+    FootWash "foot-wash" (1.5, 0.92, 1.5) beach_service::foot_wash;
+    /// Two huts to change in.
+    ChangingHut "changing-hut" (3.01, 2.56, 1.6) beach_service::changing_hut;
+    /// A wheelchair for sand.
+    SandWheelchair "sand-wheelchair" (1.1, 1.02, 1.38) beach_service::sand_wheelchair;
+    /// A wagon with things for the beach.
+    BeachWagon "beach-wagon" (0.776, 1.11, 1.56) beach_service::beach_wagon;
+    /// Wetsuits hung up to dry.
+    WetsuitRail "wetsuit-rail" (2.0, 1.87, 0.64) beach_service::wetsuit_rail;
+    /// A ring of concrete for a beach fire.
+    BeachFireRing "beach-fire-ring" (1.5, 0.457, 1.5) beach_service::beach_fire_ring;
+    /// A snack bar on the beach.
+    BeachSnackBar "beach-snack-bar" (3.5, 3.25, 2.93) beach_service::beach_snack_bar;
+    /// A fence that holds the sand.
+    SandFence "sand-fence" (3.0, 1.27, 0.073) beach_service::sand_fence;
+    /// A mat to walk over the sand on.
+    BoardwalkMat "boardwalk-mat" (1.51, 0.395, 3.32) beach_service::boardwalk_mat;
+    /// A tractor that cleans the sand.
+    BeachTractor "beach-tractor" (1.9, 2.59, 4.34) beach_service::beach_tractor;
+    /// Painted drums for litter.
+    BeachBins "beach-bins" (1.34, 1.45, 0.611) beach_service::beach_bins;
+    /// A first aid hut.
+    FirstAidHut "first-aid-hut" (2.36, 2.82, 2.1) beach_service::first_aid_hut;
+    /// Lockers for swimmers.
+    BeachLockerWall "beach-locker-wall" (2.0, 1.89, 0.75) beach_service::beach_locker_wall;
+    /// Rings to swing along.
+    HangingRings "hanging-rings" (4.3, 3.27, 1.9) exercise::hanging_rings;
+    /// Parallel bars.
+    ParallelBars "parallel-bars" (0.76, 1.38, 2.6) exercise::parallel_bars;
+    /// Three bars to pull up on.
+    HighBars "high-bars" (3.73, 2.56, 0.28) exercise::high_bars;
+    /// Ropes to climb.
+    ClimbingRopeFrame "climbing-rope-frame" (2.8, 3.43, 1.93) exercise::climbing_rope_frame;
+    /// A low beam to walk along.
+    BalanceBeam "balance-beam" (3.2, 0.41, 0.6) exercise::balance_beam;
+    /// A bench to do sit-ups on.
+    SitUpBench "sit-up-bench" (0.6, 0.984, 1.6) exercise::sit_up_bench;
+    /// Posts to step from one to the next.
+    StepPosts "step-posts" (2.97, 0.627, 0.968) exercise::step_posts;
+    /// A rowing machine outdoors.
+    OutdoorRower "outdoor-rower" (0.664, 1.43, 1.57) exercise::outdoor_rower;
+    /// A post with wheels to stretch arms.
+    StretchPost "stretch-post" (1.72, 1.85, 0.46) exercise::stretch_post;
+    /// A sand dollar.
+    SandDollar "sand-dollar" (0.08, 0.012, 0.079) shore_finds::sand_dollar;
+    /// A sea urchin.
+    SeaUrchin "sea-urchin" (0.16, 0.096, 0.16) shore_finds::sea_urchin;
+    /// The shell of a crab.
+    CrabShell "crab-shell" (0.221, 0.05, 0.177) shore_finds::crab_shell;
+    /// A jellyfish on the sand.
+    StrandedJellyfish "stranded-jellyfish" (0.643, 0.07, 0.634) shore_finds::stranded_jellyfish;
+    /// A branch of coral.
+    CoralBranch "coral-branch" (0.209, 0.201, 0.139) shore_finds::coral_branch;
+    /// A rock with mussels and anemones.
+    TidePoolRock "tide-pool-rock" (1.43, 0.589, 1.17) shore_finds::tide_pool_rock;
+    /// Grass on a small dune.
+    DuneGrass "dune-grass" (1.33, 0.97, 1.14) shore_finds::dune_grass;
+    /// Ice plant in flower.
+    IcePlant "ice-plant" (1.19, 0.135, 1.27) shore_finds::ice_plant;
+    /// Pieces of sea glass.
+    SeaGlass "sea-glass" (0.156, 0.014, 0.118) shore_finds::sea_glass;
+    /// A statue of a surfer.
+    SurferStatue "surfer-statue" (2.28, 2.56, 1.3) statues_people::surfer_statue;
+    /// A statue of a fisherman.
+    FishermanStatue "fisherman-statue" (1.3, 3.31, 1.61) statues_people::fisherman_statue;
+    /// A bench with somebody reading, in bronze.
+    ReadingStatue "reading-statue" (1.9, 1.45, 1.0) statues_people::reading_statue;
+    /// A statue of a dancer.
+    DancerStatue "dancer-statue" (1.29, 3.0, 1.35) statues_people::dancer_statue;
+    /// An angel of stone.
+    AngelStatue "angel-statue" (1.7, 3.05, 1.1) statues_people::angel_statue;
+    /// A statue of a sea captain.
+    ExplorerStatue "explorer-statue" (1.3, 3.16, 1.49) statues_people::explorer_statue;
+    /// A statue of a guitar player.
+    MusicianStatue "musician-statue" (1.53, 1.75, 1.5) statues_people::musician_statue;
+    /// A statue of a runner.
+    RunnerStatue "runner-statue" (1.8, 2.31, 1.1) statues_people::runner_statue;
+    /// Leaping dolphins in bronze.
+    DolphinStatue "dolphin-statue" (1.7, 2.26, 1.7) statues_beasts::dolphin_statue;
+    /// A sea lion in bronze.
+    SeaLionStatue "sea-lion-statue" (1.38, 1.83, 1.85) statues_beasts::sea_lion_statue;
+    /// A pelican in bronze.
+    PelicanStatue "pelican-statue" (0.9, 2.1, 1.27) statues_beasts::pelican_statue;
+    /// A bear in bronze.
+    BearStatue "bear-statue" (1.4, 1.87, 2.54) statues_beasts::bear_statue;
+    /// An eagle on a column.
+    EagleStatue "eagle-statue" (2.24, 3.27, 1.11) statues_beasts::eagle_statue;
+    /// A stag in bronze.
+    DeerStatue "deer-statue" (1.1, 2.81, 1.9) statues_beasts::deer_statue;
+    /// An elephant of stone.
+    ElephantStatue "elephant-statue" (1.33, 2.05, 2.55) statues_beasts::elephant_statue;
+    /// A great tortoise in bronze.
+    TortoiseStatue "tortoise-statue" (1.11, 0.835, 1.69) statues_beasts::tortoise_statue;
+    /// An owl carved from a trunk.
+    OwlPost "owl-post" (0.71, 1.95, 0.715) statues_beasts::owl_post;
+    /// A sculpture of three sails.
+    SailSculpture "sail-sculpture" (2.3, 4.63, 2.2) sculptures::sail_sculpture;
+    /// A sculpture of a wave.
+    WaveSculpture "wave-sculpture" (2.6, 1.46, 1.1) sculptures::wave_sculpture;
+    /// A leaning arch of steel.
+    ArchSculpture "arch-sculpture" (3.3, 3.19, 1.3) sculptures::arch_sculpture;
+    /// A sculpture of stacked cubes.
+    CubeSculpture "cube-sculpture" (1.6, 2.65, 1.6) sculptures::cube_sculpture;
+    /// A spiral of steel.
+    SpiralSculpture "spiral-sculpture" (1.9, 3.62, 1.9) sculptures::spiral_sculpture;
+    /// A knot of stone.
+    KnotSculpture "knot-sculpture" (1.64, 2.35, 1.2) sculptures::knot_sculpture;
+    /// Great stones, one on another.
+    BalancedStones "balanced-stones" (1.24, 2.56, 1.04) sculptures::balanced_stones;
+    /// A tall flower of steel.
+    SteelFlower "steel-flower" (1.52, 3.35, 1.13) sculptures::steel_flower;
+    /// A wheel that turns in the wind.
+    WindSpinner "wind-spinner" (1.7, 3.29, 0.8) sculptures::wind_spinner;
+    /// A fountain with a dolphin.
+    DolphinFountain "dolphin-fountain" (3.16, 1.62, 3.13) fountains::dolphin_fountain;
+    /// Jets of water out of the ground.
+    GroundJets "ground-jets" (3.0, 1.83, 3.0) fountains::ground_jets;
+    /// A fountain with a lion's head.
+    WallFountain "wall-fountain" (1.8, 2.26, 1.14) fountains::wall_fountain;
+    /// A ball of stone that water turns.
+    BallFountain "ball-fountain" (2.0, 1.5, 2.0) fountains::ball_fountain;
+    /// A wall with names cut in it.
+    MemorialWall "memorial-wall" (3.2, 2.05, 1.0) fountains::memorial_wall;
+    /// A round gate of stone.
+    MoonGate "moon-gate" (3.1, 2.82, 0.7) fountains::moon_gate;
+    /// A lantern of stone.
+    StoneLantern "stone-lantern" (0.84, 1.7, 0.728) fountains::stone_lantern;
+    /// A winding bench in mosaic.
+    MosaicBench "mosaic-bench" (3.54, 0.86, 1.26) fountains::mosaic_bench;
+    /// An ice cream cart.
+    IceCreamCart "ice-cream-cart" (2.0, 2.35, 2.1) food_carts::ice_cream_cart;
+    /// A cart of fruit.
+    FruitCart "fruit-cart" (2.0, 2.3, 1.3) food_carts::fruit_cart;
+    /// A coffee cart.
+    CoffeeCart "coffee-cart" (1.8, 2.44, 1.2) food_carts::coffee_cart;
+    /// A pretzel cart.
+    PretzelCart "pretzel-cart" (1.28, 1.81, 0.84) food_carts::pretzel_cart;
+    /// A cart that presses oranges.
+    JuiceCart "juice-cart" (1.6, 2.22, 0.826) food_carts::juice_cart;
+    /// A cart of roasted corn.
+    CornCart "corn-cart" (1.9, 2.3, 2.0) food_carts::corn_cart;
+    /// A cotton candy cart.
+    CottonCandyCart "cotton-candy-cart" (1.2, 2.15, 1.09) food_carts::cotton_candy_cart;
+    /// A taco stand.
+    TacoStand "taco-stand" (2.3, 2.5, 1.5) food_carts::taco_stand;
+    /// A lemonade stand.
+    LemonadeStand "lemonade-stand" (1.4, 2.13, 0.62) food_carts::lemonade_stand;
+    /// A cart of souvenirs.
+    SouvenirCart "souvenir-cart" (1.8, 2.35, 1.2) trade_carts::souvenir_cart;
+    /// A cart of hats and sunglasses.
+    HatCart "hat-cart" (1.4, 2.07, 0.773) trade_carts::hat_cart;
+    /// A cart of old books.
+    BookCart "book-cart" (1.62, 1.62, 0.9) trade_carts::book_cart;
+    /// The stand of a portrait painter.
+    PaintersStand "painters-stand" (2.13, 1.76, 0.914) trade_carts::painters_stand;
+    /// A stand of shirts.
+    ShirtStand "shirt-stand" (2.3, 2.6, 1.5) trade_carts::shirt_stand;
+    /// A stall of potted plants.
+    PlantStall "plant-stall" (1.8, 1.34, 0.96) trade_carts::plant_stall;
+    /// A small robot that brings things.
+    DeliveryRobot "delivery-robot" (0.626, 1.3, 0.84) trade_carts::delivery_robot;
+    /// A bike that carries things.
+    CargoBike "cargo-bike" (0.65, 1.06, 2.64) trade_carts::cargo_bike;
+    /// A bike taxi.
+    Pedicab "pedicab" (1.18, 1.88, 2.5) trade_carts::pedicab;
+    /// A street sweeper's cart.
+    SweepersCart "sweepers-cart" (1.32, 1.83, 0.616) trade_carts::sweepers_cart;
+    /// A hand truck with boxes.
+    HandTruck "hand-truck" (0.586, 1.31, 0.623) trade_carts::hand_truck;
+    /// A mobility scooter.
+    MobilityScooter "mobility-scooter" (0.706, 1.16, 1.3) trade_carts::mobility_scooter;
+    /// A stroller.
+    Stroller "stroller" (0.586, 1.02, 0.98) trade_carts::stroller;
+    /// A shopping bag on wheels.
+    ShoppingTrolleyBag "shopping-trolley-bag" (0.441, 1.0, 0.39) trade_carts::shopping_trolley_bag;
+    /// A curved bench.
+    CurvedBench "curved-bench" (2.58, 0.472, 0.828) street_seats::curved_bench;
+    /// A bench that swings from a frame.
+    SwingBench "swing-bench" (2.39, 2.21, 1.28) street_seats::swing_bench;
+    /// A bench with arms of iron.
+    IronBench "iron-bench" (1.69, 0.966, 0.703) street_seats::iron_bench;
+    /// A bench that charges phones.
+    ChargingBench "charging-bench" (1.8, 0.518, 0.5) street_seats::charging_bench;
+    /// A small deck with seats and plants.
+    StreetDeck "street-deck" (3.8, 0.88, 1.8) street_seats::street_deck;
+    /// A ping-pong table of stone.
+    StonePingPong "stone-ping-pong" (2.74, 0.915, 1.6) street_seats::stone_ping_pong;
+    /// A painted piano for everyone.
+    StreetPiano "street-piano" (1.52, 1.25, 1.26) street_seats::street_piano;
+    /// Round seats of stone.
+    StoneSeats "stone-seats" (2.31, 0.5, 1.36) street_seats::stone_seats;
+    /// A bike pump for everyone.
+    BikePump "bike-pump" (0.482, 1.2, 0.4) street_seats::bike_pump;
+    /// A palm in a large pot.
+    PottedPalm "potted-palm" (1.98, 2.17, 1.96) street_pots::potted_palm;
+    /// An olive tree in a pot.
+    PottedOlive "potted-olive" (1.19, 2.12, 1.11) street_pots::potted_olive;
+    /// An orange tree in a white tub.
+    PottedOrangeTree "potted-orange-tree" (0.89, 1.98, 0.936) street_pots::potted_orange_tree;
+    /// A clipped box tree in a pot.
+    ClippedBoxPot "clipped-box-pot" (0.536, 1.7, 0.532) street_pots::clipped_box_pot;
+    /// Bougainvillea in a pot.
+    BougainvilleaPot "bougainvillea-pot" (0.925, 1.77, 0.702) street_pots::bougainvillea_pot;
+    /// Birds of paradise in a pot.
+    ParadiseFlowerPot "paradise-flower-pot" (1.2, 1.5, 1.11) street_pots::paradise_flower_pot;
+    /// A trough of agaves.
+    AgaveTrough "agave-trough" (1.6, 0.992, 0.635) street_pots::agave_trough;
+    /// A bowl of succulents.
+    SucculentBowl "succulent-bowl" (0.88, 0.351, 0.867) street_pots::succulent_bowl;
+    /// A box of lavender.
+    LavenderBox "lavender-box" (1.12, 0.91, 0.46) street_pots::lavender_box;
+    /// A post with hanging flowers.
+    HangingBaskets "hanging-baskets" (1.63, 3.2, 0.539) street_posts::hanging_baskets;
+    /// A post with banners.
+    BannerPost "banner-post" (1.44, 4.36, 0.32) street_posts::banner_post;
+    /// Posts with chains between them.
+    ChainedPosts "chained-posts" (2.82, 0.955, 0.22) street_posts::chained_posts;
+    /// A post that fills water bottles.
+    WaterRefillPost "water-refill-post" (0.69, 1.3, 0.377) street_posts::water_refill_post;
+    /// Three bins for sorting.
+    SortingBins "sorting-bins" (1.49, 1.09, 0.53) street_posts::sorting_bins;
+    /// A post for cigarette ends.
+    AshPost "ash-post" (0.34, 1.22, 0.34) street_posts::ash_post;
+    /// An arch that sprays cool mist.
+    MistArch "mist-arch" (2.6, 2.55, 0.6) street_posts::mist_arch;
+    /// A mirror on a post at a corner.
+    CornerMirror "corner-mirror" (0.8, 2.74, 0.338) street_posts::corner_mirror;
+    /// A sign that shows how fast you go.
+    SpeedDisplay "speed-display" (0.75, 3.2, 0.35) street_posts::speed_display;
+    /// A button for crossing the street.
+    CrossingButton "crossing-button" (0.2, 1.38, 0.23) street_posts::crossing_button;
+    /// A stand for parking cars for guests.
+    ValetStand "valet-stand" (1.9, 2.3, 2.0) street_posts::valet_stand;
+    /// A stand where guests are greeted.
+    HostsStand "hosts-stand" (0.66, 1.48, 0.45) street_posts::hosts_stand;
+    /// A case with the menu outside.
+    MenuCase "menu-case" (0.52, 1.62, 0.4) street_posts::menu_case;
+    /// A rail with flowers round a patio.
+    PatioRail "patio-rail" (2.18, 1.07, 0.395) street_posts::patio_rail;
+    /// A sign where cabs wait.
+    CabRankSign "cab-rank-sign" (0.62, 2.75, 0.28) street_posts::cab_rank_sign;
+    /// A pillar that shows the way.
+    WayPillar "way-pillar" (0.7, 2.35, 0.35) street_posts::way_pillar;
+    /// A tall sign at a stop.
+    TramTotem "tram-totem" (0.56, 3.0, 0.4) street_posts::tram_totem;
+    /// A guard round the trunk of a tree.
+    TrunkGuard "trunk-guard" (0.717, 1.55, 0.736) street_posts::trunk_guard;
+    /// A metal rail for crowds.
+    CrowdRail "crowd-rail" (2.14, 1.09, 0.6) roadworks::crowd_rail;
+    /// A plastic barrier filled with water.
+    WaterBarrier "water-barrier" (1.58, 0.91, 0.51) roadworks::water_barrier;
+    /// Steel plates over a trench.
+    RoadPlates "road-plates" (2.48, 0.057, 1.83) roadworks::road_plates;
+    /// A guard round an open manhole.
+    HoleGuard "hole-guard" (1.71, 1.05, 1.04) roadworks::hole_guard;
+    /// A striped drum for the road.
+    TrafficDrum "traffic-drum" (0.72, 1.06, 0.72) roadworks::traffic_drum;
+    /// A sign for a way round.
+    DetourSign "detour-sign" (1.15, 1.31, 0.688) roadworks::detour_sign;
+    /// A sign for works ahead.
+    RoadworksSign "roadworks-sign" (1.3, 2.26, 0.87) roadworks::roadworks_sign;
+    /// A traffic light on wheels.
+    RoadLightTrailer "road-light-trailer" (1.15, 2.98, 1.55) roadworks::road_light_trailer;
+    /// A pile of traffic cones.
+    ConePile "cone-pile" (0.887, 1.02, 0.47) roadworks::cone_pile;
 }
 
 impl Prop {

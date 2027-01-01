@@ -60,7 +60,7 @@ const SMALL_COLOR: [[f32; 3]; 5] = [
 /// What is whole enough to be looked at: how often a piece of wood, a tangle of kelp or a small
 /// thing is one of these, as a share of them, and its main colour, linear.
 type Find = (Left, f64, Prop, [f32; 3]);
-const FINDS: [Find; 7] = [
+const FINDS: [Find; 13] = [
     (Left::Wood, 0.35, Prop::Driftwood, [0.45, 0.38, 0.3]),
     (Left::Kelp, 0.05, Prop::KelpHeap, [0.16, 0.13, 0.03]),
     (Left::Small, 0.07, Prop::SeaShells, [0.75, 0.55, 0.42]),
@@ -68,6 +68,12 @@ const FINDS: [Find; 7] = [
     (Left::Small, 0.025, Prop::Conch, [0.8, 0.5, 0.38]),
     (Left::Small, 0.006, Prop::GlassFloats, [0.05, 0.4, 0.32]),
     (Left::Small, 0.004, Prop::BottleMessage, [0.1, 0.3, 0.16]),
+    (Left::Small, 0.03, Prop::SandDollar, [0.62, 0.57, 0.48]),
+    (Left::Small, 0.02, Prop::SeaUrchin, [0.3, 0.12, 0.3]),
+    (Left::Small, 0.03, Prop::CrabShell, [0.6, 0.2, 0.06]),
+    (Left::Small, 0.02, Prop::SeaGlass, [0.1, 0.45, 0.35]),
+    (Left::Small, 0.008, Prop::CoralBranch, [0.7, 0.35, 0.28]),
+    (Left::Kelp, 0.01, Prop::StrandedJellyfish, [0.5, 0.45, 0.55]),
 ];
 /// The least and the most of its size such a thing has.
 const FIND_SIZE: (f64, f64) = (0.7, 1.05);

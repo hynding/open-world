@@ -569,3 +569,6 @@ core crate, and any exception to the engineering standards.
 | [1290](1290-a-fourth-library-of-models-and-a-second-page-of-themes.md) | A fourth library of models, and a second page of themes |
 | [1291](1291-yards-have-things-of-their-own.md) | Yards have things of their own |
 | [1292](1292-building-sites-rooms-and-the-tide-line-hold-more.md) | Building sites, rooms and the tide line hold more |
+| [1360](1360-a-fifth-library-of-models.md) | A fifth library of models, for harbors, beaches and streets |
+| [1361](1361-what-stands-on-docks-follows-from-the-dock.md) | What stands on docks follows from the dock |
+| [1362](1362-more-stands-along-streets-and-by-works.md) | More stands along streets and by building sites |

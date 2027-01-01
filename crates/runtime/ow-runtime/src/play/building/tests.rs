@@ -857,8 +857,10 @@ fn things_are_found_by_what_they_are_called() {
         let is_there = found.contains(&wanted);
         assert_eq!(is_there, !wanted.is_empty(), "{words}: {found:?}");
     }
-    // A group answers for all that is in it.
-    assert!(found("harbor", Language::English).len() > 3);
+    // What is called so comes first, then all that is in a group called so.
+    let harbor = found("harbor", Language::English);
+    assert_eq!(harbor.first(), Some(&"harbor-light"), "{harbor:?}");
+    assert!(harbor.contains(&"crab-pot"), "{harbor:?}");
 
     player.builder.page = None;
     player.builder.have_typed(TypedFor::Thing);

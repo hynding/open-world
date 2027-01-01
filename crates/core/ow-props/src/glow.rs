@@ -61,6 +61,9 @@ impl Prop {
                 | Self::BrickOven
                 | Self::CampfireRing
                 | Self::BirthdayCake
+                | Self::HarborLight
+                | Self::StoneLantern
+                | Self::RoadLightTrailer
         )
     }
 
@@ -88,7 +91,10 @@ impl Prop {
             | Self::CarCharger
             | Self::AdvertTotem
             | Self::GasLamp
-            | Self::ClockTower => face == GLOW,
+            | Self::ClockTower
+            | Self::HarborLight
+            | Self::StoneLantern
+            | Self::RoadLightTrailer => face == GLOW,
             Self::LavaLamp => face == LAVA,
             Self::Fireplace
             | Self::WoodStove

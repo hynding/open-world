@@ -10,7 +10,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 21;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 23;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -26,7 +26,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 21;
 /// shape of trees, and versions before 18 no public building that can be walked into, and versions before 19
 /// do not say which railways trains run on, nor where they stop and cross streets, and versions before 20
 /// not how streets fall from their middle to their gutters, nor which go round a roundabout, and versions
-/// before 21 nothing that stands in yards, in parks and on building sites.
+/// before 21 nothing that stands in yards, in parks and on building sites, and versions before 23
+/// nothing of what stands on beaches and quays, nor more than a few statues and no carts.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -1810,17 +1811,17 @@ pub(crate) mod tests {
         let mut bytes = tile.encode();
         // Version 1 is the same bytes without the counts of places, of roads
         // there is more to say of, of what stands along them and of barriers,
-        // poles and wires, and says 1 where version 21 says 21.
-        assert_eq!(bytes[4], 21);
+        // poles and wires, and says 1 where version 23 says 23.
+        assert_eq!(bytes[4], 23);
         bytes[4] = 1;
         assert_eq!(bytes.split_off(bytes.len() - 10), [0; 10]);
         let back = BuiltTile::decode(&bytes).unwrap();
         assert!(back.places.is_empty());
         assert_eq!(back.buildings.len(), 1);
-        bytes[4] = 22;
+        bytes[4] = 24;
         assert!(matches!(
             BuiltTile::decode(&bytes),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(22)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(24)))
         ));
     }
 
@@ -1946,10 +1947,10 @@ pub(crate) mod tests {
             assert!(BuiltTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
         }
         let mut wrong_version = bytes.clone();
-        wrong_version[4] = 22;
+        wrong_version[4] = 24;
         assert!(matches!(
             BuiltTile::decode(&wrong_version),
-            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(22)))
+            Err(BuiltTileError::Wire(WireError::UnsupportedVersion(24)))
         ));
         // A count far larger than the bytes that follow must not allocate.
         let mut huge = bytes[..7].to_vec();
