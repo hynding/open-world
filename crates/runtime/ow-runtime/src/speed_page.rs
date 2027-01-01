@@ -23,9 +23,15 @@ const TOP_PX: f32 = 72.0;
 /// How far it is moved from the right edge on a screen that is wide enough, to leave the map
 /// there free, and from which width on, in logical pixels.
 const BESIDE_MAP_PX: f32 = 190.0;
-const WIDE_PX: f32 = 900.0;
+const WIDE_PX: f32 = 1_200.0;
 /// What is left free below it, for the names of who made the data.
 const BELOW_PX: f32 = 64.0;
+/// And on a wide screen, where it would stand on what can be done here and on the player's
+/// health.
+const BELOW_WIDE_PX: f32 = 146.0;
+/// And on a narrower one that is high enough for it, where the map is below it.
+const BELOW_MAP_PX: f32 = 236.0;
+const HIGH_PX: f32 = 480.0;
 /// How wide the two columns of numbers are, and the least for the words.
 const COLUMN_PX: f32 = 56.0;
 const WORDS_PX: f32 = 190.0;
@@ -333,16 +339,19 @@ impl SpeedPage {
         let dots = viewport.scale_factor.max(0.1);
         let high_px = viewport.height_px as f32 / dots;
         let is_wide = viewport.width_px as f32 / dots >= WIDE_PX * text_scale.max(1.0);
-        let beside_px = if is_wide {
-            BESIDE_MAP_PX * text_scale.max(1.0)
+        let (beside_px, below_px) = if is_wide {
+            let scale = text_scale.max(1.0);
+            (BESIDE_MAP_PX * scale, BELOW_WIDE_PX * scale)
+        } else if high_px >= HIGH_PX * text_scale.max(1.0) {
+            (0.0, BELOW_MAP_PX * text_scale.max(1.0))
         } else {
-            0.0
+            (0.0, BELOW_PX)
         };
         // It has to be read beside the game, so it grows by half of what the other words do.
         let scale = 1.0 + (text_scale - 1.0) * 0.5;
         let (line_px, letter_px) = (LINE_PX * scale, LETTER_PX * scale);
         let top_px = TOP_PX * text_scale.max(1.0);
-        let most = ((high_px - top_px - BELOW_PX) / line_px).max(3.0) as usize;
+        let most = ((high_px - top_px - below_px) / line_px).max(3.0) as usize;
         let lines = that_fit(lines(&client, health, &drawn, &fineness), most);
         let column_px = COLUMN_PX * scale;
         self.widgets.clear();
@@ -490,7 +499,7 @@ mod tests {
         let mut page = SpeedPage::default();
         let interpreter = Interpreter::default();
         let mut told = 0;
-        for (width_px, height_px) in [(1280, 720), (740, 360)] {
+        for (width_px, height_px) in [(1280, 720), (960, 540), (740, 360)] {
             let viewport = Viewport {
                 width_px,
                 height_px,
@@ -516,7 +525,7 @@ mod tests {
                 assert!(shown.iter().all(|placed| placed.offset_px[0] > -half_px));
             }
         }
-        assert_eq!(told, 4);
+        assert_eq!(told, 6);
     }
 
     #[test]
