@@ -681,11 +681,11 @@ mod tests {
         assert_eq!(save.damage.len(), 2);
         // Written again it differs in its version and in saying that there are no missions, as it keeps no
         // vehicle.
-        let again = save.encode();
+        let again = without_dirt(&save);
         let after_version = SAVE_MAGIC.len() + size_of::<u32>();
         let after_all = again.len() - MISSION_BYTES;
         assert_eq!(again[after_version..after_all], bytes[after_version..]);
-        assert_eq!(SaveGame::decode(&again).unwrap(), save);
+        assert_eq!(SaveGame::decode(&save.encode()).unwrap(), save);
     }
 
     fn sample() -> SaveGame {

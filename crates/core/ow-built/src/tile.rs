@@ -1713,7 +1713,7 @@ impl BuiltTile {
             for _ in 0..r.count(2)? {
                 let between = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
                 let code = r.u8()?;
-                let marks = if version >= 46 {
+                let marks = if version >= 28 {
                     code & (WITH_COURTS | ON_STILTS)
                 } else {
                     0
