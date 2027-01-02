@@ -1069,8 +1069,11 @@ impl EarthViewer {
             sea_level_m: 0.0,
             tide_before: RefCell::default(),
             wet: 0.0,
-            flora: FloraLayer::new(config.climate.clone())
-                .keeping_clear(config.beach_kept_clear.clone()),
+            flora: FloraLayer::new(config.climate.clone()).keeping_clear(
+                (config.beach_kept_clear.iter().copied())
+                    .chain(crate::landmarks::bare_within(&config.landmarks))
+                    .collect(),
+            ),
             drives: DriveLayer::default(),
             skirting: SkirtingLayer::default(),
             litter: LitterLayer::default(),
@@ -2263,7 +2266,11 @@ impl EarthViewer {
 
         // The search: a name typed and entered, then the way to it, kept
         // up to date as the player moves.
-        let by = By::of(status.activity, f64::from(status.speed_m_s));
+        let by = By::with(
+            status.activity,
+            &followed.appearance,
+            f64::from(status.speed_m_s),
+        );
         let mut replan = false;
         let own = context.session.welcome.as_ref();
         let own = own.map_or("", |welcome| welcome.name.as_str());
