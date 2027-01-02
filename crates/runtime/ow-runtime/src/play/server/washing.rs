@@ -24,8 +24,8 @@ const STANDS_BELOW_M_S: f32 = 0.5;
 const UNDER_M: (f64, f64) = (2.2, 0.9);
 /// How often what is seen of the dirt is looked at, in ticks.
 const LOOK_EVERY_TICKS: u64 = 15;
-/// How often water splashes on the car, in seconds.
-const SPLASHES_EVERY_S: f64 = 0.8;
+/// How often it is said anew that a car is washed, in seconds.
+const SAID_EVERY_S: f64 = 1.0;
 /// How high the water comes down from, how wide that is and where it does across the arch, in
 /// metres.
 const FALLS_FROM_M: f32 = 2.5;
@@ -183,11 +183,11 @@ impl PlayServer {
             let was_s = washing.left_s;
             washing.left_s -= dt;
             let is_done = washing.left_s <= 0.0;
-            let splashes = (was_s / SPLASHES_EVERY_S).floor()
-                > (washing.left_s.max(0.0) / SPLASHES_EVERY_S).floor();
-            if splashes {
+            let is_said =
+                (was_s / SAID_EVERY_S).floor() > (washing.left_s.max(0.0) / SAID_EVERY_S).floor();
+            if is_said {
                 let at = unit.place.to_ecef();
-                self.noise.make(NoiseKind::Splash, at, 0.0);
+                self.noise.make(NoiseKind::Washes, at, 0.0);
             }
             let driver = unit.driver;
             let Some(unit) = self.cars.get_mut(index) else {

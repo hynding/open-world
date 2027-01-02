@@ -746,3 +746,4 @@ core crate, and any exception to the engineering standards.
 | [1870](1870-a-part-of-a-bridge-falls-as-a-change-to-the-map.md) | A part of a bridge falls as a change to the map |
 | [1871](1871-the-larger-streets-have-sewers.md) | Under the larger streets lie sewers, and under the others storm drains |
 | [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |
+| [1920](1920-troubles-lawns-and-garages-are-heard.md) | Bridges, sewers, lawns, garages and burning cars have sounds of their own |

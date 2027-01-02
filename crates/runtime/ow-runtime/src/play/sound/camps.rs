@@ -253,11 +253,14 @@ impl Camps {
         }
         let (dry_db, wet_db) = TRICKLE_DB;
         let trickle_db = dry_db + (wet_db - dry_db) * weather.wetness.clamp(0.0, 1.0) as f32;
-        let brook = Recipe::Brook;
-        mixer.hold(
-            ("trickle", 0),
-            Sounding::around(brook, brook.level_db() + trickle_db).pitched(TRICKLE_PITCH),
-        );
+        // A sewer runs whether it has rained or not.
+        let (recipe, louder_db, pitch) = if scene.status.activity == PlayerActivity::InSewer {
+            (Recipe::SewerFlow, 0.0, 1.0)
+        } else {
+            (Recipe::Brook, trickle_db, TRICKLE_PITCH)
+        };
+        let runs = Sounding::around(recipe, recipe.level_db() + louder_db);
+        mixer.hold(("trickle", 0), runs.pitched(pitch));
         let (full_mm_h, from_mm_h) = ROARS_MM_H;
         if weather.rain_mm_h > from_mm_h {
             let recipe = Recipe::Culvert;

@@ -5,6 +5,7 @@
 //! downpour nobody climbs down.
 
 use super::playground::goes_to;
+use super::sound::heard_in;
 use super::strike::resource;
 use super::treetops::with_helicopter;
 use super::{Coast, LEVEL, Session, coast_height_m, expect};
@@ -13,6 +14,7 @@ use ow_built::{BuiltTile, Manhole, Pipe, RoadKind};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
+use ow_sound::NoiseKind;
 
 /// A place, in metres east and north of the start.
 pub(super) type Spot = (f64, f64);
@@ -276,6 +278,7 @@ pub fn check_sewers(physics: Box<dyn PhysicsPort>) -> Result<SewerReport, String
     expect(on_m > gone_m + 2.0, || {
         format!("still in the way: {past:?}")
     })?;
+    heard_in(&session, &[NoiseKind::ClogGives, NoiseKind::MainRuns])?;
     Ok(SewerReport {
         deep_m,
         rats: watch.rats,

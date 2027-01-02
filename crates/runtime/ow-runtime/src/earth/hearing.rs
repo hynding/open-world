@@ -4,10 +4,10 @@
 use crate::PlacedLandmark;
 use crate::earth::BuiltLayer;
 use crate::earth::built::Standing;
-use crate::paving::{Flat, is_by_a_wall, is_road_at};
+use crate::paving::{Flat, from_line_m, is_by_a_wall, is_road_at};
 use crate::play::inside_footprint;
 use crate::play::sound::{Around, Block, Harbor, Shut, Underfoot};
-use ow_built::Building;
+use ow_built::{Building, Roof};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_audio::Space;
@@ -71,6 +71,27 @@ const CAVE: Space = Space {
     dies_s: 1.8,
     dulls: 0.35,
 };
+/// The same under the floors of a garage or a pier, 0 to 1: bare concrete gives nearly everything
+/// back, and only the open sides let it out.
+const DECK_ECHO: f32 = 0.5;
+const DECK: Space = Space {
+    dies_s: 2.3,
+    dulls: 0.2,
+};
+/// And in the way through a building into its court.
+const PASSAGE_ECHO: f32 = 0.42;
+const PASSAGE: Space = Space {
+    dies_s: 0.9,
+    dulls: 0.25,
+};
+/// A floor is over somebody up to this far above their ear, in metres, and covers the ramps too,
+/// which lie so far beside it.
+const COVERS_UP_TO_M: f64 = 7.0;
+const RAMPS_BESIDE_M: f64 = 4.5;
+/// Somebody who stands higher than this over the ground beside a house on stilts, where nothing
+/// else is, stands on its deck of boards; and how far from its walls that reaches, in metres.
+const HOUSE_DECK_FROM_M: f64 = 1.3;
+const HOUSE_DECK_M: f64 = 4.0;
 const STREET: Space = Space {
     dies_s: 1.3,
     dulls: 0.45,
@@ -79,6 +100,8 @@ const STREET: Space = Space {
 const STREET_FROM: f32 = 0.08;
 /// How high the ear is over the middle of the body, in metres.
 const EAR_ABOVE_M: f64 = 0.7;
+/// How far the feet are under the middle of the body, in metres.
+const FEET_BELOW_M: f64 = 0.9;
 /// A flat top this far above the ground is a deck or a roof, in metres. One
 /// over ground lower than so much above the sea is a pier, of boards.
 const DECK_FROM_M: f64 = 1.0;
@@ -112,6 +135,50 @@ fn covers_m2(corners: &[(f64, f64)]) -> f64 {
         .sum::<f64>()
         .abs()
         * 0.5
+}
+
+/// How far the ear, in the middle of `flat`, is from the walls of a building, in metres.
+fn from_walls_m(building: &Building, flat: &Flat) -> f64 {
+    let corners: Vec<(f64, f64)> = (building.footprint.iter())
+        .map(|corner| flat.of(*corner))
+        .collect();
+    let next = corners.iter().cycle().skip(1);
+    (corners.iter().zip(next))
+        .map(|(from, until)| from_line_m((0.0, 0.0), *from, *until))
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// Whether the ear, in the middle of `flat` and so high above the ellipsoid in metres, is in the
+/// way through a building into its court.
+fn is_in_passage(standing: &Standing<'_>, flat: &Flat, ear_m: f64) -> bool {
+    standing.buildings.iter().any(|building| {
+        building.over_ways().any(|(corners, high_m)| {
+            let base_m = f64::from(building.base_m);
+            (base_m - 1.0..base_m + f64::from(high_m)).contains(&ear_m)
+                && inside_footprint(&corners.map(|corner| flat.of(corner)), (0.0, 0.0))
+        })
+    })
+}
+
+/// Whether the floor of a garage, or the deck of a pier, is over the ear in the same way.
+fn is_under_deck(standing: &Standing<'_>, flat: &Flat, ear_m: f64) -> bool {
+    let beside = [
+        (0.0, 0.0),
+        (RAMPS_BESIDE_M, 0.0),
+        (-RAMPS_BESIDE_M, 0.0),
+        (0.0, RAMPS_BESIDE_M),
+        (0.0, -RAMPS_BESIDE_M),
+    ];
+    let decks = standing.buildings.iter().filter(|building| {
+        let over_m = f64::from(building.base_m) - ear_m;
+        building.roof == Roof::Deck && (-0.3..COVERS_UP_TO_M).contains(&over_m)
+    });
+    decks.into_iter().any(|building| {
+        let corners: Vec<(f64, f64)> = (building.footprint.iter())
+            .map(|corner| flat.of(*corner))
+            .collect();
+        beside.iter().any(|at| inside_footprint(&corners, *at))
+    })
 }
 
 /// Places along the shore, and how far the nearest is, in metres; none when
@@ -333,6 +400,24 @@ impl Surroundings {
             .collect();
         trees.sort_by(|a, b| a.0.total_cmp(&b.0));
         trees.truncate(MOST_TREES);
+        let ear_m = place.height_m + EAR_ABOVE_M;
+        let in_garage =
+            built.is_some_and(|it| it.has_garage_at(place.latitude_rad, place.longitude_rad));
+        let is_under_deck = is_under_deck(&standing, &flat, ear_m);
+        let is_in_passage = is_in_passage(&standing, &flat, ear_m);
+        let over_ground_m = ground.map_or(0.0, |ground| place.height_m - FEET_BELOW_M - ground);
+        let on_house_deck = deck.is_none_or(|deck| deck < place.height_m - FEET_BELOW_M - 1.0)
+            && over_ground_m > HOUSE_DECK_FROM_M
+            && (standing.buildings.iter())
+                .filter(|building| building.stilts.is_some())
+                .any(|building| from_walls_m(building, &flat) < HOUSE_DECK_M);
+        let underfoot = if on_house_deck {
+            Underfoot::Boards
+        } else if in_garage || is_in_passage {
+            Underfoot::Paving
+        } else {
+            underfoot(&standing, &flat, ground, deck, sea_m)
+        };
         let mut around = Around {
             whirls: Vec::new(),
             waterspouts: Vec::new(),
@@ -356,7 +441,8 @@ impl Surroundings {
             grills: Vec::new(),
             harbor: Harbor::default(),
             rip: None,
-            underfoot: underfoot(&standing, &flat, ground, deck, sea_m),
+            underfoot,
+            in_garage,
             shore,
             sea_m,
             trees: trees.into_iter().map(|(_, tree)| tree).collect(),
@@ -382,6 +468,11 @@ impl Surroundings {
         around.echo = (given_back / ECHO_WAYS as f64 * 0.5) as f32;
         if around.echo > STREET_FROM {
             around.space = STREET;
+        }
+        if is_under_deck {
+            (around.echo, around.space) = (DECK_ECHO, DECK);
+        } else if is_in_passage {
+            (around.echo, around.space) = (PASSAGE_ECHO, PASSAGE);
         }
         self.ground = around.underfoot;
         self.around = around;
@@ -444,6 +535,89 @@ mod tests {
         assert!(around.shore.is_empty());
         assert_eq!(around.underfoot, Underfoot::Grass);
         assert_eq!(around.shut, Shut::Vehicle);
+    }
+
+    /// A building with its corners so many metres east and north of a place.
+    fn stands_at(place: Geodetic, corners: &[(f64, f64)], base_m: f32, high_m: f32) -> Building {
+        let flat = Flat::around(place);
+        let corner = |(east, north): &(f64, f64)| {
+            let (latitude, longitude) = flat.back(*east, *north);
+            ow_built::GeoPoint::new(longitude.to_degrees(), latitude.to_degrees())
+        };
+        Building {
+            footprint: corners.iter().map(corner).collect(),
+            base_m,
+            height_m: high_m,
+            roof: Roof::Flat,
+            roof_height_m: 0.0,
+            wall_color: [200; 3],
+            roof_color: [90; 3],
+            purpose: ow_built::Purpose::Other,
+            style: ow_built::Style::default(),
+            ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
+        }
+    }
+
+    #[test]
+    fn it_echoes_in_the_way_into_a_court_and_not_in_the_court() {
+        let place = Geodetic::from_degrees(34.0, -118.5, 11.0);
+        // Twenty metres square, round a court of eight that is reached from the south.
+        let corners = [
+            (-10.0, -10.0),
+            (-1.5, -10.0),
+            (-1.5, -4.0),
+            (-4.0, -4.0),
+            (-4.0, 4.0),
+            (4.0, 4.0),
+            (4.0, -4.0),
+            (1.5, -4.0),
+            (1.5, -10.0),
+            (10.0, -10.0),
+            (10.0, 10.0),
+            (-10.0, 10.0),
+        ];
+        let mut house = stands_at(place, &corners, 10.0, 9.0);
+        house.courts = vec![ow_built::Court {
+            into: 1,
+            out: 7,
+            way_m: 3.0,
+        }];
+        let standing = Standing {
+            buildings: vec![&house],
+            ..Standing::default()
+        };
+        let at = |east: f64, north: f64, ear_m: f64| {
+            let (latitude, longitude) = Flat::around(place).back(east, north);
+            let flat = Flat::around(Geodetic::new(latitude, longitude, ear_m));
+            is_in_passage(&standing, &flat, ear_m)
+        };
+        assert!(at(0.0, -7.0, 11.6));
+        assert!(!at(0.0, 0.0, 11.6), "in the court");
+        assert!(!at(0.0, -12.0, 11.6), "before the house");
+        assert!(!at(0.0, -7.0, 15.0), "in a room over it");
+    }
+
+    #[test]
+    fn a_floor_of_a_garage_echoes_under_the_next_and_its_roof_does_not() {
+        let place = Geodetic::from_degrees(34.0, -118.5, 11.0);
+        let corners = [(-20.0, -20.0), (20.0, -20.0), (20.0, 20.0), (-20.0, 20.0)];
+        let mut floor = stands_at(place, &corners, 13.0, 0.3);
+        floor.roof = Roof::Deck;
+        let standing = Standing {
+            buildings: vec![&floor],
+            ..Standing::default()
+        };
+        let under = |east: f64, ear_m: f64| {
+            let (latitude, longitude) = Flat::around(place).back(east, 0.0);
+            let flat = Flat::around(Geodetic::new(latitude, longitude, ear_m));
+            is_under_deck(&standing, &flat, ear_m)
+        };
+        assert!(under(0.0, 11.6));
+        assert!(under(23.0, 11.6), "on a ramp beside it");
+        assert!(!under(30.0, 11.6));
+        assert!(!under(0.0, 14.9), "on top of it");
     }
 
     #[test]

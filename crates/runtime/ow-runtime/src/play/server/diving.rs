@@ -21,6 +21,7 @@ use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Sha
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, StandIn};
+use ow_sound::NoiseKind;
 use ow_terrain::DivingSpot;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::FRAC_PI_2;
@@ -58,6 +59,10 @@ const TAKEN_AWAY_M: f64 = 3.0;
 const LONGEST_S: f64 = 6.0;
 /// The pull of the Earth, in metres per second squared.
 const GRAVITY_M_S2: f64 = 9.81;
+/// How much a diver weighs, in kilograms, and how fast a board has to throw them up to be heard,
+/// in metres per second.
+const WEIGHS_KG: f64 = 72.0;
+const SPRINGS_FROM_M_S: f64 = 0.8;
 /// How long it is told how a dive was, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
 /// Mixed into a place for whether its pool has a board.
@@ -490,7 +495,11 @@ impl PlayServer {
         player.above_m = 0.0;
         match diver {
             Diver::On(mut rider) => {
+                let was_on = rider.is_on();
                 let leaves = rider.step(ahead, input.jump, &rules, dt);
+                // It is heard as it throws them up, not as they walk.
+                let springs =
+                    (was_on && !rider.is_on() || leaves) && rider.up_m_s > SPRINGS_FROM_M_S;
                 let highest_m = &mut self.diving.watch.highest_m;
                 *highest_m = highest_m.max(rider.up_m);
                 let shown = board.laid.on_it(&rider);
@@ -515,6 +524,11 @@ impl PlayServer {
                     On::Board(key, Diver::On(rider))
                 };
                 player.place = Geodetic::from_ecef(shown.translation);
+                if springs {
+                    let energy_j = 0.5 * WEIGHS_KG * rider.up_m_s * rider.up_m_s;
+                    let at = shown.translation;
+                    self.noise.make(NoiseKind::BoardSprings, at, energy_j);
+                }
                 rider.is_on().then(|| rider.bends_rad())
             }
             Diver::Flies(mut flight) => {
@@ -584,6 +598,7 @@ impl PlayServer {
             let health = &mut player.character.health;
             *health = (*health - hurts * self.character_rules.health).max(health.min(1.0));
             self.diving.watch.flat += 1;
+            self.noise.make(NoiseKind::FlatFlop, flight.middle, 0.0);
         }
         let points = entry.points();
         let words = words_for(&entry);

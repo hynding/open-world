@@ -2544,7 +2544,8 @@ impl EarthViewer {
             .chain(self.landmarks.trains().map(Ride::Train))
             .collect();
         let crabs_off = self.crawlers.take_fled();
-        let small_calls = self.small.take_calls();
+        let mut small_calls = self.small.take_calls();
+        small_calls.extend(self.swimmers.take_calls());
         play.sound.turn_dial(play.controls.take_dial());
         let has_mods = !context.session.mods.mods.is_empty() && film.is_none();
         let scene = SoundScene {

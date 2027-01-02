@@ -13,7 +13,7 @@ use super::town::is_clear_footway;
 use crate::{ServerContext, spawn_replicated};
 use below::{bucket_share, color_at, color_of, color_of_rock, effort, mixed};
 use ow_destruction::{
-    DigRules, Material, heap_size_m, hole_across_m, hole_deep_m, hole_holds_l, hole_share_at,
+    DigRules, heap_size_m, hole_across_m, hole_deep_m, hole_holds_l, hole_share_at,
 };
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
@@ -54,10 +54,6 @@ const MOST: usize = 40;
 const LOOK_EVERY_TICKS: u64 = 120;
 /// How long word of a spadeful is shown, in seconds.
 const TOLD_FOR_S: f64 = 3.0;
-/// How hard a spade goes into the ground, in joules.
-const BLOW_J: f64 = 25.0;
-/// How hard the bucket of a digger does, in joules.
-const MACHINE_BLOW_J: f64 = 180.0;
 /// Less than this does not come out of a hole, in litres: it is as deep as it gets.
 const HARDLY_L: f64 = 0.5;
 /// A hole is not begun where less than this comes out before the rock, in litres.
@@ -382,8 +378,12 @@ impl PlayServer {
         // What a detector tells of comes to light once the hole is deep enough for it.
         let (dug, litres) = (hole.at, hole.litres);
         self.holes.watch.spadefuls += 1;
-        self.noise
-            .make(NoiseKind::Broke(Material::Soil), here, BLOW_J);
+        let digs = match layer {
+            Layer::Soil(Soil::Sand) => NoiseKind::SpadeSand,
+            Layer::Soil(Soil::Clay) => NoiseKind::SpadeClay,
+            _ => NoiseKind::SpadeEarth,
+        };
+        self.noise.make(digs, here, 0.0);
         let unearthed = self.unearth((dug, hole_across_m(litres)), litres);
         let found = self.holes.rng.chance(rules.find_share);
         let lost = unearthed.or_else(|| found.then(|| self.holes.something_lost(is_sand)));
@@ -435,8 +435,7 @@ impl PlayServer {
         (heading_rad, seconds): (f64, f64),
     ) {
         self.holes.watch.rang += 1;
-        let noise = NoiseKind::Struck(Material::Steel, Material::Masonry);
-        self.noise.make(noise, here, BLOW_J);
+        self.noise.make(NoiseKind::SpadeRings, here, 0.0);
         let every_s = self.holes.rules.every_s.max(0.0);
         if let Some(player) = self.players.get_mut(&peer) {
             player.digs_from_s = seconds + every_s;
@@ -563,16 +562,14 @@ impl PlayServer {
         let full_l = rules.bucket_l.max(0.0) * share.unwrap_or(1.0);
         let litres = full_l.min(most_l - hole.litres);
         let color = hole.take_out(litres, context.world);
-        self.noise
-            .make(NoiseKind::Broke(Material::Soil), here, MACHINE_BLOW_J);
+        self.noise.make(NoiseKind::BucketBites, here, 0.0);
         Ok(Bucketful { litres, color })
     }
 
     /// The bucket of a digger meets rock that it does not break.
     fn scrape_on_rock(&mut self, here: DVec3) {
         self.holes.watch.rang += 1;
-        let noise = NoiseKind::Struck(Material::Steel, Material::Masonry);
-        self.noise.make(noise, here, MACHINE_BLOW_J);
+        self.noise.make(NoiseKind::BucketScrapes, here, 0.0);
     }
 
     /// Lets a bucket of earth fall at a place: back into the hole there, onto the heap
@@ -586,8 +583,7 @@ impl PlayServer {
     ) {
         let seconds = context.clock.simulated_seconds();
         let here = spot.to_ecef();
-        self.noise
-            .make(NoiseKind::Broke(Material::Soil), here, MACHINE_BLOW_J);
+        self.noise.make(NoiseKind::EarthFalls, here, 0.0);
         let near = self.holes.dug.iter().position(|one| {
             let across_m = match one.hole {
                 Some(_) => hole_across_m(one.litres),

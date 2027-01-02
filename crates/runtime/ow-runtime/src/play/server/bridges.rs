@@ -13,7 +13,7 @@ use super::struck::Oncoming;
 use crate::bridge_piece_mesh::PARAPET_M;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{BridgePart, RoadKind, bridge_parts};
-use ow_destruction::{BridgeRules, Material, Quake, blast_kpa, share_failing};
+use ow_destruction::{BridgeRules, Quake, blast_kpa, share_failing};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -419,7 +419,7 @@ impl PlayServer {
         let now_s = context.clock.simulated_seconds();
         let at = line.middle();
         self.noise.make(
-            NoiseKind::Creak,
+            NoiseKind::SpanCracks,
             at.to_ecef(),
             self.weight_of(&part, &line) * 4.0,
         );
@@ -600,11 +600,8 @@ impl PlayServer {
             ..middle
         };
         let energy_j = self.weight_of(&it.part, &it.line) * falls_m * 0.5;
-        self.noise.make(
-            NoiseKind::Broke(Material::Concrete),
-            lies.to_ecef(),
-            energy_j,
-        );
+        self.noise
+            .make(NoiseKind::SpanFalls, lies.to_ecef(), energy_j);
         self.bridges.watch.fallen += 1;
         let loses = (falls_m * LOSES_A_METRE).min(LOSES_MOST);
         let half_m = f64::from(it.part.half_wide_m);
