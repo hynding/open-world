@@ -4,7 +4,7 @@ use ow_session::{Feature, Guise};
 
 /// What there is to choose on each page, with what it is called. How tall somebody is is not
 /// among it: what a player steps on and holds on to is measured for one height.
-pub(super) const PAGES: [&[(Feature, &str)]; 3] = [
+pub(super) const PAGES: [&[(Feature, &str)]; 4] = [
     &[
         (Feature::Skin, "Skin"),
         (Feature::Face, "Face"),
@@ -12,8 +12,6 @@ pub(super) const PAGES: [&[(Feature, &str)]; 3] = [
         (Feature::Hair, "Hair"),
         (Feature::HairColor, "Hair colour"),
         (Feature::Beard, "Beard"),
-        (Feature::Glasses, "Glasses"),
-        (Feature::Hat, "Hat"),
     ],
     &[
         (Feature::Top, "Top"),
@@ -23,6 +21,12 @@ pub(super) const PAGES: [&[(Feature, &str)]; 3] = [
         (Feature::BottomColor, "Its colour"),
         (Feature::Footwear, "Shoes"),
         (Feature::Shoes, "Shoe colour"),
+    ],
+    &[
+        (Feature::Hat, "Hat"),
+        (Feature::Glasses, "Glasses"),
+        (Feature::Neckwear, "Round the neck"),
+        (Feature::Wristwear, "On the wrist"),
         (Feature::Bag, "Bag"),
     ],
     &[
@@ -33,7 +37,7 @@ pub(super) const PAGES: [&[(Feature, &str)]; 3] = [
 ];
 
 /// The page on which a character of a mod is chosen, where there are any.
-const CHARACTER_PAGE: usize = 2;
+const CHARACTER_PAGE: usize = 3;
 
 /// The characters there are to look like, each with what it is known by and what is read, and
 /// the one that is chosen.
@@ -77,7 +81,7 @@ pub(super) fn lines(page: usize, look: &Guise, characters: Characters<'_>) -> Ve
         lines.push("Look like somebody else".to_owned());
     }
     lines.push(
-        ["Clothes", "Body", "Face and hair"]
+        ["Clothes", "Hats, bags and more", "Body", "Face and hair"]
             .get(page)
             .copied()
             .unwrap_or_default()
@@ -167,11 +171,12 @@ mod tests {
     #[test]
     fn the_pages_lead_on_and_somebody_else_is_another() {
         let look = Guise::invented(5);
-        assert_eq!(choose(0, 9, &look, NONE), Chosen::Page(1));
-        assert_eq!(choose(1, 9, &look, NONE), Chosen::Page(2));
-        assert_eq!(choose(2, 5, &look, NONE), Chosen::Page(0));
-        assert_eq!(choose(1, 10, &look, NONE), Chosen::Nothing);
-        let Chosen::Look(other) = choose(2, 4, &look, NONE) else {
+        assert_eq!(choose(0, 7, &look, NONE), Chosen::Page(1));
+        assert_eq!(choose(1, 8, &look, NONE), Chosen::Page(2));
+        assert_eq!(choose(2, 6, &look, NONE), Chosen::Page(3));
+        assert_eq!(choose(3, 5, &look, NONE), Chosen::Page(0));
+        assert_eq!(choose(1, 9, &look, NONE), Chosen::Nothing);
+        let Chosen::Look(other) = choose(3, 4, &look, NONE) else {
             panic!("nobody else");
         };
         assert_ne!(
@@ -192,11 +197,11 @@ mod tests {
                 chosen: chosen.as_ref(),
             };
             assert!(lines(1, &look, characters).len() == lines(1, &look, NONE).len());
-            let lines = lines(2, &look, characters);
+            let lines = lines(3, &look, characters);
             assert_eq!(lines.len(), 6);
             seen.push(lines[3].clone());
-            assert_eq!(choose(2, 6, &look, characters), Chosen::Page(0));
-            let Chosen::Character(next) = choose(2, 4, &look, characters) else {
+            assert_eq!(choose(3, 6, &look, characters), Chosen::Page(0));
+            let Chosen::Character(next) = choose(3, 4, &look, characters) else {
                 panic!("no character");
             };
             chosen = next;
@@ -210,6 +215,6 @@ mod tests {
             here: &here,
             chosen: Some(&other),
         };
-        assert_eq!(lines(2, &look, characters)[3], "Character: none");
+        assert_eq!(lines(3, &look, characters)[3], "Character: none");
     }
 }
