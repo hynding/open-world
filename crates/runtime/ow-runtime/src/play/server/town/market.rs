@@ -625,7 +625,7 @@ impl Town {
                 if !self.people.iter().any(|person| person.id == id) {
                     let mut person = self.someone_at(id, spot.0, spot.1, world);
                     person.music = Some(Music::stops(&stall, 0, spot, for_s, 0));
-                    person.heard = Some(stall.id);
+                    person.heard.note(stall.id);
                     person.at_market = true;
                     visitors.push(person);
                 }

@@ -742,6 +742,7 @@ impl PlayServer {
             player.inventory.mark_stolen(&owed.item, 1);
         }
         let (has, broke) = player.unpaid.settle(shop);
+        let place = Some(player.place);
         player.unpaid.out_since_s = None;
         let keeper = self.shop_of(shop).and_then(|(_, unit)| {
             let number = unit.keeper_number();
@@ -760,6 +761,10 @@ impl PlayServer {
             None => self.offend_if_seen(peer, offence, context),
         };
         self.town.goods.watch.stolen += has as u32;
+        if let Some(at) = place.filter(|_| has > 0) {
+            let seconds = context.clock.simulated_seconds();
+            (self.town).turn_to(ow_agents::Event::Theft, at, &[], seconds);
+        }
         let what = match (has, broke) {
             (0, _) => "You left without paying for what you broke.".to_owned(),
             (1, _) => "You took something without paying.".to_owned(),

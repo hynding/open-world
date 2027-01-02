@@ -9,6 +9,7 @@
 
 use super::knock::{hunt, watch};
 use super::{Coast, Session, expect, lock};
+use crate::play::PlayConfig;
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
@@ -119,12 +120,20 @@ fn strike(session: &mut Session, limp: bool) -> Result<(f64, f64, f64), String> 
     ))
 }
 
+/// Nobody else drives or parks there: whoever falls comes to rest on the street, and not against
+/// a car.
+fn no_other_cars(config: &mut PlayConfig) {
+    for rule in ["traffic.density", "traffic.parked_share"] {
+        let _ = config.rules.set(rule, 0.0);
+    }
+}
+
 /// Knocks someone down and drops a player on `physics`, and reports how
 /// they fell, or says what went wrong. `physics` is asked for an adapter
 /// three times.
 pub fn check_ragdoll(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<RagdollReport, String> {
     let limp = physics().capabilities().joints;
-    let mut street = Session::start(physics(), Coast::with_town()?, |_| {})?;
+    let mut street = Session::start(physics(), Coast::with_town()?, no_other_cars)?;
     let (mut neck_most_m, lying_head_m, thrown_m) = strike(&mut street, limp)?;
     if limp {
         expect(lying_head_m < LYING_HEAD_MOST_M, || {
@@ -173,6 +182,7 @@ pub fn check_ragdoll(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Ragdo
 
     // Switched off, the same blow lays them down stiff.
     let mut stiff = Session::start(physics(), Coast::with_town()?, |config| {
+        no_other_cars(config);
         let _ = config.rules.set("ragdoll.enabled", 0.0);
     })?;
     strike(&mut stiff, false)?;

@@ -457,6 +457,7 @@ impl PlayServer {
         let item = Self::flower_to_give(player)?;
         player.inventory.remove(item, 1).ok()?;
         self.note_deed(peer, person, Deed::Served);
+        self.town.is_given(person);
         self.flowers.watch.given += 1;
         let given = u64::from(self.flowers.watch.given);
         context

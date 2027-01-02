@@ -295,7 +295,11 @@ impl Manner {
 
 /// The right arm in a wave at a time in seconds.
 pub(super) fn waving(pose: Pose, seconds: f64) -> Pose {
-    let turned = (seconds * WAVES_PER_S).fract() as f32 * TAU;
+    waved(pose, (seconds * WAVES_PER_S).fract() as f32 * TAU)
+}
+
+/// The same, `turned` radians through one wave.
+pub(super) fn waved(pose: Pose, turned: f32) -> Pose {
     let share = 0.5 - 0.5 * turned.cos();
     pose.with_arm(1, WAVE[0])
         .toward(&pose.with_arm(1, WAVE[1]), share)

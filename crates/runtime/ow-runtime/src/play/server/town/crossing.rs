@@ -51,6 +51,10 @@ pub struct CrossingWatch {
     pub turned_at_boards: u32,
     /// How often somebody has turned back at the tape of a crew.
     pub turned_at_tape: u32,
+    /// How often somebody has turned back where their road ended.
+    pub turned_at_ends: u32,
+    /// How many have come down a street from out of sight while somebody else went.
+    pub came_in: u32,
     /// How many stand at the edge of a road now.
     pub waiting: usize,
     /// The nearest the middle of a moving car has come to someone in the
@@ -73,6 +77,8 @@ impl Default for CrossingWatch {
             gave_up: 0,
             turned_at_boards: 0,
             turned_at_tape: 0,
+            turned_at_ends: 0,
+            came_in: 0,
             waiting: 0,
             nearest_car_m: f64::INFINITY,
             largest_step_m: 0.0,

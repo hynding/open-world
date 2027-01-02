@@ -97,7 +97,7 @@ impl Town {
                     continue;
                 }
                 let mut person = self.someone_at(id, at, faces_rad, world);
-                person.heard = Some(gate.id);
+                person.heard.note(gate.id);
                 person.music = Some(Music::stops(&gate, place, (at, faces_rad), for_s, 0));
                 self.people.push(person);
             }

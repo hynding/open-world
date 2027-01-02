@@ -5,7 +5,7 @@ use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::mission::{KeptMissions, read_missions, write_missions};
-use crate::opinion::{read_regard, write_regard};
+use crate::opinion::{KeptMeeting, read_regard, write_regard};
 use crate::trade::KeptWork;
 use ow_destruction::{ObjectKey, ObjectKind};
 use ow_geo::TileId;
@@ -104,6 +104,8 @@ pub struct KeptPlayer {
     pub errand: Option<KeptErrand>,
     /// What people think of them: the number each is known by, and from -1 for the worst to 1.
     pub regard: Vec<(u64, f32)>,
+    /// Who has met them, and when that was last.
+    pub met: Vec<KeptMeeting>,
     /// The houses they own.
     pub homes: Vec<KeptHome>,
     /// The people they have hired who are with them.

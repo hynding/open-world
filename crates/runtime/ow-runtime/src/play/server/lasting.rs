@@ -14,7 +14,7 @@ use super::garage::THEIRS_WITHIN_M;
 use super::handover::kept_regard;
 use super::{Parked, PlayServer, Player, town};
 use crate::ServerContext;
-use ow_agents::{Attention, LawRules, Regard};
+use ow_agents::{Attention, LawRules};
 use ow_bodies::{Injuries, Region};
 use ow_geo::Geodetic;
 use ow_inventory::Inventory;
@@ -155,6 +155,7 @@ impl PlayServer {
             in_use: own.in_use().map(str::to_owned).collect(),
             errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
             regard: kept_regard(aside.map_or(&player.regard, |it| &it.regard)),
+            met: town::kept_met(aside.map_or(&player.regard, |it| &it.regard)),
             homes: player.homes.clone(),
             company: self.company_of(peer, seconds),
             missions: self.kept_missions(player, false),
@@ -180,6 +181,7 @@ impl PlayServer {
             in_use: parked.inventory.in_use().map(str::to_owned).collect(),
             errand: parked.errand.as_ref().map(|errand| errand.kept(seconds)),
             regard: kept_regard(&parked.regard),
+            met: town::kept_met(&parked.regard),
             homes: parked.homes.clone(),
             company: parked.brings.clone(),
             missions: parked.missions.clone(),
@@ -209,7 +211,6 @@ impl PlayServer {
         } else {
             full
         };
-        let regard = kept.regard.iter();
         self.parked.insert(
             kept.token,
             Parked {
@@ -225,7 +226,7 @@ impl PlayServer {
                 errand: kept
                     .errand
                     .map(|errand| town::Errand::taken_up(errand, seconds)),
-                regard: Regard::kept(regard.map(|(id, thinks)| (*id, f64::from(*thinks)))),
+                regard: town::regard_of(&kept.regard, &kept.met),
                 homes: kept.homes,
                 brings: kept.company,
                 missions: kept.missions,
@@ -328,6 +329,7 @@ impl PlayServer {
             in_use: of.in_use,
             errand: of.errand,
             regard: of.regard,
+            met: of.met,
             homes: of.homes,
             company: of.company,
             damage: self.damage_as_kept(),

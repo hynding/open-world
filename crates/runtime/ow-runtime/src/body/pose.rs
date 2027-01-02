@@ -570,6 +570,13 @@ impl Pose {
             StandIn::Gowned => stands.holding(false),
             StandIn::Filming => Self::filming(),
             StandIn::Directing => Self::directing(),
+            StandIn::Startled
+            | StandIn::Covering
+            | StandIn::Cheering
+            | StandIn::Clapping
+            | StandIn::Pointing
+            | StandIn::Gasping
+            | StandIn::Waving => stands.gesturing(kind, 0.0).unwrap_or(stands),
             StandIn::Climbing => Self::climbing(0.0),
             StandIn::Struggling => Self::struggling(0.0),
             StandIn::Floating => Self::floating(),

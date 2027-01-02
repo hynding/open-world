@@ -258,6 +258,8 @@ impl Person {
         } else if self.leads_tour() && self.composure == Composure::Calm {
             // With a flag, for the others to see them by.
             StandIn::BearingFlag
+        } else if let Some(gesture) = self.gestures().filter(|_| !self.sits()) {
+            gesture
         } else if self.films() {
             StandIn::Filming
         } else if self.sits() {
@@ -733,6 +735,7 @@ impl PlayServer {
             person.fighter.injuries.treat(1.0);
             player.attention.make_amends(self.town.law.first_aid_amends);
         }
+        let (helped, at) = (person.id, person.place);
         person.composure = Composure::Down { left_s: 0.0 };
         player
             .regard
@@ -742,7 +745,9 @@ impl PlayServer {
         } else {
             format!("You give {name} a hand up.")
         };
-        player.said = Some((said, context.clock.simulated_seconds() + TOLD_FOR_S));
+        let seconds = context.clock.simulated_seconds();
+        player.said = Some((said, seconds + TOLD_FOR_S));
+        (self.town).turn_to(ow_agents::Event::Rescue, at, &[helped], seconds);
         self.town.strike_watch.helped += 1;
         context.ports.telemetry.log(
             Severity::Info,

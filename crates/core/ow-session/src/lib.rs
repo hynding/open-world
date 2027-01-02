@@ -105,6 +105,7 @@ pub use modded::{
 };
 pub use moderators::{ModeratorError, ModeratorList};
 pub use offered::{Offered, OfferedPlace};
+pub use opinion::KeptMeeting;
 pub use places::{
     MOST_PUT_BYTES, MOST_PUT_UP, PLACE_ASK_MAGIC, PlaceAsk, PlaceList, PlaceListError,
     StandingPlace, place_from,

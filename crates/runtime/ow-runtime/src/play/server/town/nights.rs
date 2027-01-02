@@ -205,7 +205,7 @@ impl Town {
                 continue;
             }
             let mut person = self.someone_at(id, at, faces_rad, world);
-            person.heard = Some(stage.id);
+            person.heard.note(stage.id);
             person.at_market = true;
             person.music = Some(Music::stops(stage, place, (at, faces_rad), for_s, 0));
             self.people.push(person);

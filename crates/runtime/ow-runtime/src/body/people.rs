@@ -772,6 +772,13 @@ fn standing(
         StandIn::Person if body.umbrella || body.raises => walks.under_umbrella(),
         StandIn::Person if body.carries => walks.carrying(),
         StandIn::Person => walks,
+        StandIn::Startled
+        | StandIn::Covering
+        | StandIn::Cheering
+        | StandIn::Clapping
+        | StandIn::Pointing
+        | StandIn::Gasping
+        | StandIn::Waving => walks.gesturing(body.kind, turns_rad).unwrap_or(walks),
         StandIn::Guarding => walks.guarding(),
         StandIn::Strumming => walks.strumming(turns_rad),
         StandIn::Dancing => Pose::dancing(turns_rad + manner.beat_rad()),
@@ -1015,7 +1022,9 @@ impl Drawn {
         if body.kind == StandIn::Struggling {
             self.turns_rad = (self.turns_rad + WAVES_PER_S * TAU * dt).rem_euclid(TAU);
         }
-        if let Some(turns_per_s) = super::exercise::turns_per_s(body.kind) {
+        let goes_on = super::exercise::turns_per_s(body.kind);
+        let goes_on = goes_on.or_else(|| super::gestures::turns_per_s(body.kind));
+        if let Some(turns_per_s) = goes_on {
             self.turns_rad = (self.turns_rad + turns_per_s * TAU * dt).rem_euclid(TAU);
         }
         if body.kind == StandIn::Dancing {

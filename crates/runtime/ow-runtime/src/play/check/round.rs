@@ -77,6 +77,8 @@ pub fn check_round(physics: Box<dyn PhysicsPort>) -> Result<RoundReport, String>
     let mut session = Session::start(physics, Coast::with_town()?, |config| {
         config.set_local_hour(12.0);
         let _ = config.rules.set("traffic.density", 4.0);
+        // Nobody drives off from the kerb right where the road is blocked.
+        let _ = config.rules.set("traffic.sets_off_every_s", 0.0);
         let _ = config.rules.set("conflict.enabled", 0.0);
     })?;
     session.until("standing on the ground", 20.0, |m| {

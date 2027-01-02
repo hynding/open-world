@@ -551,6 +551,20 @@ pub enum StandIn {
     PushingUp,
     /// Somebody who bends to one side and to the other.
     SideBending,
+    /// Someone who starts back with both hands up before them.
+    Startled,
+    /// Someone who holds both hands over their head, standing or on their way.
+    Covering,
+    /// Someone who throws both arms up for joy.
+    Cheering,
+    /// Someone who claps.
+    Clapping,
+    /// Someone who points at what is before them.
+    Pointing,
+    /// Someone with both hands before their mouth.
+    Gasping,
+    /// Someone who waves to whoever is before them.
+    Waving,
 }
 
 impl StandIn {
@@ -747,6 +761,13 @@ impl StandIn {
         Self::Squatting,
         Self::PushingUp,
         Self::SideBending,
+        Self::Startled,
+        Self::Covering,
+        Self::Cheering,
+        Self::Clapping,
+        Self::Pointing,
+        Self::Gasping,
+        Self::Waving,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.
@@ -806,6 +827,23 @@ impl StandIn {
                 | Self::Floating
                 | Self::Kneeling
                 | Self::Hosing
+                | Self::Directing
+                | Self::YogaReaching
+                | Self::YogaTree
+                | Self::YogaWarrior
+                | Self::YogaDownDog
+                | Self::YogaSeated
+                | Self::StarJumping
+                | Self::Squatting
+                | Self::PushingUp
+                | Self::SideBending
+                | Self::Startled
+                | Self::Covering
+                | Self::Cheering
+                | Self::Clapping
+                | Self::Pointing
+                | Self::Gasping
+                | Self::Waving
                 | Self::Swimming
                 | Self::Surfer
                 | Self::Flier

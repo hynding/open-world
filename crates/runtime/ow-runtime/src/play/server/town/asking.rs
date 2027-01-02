@@ -614,6 +614,13 @@ impl PlayServer {
         let full = self.character_rules.health.max(1.0);
         let standing = player.attention.standing(&self.town.law);
         Impression {
+            is_known: match whom {
+                Whom::Street(id) => {
+                    let recall = player.regard.recall(self.missions.own_of(id));
+                    recall.is_some_and(|recall| recall.times > 1)
+                }
+                _ => false,
+            },
             stance: match whom {
                 Whom::Street(id) => self.stance(player, id),
                 _ => Stance::Stranger,
@@ -639,14 +646,20 @@ impl PlayServer {
         let now = self.world_time(seconds);
         let hour = self.hour(seconds);
         match question {
-            Question::Hello => (say(who, &Topic::Greeting), false),
+            Question::Hello => {
+                let topic = match (whom, self.players.get(&peer)) {
+                    (Whom::Street(id), Some(player)) => self.greeting_for(player, id, seconds),
+                    _ => Topic::Greeting,
+                };
+                (say(who, &topic), false)
+            }
             Question::Goodbye => (say(who, &Topic::Farewell), false),
             Question::HowAreYou => {
-                let said = say(who, &Topic::HowAreYou);
-                let day = match whom {
-                    Whom::Street(id) => self.day_of(id, hour, seconds),
-                    _ => None,
+                let (topic, day) = match whom {
+                    Whom::Street(id) => self.how_is(id, hour, seconds),
+                    _ => (Topic::HowAreYou, None),
                 };
+                let said = say(who, &topic);
                 (
                     day.map_or(said.clone(), |day| format!("{said} {day}")),
                     false,
@@ -687,6 +700,7 @@ impl PlayServer {
                 // What they have seen themselves comes first.
                 let own = match whom {
                     Whom::Street(id) => self.news_of(id),
+                    Whom::Keeper(shop) => self.guest_told(shop, seconds),
                     _ => None,
                 };
                 let told = own.unwrap_or_else(|| {
@@ -1232,6 +1246,7 @@ mod tests {
         lines.extend(super::super::parties::everything_said_of_company());
         lines.extend(super::super::tenancy::everything_said_of_shops());
         lines.extend(crate::play::server::guessing::everything_asked());
+        lines.extend(super::super::overheard::everything_said_by_the_living());
         let hurts = Impression {
             is_hurt: true,
             ..Impression::default()
@@ -1256,6 +1271,10 @@ mod tests {
             Answer::You(hurts),
             Answer::You(smells),
             Answer::You(is_wanted),
+            Answer::You(Impression {
+                is_known: true,
+                ..Impression::default()
+            }),
             Answer::You(of(Stance::Wary)),
             Answer::You(of(Stance::Stranger)),
             Answer::You(of(Stance::Friend)),

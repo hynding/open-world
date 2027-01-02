@@ -101,6 +101,9 @@ pub(super) struct Parks {
     aside_m: f64,
     /// How far along the street the car goes on its way in or out, in metres.
     long_m: f64,
+    /// How far right of the middle of the lane the car stood when it set off for the place, in
+    /// metres: whoever makes way for a crew is over at the side already.
+    from_aside_m: f64,
     stage: Stage,
     /// How long it has stood waiting, in seconds, and how fast it goes in or out, in metres
     /// per second.
@@ -356,6 +359,7 @@ impl Traffic {
                     if has_room && parks.waited_s > STANDS_S {
                         // From where the car stands to the place, however near it stopped.
                         parks.long_m = lane.gone_m(car.driver.along_m) - parks.at_m;
+                        parks.from_aside_m = car.aside_m;
                         parks.stage = Stage::Backs(0.0);
                         parks.waited_s = 0.0;
                         parks.speed_m_s = 0.0;
@@ -414,7 +418,9 @@ impl Traffic {
                 Stage::Leaves(share) => (1.0 - share, share >= 1.0),
                 Stage::Comes => continue,
             };
-            let (along_m, aside_m, lean_rad) = on_the_way(parks.long_m, parks.aside_m, in_share);
+            let across_m = parks.aside_m - parks.from_aside_m;
+            let (along_m, aside_m, lean_rad) = on_the_way(parks.long_m, across_m, in_share);
+            let aside_m = parks.from_aside_m + aside_m;
             let gone_m = parks.at_m + along_m;
             car.driver.along_m = if lane.forward {
                 gone_m
@@ -733,6 +739,7 @@ impl PlayServer {
                 at_m,
                 aside_m,
                 long_m,
+                from_aside_m: 0.0,
                 stage: Stage::Comes,
                 waited_s: 0.0,
                 speed_m_s: 0.0,
@@ -845,6 +852,7 @@ impl Traffic {
             at_m,
             aside_m,
             long_m,
+            from_aside_m: 0.0,
             stage: Stage::Leaves(0.0),
             waited_s: 0.0,
             speed_m_s: 0.0,

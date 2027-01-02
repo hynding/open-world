@@ -6,12 +6,13 @@
 //! two tiles just walks on.
 
 use super::super::traffic::Stop;
+use super::bounds::{is_off_roads, way_m};
 use super::streets::StreetMap;
 use super::{Person, Stretch};
 use ow_agents::Walker;
 use ow_built::RoadKind;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, SeededRng, wrap_angle};
+use ow_math::{DVec3, SeededRng, hypot, wrap_angle};
 
 /// How near each other the ends of two roads that meet are, in metres.
 const MEET_WITHIN_M: f64 = 0.7;
@@ -25,6 +26,17 @@ const CORNER_RAD: f64 = 2.62;
 /// How many times as likely someone is to go straight on as to turn the
 /// corner, or to cross and come back.
 const STRAIGHT_ON_TIMES: usize = 2;
+/// How much longer a way counts for somebody who is going somewhere than it is, in metres: one
+/// with a road to cross, the other side of their own road, and one they have just come from.
+const CROSSES_M: f64 = 9.0;
+const OTHER_SIDE_M: f64 = 14.0;
+const CAME_FROM_M: f64 = 160.0;
+/// By how much of a way people misjudge it.
+const MISJUDGES: f64 = 0.12;
+/// How near the end of a path or a pavement another one is that people step over to, in metres,
+/// and how long it is at least.
+const JOINS_WITHIN_M: f64 = 14.0;
+const JOINS_LEAST_M: f64 = 12.0;
 /// The shortest way between two roads that is walked and not just gone, in
 /// metres.
 const STEP_M: f64 = 0.05;
@@ -94,6 +106,9 @@ impl Person {
             .iter()
             .filter(|way| (STRAIGHT_ON_RAD..CORNER_RAD).contains(&way.turn_rad))
             .max_by(|a, b| a.turn_rad.total_cmp(&b.turn_rad));
+        if let Some(goes) = self.toward_goal(&ways, straight, corner, stretches) {
+            return goes;
+        }
         let mut choices: Vec<(Onward, bool)> = Vec::new();
         if let Some(way) = straight {
             let across = corner.and_then(|way| way.near_stop());
@@ -116,6 +131,133 @@ impl Person {
             Some((onward, free)) => self.set_out(onward, free),
             None => self.come_to_edge(),
         }
+    }
+
+    /// Goes on along whichever road leads somebody who is going somewhere nearer to it. `None`
+    /// for whoever is not.
+    fn toward_goal(
+        &mut self,
+        ways: &[Way<'_>],
+        straight: Option<&Way<'_>>,
+        corner: Option<&Way<'_>>,
+        stretches: &StreetMap,
+    ) -> Option<bool> {
+        let goal = self.ways.bound.as_ref().map(|bound| bound.at)?;
+        let (from, _) = self.walker.place(&self.line)?;
+        let here = self.frame.to_world(DVec3::new(from.0, 0.0, -from.1));
+        self.ways.ends_at(here);
+        self.ends_met += 1;
+        let mut rng = SeededRng::new(self.id).fork(self.ends_met);
+        let side = 1.0_f64.copysign(self.walker.side_m);
+        let knows = |way: &Way<'_>| {
+            let end = way.stretch.end(way.forward);
+            f64::from(u8::from(end.is_some_and(|at| self.ways.knows_end(at))))
+        };
+        let of_way = |way: &Way<'_>| {
+            let local = way.stretch.frame.to_local(goal);
+            let side_m = way.stretch.side_m * side;
+            way_m(&way.stretch.line, way.forward, side_m, (local.x, -local.z))
+                + CAME_FROM_M * knows(way)
+        };
+        let mut choices: Vec<(f64, Onward, bool)> = Vec::new();
+        if let Some(way) = straight {
+            let across = corner.and_then(|way| way.near_stop());
+            let crosses_m = if corner.is_some() { CROSSES_M } else { 0.0 };
+            let onward = self.along(way, across);
+            choices.push((of_way(way) + crosses_m, onward, corner.is_none()));
+        }
+        if let Some(way) = corner {
+            choices.push((of_way(way), self.along(way, None), true));
+        }
+        if ways.is_empty() || self.on_path {
+            choices.extend(self.joins(goal, stretches));
+        }
+        for (long_m, ..) in &mut choices {
+            *long_m *= 1.0 + rng.range(-MISJUDGES, MISJUDGES);
+        }
+        let local = self.frame.to_local(goal);
+        let goal_here = (local.x, -local.z);
+        // Back along the other side of their own road.
+        let (forward, side_m) = (!self.walker.forward, self.walker.side_m);
+        let other_side_m = (self.junction_ahead().is_some())
+            .then(|| way_m(&self.line, forward, side_m, goal_here) + OTHER_SIDE_M);
+        let best = choices.into_iter().min_by(|a, b| a.0.total_cmp(&b.0));
+        Some(match (best, other_side_m) {
+            (Some((long_m, onward, free)), other_m) if other_m.is_none_or(|it| long_m <= it) => {
+                self.set_out(onward, free)
+            }
+            (_, Some(_)) => self.come_to_edge(),
+            _ => false,
+        })
+    }
+
+    /// Other roads and paths near the end of one that leads on into none, with how long the way
+    /// along each is to a goal, in metres.
+    fn joins(&self, goal: DVec3, stretches: &StreetMap) -> Vec<(f64, Onward, bool)> {
+        let Some((from, _)) = self.walker.place(&self.line) else {
+            return Vec::new();
+        };
+        let here = self.frame.to_world(DVec3::new(from.0, 0.0, -from.1));
+        let mut found = Vec::new();
+        for (_, _, stretch) in stretches.by(Geodetic::from_ecef(here)) {
+            let is_own = stretch.line == self.line && stretch.end(false) == self.start();
+            let length_m = ow_traffic::length_of(&stretch.line);
+            if is_own || length_m < JOINS_LEAST_M || self.races {
+                continue;
+            }
+            let local = stretch.frame.to_local(here);
+            let Some((along_m, right_m)) = beside(&stretch.line, (local.x, -local.z)) else {
+                continue;
+            };
+            let off_m = (right_m.abs() - stretch.side_m).abs();
+            if off_m > JOINS_WITHIN_M {
+                continue;
+            }
+            for forward in [true, false] {
+                let is_right = (right_m >= 0.0) == forward;
+                let side = if is_right { 1.0 } else { -1.0 };
+                let way = Way {
+                    stretch,
+                    forward,
+                    turn_rad: 0.0,
+                };
+                let mut onward = self.along(&way, None);
+                onward.walker.side_m = stretch.side_m * side;
+                onward.walker.along_m = along_m;
+                let Some(((east, north), _)) = onward.walker.place(&onward.line) else {
+                    continue;
+                };
+                let to = stretch.frame.to_world(DVec3::new(east, 0.0, -north));
+                // Nobody steps over to where the way ends at once, or across a road.
+                let left_m = if forward { length_m - along_m } else { along_m };
+                if left_m < JOINS_LEAST_M * 0.5 || !is_off_roads(stretches, here, to) {
+                    continue;
+                }
+                let local = stretch.frame.to_local(goal);
+                let end = stretch.end(forward);
+                let known = end.is_some_and(|at| self.ways.knows_end(at));
+                let back_m = if forward { along_m } else { length_m - along_m };
+                let long_m = way_m(
+                    &stretch.line,
+                    forward,
+                    onward.walker.side_m,
+                    (local.x, -local.z),
+                );
+                let long_m = (long_m - back_m).max(0.0) + off_m;
+                found.push((
+                    long_m + CAME_FROM_M * f64::from(u8::from(known)),
+                    onward,
+                    true,
+                ));
+            }
+        }
+        found
+    }
+
+    /// Where the line they walk along starts, in Earth-centred metres.
+    fn start(&self) -> Option<DVec3> {
+        let (east, north) = *self.line.first()?;
+        Some(self.frame.to_world(DVec3::new(east, 0.0, -north)))
     }
 
     /// The other roads that begin where the one they walk beside ends.
@@ -224,6 +366,30 @@ impl Person {
             None => self.walker.cross_over(),
         }
     }
+}
+
+/// How far along a line a place beside it is, and how far to the right of it, in metres. `None`
+/// for one that is beside no part of it.
+fn beside(line: &[(f64, f64)], (east, north): (f64, f64)) -> Option<(f64, f64)> {
+    let mut gone_m = 0.0;
+    let mut best: Option<(f64, f64)> = None;
+    for pair in line.windows(2) {
+        let [a, b] = pair else { continue };
+        let way = (b.0 - a.0, b.1 - a.1);
+        let long_m = hypot(way.0, way.1);
+        if long_m <= 0.0 {
+            continue;
+        }
+        let from = (east - a.0, north - a.1);
+        let along_m = (from.0 * way.0 + from.1 * way.1) / long_m;
+        let right_m = (from.0 * way.1 - from.1 * way.0) / long_m;
+        let is_nearer = best.is_none_or(|(_, known_m)| right_m.abs() < known_m.abs());
+        if (-0.5..=long_m + 0.5).contains(&along_m) && is_nearer {
+            best = Some((gone_m + along_m.clamp(0.0, long_m), right_m));
+        }
+        gone_m += long_m;
+    }
+    best
 }
 
 impl Way<'_> {

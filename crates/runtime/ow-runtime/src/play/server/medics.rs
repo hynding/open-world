@@ -661,6 +661,10 @@ impl PlayServer {
         let said = match who {
             Patient::Person(id) => {
                 self.note_deed(peer, id, ow_agents::Deed::Helped);
+                if let Some(at) = self.town.place_of(id) {
+                    let seconds = context.clock.simulated_seconds();
+                    (self.town).turn_to(ow_agents::Event::Rescue, at, &[id], seconds);
+                }
                 "You laid them on their side and they breathe easily."
             }
             Patient::Player(other) => {

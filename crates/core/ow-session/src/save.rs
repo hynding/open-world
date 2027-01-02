@@ -14,7 +14,7 @@ use crate::lasting::{
 };
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
-use crate::opinion::{read_regard, write_regard};
+use crate::opinion::{KeptMeeting, read_met, read_regard, write_met, write_regard};
 use crate::stow::{KeptThing, read_stolen, read_stowed, write_stolen, write_stowed};
 use crate::structure::{KeptStructure, read_structures, write_structures};
 use crate::supply::{KeptFault, read_faults, write_faults};
@@ -25,13 +25,15 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 25;
+pub const SAVE_FORMAT_VERSION: u32 = 26;
 /// The first version that says which bridges are down.
 const BRIDGES_SINCE: u32 = 24;
 /// The first version that says what is stolen and what lies in the boots of cars.
 const STOWED_SINCE: u32 = 24;
 /// The first version that says what was noted in the missions somebody has been through.
 const NOTES_SINCE: u32 = 25;
+/// The first version that says who has met somebody.
+const MET_SINCE: u32 = 26;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -122,6 +124,8 @@ pub struct SaveGame {
     /// What people think of them: the number each is known by, and from -1
     /// for the worst to 1. Empty in a save from before that was kept.
     pub regard: Vec<(u64, f32)>,
+    /// Who has met them, and when that was last. Empty in a save from before that was kept.
+    pub met: Vec<KeptMeeting>,
     /// The houses they own. Empty in a save from before that was kept.
     pub homes: Vec<KeptHome>,
     /// The people they have hired who are with them. Empty in a save from
@@ -311,6 +315,10 @@ impl SaveGame {
         write_stolen(&mut to, &self.stolen);
         let cars = self.car.iter().chain(kept_cars(&self.other_cars));
         write_stowed(&mut to, &self.players, cars);
+        write_met(&mut to, &self.met);
+        for player in self.players.iter().take(MAX_KEPT_PLAYERS) {
+            write_met(&mut to, &player.met);
+        }
         to.into_bytes()
     }
 
@@ -541,6 +549,14 @@ impl SaveGame {
             let cars = car.iter_mut().chain(&mut other_cars);
             read_stowed(&mut from, &mut players, cars)?.ok_or(CANNOT_BE)?;
         }
+        let mut met = Vec::new();
+        if version >= MET_SINCE {
+            const CANNOT_BE: SaveError = SaveError::BadValue("more people met than can be");
+            met = read_met(&mut from)?.ok_or(CANNOT_BE)?;
+            for player in &mut players {
+                player.met = read_met(&mut from)?.ok_or(CANNOT_BE)?;
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -567,6 +583,7 @@ impl SaveGame {
             in_use,
             errand,
             regard,
+            met,
             homes,
             company,
             damage,
@@ -748,6 +765,7 @@ mod tests {
                 left_s: 240.0,
             }),
             regard: vec![(5, -0.6), (77, 0.4)],
+            met: Vec::new(),
             company: vec![KeptCompanion {
                 id: 5,
                 left_s: 240.0,
@@ -834,6 +852,10 @@ mod tests {
             &save.players,
             save.car.iter().chain(kept_cars(&save.other_cars)),
         );
+        write_met(&mut spans, &save.met);
+        for player in &save.players {
+            write_met(&mut spans, &player.met);
+        }
         bytes.truncate(bytes.len() - cars * 4 - spans.into_bytes().len());
         bytes
     }
@@ -950,6 +972,12 @@ mod tests {
             in_use: save.in_use.clone(),
             errand: save.errand.clone(),
             regard: save.regard.clone(),
+            met: vec![KeptMeeting {
+                id: 77,
+                last_day: 20_455,
+                times: 3,
+                deed: 4,
+            }],
             homes: save.homes.clone(),
             company: save.company.clone(),
             missions: crate::mission::example(),
@@ -995,6 +1023,7 @@ mod tests {
         before.bridges.clear();
         // Nor of what was noted in missions that are over: see the tests of those.
         before.players[0].missions.done.clear();
+        before.players[0].met.clear();
         let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - FAULTS_BYTES - GARDEN_BYTES);
         bytes[4..8].copy_from_slice(&19_u32.to_le_bytes());
@@ -1092,7 +1121,7 @@ mod tests {
         let mut save = sample();
         save.garden = crate::growing::tests::sample();
         let mut bytes = save.encode();
-        bytes.truncate(bytes.len() - BRIDGES_BYTES - STOW_BYTES);
+        bytes.truncate(bytes.len() - BRIDGES_BYTES - STOW_BYTES - MET_BYTES);
         bytes[4..8].copy_from_slice(&(BRIDGES_SINCE - 1).to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
         save.bridges = crate::bridges::example();
@@ -1103,6 +1132,32 @@ mod tests {
 
     /// What nothing stolen and nothing in any boot takes, which came with version 24.
     const STOW_BYTES: usize = 3;
+    /// What nobody met takes, which came with version 26.
+    const MET_BYTES: usize = 1;
+
+    #[test]
+    fn who_has_met_somebody_is_kept_and_a_save_from_before_still_reads() {
+        let mut save = sample();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - MET_BYTES);
+        bytes[4..8].copy_from_slice(&(MET_SINCE - 1).to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        save.met = vec![
+            KeptMeeting {
+                id: 5,
+                last_day: -3,
+                times: 1,
+                deed: 0,
+            },
+            KeptMeeting {
+                id: u64::MAX,
+                last_day: 20_455,
+                times: 900,
+                deed: 1,
+            },
+        ];
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
+    }
 
     #[test]
     fn what_is_stolen_and_what_lies_in_boots_is_kept() {

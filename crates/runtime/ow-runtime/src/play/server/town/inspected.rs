@@ -4,7 +4,7 @@ use super::buskers::Music;
 use super::riders::AtStop;
 use super::{Person, Town};
 use crate::play::server::PlayServer;
-use ow_agents::{Activity, Composure, GroupKind, Identity, Occupation, Seen, activity_at};
+use ow_agents::{Activity, Composure, GroupKind, Identity, Mood, Occupation, Seen, activity_at};
 use ow_entity::Entity;
 use ow_geo::Geodetic;
 use ow_inspect::Readout;
@@ -51,7 +51,27 @@ fn seen(what: Seen) -> &'static str {
         Seen::Hurt => "somebody lies hurt",
         Seen::Helpers => "the police, the fire brigade or an ambulance came",
         Seen::Music => "somebody plays music",
+        Seen::Crash => "a car crashed",
+        Seen::Blast => "something blew up",
+        Seen::Collapse => "something big came down",
+        Seen::TreeDown => "a tree fell",
+        Seen::Hail => "it hailed",
+        Seen::Goal => "somebody scored",
+        Seen::Rescue => "somebody was helped",
+        Seen::Theft => "somebody stole something",
+        Seen::Gift => "somebody gave them something",
         _ => "something goes on in town",
+    }
+}
+
+/// How somebody feels, in a word.
+fn feels(mood: Mood) -> &'static str {
+    match mood {
+        Mood::Merry => "merry",
+        Mood::Content => "content",
+        Mood::Low => "low",
+        Mood::Shaken => "shaken",
+        Mood::Cross => "cross",
     }
 }
 
@@ -204,6 +224,10 @@ impl Person {
         }
         let (hour, is_working_day) = around.when;
         why.push(time_for(activity_at(&self.identity, hour, is_working_day)).to_owned());
+        why.extend(
+            self.bound_told(hour, is_working_day)
+                .map(|told| format!("they say: {told}")),
+        );
         if self.races {
             return ("runs in a race".to_owned(), why);
         }
@@ -251,6 +275,14 @@ impl Person {
         if let Some(news) = self.news {
             let how = if news.is_told { "was told" } else { "saw" };
             readout.fact("speaks of", format!("{how} that {}", seen(news.what)));
+        }
+        readout.fact("feels", feels(self.mood));
+        if let Some((habit, _, shop)) = &self.ways.usual {
+            let (hour, minute) = (habit.hour.floor(), (habit.hour.fract() * 60.0).floor());
+            readout.fact(
+                "every day",
+                format!("at {shop} around {hour:02.0}:{minute:02.0}"),
+            );
         }
         if self.at_market {
             readout.fact("came for", "the market");

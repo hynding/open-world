@@ -157,7 +157,9 @@ impl Town {
             let theirs = near.iter().find(|(home, gate, number)| {
                 gate.distance(at) < LOOKED_AT_WITHIN_M
                     && apart(person.place, home.gate()).0 < GATE_WITHIN_M
-                    && rules.comes_home(person.id, *number, hour)
+                    && (person.ways.leads_to(*number)
+                        || person.ways.bound.is_none()
+                            && rules.comes_home(person.id, *number, hour))
                     && !super::buskers::is_on_road(&self.stretches, home.gate())
             });
             if let Some((home, ..)) = theirs {
@@ -212,6 +214,14 @@ impl Town {
         self.begun.push((SETS_OUT, home.gate()));
     }
 
+    /// Has somebody think of what they were given.
+    pub(in crate::play::server) fn is_given(&mut self, who: u64) {
+        let for_s = self.daily.speaks_of_it_s;
+        if let Some(person) = self.people.iter_mut().find(|person| person.id == who) {
+            person.hears_of(Seen::Gift, false, for_s);
+        }
+    }
+
     /// Counts for checks and tools what people do now.
     fn note_doings(&mut self) {
         let watch = &mut self.daily_watch;
@@ -245,6 +255,13 @@ impl PlayServer {
             &self.ground,
             context.world,
         );
+        let known: Vec<(String, Geodetic)> = (self.config.cab_stops.iter())
+            .map(|stop| (stop.name.clone(), stop.place))
+            .collect();
+        self.town.send_people(hour, &known);
+        self.town.feel();
+        let now_s = context.clock.simulated_seconds();
+        (self.town).mind_hail(|at| skies.at(at).hail(now_s), now_s);
         self.town.look_for_shoppers(hour, &self.ground);
         self.town.look_for_chats(&busy, &self.ground);
         if let Some(at) = (self.town).look_for_quarrels(dt, &busy, players, &self.ground) {
@@ -307,9 +324,20 @@ impl PlayServer {
                     continue;
                 }
                 let stance = player.regard.stance(person.id, &self.town.regard);
+                let recall = player.regard.recall(person.id);
                 let is_free = person.is_free();
                 let topic = match stance {
-                    Stance::Stranger => continue,
+                    Stance::Stranger => match recall {
+                        // Whoever has talked with them often enough says hello first.
+                        Some(recall)
+                            if is_free
+                                && f64::from(recall.times) >= self.town.living.says_hello_from
+                                && away_m < rules.hails_within_m =>
+                        {
+                            Topic::GreetingAgain(recall)
+                        }
+                        _ => continue,
+                    },
                     Stance::Wary => {
                         if is_free && is_ahead(person, player.place) {
                             person.walker.turn_back();
@@ -334,6 +362,9 @@ impl PlayServer {
                     let said = format!("{}: {line}", super::given(&person.identity));
                     player.said = Some((said, seconds + CALLS_FOR_S));
                     self.town.daily_watch.hailed += 1;
+                    if stance != Stance::Wary {
+                        person.waves();
+                    }
                     self.noise
                         .make(NoiseKind::Says, person.place.to_ecef(), 0.0);
                 }

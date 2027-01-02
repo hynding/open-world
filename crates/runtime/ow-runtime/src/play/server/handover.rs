@@ -619,12 +619,7 @@ impl PlayServer {
                     work: super::town::Work::taken_up(handover.work, seconds),
                     homes: handover.homes,
                     brings: handover.company,
-                    regard: ow_agents::Regard::kept(
-                        handover
-                            .regard
-                            .iter()
-                            .map(|(id, thinks)| (*id, f64::from(*thinks))),
-                    ),
+                    regard: super::town::regard_of(&handover.regard, &handover.met),
                     car: None,
                     brought: handover.car,
                     rode: handover.ride,
@@ -883,6 +878,7 @@ impl PlayServer {
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),
+                met: super::town::kept_met(&player.regard),
                 stunts: player.stunts.bests.0,
                 homes: player.homes.clone(),
                 missions: self.kept_missions(player, true),
@@ -1400,6 +1396,7 @@ mod tests {
                 in_use: Vec::new(),
                 errand: None,
                 regard: Vec::new(),
+                met: Vec::new(),
                 stunts: ow_session::KeptStunts::default(),
                 homes: Vec::new(),
                 company: Vec::new(),

@@ -1330,6 +1330,13 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Squatting
         | StandIn::PushingUp
         | StandIn::SideBending
+        | StandIn::Startled
+        | StandIn::Covering
+        | StandIn::Cheering
+        | StandIn::Clapping
+        | StandIn::Pointing
+        | StandIn::Gasping
+        | StandIn::Waving
         | StandIn::Struggling
         | StandIn::Floating
         | StandIn::Kneeling
@@ -1958,6 +1965,31 @@ mod figure_tests {
                     "{kind:?} has a triangle wound backwards at {a:?}: {face:?} for {normal:?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn whoever_is_drawn_with_looks_has_their_own() {
+        let size = Vec3::new(0.5, 1.8, 0.3);
+        let drawn = |kind: StandIn, number: u64| {
+            let looks = (Looks::of(number), Fineness::Far);
+            figure_mesh_of(kind, size, [0.2, 0.4, 0.8, 1.0], 0.0, looks, Dents::NONE)
+        };
+        let parts = [
+            StandIn::Head,
+            StandIn::Torso,
+            StandIn::Hips,
+            StandIn::UpperArm,
+            StandIn::Forearm,
+            StandIn::Thigh,
+            StandIn::Shin,
+        ];
+        for kind in StandIn::ALL.iter().copied() {
+            if kind.is_person() || parts.contains(&kind) {
+                continue;
+            }
+            let (one, other) = (drawn(kind, 3), drawn(kind, 8));
+            assert_eq!(one.colors, other.colors, "{kind:?} is somebody");
         }
     }
 }
