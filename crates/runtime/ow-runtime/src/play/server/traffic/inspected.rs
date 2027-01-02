@@ -2,7 +2,7 @@
 //! does that.
 
 use super::riders::Ride;
-use super::{Traffic, TrafficCar};
+use super::{Traffic, TrafficCar, Way};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use crate::play::server::inspect::tell::car_words;
@@ -160,9 +160,11 @@ impl Traffic {
         if car.turn.is_some() || left_m > MINDS_WITHIN_M + car.driver.speed_m_s * 2.0 {
             return None;
         }
-        match stop.lamp(&self.rules, seconds) {
+        let now = self.lights_at(seconds);
+        let is_left = self.way_ahead(car) == Some(Way::Left);
+        match stop.lamp_for(is_left, &now) {
             Some(Lamp::Red) => {
-                let red_s = stop.red_left_s(&self.rules, seconds).unwrap_or(0.0);
+                let red_s = stop.red_left_s(&now).unwrap_or(0.0);
                 Some(format!("the light is red for {red_s:.0} s more"))
             }
             Some(Lamp::Yellow) => Some("the light is yellow".to_owned()),
