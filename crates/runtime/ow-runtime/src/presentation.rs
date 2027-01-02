@@ -4,6 +4,7 @@ use crate::beasts::{self, BeastPart, Motion};
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
 use crate::body::{Body, Fineness, Looks, Mount, People, Stuff};
 use crate::breaker_mesh::breaker_mesh;
+use crate::car_loads::{self, Carried, Met};
 use crate::car_mesh::{self, DRIVER_M, driver_in, is_rubber};
 use crate::carried::{placed_on, torch_light};
 use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
@@ -95,6 +96,8 @@ struct Drawn {
     /// The parts of it that move by themselves, and where the renderer was last told
     /// they are: the rotor of a helicopter, the sail of a dinghy or the legs of a horse.
     parts: Vec<(InstanceHandle, Transform)>,
+    /// What it carries, where that was last drawn, and what it is, if it is a vehicle.
+    load: Option<(InstanceHandle, Transform, Carried)>,
     /// How many strides a horse has gone, and how fast it goes, in metres per second.
     strides: f32,
     speed_m_s: f32,
@@ -344,6 +347,8 @@ pub struct Presenter {
     is_plain: bool,
     /// Whether the scene is looked at from within what the player is in.
     is_within: bool,
+    /// The vehicles that were met, and which of them may carry something.
+    met: Met,
 }
 
 /// Who has an umbrella up.
@@ -991,6 +996,57 @@ impl Presenter {
         Ok(())
     }
 
+    /// Puts on a vehicle that is drawn anew what it carries, if anything.
+    fn load_up(
+        &mut self,
+        id: NetId,
+        placed: &Transform,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        let Some(load) = self
+            .drawn
+            .get(&id)
+            .filter(|_| !self.is_ghostly)
+            .and_then(|drawn| car_loads::load_of(id, &drawn.appearance))
+        else {
+            return Ok(());
+        };
+        let eye = self.eye.unwrap_or(placed.translation);
+        if !self.met.may_carry(id, eye.distance(placed.translation)) {
+            return Ok(());
+        }
+        let shape = Shape::Prop(load.prop, load.color.map(f32::to_bits));
+        let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
+        let material = self.material(FIGURE_MATERIAL, render)?;
+        let transform = load_on(placed, &load);
+        let instance = render.spawn_instance(self.instance(mesh, material, transform))?;
+        if let Some(drawn) = self.drawn.get_mut(&id) {
+            drawn.load = Some((instance, transform, load));
+        }
+        Ok(())
+    }
+
+    /// Has the load of a vehicle go where the vehicle is.
+    fn move_load(
+        &mut self,
+        id: NetId,
+        placed: &Transform,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
+        if let Some((instance, was, load)) = self
+            .drawn
+            .get_mut(&id)
+            .and_then(|drawn| drawn.load.as_mut())
+        {
+            let transform = load_on(placed, load);
+            if transform != *was {
+                *was = transform;
+                render.set_instance_transform(*instance, transform)?;
+            }
+        }
+        Ok(())
+    }
+
     /// The material of windows that are seen through.
     fn panes_material(
         &mut self,
@@ -1112,6 +1168,9 @@ impl Presenter {
                 for (part, _) in drawn.parts {
                     render.despawn_instance(part)?;
                 }
+                if let Some((load, ..)) = drawn.load {
+                    render.despawn_instance(load)?;
+                }
                 render.despawn_instance(drawn.instance)?;
                 self.take_off(drawn.shape, render)
             }
@@ -1222,6 +1281,7 @@ impl Presenter {
                 }
                 self.shine(entity.id, &transform, render)?;
                 self.move_parts(entity.id, &posed, snapshot.tick, render)?;
+                self.move_load(entity.id, &posed, render)?;
                 continue;
             }
             // Flaps and wheels move on from where they were.
@@ -1256,6 +1316,7 @@ impl Presenter {
                     is_under_umbrella: umbrella,
                     light: None,
                     parts: Vec::new(),
+                    load: None,
                     strides: 0.0,
                     speed_m_s: 0.0,
                     motion: Motion::new(entity.id),
@@ -1267,6 +1328,7 @@ impl Presenter {
             );
             self.shine(entity.id, &transform, render)?;
             self.move_parts(entity.id, &transform, snapshot.tick, render)?;
+            self.load_up(entity.id, &transform, render)?;
         }
         Ok(())
     }
@@ -1279,6 +1341,14 @@ fn rigged_of(appearance: &Appearance) -> Option<Rigged> {
             Some(dents.rigged())
         }
         _ => None,
+    }
+}
+
+/// Where a load is on a vehicle that is `placed`, in the world.
+fn load_on(placed: &Transform, load: &Carried) -> Transform {
+    Transform {
+        scale: load.at.scale,
+        ..on(placed, &load.at)
     }
 }
 
@@ -1780,6 +1850,52 @@ mod tests {
             "and looks out of it"
         );
         assert_eq!(show(2.0, 200.0, None, false, 0.1), (1, 0));
+    }
+
+    #[test]
+    fn a_pickup_carries_its_load_along_unless_it_was_met_close_by() {
+        let pickup = |dents: Dents| Appearance::Figure {
+            kind: StandIn::Car,
+            size: Vec3::new(1.84, 1.73, 5.04),
+            color: [0.5, 0.1, 0.1, 1.0],
+            ground_drop: 0.52,
+            dents,
+        };
+        let loaded = (1..)
+            .find(|id| car_loads::load_of(NetId(*id), &pickup(Dents::NONE)).is_some())
+            .unwrap();
+        let mut render = NullRender::new();
+        let mut show = |presenter: &mut Presenter, x: f64, eye: f64, dents: Dents| {
+            presenter.look_from(Some(DVec3::new(eye, 0.0, 0.0)), 0.1);
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![entity(loaded, x, pickup(dents))],
+            };
+            presenter.sync(&snapshot, &mut render).unwrap();
+            let places = render.instances().map(|(_, drawn)| drawn.transform);
+            let nearest = places.map(|at| at.translation.x).fold(f64::MIN, f64::max);
+            (render.stats().instances, nearest)
+        };
+        let mut presenter = Presenter::new();
+        let whole = Dents::NONE;
+        assert_eq!(show(&mut presenter, 0.0, 200.0, whole).0, 2);
+        let (many, nearest) = show(&mut presenter, -90.0, 200.0, whole);
+        assert_eq!(many, 2);
+        assert!(nearest < -89.0, "both went");
+        let crushed = Dents::of(0.9, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(show(&mut presenter, -90.0, 200.0, crushed).0, 1);
+
+        let mut render = NullRender::new();
+        let mut met = Presenter::new();
+        for eye in [10.0, 200.0] {
+            met.look_from(Some(DVec3::new(eye, 0.0, 0.0)), 0.1);
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![entity(loaded, 0.0, pickup(whole))],
+            };
+            met.sync(&snapshot, &mut render).unwrap();
+        }
+        assert_eq!(render.stats().instances, 1, "it stays as it was met");
     }
 
     #[test]

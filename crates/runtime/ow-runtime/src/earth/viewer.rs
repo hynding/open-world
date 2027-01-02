@@ -1084,8 +1084,11 @@ impl EarthViewer {
             sea_level_m: 0.0,
             tide_before: RefCell::default(),
             wet: 0.0,
-            flora: FloraLayer::new(config.climate.clone())
-                .keeping_clear(config.beach_kept_clear.clone()),
+            flora: FloraLayer::new(config.climate.clone()).keeping_clear(
+                (config.beach_kept_clear.iter().copied())
+                    .chain(crate::landmarks::bare_within(&config.landmarks))
+                    .collect(),
+            ),
             drives: DriveLayer::default(),
             skirting: SkirtingLayer::default(),
             litter: LitterLayer::default(),

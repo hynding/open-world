@@ -1,6 +1,7 @@
 //! Trunks and what is worn on them: tops of several cuts, skirts and bags. All of it is for
 //! somebody 1.8 m tall, in metres from between the hips.
 
+use super::carried::push_other_bag;
 use super::form::{Own, PLAIN, Place, Ring, eased, push_form, push_form_of, refined};
 use super::mesh::{WHITE, push_blob_of, squared};
 use crate::primitives::push_box;
@@ -63,6 +64,7 @@ impl Worn {
     pub(super) fn seen_afar(self) -> Self {
         let print = match self.print {
             Print::Band => Print::Band,
+            Print::Halves => Print::Halves,
             _ => Print::Plain,
         };
         Self { print, ..self }
@@ -231,6 +233,69 @@ fn printed(print: Print, place: Place, right_m: f32) -> [f32; 3] {
                 [0.6, 0.85, 1.05]
             }
         }
+        finer => printed_finely(finer, place),
+    }
+}
+
+/// What of the later prints is on the cloth at a place, as a share of its colour.
+fn printed_finely(print: Print, place: Place) -> [f32; 3] {
+    // How far round the trunk it is in metres, about, so that a pattern is as wide everywhere.
+    let round_m = place.turned_rad() * 0.15;
+    match print {
+        Print::Check => {
+            let is_in =
+                |at_m: f32, every_m: f32, share: f32| (at_m / every_m).rem_euclid(1.0) < share;
+            let bands = u8::from(is_in(place.up_m, 0.085, 0.42))
+                + u8::from(is_in(round_m + 0.018, 0.085, 0.42));
+            [[1.0; 3], [0.56; 3], [0.26; 3]][usize::from(bands.min(2))]
+        }
+        Print::Dots => {
+            const APART_M: f32 = 0.056;
+            let row = (place.up_m / APART_M).floor();
+            let aside = if row.rem_euclid(2.0) < 1.0 { 0.0 } else { 0.5 };
+            let up = (place.up_m / APART_M).rem_euclid(1.0) - 0.5;
+            let across = (round_m / APART_M + aside).rem_euclid(1.0) - 0.5;
+            if up.hypot(across) < 0.27 {
+                [2.2, 2.2, 2.1]
+            } else {
+                [0.8; 3]
+            }
+        }
+        Print::Flowers => {
+            const APART_M: f32 = 0.088;
+            let row = (place.up_m / APART_M).floor();
+            let aside = if row.rem_euclid(2.0) < 1.0 { 0.0 } else { 0.5 };
+            let along = round_m / APART_M + aside;
+            let up = (place.up_m / APART_M).rem_euclid(1.0) - 0.5;
+            let across = along.rem_euclid(1.0) - 0.5;
+            let far = up.hypot(across);
+            // Five petals round a middle, and a leaf between one flower and the next.
+            let petals = 0.28 + 0.1 * (up.atan2(across) * 5.0).cos();
+            let which = (row * 2.0 + along.floor()).rem_euclid(3.0);
+            if far < 0.1 {
+                [2.0, 1.5, 0.35]
+            } else if far < petals {
+                match which {
+                    flower if flower < 1.0 => [2.1, 2.0, 1.9],
+                    flower if flower < 2.0 => [1.9, 0.7, 0.75],
+                    _ => [1.8, 1.2, 0.45],
+                }
+            } else if far > 0.55 {
+                [0.5, 0.85, 0.5]
+            } else {
+                [0.8; 3]
+            }
+        }
+        Print::Halves => {
+            if place.up_m > 0.36 {
+                [0.3; 3]
+            } else if place.up_m > 0.345 {
+                [1.7; 3]
+            } else {
+                [1.0; 3]
+            }
+        }
+        _ => [1.0; 3],
     }
 }
 
@@ -320,7 +385,7 @@ pub(super) fn push_top(mesh: &mut MeshData, worn: Worn) {
 
 /// How far ahead of the middle the front of a trunk is at a height, in metres, as a place on the
 /// Z axis.
-fn ahead_m(trunk: Trunk, up_m: f32) -> f32 {
+pub(super) fn ahead_m(trunk: Trunk, up_m: f32) -> f32 {
     let rings = trunk.rings();
     let below = rings.iter().position(|ring| ring.0 <= up_m);
     let below = below.unwrap_or(rings.len() - 1).max(1);
@@ -455,7 +520,7 @@ const OVER_JACKET_M: f32 = 0.014;
 const SHOULDER_M: f32 = 0.53;
 
 /// Where a strap goes that was to go through a place: out of the trunk and what is on it.
-fn off_the_trunk(trunk: Trunk, is_over_jacket: bool, at: Vec3) -> Vec3 {
+pub(super) fn off_the_trunk(trunk: Trunk, is_over_jacket: bool, at: Vec3) -> Vec3 {
     let jacket_m = if is_over_jacket { OVER_JACKET_M } else { 0.0 };
     if at.y > SHOULDER_M {
         return at + Vec3::Y * jacket_m;
@@ -485,6 +550,30 @@ fn off_the_trunk(trunk: Trunk, is_over_jacket: bool, at: Vec3) -> Vec3 {
     }
 }
 
+/// Adds the two straps of a pack, over the shoulders, down the front and back under the arms.
+pub(super) fn push_shoulder_straps(
+    mesh: &mut MeshData,
+    over: impl Fn(Vec3) -> Vec3,
+    color: [f32; 4],
+) {
+    for side in [-1.0, 1.0] {
+        let strap = [
+            Vec3::new(side * 0.075, 0.5, 0.125),
+            Vec3::new(side * 0.088, 0.578, 0.06),
+            Vec3::new(side * 0.095, 0.587, 0.0),
+            Vec3::new(side * 0.105, 0.556, -0.085),
+            Vec3::new(side * 0.115, 0.48, -0.121),
+            Vec3::new(side * 0.131, 0.39, -0.121),
+            Vec3::new(side * 0.162, 0.31, -0.074),
+            Vec3::new(side * 0.168, 0.26, 0.0),
+            Vec3::new(side * 0.15, 0.225, 0.08),
+            Vec3::new(side * 0.12, 0.2, 0.13),
+        ]
+        .map(&over);
+        push_strap(mesh, &strap, Vec3::X, (0.042, 0.012), color);
+    }
+}
+
 /// What is carried, on its straps, which go over the trunk and a jacket where there is one.
 pub(super) fn push_bag(mesh: &mut MeshData, bag: Bag, trunk: Trunk, is_over_jacket: bool) {
     let dark = [0.6, 0.6, 0.6, 1.0];
@@ -502,23 +591,7 @@ pub(super) fn push_bag(mesh: &mut MeshData, bag: Bag, trunk: Trunk, is_over_jack
                 Vec3::new(0.17, 0.006, 0.006),
                 dark,
             );
-            // Straps over the shoulders, down the front and back under the arms.
-            for side in [-1.0, 1.0] {
-                let strap = [
-                    Vec3::new(side * 0.075, 0.5, 0.125),
-                    Vec3::new(side * 0.088, 0.578, 0.06),
-                    Vec3::new(side * 0.095, 0.587, 0.0),
-                    Vec3::new(side * 0.105, 0.556, -0.085),
-                    Vec3::new(side * 0.115, 0.48, -0.121),
-                    Vec3::new(side * 0.131, 0.39, -0.121),
-                    Vec3::new(side * 0.162, 0.31, -0.074),
-                    Vec3::new(side * 0.168, 0.26, 0.0),
-                    Vec3::new(side * 0.15, 0.225, 0.08),
-                    Vec3::new(side * 0.12, 0.2, 0.13),
-                ]
-                .map(over);
-                push_strap(mesh, &strap, Vec3::X, (0.042, 0.012), dark);
-            }
+            push_shoulder_straps(mesh, over, dark);
         }
         Bag::Satchel => {
             let sack = (Vec3::new(-0.225, 0.0, 0.03), Vec3::new(0.048, 0.115, 0.145));
@@ -545,16 +618,28 @@ pub(super) fn push_bag(mesh: &mut MeshData, bag: Bag, trunk: Trunk, is_over_jack
             .map(over);
             push_strap(mesh, &strap, Vec3::new(0.6, 0.0, 0.8), (0.032, 0.008), dark);
         }
+        other => push_other_bag(mesh, other, trunk, over),
     }
     mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
 }
 
 /// A strap through places, so wide and so thick in metres, its flat side towards the body.
-fn push_strap(
+pub(super) fn push_strap(
     mesh: &mut MeshData,
     places: &[Vec3],
     aside: Vec3,
     (wide_m, thick_m): (f32, f32),
+    color: [f32; 4],
+) {
+    push_ribbon(mesh, places, aside, (|_| wide_m, thick_m), color);
+}
+
+/// The same as wide at each place, by its number from 0, as `wide_m` says.
+pub(super) fn push_ribbon(
+    mesh: &mut MeshData,
+    places: &[Vec3],
+    aside: Vec3,
+    (wide_m, thick_m): (impl Fn(usize) -> f32, f32),
     color: [f32; 4],
 ) {
     let first = mesh.positions.len() as u32;
@@ -575,7 +660,7 @@ fn push_strap(
             out
         };
         for (way, over) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
-            let corner = *at + across * (way * wide_m * 0.5) + out * (over * thick_m * 0.5);
+            let corner = *at + across * (way * wide_m(index) * 0.5) + out * (over * thick_m * 0.5);
             mesh.positions.push(corner.to_array());
             mesh.normals.push(out.to_array());
             mesh.uvs.push([0.0, 0.0]);
