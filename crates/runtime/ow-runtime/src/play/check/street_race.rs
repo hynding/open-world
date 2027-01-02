@@ -17,6 +17,8 @@ const COURSE_NORTH_M: (f64, f64) = (0.0, 150.0);
 /// street have to leave it.
 const WATCHED_S: u32 = 60;
 const LEAVES_S: f64 = 40.0;
+/// How far from the middle of the street the player runs, in metres.
+const KEEPS_RIGHT_M: f64 = 2.5;
 /// How many seconds a day has.
 const DAY_S: f64 = 86_400.0;
 
@@ -146,9 +148,13 @@ pub fn check_street_race(
     })?;
     session.set(|input| input.use_presses += 1);
     session.run("setting out", 0.3)?;
-    walk_to(&mut session, "to the turn", turn, 4.0, 120.0)?;
+    // On the right of the street out and on its other side back, for water stands between.
+    let out = (turn.0 + KEEPS_RIGHT_M, turn.1);
+    walk_to(&mut session, "to the turn", out, 1.5, 120.0)?;
     session.run("at the turn", 0.2)?;
-    let line = (line.0, line.1 - 6.0);
+    let over = (turn.0 - KEEPS_RIGHT_M, turn.1);
+    walk_to(&mut session, "over the street", over, 1.5, 30.0)?;
+    let line = (line.0 - KEEPS_RIGHT_M, line.1 - 6.0);
     walk_to(&mut session, "back to the line", line, 2.0, 120.0)?;
     session.run("home", 0.3)?;
     let status = session.status();
