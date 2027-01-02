@@ -48,6 +48,7 @@ mod mission_draft;
 mod mission_rules;
 mod parse;
 mod plot;
+mod plot_goals;
 mod plot_text;
 mod runner;
 mod sharing;
@@ -61,14 +62,15 @@ pub use ow_games::StuntKind;
 pub use parse::ScenarioError;
 pub use plot::{
     Answer, Effect, Ending, Failure, Happening, Leaves, MAX_TALK_CHARS, MAX_TALK_LINES, Member,
-    Need, Next, Plot, Pose, Reached, Talk, Thing, Way, When,
+    Need, Next, Object, Plot, Pose, Reached, Sight, Talk, Task, Team, Thing, Way, When,
 };
 pub use runner::{
     Activity, Checkpoint, Known, KnownMember, Observation, Runner, ScenarioEvent, distance_m,
 };
 pub use sharing::{
     MAX_ALL_EFFECTS, MAX_ANSWERS, MAX_CAST, MAX_ENDINGS, MAX_MISSION_STEPS, MAX_MISSION_VEHICLES,
-    MAX_NEEDS, MAX_SHARED_BYTES, MAX_THINGS, MAX_TITLE_CHARS, MAX_WAYS, MAX_WHENS,
+    MAX_NEEDS, MAX_OBJECTS, MAX_SHARED_BYTES, MAX_SIGHTS, MAX_TASKS, MAX_TEAMS, MAX_THINGS,
+    MAX_TITLE_CHARS, MAX_WAYS, MAX_WHENS,
 };
 pub use timing::{Medal, Outcome, Timing, minutes};
 
@@ -150,6 +152,53 @@ pub enum Goal {
     Take(usize),
     /// Carry so many of the item the step names.
     Have(f64),
+    /// Have a member of the cast see the players for so long that they know they are followed.
+    Seen {
+        /// Which member.
+        member: usize,
+        /// How long they have to have them in sight, in seconds.
+        for_s: f64,
+    },
+    /// Take a picture with this in it.
+    Photo(Subject),
+    /// Mend this of the mission's objects.
+    Repair(usize),
+    /// Keep an object from being broken, until so much time has passed or whoever was after it
+    /// has given up.
+    Defend {
+        /// Which object.
+        object: usize,
+        /// How long, in seconds.
+        for_s: f64,
+    },
+    /// Have an object broken altogether.
+    Ruined(usize),
+    /// Direct the traffic at a junction until so many cars have gone through.
+    Direct {
+        /// Latitude of its middle in degrees.
+        latitude_deg: f64,
+        /// Longitude of its middle in degrees.
+        longitude_deg: f64,
+        /// How many cars.
+        cars: f64,
+    },
+    /// Have a team reach so many points.
+    Score(f64),
+    /// Have this team be ahead of every other.
+    Leads(usize),
+    /// Do so many of the tasks of the step, in any order; all of them for 0.
+    Tasks(f64),
+}
+
+/// What there can be a picture of in a mission.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Subject {
+    /// This of its sights.
+    Sight(usize),
+    /// This member of its cast.
+    Member(usize),
+    /// This of its objects.
+    Object(usize),
 }
 
 /// One step of a scenario.
@@ -173,6 +222,8 @@ pub struct Step {
     pub next: Option<Next>,
     /// What is done to the world as it is done.
     pub effects: Vec<Effect>,
+    /// What there is to do side by side in a [`Goal::Tasks`] step.
+    pub tasks: Vec<Task>,
 }
 
 impl Step {
@@ -187,6 +238,7 @@ impl Step {
             ways: Vec::new(),
             next: None,
             effects: Vec::new(),
+            tasks: Vec::new(),
         }
     }
 }

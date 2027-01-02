@@ -13,6 +13,7 @@
 use super::mods::{OF_SCENARIOS, permission_for};
 use super::{PlayServer, Player};
 use crate::ServerContext;
+use ow_built::Supply;
 use ow_geo::Geodetic;
 use ow_port_net::PeerId;
 use ow_port_script::{ScriptHandle, ScriptHost, ScriptValue};
@@ -34,7 +35,7 @@ const MOST_KEPT: usize = 64;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 42] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 44] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -120,6 +121,10 @@ pub const HOST_FUNCTIONS: [(&str, &str); 42] = [
         "cuts the power for that long; false if it is off already or cuts are switched off",
     ),
     (
+        "fail_quarter(what)",
+        "has the \"power\", \"water\" or \"phone\" fail in the quarter the player is in, until it is mended; false if it is gone already or the rules have none",
+    ),
+    (
         "burst_main()",
         "bursts a water main under the road near the player; false if the rules have none",
     ),
@@ -131,7 +136,11 @@ pub const HOST_FUNCTIONS: [(&str, &str); 42] = [
         "light_gas()",
         "has gas that leaks catch fire; false if none does",
     ),
-    ("power()", "whether the power is on"),
+    ("power()", "whether the power is on where the player is"),
+    (
+        "quarter_has(what)",
+        "whether the quarter the player is in has \"power\", \"water\" or \"phone\"",
+    ),
     (
         "keep(name, value)",
         "keeps a truth, a number or text for the player under a name until the scenario begins again; a script remembers nothing else between calls",
@@ -212,6 +221,17 @@ fn text(arguments: &[ScriptValue], index: usize) -> Result<String, String> {
         other => Err(format!(
             "argument {} should be text, not {other:?}",
             index + 1
+        )),
+    }
+}
+
+fn supply(arguments: &[ScriptValue]) -> Result<Supply, String> {
+    match text(arguments, 0)?.as_str() {
+        "power" => Ok(Supply::Power),
+        "water" => Ok(Supply::Water),
+        "phone" => Ok(Supply::Phone),
+        other => Err(format!(
+            "argument 1 should be \"power\", \"water\" or \"phone\", not \"{other}\""
         )),
     }
 }
@@ -510,10 +530,27 @@ impl ScriptHost for Host<'_> {
                 let seconds = number(arguments, 0)?;
                 Bool(self.server.power.ask(seconds))
             }
+            "fail_quarter" => {
+                let supply = supply(arguments)?;
+                let place = self.player()?.place;
+                Bool(self.server.asks_to_fail(place, supply))
+            }
+            "quarter_has" => {
+                let supply = supply(arguments)?;
+                let place = self.player()?.place;
+                Bool(match supply {
+                    Supply::Power => self.server.has_power_at(place),
+                    Supply::Water => self.server.has_water_at(place),
+                    Supply::Phone => self.server.has_masts_at(place),
+                })
+            }
             "burst_main" => Bool(self.server.water_mains.ask(0.0)),
             "leak_gas" => Bool(self.server.gas.ask(0.0)),
             "light_gas" => Bool(self.server.gas.light()),
-            "power" => Bool(self.server.power.is_on()),
+            "power" => {
+                let place = self.player().map(|player| player.place);
+                Bool(place.map_or(self.server.power.is_on(), |at| self.server.has_power_at(at)))
+            }
             "rain" => Float(weather.rain_mm_h),
             "wind" => Float(weather.wind_speed_m_s()),
             "temperature" => Float(weather.temperature_c),

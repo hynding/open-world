@@ -3,19 +3,23 @@
 //! A pickup stands on a road with a trailer behind it. The player hitches it on foot, drives
 //! off, swings from one side of the road to the other and stops; the trailer must stay on its
 //! ball all the way. Unhitched from the seat, it stays behind. Then the same with a tow truck
-//! that lifts a car by its front and lets it down again.
+//! that lifts a car by its front and lets it down again, and with a car carrier that winches
+//! a whole car onto its bed and lets it roll off.
 
 use super::sound::said;
 use super::strike::resource;
 use super::town::choose;
-use super::{Coast, Session, expect};
+use super::{Coast, Session, coast_height_m, expect};
 use crate::play::HitchWatch;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{Transform, Vec3};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, CarFit, CarLook, PlayerActivity, SaveGame, SavedCar, StandIn};
 use ow_sound::NoiseKind;
-use ow_vehicles::{CarKind, CarRules, DRAWBAR_M, TOW_TRUCK_PAINTS, TRAILER_PAINTS};
+use ow_vehicles::{
+    CAR_CARRIER_PAINTS, CARRIER_BED_UP_M, CarKind, CarRules, DRAWBAR_M, TOW_TRUCK_PAINTS,
+    TRAILER_PAINTS,
+};
 use ow_weather::WeatherKind;
 
 /// Where the car ahead stands on the road, in metres east and north of the start.
@@ -30,6 +34,10 @@ const DRIVES_M: f64 = 90.0;
 const APART_M: f64 = 0.3;
 /// The least the lifted end of a car is up, as the slope of the car, in radians.
 const LIFTED_RAD: f64 = 0.1;
+/// How long a car is given to go onto a bed or off it, in seconds.
+const WINCHES_S: f64 = 13.0;
+/// How far from the height of a bed, and of the road, its wheels may be, in metres.
+const OFF_BED_M: f64 = 0.2;
 /// Paints of a pickup and of a saloon.
 const PLAIN_PAINTS: [[f32; 3]; 2] = [[0.62, 0.08, 0.07], [0.1, 0.16, 0.42]];
 
@@ -46,6 +54,10 @@ pub struct HitchReport {
     pub lifted_rad: f64,
     /// How steep it stood once it was let down again, in radians.
     pub down_rad: f64,
+    /// How far the car on a bed came along, in metres.
+    pub carried_m: f64,
+    /// How far over the road it stood there, and once it had rolled off, in metres.
+    pub aboard_m: [f64; 2],
     /// How far apart the two were at most in a session carried on from the save of another, in
     /// metres.
     pub kept_apart_m: f64,
@@ -80,6 +92,28 @@ fn slope_rad(session: &Session, kind: CarKind) -> Option<f64> {
     let ahead = transform.rotation.rotate(-Vec3::Z);
     let local = LocalFrame::at_ecef(transform.translation).direction_to_local(ahead.as_dvec3());
     Some(local.y.asin())
+}
+
+/// How far over the ground the wheels of the car of a kind stand, in metres.
+fn stands_m(session: &Session, kind: CarKind) -> Option<f64> {
+    let world = session.simulation.server()?.world();
+    let (entity, drop_m) = world.iter::<Appearance>().find_map(|(entity, look)| {
+        let Appearance::Figure {
+            kind: StandIn::Car,
+            size,
+            ground_drop,
+            ..
+        } = look
+        else {
+            return None;
+        };
+        (CarKind::of_size(*size) == kind).then_some((entity, *ground_drop))
+    })?;
+    let at = Geodetic::from_ecef(world.get::<Transform>(entity)?.translation);
+    let north_m = -LocalFrame::at(session.coast.place(0.0, 0.0))
+        .to_local(at.to_ecef())
+        .z;
+    Some(at.height_m - f64::from(drop_m) - coast_height_m(north_m))
 }
 
 /// A session with one car behind another, and the player beside the first or by what is
@@ -278,7 +312,53 @@ pub fn check_hitch(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HitchRe
         report.pulled_m.min(report.towed_m) > DRIVES_M * 0.9 && report.apart_m < APART_M + GAP_M,
         || format!("what was hitched did not come along: {report:?}"),
     )?;
+    carry(&physics, car, &mut report)?;
     Ok(report)
+}
+
+/// Winches a car onto the bed of a carrier, drives off with it and lets it roll off.
+fn carry(
+    physics: &impl Fn() -> Box<dyn PhysicsPort>,
+    car: (CarKind, [f32; 3]),
+    report: &mut HitchReport,
+) -> Result<(), String> {
+    let carrier = (CarKind::CarCarrier, CAR_CARRIER_PAINTS[0]);
+    let mut session = standing(physics(), carrier, car, false)?;
+    get_in(&mut session)?;
+    session.run("sitting", 0.5)?;
+    let prompt = session.status().prompt;
+    expect(prompt.contains("winch the car onto the bed"), || {
+        format!("with a car behind, the prompt in a car carrier is {prompt:?}")
+    })?;
+    choose(&mut session, 1)?;
+    session.run("winching it up", WINCHES_S)?;
+    let up_m = stands_m(&session, car.0).ok_or("the car is gone")?;
+    let (apart_m, carried_m) = drive(&mut session)?;
+    let (kept_apart_m, its_frames) = carry_on(physics(), &session)?;
+    let prompt = session.status().prompt;
+    expect(prompt.contains("let the car roll off"), || {
+        format!("with a car on the bed the prompt is {prompt:?}")
+    })?;
+    choose(&mut session, 1)?;
+    session.run("letting it roll off", WINCHES_S)?;
+    let down_m = stands_m(&session, car.0).ok_or("the car is gone")?;
+    let watch: HitchWatch = resource(&session);
+    report.frames += session.frames + its_frames;
+    report.aboard_m = [up_m, down_m];
+    report.carried_m = carried_m;
+    report.apart_m = report.apart_m.max(apart_m);
+    report.kept_apart_m = report.kept_apart_m.max(kept_apart_m);
+    expect(watch.pairs.is_empty() && watch.torn == 0, || {
+        format!("the car has not come off the bed: {watch:?}")
+    })?;
+    let bed_m = f64::from(CARRIER_BED_UP_M);
+    expect(
+        (up_m - bed_m).abs() < OFF_BED_M && down_m.abs() < OFF_BED_M && apart_m < APART_M,
+        || format!("the car does not stand on the bed and then on the road: {report:?}"),
+    )?;
+    expect(carried_m > DRIVES_M * 0.9, || {
+        format!("the car on the bed did not come along: {report:?}")
+    })
 }
 
 #[cfg(test)]

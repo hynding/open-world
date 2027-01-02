@@ -37,6 +37,7 @@ mod halls;
 mod homes;
 mod households;
 mod indoors;
+mod inspected;
 mod knock;
 pub(super) mod law;
 mod lookout;
@@ -88,6 +89,7 @@ pub use camp::CampWatch;
 pub use company::CompanyWatch;
 pub use crossing::CrossingWatch;
 pub use deliveries::DeliveryWatch;
+pub(super) use deliveries::GOODS;
 pub use doings::DailyWatch;
 pub use fares::FareWatch;
 pub(super) use fares::Shift;
@@ -109,10 +111,12 @@ pub use nights::NightWatch;
 pub use parties::GroupWatch;
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
+pub(super) use quarrels::PROMPT as QUARREL_PROMPT;
 pub use quarrels::QuarrelWatch;
 pub(super) use race::Entrant;
 pub use race::RunWatch;
 pub use riders::RiderWatch;
+pub(super) use rounds::ORDER;
 pub use rounds::RoundWatch;
 pub use shutters::ShutterWatch;
 pub(crate) use sites::BUILDER_COLORS;
@@ -124,7 +128,7 @@ pub use thieves::TheftWatch;
 pub use till::TillWatch;
 pub(super) use trade::Work;
 pub(crate) use wheel::WHEEL_HEADING;
-pub(super) use work::Errand;
+pub(super) use work::{Errand, PARCEL};
 
 use self::street_turns::StreetTurns;
 use super::offered::{PERSON_M, Sight};
@@ -142,6 +146,7 @@ use company::{Hired, Passenger};
 use concert::Concert;
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use crowd::Crowd;
+pub(super) use inspected::Around;
 use market::Market;
 use onward::Onward;
 use ow_agents::{
@@ -714,6 +719,9 @@ pub(super) struct Town {
     /// The numbers of the people who are in a shop to be served by a player.
     customers: Vec<u64>,
     thieves: thieves::Thieves,
+    /// Those whom nobody is blamed for stopping, by their numbers: they are after something
+    /// that a mission has players keep whole.
+    fair_game: std::collections::BTreeSet<u64>,
     /// How people remember what was done to them.
     pub(super) regard: RegardRules,
     /// How music is played on the streets.
@@ -793,9 +801,9 @@ pub(super) struct Town {
     /// The stages that can be put up.
     concerts: Vec<Concert>,
     /// The bars that are open late, the goods that are brought to shops, and who quarrels.
-    nights: nights::Nights,
-    deliveries: deliveries::Deliveries,
-    quarrels: quarrels::Quarrels,
+    pub(super) nights: nights::Nights,
+    pub(super) deliveries: deliveries::Deliveries,
+    pub(super) quarrels: quarrels::Quarrels,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
     /// The footpaths that are being looked over for where one can be.
@@ -1118,6 +1126,7 @@ impl Town {
             trade,
             customers: Vec::new(),
             thieves: thieves::Thieves::new(theft),
+            fair_game: std::collections::BTreeSet::new(),
             regard,
             street,
             street_watch: StreetWatch::default(),
@@ -2986,6 +2995,7 @@ impl PlayServer {
             .players
             .get(&peer)
             .map_or(Customer::Anybody, |player| self.customer_of(player, shop));
+        let grid = self.grid();
         let (Some(unit), Some(player)) =
             (self.town.shops.get_mut(shop), self.players.get_mut(&peer))
         else {
@@ -2993,6 +3003,17 @@ impl PlayServer {
         };
         let keeper = unit.keeper.clone();
         let name = unit.shop.name.clone();
+        if unit.is_indoors() && !grid.is_on_at(player.place) {
+            let reason = "the power is out and the till does not work";
+            let said = say(&keeper, &Topic::CannotSell { reason });
+            player.panel = Panel::Shop {
+                shop,
+                said,
+                page,
+                doing: AtCounter::Buying,
+            };
+            return;
+        }
         let outcome = unit.shop.sell_as_to(
             (line, of),
             &mut player.inventory,
@@ -3150,7 +3171,10 @@ impl PlayServer {
                 | Effect::Tune(_)
                 | Effect::Pet(_)
                 | Effect::Treat
-                | Effect::Whistle,
+                | Effect::Whistle
+                | Effect::Sow(_)
+                | Effect::Plant(_)
+                | Effect::Water,
             ) => {
                 if self.mods.answers_for(&id) {
                     format!("{name}: used.")
@@ -3263,7 +3287,7 @@ impl PlayServer {
         if let Some(prompt) = self.shutter_prompt(player.place) {
             return Some(prompt);
         }
-        if let Some(prompt) = self.quarrel_prompt(player) {
+        if let Some(prompt) = self.quarrel_prompt(player, seconds) {
             return Some(prompt);
         }
         let at_feet = self.bag_prompt(player).or_else(|| self.help_prompt(player));
@@ -3306,7 +3330,7 @@ impl PlayServer {
             ));
         }
         let is_said = |words: Option<String>| words.is_some_and(|words| words == prompt);
-        if is_said(self.quarrel_prompt(player)) {
+        if prompt == QUARREL_PROMPT {
             return self.quarrel_sight(player);
         }
         if is_said(self.shutter_prompt(player.place))

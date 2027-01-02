@@ -4,7 +4,7 @@ use crate::NetId;
 use crate::fit::{read_parts, write_parts};
 use ow_math::Vec3;
 use ow_props::{Broken, Prop};
-use ow_vehicles::{Build, Held, Parts};
+use ow_vehicles::{Build, Held, MachineKind, Parts, ToldJoints};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// How many bytes the cells of a [`Appearance::Screen`] take.
@@ -493,11 +493,13 @@ pub enum StandIn {
     HeavyHelicopterRunning,
     /// A part that has come off a heavy helicopter, given as one of a car is.
     HeavyHelicopterPart,
+    /// Somebody who directs traffic, with their arms out to both sides.
+    Directing,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 167] = [
+    pub const ALL: [Self; 168] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -665,6 +667,7 @@ impl StandIn {
         Self::HeavyHelicopter,
         Self::HeavyHelicopterRunning,
         Self::HeavyHelicopterPart,
+        Self::Directing,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.
@@ -994,6 +997,16 @@ pub enum Appearance {
         /// half.
         cells: [u8; SCREEN_BYTES],
     },
+    /// A working machine, whose parts are where its joints put them. The origin is on the
+    /// ground under its middle.
+    Machine {
+        /// Which machine.
+        kind: MachineKind,
+        /// Its main colour as linear red, green, blue and alpha, each 0 to 1.
+        color: [f32; 4],
+        /// How its joints stand.
+        joints: ToldJoints,
+    },
     /// A model from a content package, named by its asset path.
     Model {
         /// The asset path inside the package, for example `props/bench.glb`.
@@ -1142,6 +1155,22 @@ impl Appearance {
                     w.u8(*byte);
                 }
             }
+            Self::Machine {
+                kind,
+                color,
+                joints,
+            } => {
+                w.u8(7);
+                w.u8(kind.number());
+                for v in color {
+                    w.f32(*v);
+                }
+                for joint in joints.0 {
+                    for byte in joint.to_le_bytes() {
+                        w.u8(byte);
+                    }
+                }
+            }
         }
     }
 
@@ -1208,6 +1237,20 @@ impl Appearance {
                     *byte = r.u8()?;
                 }
                 Ok(Self::Screen { size, cells })
+            }
+            7 => {
+                let code = r.u8()?;
+                let kind = MachineKind::from_number(code).ok_or(WireError::UnknownTag(code))?;
+                let color = [r.f32()?, r.f32()?, r.f32()?, r.f32()?];
+                let mut joints = ToldJoints::default();
+                for joint in &mut joints.0 {
+                    *joint = i16::from_le_bytes([r.u8()?, r.u8()?]);
+                }
+                Ok(Self::Machine {
+                    kind,
+                    color,
+                    joints,
+                })
             }
             other => Err(WireError::UnknownTag(other)),
         }
@@ -1281,6 +1324,25 @@ mod tests {
         let bytes = w.into_bytes();
         assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(men));
         assert!(Appearance::read(&mut ByteReader::new(&bytes[..34])).is_err());
+    }
+
+    #[test]
+    fn a_machine_round_trips_with_its_joints() {
+        for kind in MachineKind::ALL {
+            let mut machine = ow_vehicles::Machine::at_rest(kind, 0.0, 30.0);
+            machine.joints[0] = -2.0;
+            let look = Appearance::Machine {
+                kind,
+                color: [0.9, 0.6, 0.0, 1.0],
+                joints: machine.told(true),
+            };
+            let mut w = ByteWriter::new();
+            look.write(&mut w);
+            let bytes = w.into_bytes();
+            assert_eq!(Appearance::read(&mut ByteReader::new(&bytes)), Ok(look));
+        }
+        let unknown = [7, 99, 0, 0];
+        assert!(Appearance::read(&mut ByteReader::new(&unknown)).is_err());
     }
 
     #[test]

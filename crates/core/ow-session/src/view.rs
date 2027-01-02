@@ -334,6 +334,9 @@ fn is_seen_to_move(before: &Transform, entity: &ReplicatedEntity, least_m: f64) 
     went_m + turned_rad * extent_m(entity) * 0.5 > least_m
 }
 
+/// The least that a machine reaches from its middle, in metres.
+const MACHINE_LEAST_M: f64 = 1.5;
+
 /// How large an entity is drawn, in metres across.
 fn extent_m(entity: &ReplicatedEntity) -> f64 {
     let size = match &entity.appearance {
@@ -342,6 +345,10 @@ fn extent_m(entity: &ReplicatedEntity) -> f64 {
         | Appearance::Carried { size, .. } => *size,
         Appearance::Hidden | Appearance::Model { .. } | Appearance::Chessmen { .. } => Vec3::ONE,
         Appearance::Screen { size, .. } => Vec3::new(size[0], size[1], 0.0),
+        // Its arm reaches far over what it stands on.
+        Appearance::Machine { joints, .. } => {
+            Vec3::splat(joints.joints()[1].abs().max(MACHINE_LEAST_M) as f32 * 2.0)
+        }
     };
     let scale = entity.transform.scale;
     f64::from(

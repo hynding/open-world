@@ -7,6 +7,7 @@ use super::buskers::{Music, is_in_building, is_on_road, number_of};
 use super::moving::{Moves, Truck};
 use super::treats::{BOX_COLOR, BOX_M};
 use super::visits::is_clear_way;
+use super::work::{roughly, way};
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_REACH_M, Player, REACH_HEIGHT_M, ShopUnit, Stage,
     Town, VANISH_BEYOND_M, apart, offset,
@@ -30,7 +31,7 @@ use ow_vehicles::BOX_TRUCK_PAINTS;
 use std::collections::BTreeSet;
 
 /// The item a player carries who takes a box in.
-const GOODS: &str = "goods-box";
+pub(in crate::play::server) const GOODS: &str = "goods-box";
 /// How far from the middle of the truck towards its back and out from it the boxes stand, in
 /// metres, and how far beyond them the driver does.
 const AT_THE_BACK_M: f64 = 2.6;
@@ -88,8 +89,8 @@ struct Delivery {
 
 /// The goods that are brought to shops near the players.
 #[derive(Default)]
-pub(super) struct Deliveries {
-    pub(super) rules: DeliveryRules,
+pub(in crate::play::server) struct Deliveries {
+    pub(in crate::play::server) rules: DeliveryRules,
     now: Vec<Delivery>,
     /// The shops that were near a player at the last look.
     looked_at: BTreeSet<u64>,
@@ -345,7 +346,7 @@ impl PlayServer {
     }
 
     /// The boxes a player with their hands free stands by.
-    fn goods_by(&self, player: &Player) -> Option<usize> {
+    pub(super) fn goods_by(&self, player: &Player) -> Option<usize> {
         if player.inventory.count(GOODS) > 0 {
             return None;
         }
@@ -374,6 +375,19 @@ impl PlayServer {
         let delivery = self.town.deliveries.now.get(self.goods_by(player)?)?;
         let name = &delivery.counter(&self.town.shops)?.shop.name;
         Some(format!("Press E to take a box in to {name}"))
+    }
+
+    /// Where a player with a box has to take it.
+    pub(in crate::play::server) fn goods_way_prompt(&self, player: &Player) -> Option<String> {
+        let shop = player.brings_goods_to?;
+        if player.inventory.count(GOODS) == 0 {
+            return None;
+        }
+        let mut shops = self.town.shops.iter();
+        let unit = shops.find(|unit| number_of(unit) == shop)?;
+        let (far_m, direction) = way(player.place, unit.door);
+        let name = &unit.shop.name;
+        Some(format!("Box for {name}: {} {direction}", roughly(far_m)))
     }
 
     /// What those words are about.

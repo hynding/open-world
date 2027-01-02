@@ -12,11 +12,12 @@
 //! A mission that a player made and begins themselves is one of these that
 //! nobody offers: see [`made`].
 
+mod deeds;
 mod made;
 
 use super::company::on_foot;
 use super::work::{roughly, way};
-use super::{Panel, REACH_HEIGHT_M, TALK_REACH_M, apart, apart_within, offset};
+use super::{Panel, REACH_HEIGHT_M, TALK_REACH_M, Town, apart, apart_within, offset};
 use crate::play::Digest;
 use crate::play::server::equipment::lying_look;
 use crate::play::server::offered::{Sight, THING_M};
@@ -31,8 +32,8 @@ use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_scenario::{
-    Checkpoint, Effect, Known, KnownMember, MissionRules, Observation, Pose, Runner, Scenario,
-    ScenarioEvent,
+    Checkpoint, Effect, Goal, Known, KnownMember, MissionRules, Observation, Pose, Runner,
+    Scenario, ScenarioEvent,
 };
 use ow_session::{
     Appearance, KeptMember, KeptMission, KeptMissions, KeptPlace, KeptPose, PrimitiveShape,
@@ -40,6 +41,8 @@ use ow_session::{
 use ow_sound::NoiseKind;
 use ow_weather::{WeatherKind, WeatherModel};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub(in crate::play::server) use deeds::Hands;
 
 /// How near a player whoever offers a mission is put out, and how far from
 /// every player they are taken away again, in metres.
@@ -79,6 +82,8 @@ enum Does {
     Goes(VecDeque<(f64, f64)>),
     /// Going along with the player.
     Follows,
+    /// Going for this of the mission's objects, to break it.
+    Raids(usize),
 }
 
 /// Where somebody in a mission is.
@@ -108,6 +113,10 @@ struct Role {
     lost: bool,
     /// How many ticks they have waited for what they are to stand on.
     waited: u32,
+    /// How they look about for whoever follows them.
+    wary: deeds::Wary,
+    /// How long ago they last struck what they are after, in seconds.
+    strikes_s: f64,
 }
 
 /// A mission that somebody in the town offers, or that a player made and began.
@@ -128,6 +137,7 @@ struct Offer {
     by: Option<PeerId>,
     cast: Vec<Role>,
     things: Vec<Option<Entity>>,
+    objects: Vec<Option<deeds::Put>>,
     /// Whom the giver has called out to.
     hailed: BTreeSet<PeerId>,
     watch: MissionState,
@@ -155,6 +165,23 @@ pub struct MissionState {
     pub ended: Option<usize>,
     /// Why it went wrong, each time that it did.
     pub failures: Vec<String>,
+    /// What it asks for now: of the step, its tasks that are open, and its other ways on.
+    pub asked: Vec<Goal>,
+    /// What each of those who are on it has to do, whoever took it on first: what the step asks,
+    /// or the task of theirs.
+    pub tasks: Vec<Option<Goal>>,
+    /// How many of the tasks of the step are done.
+    pub tasks_done: usize,
+    /// How whole each of its objects is, from 0 to 1.
+    pub objects: Vec<f64>,
+    /// The points of each team.
+    pub scores: Vec<i64>,
+    /// Which of the teams each of those who are on it is in, by its number.
+    pub sides: Vec<usize>,
+    /// Which of its people are after an object.
+    pub raids: Vec<bool>,
+    /// Which of its people have one of the players in sight.
+    pub sees: Vec<bool>,
 }
 
 /// How the missions of a world stand, kept as a resource of the server's world
@@ -224,6 +251,12 @@ pub(in crate::play::server) struct Jobs {
     lent: BTreeMap<String, u32>,
     /// The mission that a player made which they were last told they are on.
     told_made: Option<String>,
+    /// Which of those on a mission they are: 0 for whoever took it on.
+    who: usize,
+    /// The team they are on, by its number in the mission.
+    side: usize,
+    /// What they have their hands full with.
+    hands: Hands,
 }
 
 /// What a player has to do for work they have taken on.
@@ -314,6 +347,7 @@ impl Offer {
             by: None,
             cast: Vec::new(),
             things: vec![None; scenario.plot.things.len()],
+            objects: vec![None; scenario.plot.objects.len()],
             hailed: BTreeSet::new(),
             watch: MissionState {
                 id: scenario.id.clone(),
@@ -351,6 +385,8 @@ impl Offer {
                     harmed: false,
                     lost: false,
                     waited: 0,
+                    wary: deeds::Wary::default(),
+                    strikes_s: 0.0,
                 }
             })
             .collect()
@@ -456,7 +492,7 @@ impl Player {
         missions: &Missions,
     ) -> Option<(f64, f64)> {
         if let Some(on) = on {
-            return on.runner.marker();
+            return on.runner.marker_for(self.jobs.who);
         }
         let sought = self.jobs.seeks.and_then(|index| missions.offers.get(index));
         if let Some(at) = sought.and_then(Offer::giver_at) {
@@ -482,7 +518,7 @@ impl Player {
             let step = on.runner.current_step().map_or(0, |step| step as u16 + 1);
             return Task {
                 title: on.runner.scenario().title.clone(),
-                text: on.runner.told(here.0, here.1),
+                text: on.runner.told_to(self.jobs.who, here.0, here.1),
                 progress: on.runner.progress() as f32,
                 step: (step, 0),
             };
@@ -621,6 +657,11 @@ impl PlayServer {
         let Some(title) = on.map(|on| on.runner.scenario().title.clone()) else {
             return;
         };
+        let side = self.side_for(lead);
+        let team = (self.players.get(&lead)).and_then(|it| {
+            let teams = &it.jobs.begun()?.runner.scenario().plot.teams;
+            Some(teams.get(side)?.name.clone())
+        });
         let names = [(peer, lead), (lead, peer)]
             .map(|(one, other)| self.friends.name(one, other).to_owned());
         if let Some(player) = self.players.get_mut(&peer) {
@@ -632,13 +673,29 @@ impl PlayServer {
             player.jobs.stays_out = None;
             player.jobs.seeks = None;
             player.jobs.ending = None;
-            let words = format!("You are on this with {}: {title}", names[0]);
+            player.jobs.side = side;
+            let mut words = format!("You are on this with {}: {title}", names[0]);
+            if let Some(team) = team {
+                words = format!("{words}  Your team: {team}");
+            }
             player.said = Some((words, seconds + TOLD_FOR_S));
         }
         if let Some(player) = self.players.get_mut(&lead) {
             let words = format!("{} is on this with you: {title}", names[1]);
             player.said = Some((words, seconds + TOLD_FOR_S));
         }
+    }
+
+    /// The team with the fewest of those on a mission, for somebody who joins them.
+    fn side_for(&self, lead: PeerId) -> usize {
+        let on = self.players.get(&lead).and_then(|it| it.jobs.begun());
+        let teams = on.map_or(0, |on| on.runner.scenario().plot.teams.len());
+        let sides: Vec<usize> = (self.on_together(lead).iter())
+            .filter_map(|peer| Some(self.players.get(peer)?.jobs.side))
+            .collect();
+        (0..teams)
+            .min_by_key(|team| sides.iter().filter(|side| *side == team).count())
+            .unwrap_or(0)
     }
 
     /// Hands the mission of somebody who gives it up on to a friend who is on it with them.
@@ -780,13 +837,17 @@ impl PlayServer {
             return true;
         }
         let thing = self.thing_near(player);
+        if thing.is_none() {
+            return self.use_object(peer);
+        }
         let lead = self.lead_of(peer);
+        let who = self.who_on(lead, peer);
         let on = self
             .players
             .get_mut(&lead)
             .and_then(|it| it.jobs.on.as_mut());
         if let (Some(thing), Some(on)) = (thing, on) {
-            on.runner.pick_up(thing);
+            on.runner.pick_up(thing, who);
         }
         thing.is_some()
     }
@@ -836,7 +897,10 @@ impl PlayServer {
         if let Some(name) = self.talks_to(player) {
             return Some(format!("Press E to talk to {name}"));
         }
-        let (thing, on) = (self.thing_near(player)?, self.on_mission(player)?);
+        let Some(thing) = self.thing_near(player) else {
+            return self.deed_prompt(player);
+        };
+        let on = self.on_mission(player)?;
         let thing = on.runner.scenario().plot.things.get(thing)?;
         Some(format!("Press E to pick up {}", thing.name))
     }
@@ -849,7 +913,10 @@ impl PlayServer {
             let (member, ..) = on.runner.talk()?;
             return self.town.person_sight(offer.cast.get(member)?.id);
         }
-        let thing = offer.scenario.plot.things.get(self.thing_near(player)?)?;
+        let Some(thing) = self.thing_near(player) else {
+            return self.deed_sight(player);
+        };
+        let thing = offer.scenario.plot.things.get(thing)?;
         let foot = Geodetic::from_degrees(
             thing.latitude_deg,
             thing.longitude_deg,
@@ -1005,6 +1072,7 @@ impl PlayServer {
         offer.watch.failures.clear();
         player.jobs.ending = None;
         player.jobs.seeks = None;
+        player.jobs.side = 0;
         let held = held_kind(&self.weather_model);
         if let Some(on) = &mut player.jobs.on {
             on.begun = true;
@@ -1043,12 +1111,16 @@ impl PlayServer {
             }
             _ => None,
         });
+        let all = self.on_together(peer);
+        let mut by = doer;
         for (at, event) in news.into_iter().enumerate() {
             match event {
+                ScenarioEvent::By(0) => by = doer,
+                ScenarioEvent::By(who) => by = all.get(who).copied().unwrap_or(doer),
                 ScenarioEvent::StepDone(_) | ScenarioEvent::Finished(_) | ScenarioEvent::Again => {}
                 ScenarioEvent::Does(effect) => {
                     let is_end = ended.is_some_and(|from| at >= from);
-                    self.does(peer, doer, index, (&effect, is_end), seconds);
+                    self.does(peer, by, index, (&effect, is_end), seconds);
                 }
                 ScenarioEvent::Failed(reason) => {
                     self.mission_went_wrong(peer, index, &reason, context);
@@ -1202,7 +1274,10 @@ impl PlayServer {
                 }
             }
             // The runner keeps those, and the others are done above.
+            Effect::Raid(member, object) => from_now = Some((*member, Does::Raids(*object))),
             Effect::Mark(_)
+            | Effect::Score(_)
+            | Effect::Break(_)
             | Effect::Tell(_)
             | Effect::Weather(_)
             | Effect::Hour(_)
@@ -1426,6 +1501,7 @@ impl PlayServer {
             offer.cast = fresh;
             self.let_sky_go(index);
             self.clear_things(index, context);
+            self.clear_objects(index, context);
             self.leave_props(peer);
         }
     }
@@ -1478,6 +1554,11 @@ impl PlayServer {
         ));
         let place = kept.place;
         let from = Geodetic::new(place.latitude_rad, place.longitude_rad, place.height_m);
+        for (member, role) in offer.cast.iter_mut().enumerate() {
+            if let Some(object) = runner.raids(member) {
+                role.does = Does::Raids(object);
+            }
+        }
         player.jobs.on = Some(OnMission {
             index,
             runner,
@@ -1536,6 +1617,7 @@ impl PlayServer {
     ) {
         self.note_places();
         self.gather_friends(context);
+        self.step_deeds(dt, context);
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
             self.look_after_mission(peer, context);
@@ -1594,10 +1676,14 @@ impl PlayServer {
         let is_there = player.world_known && !player.awaits_vehicle;
         let mut near = vec![player.place];
         let mut seen = Vec::new();
-        for player in self.players.values() {
+        player.jobs.who = 0;
+        let mut sides = vec![player.jobs.side];
+        for player in self.players.values_mut() {
             if player.jobs.with.is_some_and(|with| with.lead == peer) {
                 near.push(player.place);
-                seen.extend(player.jobs.seen);
+                seen.push(player.jobs.seen.unwrap_or_default());
+                player.jobs.who = seen.len();
+                sides.push(player.jobs.side);
             }
         }
         for role in offer.cast.iter_mut().filter(|_| is_there) {
@@ -1614,7 +1700,7 @@ impl PlayServer {
             .and_then(|it| it.jobs.on.as_mut());
         if let (Some(on), Some(known)) = (on, known) {
             on.runner.know(known);
-            on.runner.see_friends(seen);
+            on.runner.see_friends(seen, sides);
         }
         self.take_mission_news(peer, peer, context);
     }
@@ -1647,6 +1733,7 @@ impl PlayServer {
     /// to whom they have to do with.
     fn move_cast(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let looked_at = self.looked_at();
+        let raided = self.raided();
         let sent_m_s = self.missions.rules.sent_walks_m_s;
         for person in &mut self.town.people {
             if !person.stays_in_part() || person.composure.is_down() || person.composure.is_held() {
@@ -1661,6 +1748,23 @@ impl PlayServer {
             let Some(role) = role else {
                 continue;
             };
+            if let Some(back_rad) = role.looks_back() {
+                // They stop and look who comes behind them.
+                let (east, north) = back_rad.sin_cos();
+                let frame = LocalFrame::at(person.place);
+                let back = offset(&frame, east * 5.0, north * 5.0, person.place.height_m);
+                person.poses = Pose::Stands;
+                person.turn_toward(back, TURNS_RAD_S * dt, context.world);
+                continue;
+            }
+            if matches!(role.does, Does::Raids(_)) {
+                let to = raided.get(&person.id);
+                if let Some(to) = to.and_then(|it| it.stand_from(person.place)) {
+                    let pace = (sent_m_s / person.walker.speed_m_s.max(0.1)).max(1.0);
+                    person.go_toward(to, dt * pace, &self.ground, context.world);
+                }
+                continue;
+            }
             let Does::Goes(places) = &mut role.does else {
                 person.poses = role.pose;
                 let whom = looked_at.get(&person.id);
@@ -1911,6 +2015,38 @@ impl PlayServer {
                         role.spot.filter(|_| is_out).map(|spot| spot.at)
                     })
                     .collect();
+                let runner = on.filter(|on| on.begun).map(|on| &on.runner);
+                offer.watch.asked = runner.map_or_else(Vec::new, Runner::asked);
+                let all = offer.by.map_or_else(Vec::new, |lead| {
+                    let others = self.players.iter().filter(|(_, player)| {
+                        let with = player.jobs.with;
+                        with.is_some_and(|with| with.lead == lead)
+                    });
+                    let others = others.map(|(peer, _)| *peer);
+                    std::iter::once(lead).chain(others).collect::<Vec<_>>()
+                });
+                let whos = 0..all.len();
+                offer.watch.tasks = runner.map_or_else(Vec::new, |runner| {
+                    whos.map(|who| runner.goal_for(who)).collect()
+                });
+                offer.watch.sides = (all.iter())
+                    .filter_map(|peer| Some(self.players.get(peer)?.jobs.side))
+                    .collect();
+                let raids = |role: &Role| matches!(role.does, Does::Raids(_));
+                offer.watch.raids = offer.cast.iter().map(raids).collect();
+                offer.watch.tasks_done = runner.map_or(0, |runner| {
+                    runner
+                        .tasks()
+                        .iter()
+                        .filter(|(_, is_done)| *is_done)
+                        .count()
+                });
+                let objects = 0..offer.scenario.plot.objects.len();
+                offer.watch.objects = runner.map_or_else(Vec::new, |runner| {
+                    objects.map(|object| runner.whole(object)).collect()
+                });
+                offer.watch.scores = runner.map_or_else(Vec::new, Runner::scores);
+                offer.watch.sees = offer.cast.iter().map(|role| role.wary.sees).collect();
                 let follows = |role: &Role| role.does == Does::Follows;
                 offer.watch.along = offer.cast.iter().map(follows).collect();
                 offer.watch.clone()
@@ -1924,14 +2060,34 @@ impl PlayServer {
         if let Some(on) = self.on_mission(player) {
             let title = &on.runner.scenario().title;
             let with = player.jobs.with.map(|with| self.name_of_player(with.lead));
-            return vec![
-                with.map_or_else(
-                    || format!("You are on this: {title}"),
-                    |name| format!("You are on this with {name}: {title}"),
-                ),
-                "1 Go back to where it last went well".to_owned(),
-                "2 Give it up".to_owned(),
-            ];
+            let mut lines = vec![with.map_or_else(
+                || format!("You are on this: {title}"),
+                |name| format!("You are on this with {name}: {title}"),
+            )];
+            let team = |team: usize| on.runner.scenario().plot.teams.get(team);
+            let scores = (0..).zip(on.runner.scores());
+            let scores: Vec<String> = scores
+                .filter_map(|(it, points)| Some(format!("{}: {points}", team(it)?.name)))
+                .collect();
+            if let Some(own) = team(player.jobs.side) {
+                lines.push(format!("Your team: {}", own.name));
+                lines.push(scores.join(", "));
+            }
+            let choices = (1..).zip(on_job_choices(&on.runner));
+            lines.extend(choices.map(|(line, choice)| format!("{line} {}", choice.words())));
+            let room = JOB_LINES.saturating_sub(lines.len());
+            // What is still to do comes first, where not all of it has room.
+            let tasks = on.runner.tasks();
+            let (done, open): (Vec<_>, Vec<_>) = tasks.into_iter().partition(|(_, done)| *done);
+            let words = |(text, done): (&str, bool)| {
+                if done {
+                    format!("Done: {text}")
+                } else {
+                    format!("To do: {text}")
+                }
+            };
+            lines.extend(open.into_iter().chain(done).map(words).take(room));
+            return lines;
         }
         let listed = self.jobs_listed(player);
         if listed.is_empty() {
@@ -2000,8 +2156,9 @@ impl PlayServer {
             .and_then(|it| it.jobs.on.as_mut());
         let mut said = String::new();
         if let Some(on) = on.filter(|on| on.begun) {
-            match line {
-                0 => {
+            let choice = on_job_choices(&on.runner).get(line).copied();
+            match choice {
+                Some(OnJob::Back) => {
                     on.news.extend(on.runner.fail("Once more."));
                     if let Some(player) = self.players.get_mut(&peer) {
                         player.panel = Panel::Closed;
@@ -2009,11 +2166,27 @@ impl PlayServer {
                     self.take_mission_news(lead, peer, context);
                     return;
                 }
-                1 => {
+                Some(OnJob::GiveUp) => {
                     self.drop_mission(peer, context);
                     said = "Somebody else may want it, or you another day.".to_owned();
                 }
-                _ => {}
+                Some(OnJob::Another) => {
+                    let who = self.who_on(lead, peer);
+                    if let Some(runner) = self.runner_of(lead) {
+                        runner.take_another_task(who);
+                    }
+                    if let Some(player) = self.players.get_mut(&peer) {
+                        player.panel = Panel::Closed;
+                    }
+                    return;
+                }
+                Some(OnJob::OtherSide) => {
+                    let sides = on.runner.scenario().plot.teams.len().max(1);
+                    if let Some(player) = self.players.get_mut(&peer) {
+                        player.jobs.side = (player.jobs.side + 1) % sides;
+                    }
+                }
+                None => {}
             }
         } else {
             let listed = self.players.get(&peer).map(|it| self.jobs_listed(it));
@@ -2050,6 +2223,41 @@ impl PlayServer {
     }
 }
 
+/// What somebody on a mission can do about it on their phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OnJob {
+    Back,
+    GiveUp,
+    /// Another of the tasks that are to be done side by side.
+    Another,
+    OtherSide,
+}
+
+impl OnJob {
+    fn words(self) -> &'static str {
+        match self {
+            Self::Back => "Go back to where it last went well",
+            Self::GiveUp => "Give it up",
+            Self::Another => "See to another task",
+            Self::OtherSide => "Go over to the other team",
+        }
+    }
+}
+
+/// How many lines the phone's page of jobs has at the most, without its last.
+const JOB_LINES: usize = 9;
+
+fn on_job_choices(runner: &Runner) -> Vec<OnJob> {
+    let mut choices = vec![OnJob::Back, OnJob::GiveUp];
+    if runner.tasks().iter().filter(|(_, done)| !done).count() > 1 {
+        choices.push(OnJob::Another);
+    }
+    if !runner.scenario().plot.teams.is_empty() {
+        choices.push(OnJob::OtherSide);
+    }
+    choices
+}
+
 /// How a mission's world stands for the players who are on it, one of whom has this much
 /// money in cents.
 fn known_by(offer: &Offer, players: &[&Player], money_cents: i64) -> Known {
@@ -2058,6 +2266,7 @@ fn known_by(offer: &Offer, players: &[&Player], money_cents: i64) -> Known {
         goes: matches!(role.does, Does::Goes(_)),
         harmed: role.harmed,
         lost: role.lost,
+        sees: role.wary.sees,
     };
     let items = offer.items.iter();
     Known {
@@ -2092,7 +2301,8 @@ fn kept_role(role: &Role) -> KeptMember {
         Does::Goes(places) => (places.iter())
             .map(|(north, east)| (north.to_radians(), east.to_radians()))
             .collect(),
-        Does::Stands | Does::Follows => Vec::new(),
+        // Who is after an object is kept with the steps of the mission.
+        Does::Stands | Does::Follows | Does::Raids(_) => Vec::new(),
     };
     KeptMember {
         place,

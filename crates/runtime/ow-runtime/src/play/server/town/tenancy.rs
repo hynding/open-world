@@ -415,7 +415,8 @@ impl PlayServer {
             .filter(|peer| !turnover.told.contains(peer))
             .copied()
             .collect();
-        if !new.is_empty() {
+        // A recording that is played back has nobody to tell.
+        if !new.is_empty() && self.playback.is_none() {
             let lets = ShopLets {
                 lets: turnover.lets.as_deref().cloned(),
             }
@@ -506,14 +507,17 @@ impl PlayServer {
 
     /// Tells the players what is new in the town, one thing after the other.
     fn tell_town_news(&mut self, seconds: f64) {
-        let has_signal = self.masts.has_signal(&self.signal_rules);
+        let on_line: BTreeSet<PeerId> = (self.players.iter())
+            .filter(|(_, player)| self.has_masts_at(player.place))
+            .map(|(peer, _)| *peer)
+            .collect();
         let turnover = &mut self.town.turnover;
         for (peer, player) in &mut self.players {
             let heard = turnover.heard.entry(*peer).or_insert(turnover.news.len());
             let Some(words) = turnover.news.get(*heard) else {
                 continue;
             };
-            if !has_signal || !player.world_known || player.said.is_some() {
+            if !on_line.contains(peer) || !player.world_known || player.said.is_some() {
                 continue;
             }
             *heard += 1;

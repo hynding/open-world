@@ -144,6 +144,11 @@ impl Slings {
         self.under(helicopter).is_some()
     }
 
+    /// Whether something hangs on none of their lines.
+    pub(super) fn holds_not(&self, body: BodyId) -> bool {
+        self.hanging.iter().all(|one| one.body != body)
+    }
+
     fn under(&self, helicopter: Entity) -> Option<&Slung> {
         self.hanging.iter().find(|one| one.under == helicopter)
     }

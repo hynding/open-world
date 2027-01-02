@@ -11,6 +11,7 @@ mod words;
 use super::{Here, M_PER_DEG};
 use ow_scenario::{
     Activity, Effect, Goal, MissionDraft, Need, Next, Part, PropKind, Refused, Scenario, Spot,
+    Subject,
 };
 
 /// What something is chosen for: a scene, a way or a happening that is new with it, or a part
@@ -19,6 +20,7 @@ use ow_scenario::{
 enum Target {
     NewScene,
     NewWay(usize),
+    NewTask(usize),
     NewWhen,
     On(Part),
 }
@@ -31,6 +33,12 @@ enum About {
     Near,
     Away,
     Push,
+    /// Followed unseen, as a scene.
+    Follow,
+    /// Seeing whoever plays it.
+    Seen,
+    /// Having their picture taken.
+    Picture,
 }
 
 /// What somebody is chosen for.
@@ -49,6 +57,21 @@ enum ItemFor {
     Give(Target),
     Take(Target),
     Need(Part),
+    /// What it takes to mend an object.
+    Mend(usize),
+}
+
+/// What an object is chosen for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum ObjectFor {
+    Picture(Target),
+    Mend(Target),
+    Keep(Target),
+    Broken(Target),
+    /// Somebody goes to break it.
+    Raid(Target, usize),
+    /// It breaks by itself.
+    Breaks(Target),
 }
 
 /// What a note is chosen for.
@@ -85,6 +108,12 @@ enum Sheet {
     Thing(usize),
     Vehicles,
     Vehicle(usize),
+    Sights(usize),
+    Sight(usize),
+    Objects(usize),
+    Object(usize),
+    Tasks(usize, usize),
+    Task(usize, usize),
     Endings(usize),
     Ending(usize),
     Failure(usize),
@@ -106,6 +135,11 @@ enum Sheet {
     Sums(Part),
     Leads(Part, usize),
     VehicleKinds(usize),
+    Picture(Target),
+    WhatSight(Target, usize),
+    WhatObject(ObjectFor, usize),
+    ObjectKinds(Option<ObjectFor>, usize),
+    WhatTeam(Target),
 }
 
 impl Sheet {
@@ -128,6 +162,11 @@ impl Sheet {
                 | Self::Sums(_)
                 | Self::Leads(..)
                 | Self::VehicleKinds(_)
+                | Self::Picture(_)
+                | Self::WhatSight(..)
+                | Self::WhatObject(..)
+                | Self::ObjectKinds(..)
+                | Self::WhatTeam(_)
         )
     }
 }
@@ -144,6 +183,11 @@ enum Typed {
     Person(usize),
     NewPerson(Option<Asks>),
     Thing(usize),
+    /// A sight where the player is, and what it is then chosen for.
+    NewSight(Option<Target>),
+    Sight(usize),
+    Object(usize),
+    Task(usize, usize),
     NewEnding,
     Ending(usize),
     NewFailure,
@@ -156,8 +200,10 @@ impl Typed {
     /// What the player is asked while they type this.
     fn question(self) -> &'static str {
         match self {
-            Self::Title => "What is it called?",
-            Self::Scene(_) => "What is the player told to do?",
+            Self::Title | Self::NewSight(_) | Self::Sight(_) | Self::Object(_) => {
+                "What is it called?"
+            }
+            Self::Scene(_) | Self::Task(..) => "What is the player told to do?",
             Self::NewLine(_) | Self::Line(..) => "What do they say?",
             Self::NewAnswer(_) | Self::Answer(..) => "What can the player answer?",
             Self::Person(_) | Self::NewPerson(_) => "What is their name?",
@@ -178,6 +224,8 @@ enum Placed {
     Person(usize),
     Thing(usize),
     Vehicle(usize),
+    Sight(usize),
+    Object(usize),
 }
 
 /// What can be taken out.
@@ -193,6 +241,9 @@ enum Gone {
     Person(usize),
     Thing(usize),
     Vehicle(usize),
+    Sight(usize),
+    Object(usize),
+    Task(usize, usize),
     Ending(usize),
     Failure(usize),
 }
@@ -224,6 +275,20 @@ enum Act {
     /// Something that looks like this item, or like nothing of its own.
     Thing(Option<Target>, Option<&'static str>),
     Vehicle(PropKind),
+    /// An object that looks like this model, and what it is then chosen for.
+    Object(Option<ObjectFor>, &'static str),
+    /// An object, for what was asked.
+    WithObject(ObjectFor, usize),
+    /// Directing the traffic where the player is.
+    DirectHere(Target),
+    /// Somebody walks to where the player is, and is followed there.
+    FollowHere(usize),
+    /// A sight that is larger, or smaller.
+    MoreSight(usize, bool),
+    Broken(usize),
+    /// What it takes to mend an object.
+    MendWith(usize, Option<&'static str>),
+    Teams,
     /// Try it, from a scene on.
     Try(usize),
     Leave,
@@ -303,6 +368,11 @@ fn start_of(here: &Here) -> ow_scenario::Start {
 /// to stand in it.
 const BEFORE_M: f64 = 1.5;
 const VEHICLE_BEFORE_M: f64 = 4.0;
+const OBJECT_BEFORE_M: f64 = 2.5;
+/// How many cars there are to be seen through a junction, and how long an object is to be kept
+/// whole, in seconds, to begin with.
+const CARS: f64 = 10.0;
+const KEEP_S: f64 = 60.0;
 
 /// The place so far before somebody, with what stands there looking back at them or the same
 /// way.
@@ -325,6 +395,23 @@ fn sentence(text: &str) -> String {
     letters.next().map_or(String::new(), |first| {
         first.to_uppercase().chain(letters).collect()
     })
+}
+
+/// A name that stands in the middle of a line, such as "the parcel".
+fn within_a_line(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().map(char::to_lowercase);
+    first.into_iter().flatten().chain(letters).collect()
+}
+
+/// What a sight is called: one with a name of its own keeps its large letter.
+fn name_of_a_sight(text: &str) -> String {
+    const ARTICLES: [&str; 3] = ["The ", "A ", "An "];
+    if ARTICLES.iter().any(|article| text.starts_with(article)) {
+        within_a_line(text)
+    } else {
+        text.to_owned()
+    }
 }
 
 const NOWHERE: Refused = "Wait until you are somewhere";
@@ -391,8 +478,19 @@ impl Desk {
                 MarkKind::Vehicle,
             )
         });
+        let sights = (draft.sights().iter())
+            .map(|it| mark((it.latitude_deg, it.longitude_deg), None, MarkKind::Place));
+        let objects = (draft.objects().iter()).map(|it| {
+            mark(
+                (it.latitude_deg, it.longitude_deg),
+                it.deck_m,
+                MarkKind::Vehicle,
+            )
+        });
         let ways = (draft.scenes().iter()).flat_map(|it| it.ways.iter().map(|way| way.goal));
+        let tasks = (draft.scenes().iter()).flat_map(|it| it.tasks.iter().map(|task| task.goal));
         let goals = (draft.scenes().iter().map(|it| it.goal)).chain(ways);
+        let goals = goals.chain(tasks);
         let goals = goals.chain(draft.whens().iter().map(|it| it.goal));
         let places = goals.filter_map(|goal| match goal {
             Goal::Reach {
@@ -404,12 +502,19 @@ impl Desk {
                 latitude_deg,
                 longitude_deg,
                 ..
+            }
+            | Goal::Direct {
+                latitude_deg,
+                longitude_deg,
+                ..
             } => Some(mark((latitude_deg, longitude_deg), None, MarkKind::Place)),
             _ => None,
         });
         (start.into_iter().chain(people))
             .chain(things)
             .chain(vehicles)
+            .chain(sights)
+            .chain(objects)
             .chain(places)
             .collect()
     }
@@ -580,6 +685,38 @@ impl Desk {
                 self.leave_choices();
                 self.sheets.push(Sheet::Vehicle(vehicle));
             }
+            Act::Object(purpose, model) => {
+                let at = before(here.ok_or(NOWHERE)?, OBJECT_BEFORE_M, true);
+                let name = format!("the {}", words::model_words(model).to_lowercase());
+                let object = self.draft.add_object(&name, model, at)?;
+                if let Some(purpose) = purpose {
+                    return self.do_act(Act::WithObject(purpose, object), here);
+                }
+                self.leave_choices();
+                self.sheets.push(Sheet::Object(object));
+            }
+            Act::WithObject(purpose, object) => self.with_object(purpose, object)?,
+            Act::DirectHere(target) => {
+                let at = spot_of(here.ok_or(NOWHERE)?).rounded();
+                let goal = Goal::Direct {
+                    latitude_deg: at.latitude_deg,
+                    longitude_deg: at.longitude_deg,
+                    cars: CARS,
+                };
+                self.set_goal(target, goal, "")?;
+            }
+            Act::FollowHere(person) => {
+                let scene = (self.draft).add_following(person, spot_of(here.ok_or(NOWHERE)?))?;
+                self.leave_choices();
+                self.sheets.push(Sheet::Scene(scene));
+            }
+            Act::MoreSight(sight, more) => self.draft.step_sight(sight, more),
+            Act::Broken(object) => self.draft.toggle_broken(object),
+            Act::MendWith(object, item) => {
+                self.draft.mend_with(object, item);
+                self.leave_choices();
+            }
+            Act::Teams => self.draft.toggle_teams()?,
             Act::Try(scene) => return self.try_it(scene, here),
             Act::Leave => return Ok(Wants::Leave),
             Act::Share => return Ok(Wants::Share),
@@ -614,6 +751,10 @@ impl Desk {
             Placed::Vehicle(vehicle) => {
                 draft.move_vehicle(vehicle, before(here, VEHICLE_BEFORE_M, false));
             }
+            Placed::Sight(sight) => draft.move_sight(sight, spot_of(here)),
+            Placed::Object(object) => {
+                draft.move_object(object, before(here, OBJECT_BEFORE_M, true));
+            }
             Placed::Goal(part) => {
                 let Some((goal, item)) = draft.goal(part) else {
                     return Ok(());
@@ -626,6 +767,11 @@ impl Desk {
                     ..
                 }
                 | Goal::Arrive {
+                    latitude_deg,
+                    longitude_deg,
+                    ..
+                }
+                | Goal::Direct {
                     latitude_deg,
                     longitude_deg,
                     ..
@@ -656,6 +802,9 @@ impl Desk {
             Gone::Person(person) => draft.drop_person(person)?,
             Gone::Thing(thing) => draft.drop_thing(thing)?,
             Gone::Vehicle(vehicle) => draft.drop_vehicle(vehicle),
+            Gone::Sight(sight) => draft.drop_sight(sight)?,
+            Gone::Object(object) => draft.drop_object(object)?,
+            Gone::Task(scene, task) => draft.drop_task(scene, task),
             Gone::Ending(ending) => draft.drop_ending(ending)?,
             Gone::Failure(failure) => draft.drop_failure(failure),
         }
@@ -667,6 +816,9 @@ impl Desk {
             Target::NewScene => Some(Sheet::Scene(self.draft.add_scene(goal, item)?)),
             Target::NewWay(scene) => {
                 Some(Sheet::Way(scene, self.draft.add_way(scene, goal, item)?))
+            }
+            Target::NewTask(scene) => {
+                Some(Sheet::Task(scene, self.draft.add_task(scene, goal, item)?))
             }
             Target::On(part) => {
                 self.draft.set_goal(part, goal, item)?;
@@ -684,7 +836,11 @@ impl Desk {
         const AFTER_S: f64 = 60.0;
         let has_amount = matches!(
             &effect,
-            Effect::Pay(_) | Effect::Give(..) | Effect::Take(..) | Effect::Hour(_)
+            Effect::Pay(_)
+                | Effect::Give(..)
+                | Effect::Take(..)
+                | Effect::Hour(_)
+                | Effect::Score(_)
         ) || matches!(&effect, Effect::Happen(it) if it.size().is_some());
         let sheet = match target {
             Target::On(part) => {
@@ -695,7 +851,7 @@ impl Desk {
                 let when = self.draft.add_when(Goal::Wait(AFTER_S), "", effect)?;
                 Some(Sheet::When(when))
             }
-            Target::NewScene | Target::NewWay(_) => None,
+            Target::NewScene | Target::NewWay(_) | Target::NewTask(_) => None,
         };
         self.leave_choices();
         self.sheets.extend(sheet);
@@ -749,13 +905,20 @@ impl Desk {
                     None => self.sheets.push(Sheet::Person(person)),
                 }
             }
-            Typed::Thing(thing) => {
-                // What is picked up stands in the middle of a line.
-                let mut letters = text.chars();
-                let first = letters.next().map(char::to_lowercase);
-                let name: String = first.into_iter().flatten().chain(letters).collect();
-                draft.rename_thing(thing, &name);
+            Typed::Thing(thing) => draft.rename_thing(thing, &within_a_line(text)),
+            Typed::Object(object) => draft.rename_object(object, &within_a_line(text)),
+            Typed::Sight(sight) => draft.rename_sight(sight, &name_of_a_sight(text)),
+            Typed::NewSight(target) => {
+                let at = spot_of(here.ok_or(NOWHERE)?);
+                let sight = draft.add_sight(&name_of_a_sight(text), at)?;
+                match target {
+                    Some(target) => {
+                        self.set_goal(target, Goal::Photo(Subject::Sight(sight)), "")?;
+                    }
+                    None => self.sheets.push(Sheet::Sight(sight)),
+                }
             }
+            Typed::Task(scene, task) => draft.say_task(scene, task, text),
             Typed::NewEnding => {
                 draft.add_ending(text)?;
             }
@@ -781,11 +944,18 @@ impl Desk {
         /// how long, in seconds, and how far away, in metres.
         const NEAR: (f64, f64) = (8.0, 10.0);
         const AWAY_M: f64 = 60.0;
+        const SEEN_S: f64 = 2.0;
         let (target, about) = match asks {
             Asks::Does(target) => return Ok(Act::Go(Sheet::Does(target, person, 0))),
             Asks::Goal(target, about) => (target, about),
         };
         let goal = match about {
+            About::Follow => return Ok(Act::FollowHere(person)),
+            About::Picture => Goal::Photo(Subject::Member(person)),
+            About::Seen => Goal::Seen {
+                member: person,
+                for_s: SEEN_S,
+            },
             About::Talk => Goal::Talk(person),
             About::Push => Goal::Harm(person),
             About::Near => Goal::Near {
@@ -808,6 +978,32 @@ impl Desk {
             }
         };
         Ok(Act::Goal(target, goal, String::new()))
+    }
+
+    /// What an object does that was chosen for something.
+    fn with_object(&mut self, purpose: ObjectFor, object: usize) -> Result<(), Refused> {
+        let (target, goal) = match purpose {
+            ObjectFor::Picture(target) => (target, Goal::Photo(Subject::Object(object))),
+            ObjectFor::Mend(target) => {
+                // There is nothing to mend about what is whole, unless it is broken later on.
+                let breaks = |effect: &Effect| matches!(effect, Effect::Break(it) | Effect::Raid(_, it) if *it == object);
+                let is_broken = (self.draft.objects().get(object)).is_some_and(|it| it.broken);
+                if !is_broken && !self.draft.does(breaks) {
+                    self.draft.toggle_broken(object);
+                }
+                (target, Goal::Repair(object))
+            }
+            ObjectFor::Keep(target) => {
+                let for_s = KEEP_S;
+                (target, Goal::Defend { object, for_s })
+            }
+            ObjectFor::Broken(target) => (target, Goal::Ruined(object)),
+            ObjectFor::Raid(target, person) => {
+                return self.add_effect(target, Effect::Raid(person, object));
+            }
+            ObjectFor::Breaks(target) => return self.add_effect(target, Effect::Break(object)),
+        };
+        self.set_goal(target, goal, "")
     }
 
     fn with_note(purpose: NoteFor, word: String) -> Act {

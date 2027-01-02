@@ -4,6 +4,7 @@
 use super::PlayServer;
 use super::noise::winches_sound;
 use crate::ServerContext;
+use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_sound::NoiseKind;
 
@@ -27,12 +28,12 @@ impl PlayServer {
         let mut heard: Vec<(NoiseKind, DVec3)> = Vec::new();
         let pumps = self.traffic.filling_up();
         heard.extend(pumps.map(|at| (NoiseKind::Pump, at)));
-        if self.power.is_on() {
-            let kerb = self.kerb.being_charged();
-            heard.extend(kerb.map(|at| (NoiseKind::Charges, at)));
-            let own = self.cars.iter().filter(|unit| unit.charging.is_some());
-            heard.extend(own.map(|unit| (NoiseKind::Charges, unit.place.to_ecef())));
-        }
+        let kerb = self.kerb.being_charged();
+        let own = self.cars.iter().filter(|unit| unit.charging.is_some());
+        let charged = kerb.chain(own.map(|unit| unit.place.to_ecef()));
+        let grid = self.grid();
+        let charged = charged.filter(|at| grid.is_on_at(Geodetic::from_ecef(*at)));
+        heard.extend(charged.map(|at| (NoiseKind::Charges, at)));
         heard.extend(self.heard_at_the_roadside(JACKS_SHARE));
         for (kind, at) in heard {
             self.noise.make(kind, at, 0.0);

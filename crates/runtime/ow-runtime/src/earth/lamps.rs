@@ -11,8 +11,10 @@ use crate::earth::built::BuiltLayer;
 use crate::earth::drains::DrainLayer;
 use crate::earth::landmarks::LandmarkLayer;
 use crate::earth::terrain::TerrainLayer;
+use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{LightDesc, LightHandle, LightKind, RenderPort};
+use ow_session::SupplyNews;
 use ow_sky::SkyLight;
 
 /// The lamps are lit when the sun is lower than this, in radians: a
@@ -126,7 +128,7 @@ pub(crate) struct StreetLamps {
     looked_from: Option<DVec3>,
     frames: u32,
     on: bool,
-    power: bool,
+    supply: SupplyNews,
     /// How many lamps of the streets burn around the eye, as a share of what there are
     /// in the middle of a town, and the same as the sky shows it.
     burning: f64,
@@ -224,9 +226,10 @@ impl StreetLamps {
         lit: Lit<'_>,
         eye: DVec3,
         sky: &SkyLight,
-        power: bool,
+        supply: &SupplyNews,
     ) {
         let render = ports.render.as_mut();
+        let power = !supply.is_all_dark;
         let on = power && sky.sun_by_light_rad() < LIT_BELOW_RAD;
         let Lit {
             built,
@@ -239,26 +242,32 @@ impl StreetLamps {
         let Some(built) = built else {
             return self.place(render, &[]);
         };
-        built.light_streets(render, on);
+        built.light_streets(render, on, &supply.dark);
         self.frames += 1;
         let moved = self
             .looked_from
             .is_none_or(|from| from.distance(eye) > LOOK_AGAIN_M);
-        let same = (on, power) == (self.on, self.power);
+        let same = on == self.on && *supply == self.supply;
         if same && !moved && self.frames < LOOK_EVERY_FRAMES {
             return;
         }
-        (self.on, self.power) = (on, power);
+        self.on = on;
+        self.supply.clone_from(supply);
         (self.looked_from, self.frames) = (Some(eye), 0);
         // The lamps of a room and the daylight in it come from the same
         // places.
         let daylight = DAYLIGHT_TIMES * bright(sky);
-        let lamp = if power { 1.0 } else { 0.0 };
-        let times = lamp + daylight;
-        let color = [0, 1, 2].map(|channel: usize| {
-            let both = ROOM_COLOR[channel] * lamp + DAYLIGHT_COLOR[channel] * daylight;
-            both / times.max(f32::MIN_POSITIVE)
-        });
+        let is_lit = |at: DVec3| supply.has_power_at(Geodetic::from_ecef(at));
+        // How many times as strong as its lamps a room is lit, and in what colour.
+        let room_at = |at: DVec3| {
+            let lamp = if is_lit(at) { 1.0 } else { 0.0 };
+            let times = lamp + daylight;
+            let color = [0, 1, 2].map(|channel: usize| {
+                let both = ROOM_COLOR[channel] * lamp + DAYLIGHT_COLOR[channel] * daylight;
+                both / times.max(f32::MIN_POSITIVE)
+            });
+            (times, color)
+        };
         let burning = if on {
             built.lamps_near(eye, LIGHT_SKY_WITHIN_M, TOWN_LAMPS).len()
         } else {
@@ -268,19 +277,23 @@ impl StreetLamps {
         let halls = landmarks
             .room_lights_near(eye, HALLS_WITHIN_M, HALL_LIGHTS)
             .into_iter()
-            .map(|(at, light)| LightDesc {
-                kind: LightKind::Point {
-                    power_lumens: light.lumens * times,
-                    range_m: light.reach_m,
-                },
-                color,
-                ..room_light_at(at)
+            .map(|(at, light)| {
+                let (times, color) = room_at(at);
+                LightDesc {
+                    kind: LightKind::Point {
+                        power_lumens: light.lumens * times,
+                        range_m: light.reach_m,
+                    },
+                    color,
+                    ..room_light_at(at)
+                }
             });
         let in_tunnels = tunnels
             .filter(|_| power)
             .map(|ground| ground.tunnel_lamps_near(eye, TUNNELS_WITHIN_M, TUNNEL_LIGHTS))
             .unwrap_or_default()
             .into_iter()
+            .filter(|lamp| is_lit(*lamp))
             .map(|lamp| LightDesc {
                 kind: LightKind::Point {
                     power_lumens: TUNNEL_LUMENS * (1.0 + (TUNNEL_DAY_TIMES - 1.0) * bright(sky)),
@@ -330,17 +343,20 @@ impl StreetLamps {
         // room for is that of a street lamp.
         let rooms = built.rooms_near(eye, ROOMS_WITHIN_M, ROOM_LIGHTS);
         let most = if on { WINDOW_LIGHTS } else { 0 };
-        let windows = built.shops_shine_near(eye, WINDOWS_WITHIN_M, most);
+        let windows = built.shops_shine_near(eye, WINDOWS_WITHIN_M, most, &supply.dark);
         let lamps = built.lamps_near(eye, WITHIN_M, LIGHTS);
         let lights: Vec<LightDesc> = rooms
             .into_iter()
-            .map(|lamp| LightDesc {
-                kind: LightKind::Point {
-                    power_lumens: ROOM_LUMENS * times,
-                    range_m: ROOM_REACH_M,
-                },
-                color,
-                ..room_light_at(lamp)
+            .map(|lamp| {
+                let (times, color) = room_at(lamp);
+                LightDesc {
+                    kind: LightKind::Point {
+                        power_lumens: ROOM_LUMENS * times,
+                        range_m: ROOM_REACH_M,
+                    },
+                    color,
+                    ..room_light_at(lamp)
+                }
             })
             .chain(halls)
             .chain(placed)

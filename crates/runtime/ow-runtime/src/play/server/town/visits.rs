@@ -70,6 +70,24 @@ pub(super) struct Visit {
 }
 
 impl Visit {
+    /// What they do about the shop, and why, for whoever looks at them closely.
+    pub(super) fn told(&self) -> (String, String) {
+        let doing = match self.step {
+            Step::ToDoor => "walks over to a shop",
+            Step::In => "goes into a shop",
+            Step::ToPlace | Step::There => "is in a shop",
+            Step::Back | Step::Out => "comes out of a shop",
+        };
+        let why = if self.hides {
+            "they ran in there to hide"
+        } else if self.buys.is_some() {
+            "they buy something"
+        } else {
+            "they look round"
+        };
+        (doing.to_owned(), why.to_owned())
+    }
+
     /// Whether they are inside, or in the door.
     pub(super) fn is_inside(&self) -> bool {
         !matches!(self.step, Step::ToDoor)

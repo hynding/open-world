@@ -27,9 +27,9 @@ pub struct Blackout {
 /// server's world for checks and tools to read.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct PowerWatch {
-    /// How many cuts there have been.
+    /// How many cuts there have been, of the whole map and of quarters.
     pub cuts: u32,
-    /// Whether the power is off now.
+    /// Whether it is off now for somebody who plays.
     pub off: bool,
 }
 
@@ -52,7 +52,12 @@ impl Power {
         }
     }
 
-    /// Whether the power is on.
+    /// One more cut, in one quarter.
+    pub(super) fn count_cut(&mut self) {
+        self.watch.cuts += 1;
+    }
+
+    /// Whether the power is on where nothing of a quarter's own has failed.
     pub(super) fn is_on(&self) -> bool {
         self.mains.is_on()
     }
@@ -91,7 +96,11 @@ impl PlayServer {
             self.tell_everyone(news, now_s + TOLD_FOR_S);
             context.ports.telemetry.log(Severity::Info, "play", news);
         }
-        self.power.watch.off = !self.power.is_on();
+        let dt = context.clock.scaled_step_seconds();
+        self.step_supply(dt, context);
+        let mut places = self.players.values().map(|player| player.place);
+        let is_dark = places.any(|place| !self.has_power_at(place));
+        self.power.watch.off = is_dark || !self.power.is_on();
         context.world.insert_resource(self.power.watch);
     }
 }

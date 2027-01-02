@@ -29,22 +29,23 @@ use ow_built::{
     Changed, Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, Escalator, FLAGPOLE_M, Fitting,
     FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U,
     PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
-    SpeedSign, Stocking, StreetLight, StreetLightMeshes, StreetRoom, StreetSign, Tree, TreeLook,
-    TreeSpecies, Wares, WayKind, Wings, add_buildings_part, add_displays, add_entrances,
+    SiteCrane, SpeedSign, Stocking, StreetLight, StreetLightMeshes, StreetRoom, StreetSign, Tree,
+    TreeLook, TreeSpecies, Wares, WayKind, Wings, add_buildings_part, add_displays, add_entrances,
     add_fitting_models, add_fittings, add_house_numbers, add_next_stand, add_porches,
     add_shop_names, add_shop_notices, add_speed_signs, add_street_signs, balconies,
     barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
     dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
     hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
-    is_large, is_of_a_line, kerb_bins_in, lit_billboards, lost_piles, parasols, paved_areas,
-    paved_ways, potholes, shop_awnings, speed_signs_in, standing_parts, street_lights_in,
-    street_lights_meshes, street_signs_in, street_tables_in, streets_mesh, trees_look_as,
-    trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    is_large, is_of_a_line, kerb_bins_in, lay_supplies, lit_billboards, lost_piles, parasols,
+    paved_areas, paved_ways, potholes, shop_awnings, speed_signs_in, standing_cranes,
+    standing_parts, street_lights_in, street_lights_meshes, street_signs_in, street_tables_in,
+    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
+use ow_built::{Grove, TREE_LIMBS, trees_with};
 use ow_built::{InnerWall, Stage};
-use ow_destruction::{DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
+use ow_destruction::{Condition, DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
-use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
+use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, Quarter, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, MeshPacker,
@@ -266,12 +267,18 @@ impl Walls<'_> {
 
 /// One built tile held by the renderer.
 pub(crate) struct DrawnBuilt {
+    /// Where its power comes from.
+    quarter: Quarter,
     parts: Vec<DrawnPart>,
     /// What players have changed of it.
     changed: Changed,
     /// The tile's trees, kept so that they can be drawn again when one
     /// comes down or is put back.
     trees: Arc<Vec<Tree>>,
+    /// The same as the map has them, where some of them are young.
+    mapped_trees: Option<Arc<Vec<Tree>>>,
+    /// Which count of the grove they are as.
+    grown: u64,
     /// The trees not drawn as they grew, by their place in the tile's
     /// list, with how each is drawn.
     felled: Vec<(u32, TreeLook)>,
@@ -289,6 +296,8 @@ pub(crate) struct DrawnBuilt {
     areas: Arc<Vec<PavedArea>>,
     /// What stands on its floating docks.
     afloat: Arc<[DockThing]>,
+    /// The cranes over its building sites.
+    cranes: Vec<SiteCrane>,
     /// Whether the buildings and the trees are drawn as they look from
     /// among them.
     near: bool,
@@ -400,8 +409,9 @@ pub(crate) struct BuiltContent {
     pools: Option<MaterialHandle>,
     shade: Option<MaterialHandle>,
     boards: Option<MaterialHandle>,
-    /// Whether the street lights are on.
+    /// Whether the street lights are on, but for the quarters that have no power.
     lit: bool,
+    dark: BTreeSet<Quarter>,
     /// How wet the streets look, 0 to 1.
     wet: f32,
     /// The day of the year, as trees and gardens show it.
@@ -624,6 +634,19 @@ fn wall_between<'a>(
 /// strength was burnt down, not knocked down.
 const BURNT_DOWN_ABOVE: f32 = 0.5;
 
+/// The limbs that a tree which stands has lost, one bit for each.
+fn limbs_lost(condition: &Condition) -> u8 {
+    let limbs = 0..TREE_LIMBS as u32;
+    limbs.fold(0, |lost, limb| {
+        lost | u8::from(condition.wall_is_lost(limb)) << limb
+    })
+}
+
+/// Whether a tree that is drawn so stands and is green.
+fn is_green(look: TreeLook) -> bool {
+    matches!(look, TreeLook::Standing | TreeLook::Torn(_))
+}
+
 /// The trees of a tile that are not drawn as they grew, in the order of
 /// their places in the tile's list, with how each is drawn: on fire,
 /// burnt to a black trunk, or felled to a stump.
@@ -635,7 +658,8 @@ fn felled_in(damage: &DamageBook, id: TileId) -> Vec<(u32, TreeLook)> {
                 let look = if condition.burning {
                     TreeLook::Burning
                 } else if !condition.is_destroyed() {
-                    return None;
+                    let limbs = limbs_lost(&condition);
+                    return (limbs != 0).then_some((key.index, TreeLook::Torn(limbs)));
                 } else if condition.burnt > BURNT_DOWN_ABOVE {
                     TreeLook::Charred
                 } else {
@@ -1276,6 +1300,11 @@ impl BuiltContent {
         Ok(handle)
     }
 
+    /// Whether the lamps and windows of a quarter shine.
+    fn is_lit(&self, quarter: Quarter) -> bool {
+        self.lit && !self.dark.contains(&quarter)
+    }
+
     fn material(
         &mut self,
         render: &mut dyn RenderPort,
@@ -1488,7 +1517,7 @@ impl BuiltContent {
         }
         if shown {
             for part in drawn.parts.iter().filter(|drawn| drawn.part == which) {
-                part.show(render, true, self.lit);
+                part.show(render, true, self.is_lit(drawn.quarter));
             }
         }
         Ok(())
@@ -2529,6 +2558,7 @@ fn begin(
         return Err("the tile's own address does not match its file".to_owned());
     }
     begin_sites(&mut tile);
+    let _ = lay_supplies(&mut tile);
     make_room(&mut tile, cleared);
     tile.change(changes);
     let buildings = BuiltMesh::new(&tile);
@@ -2592,8 +2622,7 @@ fn town_input(
     writer.varint(damaged.felled.len() as u64);
     for (tree, look) in &damaged.felled {
         writer.u32(*tree);
-        let look = TREE_LOOKS.iter().position(|one| one == look);
-        writer.u8(look.unwrap_or(0) as u8);
+        writer.u8(tree_look_code(*look));
     }
     writer.varint(damaged.breached.walls.len() as u64);
     for (building, walls) in &damaged.breached.walls {
@@ -2626,6 +2655,14 @@ const TREE_LOOKS: [TreeLook; 4] = [
     TreeLook::Stump,
 ];
 
+/// The number a look is sent as. Those with torn limbs come after all others.
+fn tree_look_code(look: TreeLook) -> u8 {
+    match look {
+        TreeLook::Torn(limbs) => TREE_LOOKS.len() as u8 + limbs,
+        _ => TREE_LOOKS.iter().position(|one| *one == look).unwrap_or(0) as u8,
+    }
+}
+
 /// The parts of a tile that are there from the start, by the number each is
 /// sent as.
 const PARTS_SENT: [Part; 8] = [
@@ -2647,7 +2684,9 @@ fn town_asked(reader: &mut ByteReader<'_>) -> Result<(Vec<Cleared>, Changes, Dam
     let mut felled = Vec::new();
     for _ in 0..reader.count(5)? {
         let (tree, look) = (reader.u32()?, usize::from(reader.u8()?));
-        felled.push((tree, TREE_LOOKS.get(look).copied().unwrap_or_default()));
+        let torn = || TreeLook::Torn(look.saturating_sub(TREE_LOOKS.len()) as u8);
+        let look = TREE_LOOKS.get(look).copied().unwrap_or_else(torn);
+        felled.push((tree, look));
     }
     let mut breached = Breached::default();
     for _ in 0..reader.count(12)? {
@@ -2771,12 +2810,16 @@ fn made_of(making: Making) -> MadeBuilt {
     } = found;
     MadeBuilt {
         drawn: DrawnBuilt {
+            quarter: Quarter::of(tile.id),
             parts: Vec::new(),
             afloat: dock_things(&tile).into(),
+            cranes: standing_cranes(&tile),
             changed: tile.changed,
             ruins: Ruins::of(&tile.buildings, &breached),
             wanted: None,
             trees: Arc::new(tile.trees),
+            mapped_trees: None,
+            grown: 0,
             felled,
             day,
             day_checked: day,
@@ -2998,7 +3041,7 @@ impl TileContent for BuiltContent {
 
     fn set_visible(&mut self, render: &mut dyn RenderPort, drawn: &DrawnBuilt, visible: bool) {
         for part in &drawn.parts {
-            part.show(render, visible, self.lit);
+            part.show(render, visible, self.is_lit(drawn.quarter));
         }
     }
 
@@ -3271,6 +3314,41 @@ impl BuiltLayer {
         redrawn
     }
 
+    /// Has the trees be as large as a grove says, and those stand that were planted. `count` goes
+    /// up with each that is new, from 1. One tile is drawn again at a time. Returns whether one
+    /// was.
+    pub fn show_grove(
+        &mut self,
+        render: &mut dyn RenderPort,
+        (grove, count): (&Grove, u64),
+    ) -> bool {
+        let mut redrawn = None;
+        self.tiles.rework(|content, id, drawn, shown| {
+            if redrawn.is_some() || drawn.grown == count {
+                return;
+            }
+            drawn.grown = count;
+            let has_any = !grove.of(id).is_empty();
+            if !has_any && drawn.mapped_trees.is_none() {
+                return;
+            }
+            let mapped = (drawn.mapped_trees.take()).unwrap_or_else(|| Arc::clone(&drawn.trees));
+            let now = trees_with(&mapped, grove, id);
+            drawn.mapped_trees = has_any.then_some(mapped);
+            if now == *drawn.trees {
+                return;
+            }
+            redrawn = Some(id);
+            drawn.trees = Arc::new(now);
+            let near = (drawn.near, drawn.day);
+            let trees = trees_of(id, (&drawn.trees, &drawn.buildings), &drawn.felled, near);
+            let _ = content.redraw_part(render, Part::Trees, trees, drawn, shown);
+        });
+        // What is being made of it has the trees of before.
+        self.looking.take_if(|(of, _)| redrawn == Some(*of));
+        redrawn.is_some()
+    }
+
     /// Has trees and gardens look as they do on a day of the year. One tile is drawn again at a
     /// time, and none whose trees look the same.
     pub fn show_day(&mut self, render: &mut dyn RenderPort, day_of_year: f64) {
@@ -3342,7 +3420,7 @@ impl BuiltLayer {
             {
                 let render = ports.render.as_mut();
                 placed = content.place_look(render, drawn, shown, look).ok();
-                let found = if content.lit {
+                let found = if content.is_lit(drawn.quarter) {
                     content.lit_material(render)
                 } else {
                     content.material(render, Part::Buildings)
@@ -3512,12 +3590,18 @@ impl BuiltLayer {
     }
 
     /// Turns the street lights and the windows on or off, in the tiles held now and in
-    /// those built later.
-    pub fn light_streets(&mut self, render: &mut dyn RenderPort, on: bool) {
+    /// those built later. Those of the quarters in `dark` stay off.
+    pub fn light_streets(
+        &mut self,
+        render: &mut dyn RenderPort,
+        on: bool,
+        dark: &BTreeSet<Quarter>,
+    ) {
         let mut changed = false;
         self.tiles.rework_content(|content| {
-            changed = content.lit != on;
+            changed = content.lit != on || content.dark != *dark;
             content.lit = on;
+            content.dark.clone_from(dark);
         });
         if !changed {
             return;
@@ -3525,7 +3609,7 @@ impl BuiltLayer {
         self.tiles.rework(|content, _, drawn, shown| {
             for part in &drawn.parts {
                 if part.part.needs_power() || part.lit.is_some() {
-                    part.show(render, shown, content.lit);
+                    part.show(render, shown, content.is_lit(drawn.quarter));
                 }
             }
         });
@@ -3577,8 +3661,16 @@ impl BuiltLayer {
     /// Where the light that falls out of the windows of the shops nearest `eye` comes from, at
     /// most `most` of them and none farther than `within_m` metres, nearest first, as places in
     /// Earth-centred metres.
-    pub(crate) fn shops_shine_near(&self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
+    /// None shines in the quarters in `dark`.
+    pub(crate) fn shops_shine_near(
+        &self,
+        eye: DVec3,
+        within_m: f64,
+        most: usize,
+        dark: &BTreeSet<Quarter>,
+    ) -> Vec<DVec3> {
         let held = self.tiles.held().filter(|(_, _, shown)| *shown);
+        let held = held.filter(|(_, drawn, _)| !dark.contains(&drawn.quarter));
         let mut near: Vec<(f64, DVec3)> = held
             .flat_map(|(_, drawn, _)| {
                 let rooms = drawn.rooms.iter();
@@ -3625,15 +3717,18 @@ impl BuiltLayer {
     /// and none farther than `within_m` metres, nearest first, as places in
     /// Earth-centred metres.
     pub fn lamps_near(&mut self, eye: DVec3, within_m: f64, most: usize) -> Vec<DVec3> {
-        let mut lit = false;
-        self.tiles.rework_content(|content| lit = content.lit);
+        let (mut lit, mut dark) = (false, BTreeSet::new());
+        self.tiles.rework_content(|content| {
+            lit = content.lit;
+            dark.clone_from(&content.dark);
+        });
         if !lit || most == 0 {
             return Vec::new();
         }
         let mut near: Vec<(f64, DVec3)> = self
             .tiles
             .held()
-            .filter(|(_, _, shown)| *shown)
+            .filter(|(_, drawn, shown)| *shown && !dark.contains(&drawn.quarter))
             .flat_map(|(_, drawn, _)| {
                 drawn.lights.iter().filter(|light| {
                     !drawn.lights_down.contains(&light.number)
@@ -3842,6 +3937,12 @@ impl BuiltLayer {
         held.map(|(_, drawn, _)| drawn.areas.as_slice())
     }
 
+    /// The cranes over the building sites of a tile that is held.
+    pub(crate) fn cranes_of(&self, tile: TileId) -> &[SiteCrane] {
+        let held = self.tiles.held().find(|(id, _, _)| *id == tile);
+        held.map_or(&[], |(_, drawn, _)| drawn.cranes.as_slice())
+    }
+
     /// What stands on the floating docks of a tile that is held, and the numbers of what is down
     /// there.
     pub(crate) fn afloat_in(&self, tile: TileId) -> Option<(&Arc<[DockThing]>, &[u32])> {
@@ -3962,9 +4063,7 @@ impl BuiltLayer {
                     f64::from(tree.base_m),
                 )
                 .to_ecef();
-                if foot.distance(eye) < within_m
-                    && look_of(&drawn.felled, index as u32) == TreeLook::Standing
-                {
+                if foot.distance(eye) < within_m && is_green(look_of(&drawn.felled, index as u32)) {
                     near.push(Host { foot, tree: *tree });
                 }
             }
@@ -3993,7 +4092,7 @@ impl BuiltLayer {
                     (tree.point.latitude_deg - place.latitude_deg()) * north_m,
                     f64::from(tree.base_m) - place.height_m,
                 );
-                let stands = !tree.is_gone() && look_of(&drawn.felled, index) == TreeLook::Standing;
+                let stands = !tree.is_gone() && is_green(look_of(&drawn.felled, index));
                 if away.length() < within_m && stands {
                     near.push(((id, index), *tree));
                 }
@@ -4017,7 +4116,7 @@ impl BuiltLayer {
                     f64::from(tree.base_m),
                 );
                 let stands = foot.to_ecef().distance(eye) < within_m
-                    && look_of(&drawn.felled, index as u32) == TreeLook::Standing;
+                    && is_green(look_of(&drawn.felled, index as u32));
                 let trunk = trunk_of(tree).zip(trunk_tapers(tree));
                 if let Some(((trunk_m, _), tapers)) = trunk.filter(|_| stands) {
                     near.push((foot, (trunk_m, tapers)));
@@ -4107,7 +4206,7 @@ impl BuiltLayer {
                 )
                 .to_ecef();
                 match look_of(&drawn.felled, index as u32) {
-                    TreeLook::Standing => standing.trees.push(crown),
+                    TreeLook::Standing | TreeLook::Torn(_) => standing.trees.push(crown),
                     TreeLook::Burning => standing.fires.push(crown),
                     _ => {}
                 }

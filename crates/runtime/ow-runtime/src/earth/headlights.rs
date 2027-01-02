@@ -106,6 +106,9 @@ fn lamps_of(kind: StandIn, size: Vec3) -> Option<Lamps> {
         StandIn::Car if CarKind::of_size(size) == CarKind::Van => ((0.37, 0.3), (0.46, 0.4)),
         StandIn::Car if CarKind::of_size(size) == CarKind::BoxTruck => ((0.35, 0.3), (0.42, 0.27)),
         StandIn::Car if CarKind::of_size(size) == CarKind::TowTruck => ((0.37, 0.3), (0.42, 0.4)),
+        StandIn::Car if CarKind::of_size(size) == CarKind::CarCarrier => {
+            ((0.37, 0.3), (0.42, 0.26))
+        }
         StandIn::Car if CarKind::of_size(size) == CarKind::GolfCart => ((0.3, 0.3), (0.28, 0.3)),
         // What pulls it lights its lamps for it.
         StandIn::Car if CarKind::of_size(size) == CarKind::Trailer => (NO_LAMP, (0.31, 0.5)),

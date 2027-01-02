@@ -141,6 +141,7 @@ fn attitude_of(craft: &Craft) -> (f64, f64, f64, f64, bool) {
             !bike.flight.is_up,
         ),
         Craft::Sub(sub) => (sub.heading_rad, 0.0, 0.0, 0.0, false),
+        Craft::Machine(worked) => (worked.machine.heading_rad, 0.0, 0.0, 0.0, true),
     }
 }
 
@@ -209,6 +210,10 @@ fn move_craft(craft: &mut Craft, mark: &CraftMark) {
                 nose_rad: mark.pitch_rad,
                 ..Flight::default()
             };
+        }
+        Craft::Machine(worked) => {
+            worked.machine.heading_rad = mark.heading_rad;
+            worked.machine.speed_m_s = ahead_m_s;
         }
         Craft::Sub(sub) => {
             sub.heading_rad = mark.heading_rad;

@@ -42,8 +42,8 @@ pub struct NightWatch {
 
 /// The bars near the players.
 #[derive(Default)]
-pub(super) struct Nights {
-    pub(super) rules: NightRules,
+pub(in crate::play::server) struct Nights {
+    pub(in crate::play::server) rules: NightRules,
     /// How busy they are, from 0 to 1.
     pub(super) busy: f64,
     /// The bars that were seen to on a night, by the number of the shop.

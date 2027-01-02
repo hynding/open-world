@@ -9,6 +9,7 @@
 //! the players.
 
 mod ball;
+mod inspected;
 mod keep;
 mod kept;
 

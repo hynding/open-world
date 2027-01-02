@@ -114,6 +114,18 @@ pub(super) struct Errand {
     stood_s: f64,
 }
 
+impl Errand {
+    /// What it does about where it is wanted, for whoever looks at it closely.
+    pub(super) fn told(&self) -> &'static str {
+        match self.stage {
+            Stage::Coming => "is on its way to where it is wanted",
+            Stage::There => "stands where it was wanted",
+            Stage::Leaving => "is done and drives off",
+            Stage::Homing => "is done and drives back to its station",
+        }
+    }
+}
+
 /// The errand of one that stands where it is wanted: on a lane, with its front so many metres
 /// along it.
 pub(super) fn standing_at(lane: LaneKey, gone_m: f64) -> Errand {

@@ -25,6 +25,7 @@ mod horse;
 mod jet_ski;
 mod kayak;
 mod kind;
+mod machine;
 mod paddleboard;
 mod parts;
 mod sail;
@@ -43,13 +44,20 @@ pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContac
 pub use electric::ElectricRules;
 pub use fuel::FuelRules;
 pub use ground::{Footing, GroundRules};
-pub use hitch::{DRAWBAR_M, FORK_M, HitchRules, Hung, TRAILER_BED_UP, TRAILER_BED_WIDE, draws};
+pub use hitch::{
+    Aboard, CARRIER_BED_FROM, CARRIER_BED_UP_M, DRAWBAR_M, FORK_M, HitchRules, Hung,
+    TRAILER_BED_UP, TRAILER_BED_WIDE, draws,
+};
 pub use horse::{HorseRules, Leap, Pace};
 pub use jet_ski::{JetSki, JetSkiRules};
 pub use kayak::KayakRules;
 pub use kind::{
-    BOX_TRUCK_PAINTS, CarKind, GOLF_CART_PAINTS, SPORTS_PAINTS, TOW_TRUCK_PAINTS, TRAILER_PAINTS,
-    VAN_PAINTS,
+    BOX_TRUCK_PAINTS, CAR_CARRIER_PAINTS, CarKind, GOLF_CART_PAINTS, SPORTS_PAINTS,
+    TOW_TRUCK_PAINTS, TRAILER_PAINTS, VAN_PAINTS,
+};
+pub use machine::{
+    JOINTS, Link, MOST_LINKS, Machine, MachineControls, MachineKind, MachineRules, ToldJoints,
+    hangs_from, holds_at, links,
 };
 pub use paddleboard::{Paddleboard, PaddleboardRules};
 pub use parts::{

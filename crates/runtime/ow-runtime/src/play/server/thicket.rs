@@ -9,14 +9,14 @@ use super::PlayServer;
 use super::damage::{Damage, Post, Top};
 use super::flowers::is_picked;
 use crate::ServerContext;
-use crate::wild::{Bars, LandSurvey, around};
-use ow_built::{BuiltTile, GeoPoint, TreeKind};
+use crate::wild::{Bars, LandSurvey, around, young_in};
+use ow_built::{BuiltTile, GeoPoint, Grove, TreeKind};
 use ow_ecology::{CELL_LEVEL, Creature, Detail, Plant, PlantForm};
 use ow_geo::{Geodetic, TileId};
 use ow_math::DVec3;
 use ow_terrain::TerrainTile;
 use ow_wildlife::Species;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// How often the plants around the players are looked over, in ticks.
 const LOOK_EVERY_TICKS: u64 = 20;
@@ -47,6 +47,8 @@ const METRES_PER_RAD: f64 = 6_371_009.0;
 struct Cell {
     /// Those that are picked from, whether they flower now or not.
     herbs: Vec<Plant>,
+    /// Its trees as large as they get, and as things that stand now.
+    grown: Vec<Plant>,
     trees: Vec<Post>,
     scrub: Vec<Plant>,
 }
@@ -100,7 +102,57 @@ fn apart_m(a: (f64, f64), b: (f64, f64)) -> f64 {
     ((a.0 - b.0).hypot((a.1 - b.1) * a.0.cos())) * METRES_PER_RAD
 }
 
+/// The trees of a cell as things that stand, those that a grove has as young as large as they
+/// are.
+fn as_they_stand(cell: TileId, grown: &[Plant], grove: &Grove) -> Vec<Post> {
+    let young = young_in(grove, cell);
+    let now = |plant: &Plant| {
+        let share = young.get(&plant.number).copied().unwrap_or(1.0);
+        standing(&Plant {
+            height_m: plant.height_m * share,
+            radius_m: plant.radius_m * share,
+            ..*plant
+        })
+    };
+    grown.iter().map(now).collect()
+}
+
 impl Thicket {
+    /// Has the trees of some cells, or of all, be as large as a grove says. Returns those that
+    /// are otherwise now.
+    pub(super) fn grow(
+        &mut self,
+        grove: &Grove,
+        (cells, all): (&BTreeSet<TileId>, bool),
+    ) -> Vec<(TileId, u32)> {
+        let mut otherwise = Vec::new();
+        for (id, cell) in &mut self.cells {
+            if !all && !cells.contains(id) {
+                continue;
+            }
+            let now = as_they_stand(*id, &cell.grown, grove);
+            let both = cell.trees.iter().zip(&now).zip(&cell.grown);
+            let changed = both.filter(|((before, now), _)| before.2 != now.2);
+            otherwise.extend(changed.map(|(_, plant)| (*id, plant.number)));
+            cell.trees = now;
+        }
+        otherwise
+    }
+
+    /// Where a tree of a cell stands, how high the ground is there, and how high it is and how
+    /// wide its crown when it is grown, in metres.
+    pub(super) fn tree(&self, cell: TileId, number: u32) -> Option<(GeoPoint, f32, f32, f32)> {
+        let trees = &self.cells.get(&cell)?.grown;
+        let plant = trees.iter().find(|plant| plant.number == number)?;
+        let (_, (point, base_m), ..) = standing(plant);
+        Some((point, base_m, plant.height_m as f32, plant.radius_m as f32))
+    }
+
+    /// The cells that are here.
+    pub(super) fn cells(&self) -> impl Iterator<Item = TileId> + '_ {
+        self.cells.keys().copied()
+    }
+
     /// The share of their pace someone on foot keeps at a place, 0 to 1.
     pub(super) fn pace_at(&self, place: Geodetic) -> f64 {
         let id = TileId::containing(CELL_LEVEL, place.latitude_rad, place.longitude_rad);
@@ -271,6 +323,7 @@ impl PlayServer {
             made += 1;
             let mut cell = Cell {
                 herbs: Vec::new(),
+                grown: Vec::new(),
                 trees: Vec::new(),
                 scrub: Vec::new(),
             };
@@ -279,11 +332,12 @@ impl PlayServer {
                     cell.herbs.push(plant);
                 }
                 match plant.kind.form() {
-                    PlantForm::Tree => cell.trees.push(standing(&plant)),
+                    PlantForm::Tree => cell.grown.push(plant),
                     PlantForm::Shrub if plant.height_m > STEPPED_OVER_M => cell.scrub.push(plant),
                     _ => {}
                 }
             }
+            cell.trees = as_they_stand(id, &cell.grown, &self.growth.grove);
             self.thicket.cells.insert(id, cell);
         }
 

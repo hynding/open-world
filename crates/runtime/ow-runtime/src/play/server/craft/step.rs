@@ -7,7 +7,7 @@ use super::rules::GearRules;
 use super::{LIGHT_KG, frame_under, place_of};
 use super::{astride, helicopter, plane};
 use crate::play::lead::{Wheels, run_dry};
-use crate::play::server::decks::{craft_body, is_solid};
+use crate::play::server::decks::{craft_body, is_solid, solid_at};
 use crate::play::server::parts::{Shed, show_parts};
 use crate::play::server::{Around, PlayServer};
 use crate::{PlayerInputs, ServerContext};
@@ -234,6 +234,11 @@ impl PlayServer {
                 | Craft::Kayak(_)
                 | Craft::Windsurfer(_)) => afloat::step(craft, &tick, &breakers, look, &mut toll),
                 Craft::Sub(sub) => afloat::dive(sub, &tick, &mut toll),
+                Craft::Machine(worked) => {
+                    let lifts_kg = gear.machine.lifts_kg(worked.machine.kind);
+                    let work = self.machines.work(unit.net_id, lifts_kg, physics);
+                    super::machine::step(worked, &tick, &work, look)
+                }
                 Craft::Horse { horse, leap, .. } => {
                     let rose_m = leap.step(
                         dt,
@@ -292,7 +297,8 @@ impl PlayServer {
                 // On one wheel its middle is higher.
                 transform.translation = unit.place.to_ecef() + frame.up * toll.lift_m;
                 transform.rotation = rotation;
-                decks.extend(unit.solid.map(|solid| (solid, *transform)));
+                let at = solid_at(&unit.craft, *transform);
+                decks.extend(unit.solid.map(|solid| (solid, at)));
             }
         }
         for (solid, transform) in decks {

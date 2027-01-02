@@ -5,9 +5,11 @@ use crate::play::{PlayServer, Recording, ReplayOutcome};
 use crate::{Server, ServerPorts};
 use ow_port_physics::PhysicsPort;
 use ow_port_script::ScriptPort;
+use ow_port_telemetry::{Severity, SpanId, TelemetryPort};
 use ow_scenario::Scenario;
 use ow_session::PlayerActivity;
 use ow_weather::WeatherKind;
+use std::sync::mpsc::{Sender, channel};
 
 /// A scenario with a script: the script sets the hour, brings on a storm
 /// twelve seconds in, decides two of the three steps and pays the player
@@ -70,28 +72,67 @@ pub struct ReplayReport {
     pub change_noticed_after: u64,
 }
 
+/// Passes on each warning and error that is logged, and nothing else.
+struct Troubles(Sender<String>);
+
+impl TelemetryPort for Troubles {
+    fn log(&mut self, severity: Severity, subject: &str, message: &str) {
+        if matches!(severity, Severity::Warning | Severity::Error) {
+            // Nobody may be listening any more, and then nothing is missed.
+            let _ = self.0.send(format!("{subject}: {message}"));
+        }
+    }
+    fn gauge(&mut self, _name: &str, _value: f64) {}
+    fn count(&mut self, _name: &str, _amount: u64) {}
+    fn begin_span(&mut self, _name: &str) -> SpanId {
+        SpanId(0)
+    }
+    fn end_span(&mut self, _span: SpanId) {}
+    fn frame_mark(&mut self) {}
+}
+
 /// Plays a recording back on a fresh headless server and says what it
-/// found.
+/// found. A warning on the way is a failure, unless it is that the worlds
+/// differ: nobody is there to be told anything.
 pub(super) fn replay(
     recording: &Recording,
     coast: &Coast,
     physics: Box<dyn PhysicsPort>,
     script: Box<dyn ScriptPort>,
 ) -> Result<ReplayOutcome, String> {
+    let (outcome, troubles) = replay_and_listen(recording, coast, physics, script)?;
+    // That it came to another world is warned of too, and is for the caller to judge.
+    match troubles.first() {
+        Some(trouble) if outcome.first_difference.is_none() => {
+            Err(format!("the replay warned of this: {trouble}"))
+        }
+        _ => Ok(outcome),
+    }
+}
+
+/// Plays a recording back as [`replay`] does, and gives each warning on the way beside what it
+/// found: for play in which something is meant to go wrong, which then goes wrong again.
+pub(super) fn replay_and_listen(
+    recording: &Recording,
+    coast: &Coast,
+    physics: Box<dyn PhysicsPort>,
+    script: Box<dyn ScriptPort>,
+) -> Result<(ReplayOutcome, Vec<String>), String> {
     let mut ports = ServerPorts::null();
     ports.physics = physics;
     ports.script = script;
     ports.geodata = Box::new(coast.geodata());
+    let (troubles, heard) = channel();
+    ports.telemetry = Box::new(Troubles(troubles));
     let mut server = Server::new(ports, recording.tick_rate_hz);
     server.add_module(Box::new(PlayServer::replaying(recording, "", |_| ())?));
     for _ in 0..recording.ticks.len() {
         server.tick();
     }
-    server
-        .world()
-        .resource::<ReplayOutcome>()
+    let outcome = (server.world().resource::<ReplayOutcome>())
         .cloned()
-        .ok_or_else(|| "the replay left no outcome".to_owned())
+        .ok_or_else(|| "the replay left no outcome".to_owned())?;
+    Ok((outcome, heard.try_iter().collect()))
 }
 
 /// Records a session of [`STORM_RUN`] in the made-up town on `physics`

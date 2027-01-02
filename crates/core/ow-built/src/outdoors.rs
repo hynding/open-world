@@ -1097,6 +1097,14 @@ outdoors! {
     HummingbirdFeeder = 512, "hummingbird feeder", 4.0, [225, 48, 48], [];
     /// Mud nests of swallows under a beam.
     SwallowNests = 513, "swallows' nests", 900.0, [149, 124, 97], [((0.00, 0.00, 2.42), (1.7, 0.7, 0.3), STONE), ((-0.20, 0.00, 1.10), (0.4, 0.2, 2.4), STONE)];
+    /// A large transformer of a substation.
+    SubstationTransformer = 514, "substation transformer", 6500.0, [124, 135, 139], [((0.00, 0.00, 1.10), (1.9, 1.5, 2.0), [124, 135, 139]), ((-0.36, 0.00, 2.45), (1.2, 0.4, 0.4), [124, 135, 139]), ((0.00, 0.00, 0.10), (2.6, 2.0, 0.25), STONE)];
+    /// A steel frame that power lines come down to.
+    SubstationGantry = 515, "substation frame", 900.0, [170, 174, 177], [((0.00, -2.00, 2.90), (0.4, 0.4, 5.8), [170, 174, 177]), ((0.00, 2.00, 2.90), (0.4, 0.4, 5.8), [170, 174, 177]), ((0.00, 0.00, 5.45), (4.4, 0.4, 0.35), [170, 174, 177]), ((0.00, 0.00, 5.85), (2.6, 0.2, 0.5), STONE), ((0.00, 0.00, 1.90), (3.0, 0.2, 0.2), IRON)];
+    /// A row of cabinets with switches.
+    SwitchCabinets = 516, "switch cabinets", 1400.0, [172, 178, 170], [((0.00, 0.00, 0.95), (2.4, 0.84, 1.95), [172, 178, 170])];
+    /// A small brick house with water pumps.
+    PumpHouse = 517, "pump house", 9000.0, BRICK, [((-0.20, 0.00, 1.25), (2.8, 2.1, 2.5), BRICK), ((-0.20, 0.00, 2.58), (3.1, 2.4, 0.25), IRON), ((1.10, 0.70, 0.50), (0.9, 0.2, 0.2), [48, 105, 188])];
 }
 
 /// The colours that some things come in besides their own, as sRGB.
@@ -1116,6 +1124,51 @@ impl OutdoorKind {
     pub fn size_m(self) -> (f64, f64, f64) {
         let size = self.model().size_m().as_dvec3();
         (size.x, size.z, size.y)
+    }
+
+    /// Whether a crane or a forklift can take it from where it stands: it is fixed to nothing
+    /// and holds together when it is lifted.
+    pub fn is_lifted(self) -> bool {
+        matches!(
+            self,
+            Self::LogStore
+                | Self::RainBarrel
+                | Self::StoneLion
+                | Self::SiteCabin
+                | Self::WasteSkip
+                | Self::PipeStack
+                | Self::TimberStack
+                | Self::CementBags
+                | Self::CementMixer
+                | Self::BrickStack
+                | Self::PortableToilet
+                | Self::LightTower
+                | Self::FieldStone
+                | Self::FallenLog
+                | Self::LobsterTrapStack
+                | Self::BuoyHeap
+                | Self::GiantPropeller
+                | Self::ChainHeap
+                | Self::OysterBaskets
+                | Self::RopeBarrel
+                | Self::MooringRingStone
+                | Self::BoatOnStands
+                | Self::DinghyTrailer
+                | Self::ShipAnchor
+                | Self::WaterBarrier
+                | Self::RoadPlates
+                | Self::TrafficDrum
+                | Self::RoadLightTrailer
+                | Self::PlanterBarrier
+                | Self::PropaneTank
+                | Self::StandbyGenerator
+                | Self::WaterTrough
+                | Self::RoundHayBale
+                | Self::HayWagon
+                | Self::DockBox
+                | Self::FishCrates
+                | Self::BaitTank
+        )
     }
 
     /// The main colour of the one with this number in its tile, as sRGB.

@@ -51,6 +51,20 @@ pub(super) struct Rest {
     stage: Stage,
 }
 
+impl Rest {
+    /// What they do about the bench, and why, for whoever looks at them closely.
+    pub(super) fn told(&self) -> (&'static str, String) {
+        match self.stage {
+            Stage::Going => (
+                "walks over to a seat",
+                "they want to sit for a while".to_owned(),
+            ),
+            Stage::Sitting(left_s) => ("sits", format!("they rest for {left_s:.0} s more")),
+            Stage::Leaving => ("gets up from a seat", "they have rested enough".to_owned()),
+        }
+    }
+}
+
 impl Person {
     /// Whether they are somebody who sits down on benches.
     fn takes_a_seat(&self) -> bool {
@@ -75,6 +89,7 @@ impl Person {
                     | StandIn::Strumming
                     | StandIn::Dancing
                     | StandIn::Filming
+                    | StandIn::Directing
             )
         {
             *kind = pose;

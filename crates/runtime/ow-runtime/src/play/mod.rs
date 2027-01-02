@@ -7,6 +7,11 @@
 //! The client half sends controls and follows its player with a camera; it
 //! is part of the Earth viewer.
 
+/// How thick the line of a machine is that something hangs on, in metres, and its colour as
+/// linear red, green, blue and alpha: the camera finds the load by them.
+pub(crate) const MACHINE_LINE_THICK_M: f32 = 0.045;
+pub(crate) const MACHINE_LINE_COLOR: [f32; 4] = [0.05, 0.05, 0.05, 1.0];
+
 pub(crate) mod building;
 mod chase;
 pub mod check;
@@ -52,23 +57,24 @@ pub use server::{
     BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain, COURT_KEPT_CLEAR_M, CabStop, CampWatch,
     CarpentryWatch, ChargingWatch, ChessWatch, CollapseWatch, CompanyWatch, ConflictWatch,
     CraftWatch, CrossingWatch, DailyWatch, DamageWatch, DeliveryWatch, DetectorWatch, DigWatch,
-    DrainWatch, EquipmentWatch, FarRescueWatch, FareWatch, FishingWatch, FixtureWatch, FlatsWatch,
-    Flood, FlowerWatch, GasWatch, GetIntoTrouble, GetStuck, GoOff, GolfWatch, GroupWatch,
-    HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch, HauloutWatch, HitchWatch, HorseWatch,
-    HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch, LandmarkWatch, LapWatch, Lasting,
-    LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED, MOD_FUNCTIONS, MedicsWatch, MendingWatch,
-    MeterWatch, MissionState, MissionWatch, ModLookedOver, ModWatch, NightWatch, NoiseWatch,
-    OF_SCENARIOS, OccasionWatch, OpenFlats, OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch,
-    PlaceWatch, PlacedChessTable, PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig,
-    PlayServer, PlaygroundWatch, PowerWatch, QuakeWatch, QuarrelWatch, RailwayWatch, RefreshWatch,
-    RefuelWatch, Refuge, RescueStations, RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch,
-    SandcastleWatch, ScooterWatch, Seek, SeenFrom, Shake, ShutterWatch, SiteWatch, SkunkWatch,
-    SleepWatch, SlideWatch, SlingWatch, Slip, SnakeWatch, SportWatch, Stable, StreetWatch,
-    StrikeWatch, StuntWatch, SurfWatch, SurgeWatch, Surprise, SurpriseWatch, TakeIll,
-    TelescopeWatch, TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch,
-    TramWatch, TreetopWatch, TsunamiWave, TurnoverWatch, VisitWatch, VisitedHome, VolleyWatch,
-    VoyageWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch, WishWatch, WorksWatch, Yard,
-    YardKind, YardWatch, look_over_mod, permission_for,
+    DrainWatch, EquipmentWatch, FailSupply, FarRescueWatch, FareWatch, FishingWatch, FixtureWatch,
+    FlatsWatch, Flood, FlowerWatch, GardenWatch, GasWatch, GetIntoTrouble, GetStuck, GoOff,
+    GolfWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch,
+    HauloutWatch, HitchWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch,
+    LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED,
+    MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendingWatch, MeterWatch, MissionState, MissionWatch,
+    ModLookedOver, ModWatch, NightWatch, NoiseWatch, OF_SCENARIOS, OccasionWatch, OpenFlats,
+    OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch, PlaceWatch, PlacedChessTable,
+    PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer, PlaygroundWatch, PowerWatch,
+    QuakeWatch, QuarrelWatch, RailwayWatch, RefreshWatch, RefuelWatch, Refuge, RescueStations,
+    RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek,
+    SeenFrom, Shake, ShutterWatch, SiteWatch, SkunkWatch, SleepWatch, SlideWatch, SlingWatch, Slip,
+    SnakeWatch, SportWatch, Stable, StreetWatch, StrikeWatch, StuntWatch, SupplyWatch, SurfWatch,
+    SurgeWatch, Surprise, SurpriseWatch, TakeIll, TelescopeWatch, TheftWatch, ThicketWatch,
+    TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TreetopWatch, TsunamiWave,
+    TurnoverWatch, VisitWatch, VisitedHome, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch,
+    WindowCleanerWatch, WishWatch, WorksWatch, Yard, YardKind, YardWatch, look_over_mod,
+    permission_for,
 };
 pub use server::{ArmWatch, FunRunWatch, GalaWatch};
 pub(crate) use server::{
