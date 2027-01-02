@@ -57,6 +57,8 @@ const OTHER_TEAM: &str = "Go over to the other team";
 const PUSHES_AT_M: f64 = 1.0;
 /// How near what it guards somebody has to come for it to go at them, in metres.
 const GUARDS_WITHIN_M: f64 = 12.0;
+/// How far behind somebody may fall whom it brings along before it goes back for them, in metres.
+const WAITS_AT_M: f64 = 10.0;
 /// How far off the place is that it heads for to leave somebody behind, in
 /// metres.
 const AWAY_M: f64 = 600.0;
@@ -436,6 +438,37 @@ impl MissionPilot {
                     vec![reach(place(member), behind_m)]
                 }
             }
+            Goal::Escort {
+                member,
+                latitude_deg,
+                longitude_deg,
+                within_m,
+            } => {
+                let whom = place(member);
+                let whom_at = Geodetic::from_degrees(whom.0, whom.1, 0.0);
+                let after = (0..state.menaces.len())
+                    .filter(|other| state.menaces.get(*other) == Some(&Some(member)))
+                    .map(place)
+                    .filter(|other| {
+                        let (east, north) = towards(whom_at, *other);
+                        east.hypot(north) < GUARDS_WITHIN_M
+                    })
+                    .min_by(|one, other| away_m(*one).total_cmp(&away_m(*other)));
+                match after.filter(|_| !in_vehicle) {
+                    Some(after) => {
+                        pushes = away_m(after) < PUSHES_AT_M;
+                        vec![reach(after, PUSHES_AT_M * 0.8)]
+                    }
+                    // Somebody who goes along is waited for, and whoever goes by themselves is
+                    // kept near.
+                    None if state.along.get(member) != Some(&true) || away_m(whom) > WAITS_AT_M => {
+                        vec![reach(whom, WAITS_AT_M * 0.4)]
+                    }
+                    None => vec![reach((latitude_deg, longitude_deg), within_m * 0.5)],
+                }
+            }
+            // It is lost by those who are after them.
+            Goal::Disheartened(_) => vec![plain(Goal::Wait(0.0))],
             Goal::Near {
                 member, within_m, ..
             } => vec![reach(place(member), within_m * 0.5)],

@@ -161,6 +161,11 @@ impl Passenger {
         &self.person
     }
 
+    /// Whoever they sit beside.
+    pub(super) fn by(&self) -> PeerId {
+        self.by
+    }
+
     /// Whether they are the one with a number.
     pub(super) fn is(&self, id: u64) -> bool {
         self.person.id == id

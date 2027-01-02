@@ -60,7 +60,7 @@ impl Runner {
         (!self.routed.contains(&member)).then_some(object)
     }
 
-    /// Somebody of the cast who was after an object gives up.
+    /// Somebody of the cast who was after an object or somebody else gives up.
     pub fn rout(&mut self, member: usize) {
         self.routed.insert(member);
     }
@@ -163,6 +163,12 @@ impl Runner {
             }
             Effect::Raid(member, object) => {
                 self.raids.insert(*member, *object);
+                self.menaces.remove(member);
+                self.routed.remove(member);
+            }
+            Effect::Menace(member, whom) => {
+                self.menaces.insert(*member, *whom);
+                self.raids.remove(member);
                 self.routed.remove(member);
             }
             // Whoever is sent elsewhere is after nothing any more.
@@ -171,6 +177,7 @@ impl Runner {
             | Effect::Go(member)
             | Effect::Send(member, ..) => {
                 self.raids.remove(member);
+                self.menaces.remove(member);
                 self.routed.remove(member);
             }
             _ => {}
@@ -267,6 +274,7 @@ impl Runner {
             }
             let by = self.done_by(goal, seen.0);
             self.tasks_done.insert(index);
+            self.is_safe(goal);
             for effect in &effects {
                 self.note(effect, by);
             }
@@ -417,6 +425,10 @@ impl Runner {
             Some(Goal::Defend { object, .. }) => {
                 let whole = (self.whole(object) * 100.0).ceil();
                 words.push_str(&format!("  {whole:.0}% whole"));
+            }
+            Some(Goal::Escort { member, .. }) => {
+                let heart = (self.heart(member) * 100.0).ceil();
+                words.push_str(&format!("  Heart left: {heart:.0}%"));
             }
             _ => {}
         }

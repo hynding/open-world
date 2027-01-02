@@ -128,6 +128,8 @@ pub(super) fn when_words(draft: &MissionDraft, goal: Goal, item: &str) -> String
         Goal::Near { member, .. } => format!("Near {}", who(draft, member)),
         Goal::Far { member, .. } => format!("Far from {}", who(draft, member)),
         Goal::Arrive { member, .. } => format!("With {} at a place", who(draft, member)),
+        Goal::Escort { member, .. } => format!("With {} brought safely", who(draft, member)),
+        Goal::Disheartened(person) => format!("If it is too much for {}", who(draft, person)),
         Goal::Have(_) => format!("With this in hand: {}", item_words(item)),
         Goal::Enter => "In a vehicle".to_owned(),
         Goal::Exit => "Out of a vehicle".to_owned(),
@@ -154,7 +156,9 @@ pub(super) fn when_words(draft: &MissionDraft, goal: Goal, item: &str) -> String
 /// How much a goal asks for, if it is more or less.
 pub(super) fn amount_words(goal: Goal) -> Option<String> {
     Some(match goal {
-        Goal::Reach { within_m, .. } | Goal::Arrive { within_m, .. } => {
+        Goal::Reach { within_m, .. }
+        | Goal::Arrive { within_m, .. }
+        | Goal::Escort { within_m, .. } => {
             format!("Within {within_m:.0} m")
         }
         Goal::Near {
@@ -226,6 +230,7 @@ pub(super) fn effect_words(draft: &MissionDraft, effect: &Effect) -> String {
         Effect::Happen(happening) => event_words(*happening),
         Effect::Score(points) => format!("Points for their team: {points}"),
         Effect::Raid(person, it) => format!("{} goes to break {}", of(person), object(draft, *it)),
+        Effect::Menace(person, whom) => format!("{} goes after {}", of(person), of(whom)),
         Effect::Break(it) => format!("This breaks: {}", object(draft, *it)),
     }
 }

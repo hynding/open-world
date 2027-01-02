@@ -66,6 +66,19 @@
 //! way red-wins leads red
 //! way blue-wins leads blue
 //! ```
+//!
+//! Somebody can be under the players' protection on their way somewhere. Those who are sent
+//! after them with `do menace` frighten them from close by until they are knocked down or held,
+//! and a crash frightens whoever rides along. With no heart left they go no farther:
+//!
+//! ```text
+//! answer Come along. I will see you there.
+//! do follow rosa
+//! do menace vin rosa
+//! step escort rosa 34.0089 -118.4977 6 | Bring Rosa to the pier safely.
+//! then there
+//! way turned-back disheartened rosa
+//! ```
 
 use crate::{Goal, Scenario, Step};
 use ow_weather::WeatherKind;
@@ -362,6 +375,8 @@ pub enum Effect {
     Raid(usize, usize),
     /// An object is broken from now on.
     Break(usize),
+    /// A member of the cast goes for another of them and frightens them if nobody stops them.
+    Menace(usize, usize),
 }
 
 /// What an answer asks for before it can be given.

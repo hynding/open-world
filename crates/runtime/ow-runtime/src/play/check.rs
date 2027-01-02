@@ -149,6 +149,7 @@ mod market;
 mod medics;
 mod meters;
 mod mission_deeds;
+mod mission_escort;
 mod mission_for_eight;
 mod mission_together;
 mod missions;
@@ -385,6 +386,7 @@ pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
 pub use meters::{MeterReport, check_meters};
 pub use mission_deeds::{MISSION_DEEDS, check_mission_deeds};
+pub use mission_escort::{MISSION_ESCORT, check_mission_escort};
 pub use mission_for_eight::{
     MissionForEightReport, MissionTogether, attempt_mission_together, check_mission_for_eight,
 };

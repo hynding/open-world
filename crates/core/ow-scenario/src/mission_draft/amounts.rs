@@ -49,7 +49,9 @@ pub(super) fn beside(list: &[f64], value: f64, more: bool) -> f64 {
 pub(super) fn step_goal(goal: Goal, more: bool) -> Option<Goal> {
     let mut goal = goal;
     let (value, list): (&mut f64, &[f64]) = match &mut goal {
-        Goal::Reach { within_m, .. } | Goal::Arrive { within_m, .. } => (within_m, &NEAR_M),
+        Goal::Reach { within_m, .. }
+        | Goal::Arrive { within_m, .. }
+        | Goal::Escort { within_m, .. } => (within_m, &NEAR_M),
         Goal::Near { for_s, .. }
         | Goal::Wait(for_s)
         | Goal::Sprint(for_s)
@@ -72,6 +74,7 @@ pub(super) fn step_goal(goal: Goal, more: bool) -> Option<Goal> {
         | Goal::Script
         | Goal::Talk(_)
         | Goal::Harm(_)
+        | Goal::Disheartened(_)
         | Goal::Photo(_)
         | Goal::Repair(_)
         | Goal::Ruined(_)

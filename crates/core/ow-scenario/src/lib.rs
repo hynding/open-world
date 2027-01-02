@@ -126,6 +126,20 @@ pub enum Goal {
         /// How near counts, in metres.
         within_m: f64,
     },
+    /// Bring a member of the cast to a place given in degrees, safely: whoever is after them
+    /// and hard knocks on the way cost them heart.
+    Escort {
+        /// Which member.
+        member: usize,
+        /// Latitude in degrees.
+        latitude_deg: f64,
+        /// Longitude in degrees.
+        longitude_deg: f64,
+        /// How near counts, in metres.
+        within_m: f64,
+    },
+    /// Have a member of the cast lose all their heart.
+    Disheartened(usize),
     /// Be near a member of the cast for a time on end.
     Near {
         /// Which member.
