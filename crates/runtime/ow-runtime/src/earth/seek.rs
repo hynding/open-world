@@ -325,7 +325,7 @@ impl Seek {
         } else if marks {
             "Enter leads there, the arrows choose, Escape closes".to_owned()
         } else {
-            "Enter goes on to what was found".to_owned()
+            "Find goes on to what was found".to_owned()
         });
         lines.extend(self.answers.iter().enumerate().map(|(number, answer)| {
             let mark = if marks && number == self.chosen {

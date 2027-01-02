@@ -727,7 +727,7 @@ fn the_handbook_and_the_ways_to_find_a_place_are_in_every_book() {
             "Type a name, or what you need, such as food or fuel",
             "Nothing has that name",
             "Enter leads there, the arrows choose, Escape closes",
-            "Enter goes on to what was found",
+            "Find goes on to what was found",
         ]
         .map(str::to_owned),
     );

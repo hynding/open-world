@@ -2415,7 +2415,8 @@ impl EarthViewer {
             } else if replan || play.guide_age >= GUIDE_REFRESH_FRAMES {
                 let roads = self.built.iter().flat_map(BuiltLayer::roads);
                 let fresh = plan(&guide.name, roads, place, guide.target, by);
-                if replan {
+                // One chosen in a list or in the map has no way yet.
+                if replan || guide.seconds <= 0.0 {
                     context.ports.telemetry.log(
                         Severity::Info,
                         "earth_viewer",
