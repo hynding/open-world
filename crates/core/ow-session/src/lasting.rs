@@ -3,8 +3,9 @@
 
 use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
+use crate::handover::{HandedGroup, read_group, write_group};
 use crate::home::{KeptHome, read_homes, write_homes};
-use crate::mission::{KeptMissions, read_missions, write_missions};
+use crate::mission::{KeptMissions, Written, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
 use crate::trade::KeptWork;
 use ow_destruction::{ObjectKey, ObjectKind};
@@ -114,6 +115,8 @@ pub struct KeptPlayer {
     pub work: KeptWork,
     /// The moment in the world they were last in it, in seconds since 1970 UTC.
     pub last_here_s: f64,
+    /// The group they are in, if it can be known again.
+    pub group: Option<HandedGroup>,
 }
 
 impl KeptPlayer {
@@ -236,13 +239,15 @@ pub(crate) fn write_players(to: &mut ByteWriter, players: &[KeptPlayer]) {
         write_company(to, &player.company);
         write_missions(to, &player.missions);
         to.f64(player.last_here_s);
+        write_group(to, player.group.as_ref());
     }
 }
 
-/// Reads one of them, with what was noted in their missions if the save `has_notes`.
+/// Reads one of them, as their missions are `written`. Their group is where the numbers of
+/// those are.
 fn read_player(
     from: &mut ByteReader<'_>,
-    has_notes: bool,
+    written: Written,
 ) -> Result<Option<KeptPlayer>, WireError> {
     let mut player = KeptPlayer {
         token: from.u64()?,
@@ -294,24 +299,27 @@ fn read_player(
         return Ok(None);
     };
     player.company = company;
-    let Some(missions) = read_missions(from, has_notes)? else {
+    let Some(missions) = read_missions(from, written)? else {
         return Ok(None);
     };
     player.missions = missions;
     player.last_here_s = from.f64()?;
+    if written.has_runs {
+        player.group = read_group(from)?;
+    }
     Ok(Some(player).filter(KeptPlayer::is_sound))
 }
 
 /// Reads everyone besides the player a save is of: `None` inside when one of them cannot be.
 pub(crate) fn read_players(
     from: &mut ByteReader<'_>,
-    has_notes: bool,
+    written: Written,
 ) -> Result<Option<Vec<KeptPlayer>>, WireError> {
     let count = from.count(LEAST_PLAYER_BYTES)?;
     if count > MAX_KEPT_PLAYERS {
         return Ok(None);
     }
-    (0..count).map(|_| read_player(from, has_notes)).collect()
+    (0..count).map(|_| read_player(from, written)).collect()
 }
 
 /// Writes the animals that are somebody's.

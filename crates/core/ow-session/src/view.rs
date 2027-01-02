@@ -394,6 +394,8 @@ pub struct PeerView {
     sends: u64,
     /// The entity that is this client's own player, when it has one.
     own: Option<NetId>,
+    /// What it is not shown, in the order of the identifiers.
+    hidden: Vec<NetId>,
     /// Entities the client is being told to forget, and in how many
     /// more updates it will be told: a farewell is said several times
     /// in case one is lost.
@@ -455,6 +457,14 @@ impl PeerView {
         self.own = own;
     }
 
+    /// Says which entities this client is not shown, wherever they are, in the order of their
+    /// identifiers. Those it has been told of are gone for it from its next update on.
+    pub fn set_hidden(&mut self, hidden: &[NetId]) {
+        if self.hidden != hidden {
+            self.hidden = hidden.to_vec();
+        }
+    }
+
     /// What to send this client now: the entities of `snapshot` within
     /// its interest that it has not been told about as they are. `eye`
     /// is where its player is; with none, everything is of interest.
@@ -487,6 +497,9 @@ impl PeerView {
         let mut gone: Vec<NetId> = Vec::new();
         let mut due: Vec<Due<'_>> = Vec::new();
         for entity in entities {
+            if !self.hidden.is_empty() && self.hidden.binary_search(&entity.id).is_ok() {
+                continue;
+            }
             let distance = eye.map_or(0.0, |eye| (entity.transform.translation - eye).length());
             if distance > rules.interest_m && extent_m(entity) < rules.large_m {
                 continue;
@@ -1346,6 +1359,25 @@ mod tests {
         let _ = view.updates(&world(89, moved.clone()), eye, &rules, HZ, 1 << 20);
         let quiet = view.updates(&world(92, moved), eye, &rules, HZ, 1 << 20);
         assert!(quiet[0].gone.is_empty());
+    }
+
+    #[test]
+    fn what_a_client_is_not_shown_is_gone_for_it_and_comes_back() {
+        let mut view = PeerView::new();
+        let rules = remote();
+        let things = world(3, vec![thing(1, 10.0), thing(2, 20.0)]);
+        view.set_hidden(&[NetId(2)]);
+        let first = view.updates(&things, Some(DVec3::ZERO), &rules, HZ, 1 << 20);
+        let told = |updates: &[Update]| -> Vec<NetId> {
+            let entries = updates.iter().flat_map(|update| &update.entries);
+            entries.map(|entry| entry.id).collect()
+        };
+        assert_eq!(told(&first), [NetId(1)]);
+        view.set_hidden(&[NetId(1)]);
+        let things = world(6, things.entities);
+        let next = view.updates(&things, Some(DVec3::ZERO), &rules, HZ, 1 << 20);
+        assert_eq!(told(&next), [NetId(2)]);
+        assert_eq!(next[0].gone, [NetId(1)]);
     }
 
     #[test]

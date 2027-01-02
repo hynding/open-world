@@ -101,7 +101,9 @@ impl PlayServer {
             .people
             .iter()
             .enumerate()
-            .filter(|(_, person)| person.composure.can_be_knocked())
+            .filter(|(_, person)| {
+                person.composure.can_be_knocked() && !person.is_hidden_from(shooter)
+            })
             .filter_map(|(index, person)| {
                 let (share, up) = meets(person.place, tall_m)?;
                 Some((share, Target::Person(index), up))

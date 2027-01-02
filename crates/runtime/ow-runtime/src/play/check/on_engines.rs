@@ -980,6 +980,17 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn several_groups_are_on_the_same_mission_at_once() {
+            let physics = || -> Engine { $engine };
+            let report = check_missions_side_by_side(physics).unwrap();
+            assert_eq!(
+                (report.paid_cents, report.at_once),
+                ([2_000, 0], 2),
+                "{report:?}"
+            );
+        }
+
+        #[test]
         fn a_world_is_made_the_moon_and_what_is_loose_floats_in_its_sea() {
             let report = check_nature(|| $engine).unwrap();
             println!("{report:?}");

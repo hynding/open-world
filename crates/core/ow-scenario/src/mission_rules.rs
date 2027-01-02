@@ -16,6 +16,9 @@ rule_struct! {
         /// How near a player on a mission a friend of their group comes to be on it with
         /// them, in metres. 0 has every mission be for one.
         joins_within_m: 60.0,
+        /// How many groups can be on the same mission at a time on a server, each with its own
+        /// people and things. 1 has the next wait until the first is through.
+        groups_most: 16.0,
         /// How far from where a mission goes on from after it went wrong a
         /// player may be and stay where they are, in metres.
         stays_within_m: 25.0,

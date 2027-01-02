@@ -20,17 +20,19 @@ const BESIDE_M: f64 = 0.45;
 /// got into from farther away, and a long car from either end.
 const LOOKED_AT_BEYOND_M: f64 = 4.0;
 
-/// What is out of a player's reach behind a wall.
+/// What is out of a player's reach behind a wall, or because it was put out for somebody else.
 #[derive(Debug, Default)]
 pub(super) struct BehindWalls {
     vehicles: Vec<NetId>,
+    /// The vehicles of the missions and challenges of others.
+    others: Vec<NetId>,
     parked: Option<PlaceKey>,
 }
 
 impl BehindWalls {
-    /// Whether a wall stands between the player and a vehicle.
+    /// Whether a wall stands between the player and a vehicle, or it is for others.
     pub(super) fn has(&self, vehicle: NetId) -> bool {
-        self.vehicles.contains(&vehicle)
+        self.vehicles.contains(&vehicle) || self.others.contains(&vehicle)
     }
 
     /// Whether a wall stands between the player and a car at the kerb.
@@ -42,6 +44,14 @@ impl BehindWalls {
 impl PlayServer {
     /// Finds out for everybody on foot what near them stands behind a wall.
     pub(super) fn step_behind_walls(&mut self, context: &ServerContext<'_>) {
+        for peer in self.players.keys().copied().collect::<Vec<_>>() {
+            let friends = self.friends.of(peer);
+            let is_ours = |owner| owner == peer || friends.iter().any(|(it, _)| *it == owner);
+            let others = self.stage.put_out_for_others(is_ours);
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.behind_walls.others = others;
+            }
+        }
         let physics = context.ports.physics.as_ref();
         if !physics.capabilities().collisions {
             return;
@@ -53,7 +63,8 @@ impl PlayServer {
             .collect();
         for (peer, behind) in found {
             if let Some(player) = self.players.get_mut(&peer) {
-                player.behind_walls = behind;
+                let others = std::mem::take(&mut player.behind_walls.others);
+                player.behind_walls = BehindWalls { others, ..behind };
             }
         }
     }
@@ -71,6 +82,7 @@ impl PlayServer {
         let crafts = crafts.map(|unit| (unit.net_id, unit.place));
         let vehicles = cars.chain(crafts);
         BehindWalls {
+            others: Vec::new(),
             vehicles: vehicles
                 .filter(|(_, place)| is_behind(place.to_ecef()))
                 .map(|(net_id, _)| net_id)

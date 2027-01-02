@@ -135,6 +135,10 @@ pub struct Attempt {
     pub last_seen: (f64, f64, PlayerActivity),
 }
 
+/// How long it tries to get to the middle of a vehicle before it gets in from where it is, in
+/// seconds.
+const BY_IT_FOR_S: f64 = 3.0;
+
 /// The automatic player.
 pub(super) struct Autopilot {
     pub(super) scenario: Scenario,
@@ -161,6 +165,8 @@ pub(super) struct Autopilot {
     landed_s: f64,
     /// Whether a helicopter is on its way down to its place.
     goes_down: bool,
+    /// How long it has stood by the vehicle it is to get into, in seconds.
+    by_it_s: f64,
     frames: u32,
 }
 
@@ -193,6 +199,7 @@ impl Autopilot {
             side: -1.0,
             landed_s: 0.0,
             goes_down: false,
+            by_it_s: 0.0,
             frames: 0,
         }
     }
@@ -341,7 +348,14 @@ impl Autopilot {
             input.use_presses += u32::from(speed < STANDS_BELOW_M_S && self.presses());
             return;
         }
-        if goal == Some(Goal::Enter) && !in_vehicle && away_m < 2.0 && self.presses() {
+        // Whoever comes up to a car from its end stands farther from its middle, and would push
+        // it along.
+        let is_by_it = goal == Some(Goal::Enter) && !in_vehicle && away_m < 3.5;
+        self.by_it_s = if is_by_it { self.by_it_s + dt } else { 0.0 };
+        let gives_up = self.by_it_s > BY_IT_FOR_S && status.prompt.contains(" drive");
+        let is_at_its_end = is_by_it && (self.stuck_s > 0.3 || gives_up);
+        let is_there = away_m < 2.0 || is_at_its_end;
+        if goal == Some(Goal::Enter) && !in_vehicle && is_there && self.presses() {
             input.use_presses += 1;
         }
         let mut blocked = false;

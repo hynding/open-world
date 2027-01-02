@@ -610,6 +610,11 @@ impl MissionPilot {
         });
         steps.extend(self.place_after(self.at));
         self.walker.scenario.steps = steps;
+        // Those of other groups may stand in the place that is meant for it.
+        let vehicles = self.walker.scenario.props.iter_mut().zip(&state.vehicles);
+        for (vehicle, at) in vehicles {
+            (vehicle.latitude_deg, vehicle.longitude_deg) = (at.latitude_deg(), at.longitude_deg());
+        }
         let mut told = status.clone();
         told.scenario_step = (number, self.walker.scenario.steps.len() as u16);
         self.walker.decide(&told, (at, facing_rad), others, input);

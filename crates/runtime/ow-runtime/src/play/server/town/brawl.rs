@@ -275,20 +275,22 @@ impl Person {
 
 impl Town {
     /// The person on the ground nearest a place and within reach of a hand.
-    fn fallen_near(&self, place: Geodetic) -> Option<usize> {
+    fn fallen_near(&self, player: &super::Player) -> Option<usize> {
+        let place = player.place;
         self.people
             .iter()
             .enumerate()
-            .filter(|(_, person)| person.composure.is_flat())
+            .filter(|(_, person)| person.composure.is_flat() && !person.is_hidden_from(player.peer))
             .map(|(index, person)| (index, apart(place, person.place)))
             .filter(|(_, (over_m, up_m))| *over_m <= HELP_REACH_M && up_m.abs() <= REACH_UP_DOWN_M)
             .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
             .map(|(index, _)| index)
     }
 
-    /// Whom a player's blow reaches, as things stood at the tick `seen`.
+    /// Whom the blow of a player, `peer`, reaches, as things stood at the tick `seen`.
     fn struck_by(
         &self,
+        peer: PeerId,
         from: Geodetic,
         heading_rad: f64,
         seen: u64,
@@ -297,7 +299,7 @@ impl Town {
         self.people
             .iter()
             .enumerate()
-            .filter(|(_, person)| person.composure.can_be_knocked())
+            .filter(|(_, person)| person.composure.can_be_knocked() && !person.is_hidden_from(peer))
             .filter_map(|(index, person)| {
                 let stood = person.trail.at(seen).unwrap_or(person.place);
                 Some((index, reaches(from, heading_rad, stood, rules)?))
@@ -441,7 +443,7 @@ impl PlayServer {
         };
         let person_m = self
             .town
-            .struck_by(blow.from, blow.heading_rad, seen, &rules)
+            .struck_by(peer, blow.from, blow.heading_rad, seen, &rules)
             .and_then(|index| {
                 Some((
                     index,
@@ -677,7 +679,7 @@ impl PlayServer {
     /// What the use control would do for someone on the ground, if anyone
     /// is within reach of a hand.
     pub(super) fn help_prompt(&self, player: &super::Player) -> Option<String> {
-        let person = self.town.people.get(self.town.fallen_near(player.place)?)?;
+        let person = self.town.people.get(self.town.fallen_near(player)?)?;
         let name = given(&person.identity);
         Some(if player.inventory.count(FIRST_AID_KIT) > 0 {
             format!("Press E to give {name} first aid")
@@ -691,7 +693,7 @@ impl PlayServer {
     fn may_treat(&self, player: &super::Player) -> bool {
         player.is_on_own_feet()
             && player.inventory.count(FIRST_AID_KIT) > 0
-            && self.town.fallen_near(player.place).is_some()
+            && self.town.fallen_near(player).is_some()
     }
 
     /// What such a player is told.
@@ -718,7 +720,7 @@ impl PlayServer {
         let Some(player) = self.players.get_mut(&peer) else {
             return false;
         };
-        let Some(index) = self.town.fallen_near(player.place) else {
+        let Some(index) = self.town.fallen_near(player) else {
             return false;
         };
         let Some(person) = self.town.people.get_mut(index) else {

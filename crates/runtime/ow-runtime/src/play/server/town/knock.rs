@@ -276,6 +276,7 @@ impl Town {
                 let is_awaited = speed_m_s < KEEPS_CLEAR_BELOW_M_S
                     && vehicle.by.is_some_and(|by| person.is_with(by));
                 if is_awaited
+                    || vehicle.by.is_some_and(|by| person.is_hidden_from(by))
                     || !person.composure.can_be_knocked()
                     || !vehicle.strikes(person.place.to_ecef(), dt)
                     || !person.composure.knock(speed_m_s, rules)

@@ -131,7 +131,7 @@ pub use client::{
 pub use devices::{Alphabet, Device, Devices, Lever, Part, Rig, Rigs, Spelling, Steering};
 pub use errands::{Meshes, Shapes, Tools, run_errand};
 pub use fairground::PlacedWheel;
-pub use groups::{Groups, HouseInvitation, KnownDevices, SECRETS_KEPT, Secrets};
+pub use groups::{Groups, HouseInvitation, KeptGroups, KnownDevices, SECRETS_KEPT, Secrets};
 pub use inspect::InspectAsks;
 pub use landmarks::{Cleared, Flag, FlagKind, LandmarkModel, PlacedLandmark, Room, RoomLight};
 pub use laws::LawAsks;

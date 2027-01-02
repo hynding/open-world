@@ -4,10 +4,10 @@
 //! What a mission is and where a player is in it is the business of
 //! [`ow_scenario`]. Here its people are put into the world as townspeople who
 //! have a part to play, its things are put down, and what it does to the
-//! world is done. One player at a time takes a mission on, and whoever offers
-//! it is busy until it is over or dropped. Their friends are on it with them:
-//! the mission stands with whoever took it on, who leads, and the others look
-//! at it there.
+//! world is done. Whoever takes a mission on has it to themselves, with their
+//! friends, and others can be on the same one meanwhile: see [`runs`] and, for
+//! what they see of each other, [`seen`]. The mission stands with whoever took
+//! it on, who leads, and the others look at it there.
 //!
 //! A mission that a player made and begins themselves is one of these that
 //! nobody offers: see [`made`].
@@ -16,6 +16,8 @@ mod calls;
 mod deeds;
 mod escort;
 mod made;
+mod runs;
+mod seen;
 
 use super::company::on_foot;
 use super::work::{roughly, way};
@@ -36,18 +38,17 @@ use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_scenario::{
-    Checkpoint, Effect, Goal, Known, KnownMember, MissionRules, Observation, Past, Pose, Runner,
+    Effect, Goal, Happening, Known, KnownMember, MissionRules, Observation, Past, Pose, Runner,
     Scenario, ScenarioEvent, Went,
 };
-use ow_session::{
-    Appearance, KeptDone, KeptMember, KeptMission, KeptMissions, KeptPlace, KeptPose,
-    PrimitiveShape,
-};
+use ow_session::{Appearance, KeptDone, KeptMember, KeptPlace, KeptPose, PrimitiveShape};
 use ow_sound::NoiseKind;
 use ow_weather::{WeatherKind, WeatherModel};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 pub(in crate::play::server) use deeds::Hands;
+pub(in crate::play::server) use seen::Share;
+pub use seen::Unseen;
 
 /// How near a player whoever offers a mission is put out, and how far from
 /// every player they are taken away again, in metres.
@@ -131,7 +132,8 @@ struct Role {
     ride: escort::Ride,
 }
 
-/// A mission that somebody in the town offers, or that a player made and began.
+/// A mission that somebody in the town offers, or the going through one of somebody who took it
+/// on, or that a player made and began: see [`runs`].
 struct Offer {
     scenario: Scenario,
     /// What tells it from any other.
@@ -143,11 +145,16 @@ struct Offer {
     giver: Option<usize>,
     /// Told apart from the same mission that somebody else is on: 0 for one that is offered.
     salt: u64,
+    /// The place of the one that is offered among the missions, for a run of it.
+    of: Option<usize>,
+    /// The number of this going through it, which those who are on it together take along
+    /// wherever they go. 0 for one that is offered, and for what a player made.
+    number: u64,
     /// Whether whoever offers it by phone rings at once, as it is what the session is for.
     rings_at_once: bool,
-    /// Whether it has the weather be as it wants.
-    holds_sky: bool,
-    /// Who is on it, or is being asked.
+    /// Whether it has turned the hour.
+    turned_hour: bool,
+    /// Who is on it: nobody ever is on one that is offered.
     by: Option<PeerId>,
     cast: Vec<Role>,
     things: Vec<Option<Entity>>,
@@ -164,6 +171,8 @@ pub struct MissionState {
     pub id: String,
     /// Whether somebody is on it.
     pub is_on: bool,
+    /// Who took it on.
+    pub lead: Option<PeerId>,
     /// How many friends of theirs are on it with them.
     pub friends: usize,
     /// The step they are at, counted from 0.
@@ -186,6 +195,8 @@ pub struct MissionState {
     pub tasks: Vec<Option<Goal>>,
     /// How many of the tasks of the step are done.
     pub tasks_done: usize,
+    /// Where each of its vehicles is.
+    pub vehicles: Vec<Geodetic>,
     /// How whole each of its objects is, from 0 to 1.
     pub objects: Vec<f64>,
     /// The points of each team.
@@ -208,16 +219,30 @@ pub struct MissionState {
 /// for checks and tools to read.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct MissionWatch {
-    /// Each of them.
+    /// Each of them that is offered, as it stands with the first of those who are on it or, if
+    /// nobody is, as it last ended; and after them those that players made.
     pub missions: Vec<MissionState>,
+    /// Each of them that is offered, as it stands there for whoever has not taken it on.
+    pub offered: Vec<MissionState>,
+    /// Each that somebody is on now, for everybody who took one on: several groups may be on
+    /// the same.
+    pub runs: Vec<MissionState>,
 }
 
 /// The missions of a world.
 pub(in crate::play::server) struct Missions {
     pub(in crate::play::server) rules: MissionRules,
+    /// Those that are offered, and after them the runs.
     offers: Vec<Offer>,
+    /// How many of them are offered.
+    standing: usize,
     /// What the weather was held to, if to anything, before a mission had it be as it wants.
     sky_before: Option<Option<WeatherKind>>,
+    /// What the runs want of the weather, by their places. The first to ask has it.
+    wishes: Vec<(usize, Option<WeatherKind>)>,
+    /// What runs had happen to the world not long ago: what, the salt of the run, and the second
+    /// of play.
+    happened: Vec<(Happening, u64, f64)>,
 }
 
 /// The mission a player is on, or is being asked about.
@@ -232,8 +257,8 @@ pub(in crate::play::server) struct OnMission {
     from: (Geodetic, f64),
     /// How its people were then.
     cast: Vec<Role>,
-    /// What the weather was held to then.
-    sky: Option<WeatherKind>,
+    /// What it wanted of the weather then, if anything.
+    sky: Option<Option<WeatherKind>>,
     /// Where the player was before, for one they were taken to the start of and have not
     /// stood at yet.
     came_from: Option<Geodetic>,
@@ -260,7 +285,7 @@ pub(in crate::play::server) struct Jobs {
     with: Option<With>,
     /// What they did in the last tick, for that mission.
     seen: Option<Observation>,
-    /// The mission of a friend they gave up, and are not taken into again.
+    /// The run of a friend they gave up, and are not taken into again.
     stays_out: Option<usize>,
     /// The missions they have been through, and how each went.
     past: Past,
@@ -370,8 +395,10 @@ impl Offer {
                 .collect(),
             giver,
             salt,
+            of: None,
+            number: 0,
             rings_at_once: false,
-            holds_sky: false,
+            turned_hour: false,
             by: None,
             cast: Vec::new(),
             things: vec![None; scenario.plot.things.len()],
@@ -455,10 +482,14 @@ impl Missions {
                 offer.rings_at_once = given == Some(offer.scenario.id.as_str());
                 offer
             });
+        let offers: Vec<Offer> = offers.collect();
         Self {
             rules,
-            offers: offers.collect(),
+            standing: offers.len(),
+            offers,
             sky_before: None,
+            wishes: Vec::new(),
+            happened: Vec::new(),
         }
     }
 
@@ -625,6 +656,17 @@ impl PlayServer {
         }
     }
 
+    /// Who took on the mission that asks a player to get into a vehicle now, if one does.
+    pub(in crate::play::server) fn is_to_get_in(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Option<PeerId> {
+        let goal = self.on_mission(player)?.runner.goal_for(player.jobs.who);
+        let on_foot = player.driving.is_none() && player.riding.is_none();
+        (on_foot && goal == Some(Goal::Enter)).then(|| self.lead_of(peer))
+    }
+
     /// The same, or the one they are being asked about.
     fn on_job<'a>(&'a self, player: &'a Player) -> Option<&'a OnMission> {
         self.on_mission(player).or(player.jobs.on.as_ref())
@@ -669,6 +711,7 @@ impl PlayServer {
     /// Has friends who come near somebody on a mission be on it with them, and those who are
     /// friends no more not.
     fn gather_friends(&mut self, context: &mut ServerContext<'_>) {
+        self.gather_runs(context);
         let seconds = context.clock.simulated_seconds();
         let within_m = self.missions.rules.joins_within_m;
         let mut parted = Vec::new();
@@ -682,7 +725,17 @@ impl PlayServer {
                 }
                 continue;
             }
-            if !player.world_known || !self.is_free_to_join(player) {
+            if !player.world_known {
+                continue;
+            }
+            // Somebody who is only asked about a mission that a friend beside them takes on is
+            // on it with them.
+            let asked = player.jobs.on.as_ref().filter(|on| !on.begun);
+            if let Some(friend) = asked.and_then(|on| self.friend_near_on(*peer, on.index)) {
+                joined.push((*peer, friend));
+                continue;
+            }
+            if !self.is_free_to_join(player) {
                 continue;
             }
             joined.extend(self.friends.of(*peer).iter().find_map(|(friend, _)| {
@@ -720,6 +773,10 @@ impl PlayServer {
         let names = [(peer, lead), (lead, peer)]
             .map(|(one, other)| self.friends.name(one, other).to_owned());
         if let Some(player) = self.players.get_mut(&peer) {
+            player.jobs.on = None;
+            if player.panel == Panel::Job {
+                player.panel = Panel::Closed;
+            }
             player.jobs.with = Some(With {
                 lead,
                 from: (player.place, player.character.facing_rad),
@@ -829,16 +886,17 @@ impl PlayServer {
     }
 
     /// Whether a player may be offered this of the missions.
-    fn may_take_on(&self, peer: PeerId, player: &Player, index: usize) -> bool {
+    fn may_take_on(&self, player: &Player, index: usize) -> bool {
         let Some(offer) = self.missions.offers.get(index) else {
             return false;
         };
         self.missions.rules.enabled >= 0.5
-            && offer.by.is_none_or(|by| by == peer)
+            && self.missions.is_standing(index)
             && self.is_free_to_join(player)
             && !player.jobs.is_done_with(&offer.scenario.id)
             && offer.scenario.may_follow(&player.jobs.past)
             && self.is_here(offer)
+            && self.missions.has_room(index)
     }
 
     /// Whether a mission is offered in the part of the map this server has.
@@ -863,6 +921,7 @@ impl PlayServer {
         self.town.people.iter().any(|person| {
             person.id == id
                 && person.has_part()
+                && !person.is_hidden_from(player.peer)
                 && !person.composure.is_down()
                 && apart_within(player.place, person.place, within_m)
                     .is_some_and(|(_, up)| up.abs() <= REACH_HEIGHT_M)
@@ -899,21 +958,17 @@ impl PlayServer {
     }
 
     /// The mission that somebody beside a player offers them.
-    fn offered_to(&self, peer: PeerId, player: &Player) -> Option<usize> {
-        (0..self.missions.offers.len()).find(|index| {
-            self.may_take_on(peer, player, *index)
+    fn offered_to(&self, player: &Player) -> Option<usize> {
+        (0..self.missions.standing).find(|index| {
+            self.may_take_on(player, *index)
                 && (self.missions.offers.get(*index).and_then(|it| it.giver))
                     .is_some_and(|giver| self.is_beside(player, *index, giver, TALK_REACH_M))
         })
     }
 
     /// Whoever offers a player a mission.
-    pub(in crate::play::server) fn giver_sight(
-        &self,
-        peer: PeerId,
-        player: &Player,
-    ) -> Option<Sight> {
-        let offer = self.missions.offers.get(self.offered_to(peer, player)?)?;
+    pub(in crate::play::server) fn giver_sight(&self, player: &Player) -> Option<Sight> {
+        let offer = self.missions.offers.get(self.offered_to(player)?)?;
         self.town.person_sight(offer.cast.get(offer.giver?)?.id)
     }
 
@@ -950,7 +1005,7 @@ impl PlayServer {
         let Some(player) = self.players.get(&peer).filter(|it| on_foot(it)) else {
             return false;
         };
-        let Some(index) = self.offered_to(peer, player) else {
+        let Some(index) = self.offered_to(player) else {
             return false;
         };
         self.asks(peer, index)
@@ -964,7 +1019,6 @@ impl PlayServer {
         ) else {
             return false;
         };
-        offer.by = Some(peer);
         offer.hailed.insert(peer);
         let mut runner = Runner::new(offer.scenario.clone());
         runner.remember(player.jobs.past.clone());
@@ -1025,15 +1079,11 @@ impl PlayServer {
     }
 
     /// What the use control would do by somebody who offers a mission.
-    pub(in crate::play::server) fn offer_prompt(
-        &self,
-        peer: PeerId,
-        player: &Player,
-    ) -> Option<String> {
+    pub(in crate::play::server) fn offer_prompt(&self, player: &Player) -> Option<String> {
         if player.panel != Panel::Closed || !on_foot(player) {
             return None;
         }
-        let offer = self.missions.offers.get(self.offered_to(peer, player)?)?;
+        let offer = self.missions.offers.get(self.offered_to(player)?)?;
         Some(format!("Press E to talk to {}", offer.giver_name()))
     }
 
@@ -1043,8 +1093,8 @@ impl PlayServer {
         let Some(on) = self.on_job(player) else {
             return Vec::new();
         };
-        let lead = self.missions.offers.get(on.index).and_then(|it| it.by);
-        let known = lead.and_then(|lead| self.known_in(lead, on.index, player));
+        let lead = player.jobs.with.map_or(player.peer, |with| with.lead);
+        let known = self.known_in(lead, on.index, player);
         let talk = known.and_then(|known| on.runner.talk_with(&known));
         let Some(spoken) = talk else {
             return Vec::new();
@@ -1172,53 +1222,11 @@ impl PlayServer {
         }
     }
 
-    /// Frees a mission a player was only being asked about.
+    /// Has a player be asked about a mission no more.
     fn release(&mut self, peer: PeerId) {
         if let Some(on) = self.players.get_mut(&peer).and_then(|it| it.jobs.on.take()) {
-            if let Some(offer) = self.missions.offers.get_mut(on.index) {
-                offer.by = None;
-            }
             self.hung_up(peer, on.index);
         }
-    }
-
-    /// A player takes on the mission they were asked about.
-    fn begin_mission(&mut self, peer: PeerId, index: usize, context: &mut ServerContext<'_>) {
-        let (Some(offer), Some(player)) = (
-            self.missions.offers.get_mut(index),
-            self.players.get_mut(&peer),
-        ) else {
-            return;
-        };
-        // Whoever offered it stays as they stand, if they do.
-        let mut cast = offer.at_first(true);
-        let stood = offer
-            .giver
-            .filter(|_| !offer.scenario.is_offered_by_phone());
-        let giver = stood.unwrap_or(usize::MAX);
-        if let (Some(role), Some(stood)) = (cast.get_mut(giver), offer.cast.get(giver)) {
-            role.clone_from(stood);
-        }
-        offer.cast = cast;
-        offer.by = Some(peer);
-        offer.watch.ended = None;
-        offer.watch.failures.clear();
-        player.jobs.ending = None;
-        player.jobs.seeks = None;
-        player.jobs.side = 0;
-        player.jobs.calls.forget_ring();
-        let held = held_kind(&self.weather_model);
-        if let Some(on) = &mut player.jobs.on {
-            on.begun = true;
-            on.sky = held;
-            on.since_s = context.clock.simulated_seconds();
-            on.cast.clone_from(&offer.cast);
-            on.from = (player.place, player.character.facing_rad);
-        }
-        let props = offer.scenario.props.clone();
-        let line = format!("a player takes on the mission \"{}\"", offer.scenario.title);
-        context.ports.telemetry.log(Severity::Info, "play", &line);
-        self.stage.add_props(peer, &props);
     }
 
     /// Does what has happened in the mission that `peer` took on, where `doer` brought it
@@ -1277,14 +1285,14 @@ impl PlayServer {
             return;
         };
         let here = (player.place, player.character.facing_rad);
-        let held = held_kind(&self.weather_model);
+        let sky = self.missions.sky_wish(index);
         if let Some(on) = &mut player.jobs.on
             && !went_wrong
             && player.world_known
             && *on.runner.checkpoint() == on.runner.now()
         {
             on.from = here;
-            on.sky = held;
+            on.sky = sky;
             on.cast.clone_from(&offer.cast);
             for player in self.players.values_mut() {
                 let here = (player.place, player.character.facing_rad);
@@ -1485,15 +1493,17 @@ impl PlayServer {
             return;
         };
         offer.cast.clone_from(&on.cast);
-        if offer.holds_sky {
-            self.weather_model.hold(on.sky);
-        }
+        let sky = on.sky;
         offer.watch.failures.push(reason.to_owned());
         let line = format!(
             "the mission \"{}\" went wrong for a player: {reason}",
             offer.scenario.title
         );
         context.ports.telemetry.log(Severity::Info, "play", &line);
+        match sky {
+            Some(kind) => self.wish_sky(index, kind),
+            None => self.let_sky_go(index),
+        }
         for one in self.on_together(peer) {
             let Some(player) = self.players.get_mut(&one) else {
                 continue;
@@ -1637,166 +1647,6 @@ impl PlayServer {
         self.free_mission(peer, context);
     }
 
-    /// Whatever a player was on is offered again: its people go about their
-    /// day, and what it put out goes.
-    pub(in crate::play::server) fn free_mission(
-        &mut self,
-        peer: PeerId,
-        context: &mut ServerContext<'_>,
-    ) {
-        self.parts_from_lead(peer);
-        if let Some(player) = self.players.get_mut(&peer) {
-            player.jobs.on = None;
-            if player.panel == Panel::Job {
-                player.panel = Panel::Closed;
-            }
-        }
-        for index in 0..self.missions.offers.len() {
-            let Some(offer) = self.missions.offers.get_mut(index) else {
-                continue;
-            };
-            if offer.by != Some(peer) {
-                continue;
-            }
-            offer.by = None;
-            // Whoever kept out of it may be in on it another time.
-            for player in self.players.values_mut() {
-                player.jobs.stays_out = player.jobs.stays_out.filter(|it| *it != index);
-            }
-            let fresh = offer.at_first(false);
-            let giver = (offer.giver.and_then(|giver| fresh.get(giver)))
-                .and_then(|role| Some((role.id, role.spot?)));
-            for role in &offer.cast {
-                let Some(person) = self.town.somebody(role.id) else {
-                    continue;
-                };
-                let is_at_home = giver.is_some_and(|(id, spot)| {
-                    id == role.id && apart(spot.at, person.place).0 < AT_HOME_M
-                });
-                if is_at_home && role.spot.is_some() {
-                    person.plays_a_part(None);
-                } else {
-                    person.is_let_go();
-                }
-            }
-            offer.cast = fresh;
-            self.let_sky_go(index);
-            self.clear_things(index, context);
-            self.clear_objects(index, context);
-            self.leave_props(peer);
-        }
-    }
-
-    /// Puts a player back on the mission they were on where they were before.
-    pub(in crate::play::server) fn go_on_with(
-        &mut self,
-        peer: PeerId,
-        kept: KeptMission,
-        context: &mut ServerContext<'_>,
-    ) {
-        let offers = self.missions.offers.iter_mut().enumerate();
-        let found = offers
-            .filter(|(_, it)| it.scenario.id == kept.id)
-            .find(|(_, it)| {
-                it.course == kept.course && it.by.is_none() && it.cast.len() == kept.cast.len()
-            });
-        let (Some((index, offer)), Some(player)) = (found, self.players.get_mut(&peer)) else {
-            let line = format!("the mission {:?} cannot be gone on with here", kept.id);
-            context.ports.telemetry.log(Severity::Info, "play", &line);
-            return;
-        };
-        let mut cast = offer.at_first(true);
-        for (role, kept) in cast.iter_mut().zip(kept.cast) {
-            role.spot = kept.place.map(|place| Spot {
-                at: Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0),
-                heading_rad: place.heading_rad,
-                deck_m: Some(place.height_m),
-            });
-            let way: VecDeque<(f64, f64)> = (kept.way.iter())
-                .map(|(north, east)| (north.to_degrees(), east.to_degrees()))
-                .collect();
-            role.pose = match kept.pose {
-                KeptPose::Stands => Pose::Stands,
-                KeptPose::Dances => Pose::Dances,
-            };
-            role.does = match (kept.follows, way.is_empty()) {
-                (true, _) => Does::Follows,
-                (false, true) => Does::Stands,
-                (false, false) => Does::Goes(way),
-            };
-        }
-        offer.cast = cast;
-        offer.by = Some(peer);
-        let mut runner = Runner::new(offer.scenario.clone());
-        runner.remember(player.jobs.past.clone());
-        runner.go_on_from(Checkpoint::from_kept(
-            kept.step as usize,
-            kept.marks,
-            kept.taken.into_iter().map(|it| it as usize).collect(),
-        ));
-        let place = kept.place;
-        let from = Geodetic::new(place.latitude_rad, place.longitude_rad, place.height_m);
-        for (member, role) in offer.cast.iter_mut().enumerate() {
-            if let Some(object) = runner.raids(member) {
-                role.does = Does::Raids(object);
-            }
-            if let Some(whom) = runner.menaces(member) {
-                role.does = Does::Menaces(whom);
-            }
-        }
-        player.jobs.on = Some(OnMission {
-            index,
-            runner,
-            begun: true,
-            news: Vec::new(),
-            from: (from, place.heading_rad),
-            cast: offer.cast.clone(),
-            sky: None,
-            came_from: None,
-            since_s: context.clock.simulated_seconds(),
-            all: Vec::new(),
-        });
-        let props = offer.scenario.props.clone();
-        self.stage.add_props(peer, &props);
-    }
-
-    /// What is kept of a player's missions: the one they are on as it was at
-    /// its last checkpoint, or as it is now if they go on with it at once.
-    pub(in crate::play::server) fn kept_missions(
-        &self,
-        player: &Player,
-        at_once: bool,
-    ) -> KeptMissions {
-        let done = player.jobs.past.all().map(|(id, went)| KeptDone {
-            id: id.to_owned(),
-            ending: went.ending.clone(),
-            notes: went.notes.iter().cloned().collect(),
-        });
-        let done = done.collect();
-        let on = player.jobs.begun().and_then(|on| {
-            let offer = self.missions.offers.get(on.index)?;
-            // One that a player made is known here by nothing but them.
-            offer.giver?;
-            let now = on.runner.now();
-            let (at, cast, (place, heading_rad)) = if at_once {
-                let here = (player.place, player.character.facing_rad);
-                (&now, &offer.cast, here)
-            } else {
-                (on.runner.checkpoint(), &on.cast, on.from)
-            };
-            Some(KeptMission {
-                id: offer.scenario.id.clone(),
-                course: offer.course,
-                step: at.step as u32,
-                marks: at.kept_words(),
-                taken: at.taken.iter().map(|it| *it as u32).collect(),
-                place: kept_place(place, heading_rad),
-                cast: cast.iter().map(kept_role).collect(),
-            })
-        });
-        KeptMissions { done, on }
-    }
-
     /// One tick of the missions.
     pub(in crate::play::server) fn step_missions(
         &mut self,
@@ -1815,6 +1665,7 @@ impl PlayServer {
         self.put_out_cast(context);
         self.put_out_things(context);
         self.hail_players(context.clock.simulated_seconds());
+        self.share_people();
         self.watch_missions(context);
         self.look_after_made(context);
     }
@@ -1917,7 +1768,9 @@ impl PlayServer {
                         continue;
                     };
                     let talks = with == Some((index, member));
-                    let awaits = offer.by.is_none() && Some(member) == offer.giver;
+                    let awaits = self.missions.is_standing(index)
+                        && Some(member) == offer.giver
+                        && !self.has_own(player, index, role);
                     let is_near = apart(spot.at, player.place).0 <= LOOKS_WITHIN_M;
                     if talks || awaits && is_near && !looked_at.contains_key(&role.id) {
                         looked_at.insert(role.id, player.place);
@@ -2028,17 +1881,36 @@ impl PlayServer {
         Some(Geodetic::new(latitude_rad, longitude_rad, height_m))
     }
 
+    /// Where those are for whom somebody of a mission is put out: whoever is on it, or for one
+    /// that is offered whoever else comes by.
+    fn watched_from(&self, index: usize, role: &Role) -> Vec<Geodetic> {
+        let lead = self.missions.offers.get(index).and_then(|it| it.by);
+        if let Some(lead) = lead {
+            let all = self.on_together(lead).into_iter();
+            return all
+                .filter_map(|peer| self.players.get(&peer))
+                .filter(|player| player.world_known)
+                .map(|player| player.place)
+                .collect();
+        }
+        let players = self.players.values();
+        let others = players.filter(|it| it.world_known && !self.has_own(it, index, role));
+        let places = others.map(|player| player.place);
+        places.chain(self.viewers.iter().copied()).collect()
+    }
+
     /// Puts out the people of the missions near players, and takes away those
     /// nobody has to do with and nobody sees.
     fn put_out_cast(&mut self, context: &mut ServerContext<'_>) {
-        let watchers = self.watchers();
         let is_on = self.missions.rules.enabled >= 0.5;
         for index in 0..self.missions.offers.len() {
             let Some(offer) = self.missions.offers.get(index) else {
                 continue;
             };
             let (by, giver) = (offer.by, offer.giver);
-            let is_offered = is_on && self.is_here(offer);
+            let is_standing = self.missions.is_standing(index);
+            let is_offered = is_on && is_standing && self.is_here(offer);
+            let has_room = is_offered && self.missions.has_room(index);
             for member in 0..offer.cast.len() {
                 let offer = self.missions.offers.get(index);
                 let Some(role) = offer.and_then(|offer| offer.cast.get(member)) else {
@@ -2049,8 +1921,8 @@ impl PlayServer {
                 };
                 let (id, own) = (role.id, role.own);
                 // Nobody knows yet how high the ground is where they belong.
-                let away_m = (watchers.iter())
-                    .map(|watcher| apart(Geodetic::from_ecef(*watcher), spot.at).0)
+                let away_m = (self.watched_from(index, role).iter())
+                    .map(|watcher| apart(*watcher, spot.at).0)
                     .fold(f64::MAX, f64::min);
                 if let Some(person) = self.town.somebody(id) {
                     let is_done_with = by.is_none() && person.has_part();
@@ -2060,7 +1932,7 @@ impl PlayServer {
                     }
                     continue;
                 }
-                let may_come = by.is_some() || Some(member) == giver && is_offered;
+                let may_come = by.is_some() || Some(member) == giver && has_room;
                 if !may_come {
                     continue;
                 }
@@ -2103,6 +1975,7 @@ impl PlayServer {
                 };
                 let mut person = (self.town).someone_like(id, own, at, heading_rad, context.world);
                 person.identity.name.clone_from(name);
+                person.share = Share::of(own);
                 person.plays_a_part(by.filter(|_| follows));
                 role.spot = Some(Spot {
                     at,
@@ -2168,7 +2041,7 @@ impl PlayServer {
         let within_m = self.missions.rules.hails_within_m;
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         for peer in peers {
-            for index in 0..self.missions.offers.len() {
+            for index in 0..self.missions.standing {
                 let (Some(offer), Some(player)) =
                     (self.missions.offers.get(index), self.players.get(&peer))
                 else {
@@ -2183,7 +2056,7 @@ impl PlayServer {
                 if is_silent
                     || !on_foot(player)
                     || player.panel != Panel::Closed
-                    || !self.may_take_on(peer, player, index)
+                    || !self.may_take_on(player, index)
                     || !self.is_beside(player, index, giver, within_m)
                 {
                     continue;
@@ -2208,75 +2081,99 @@ impl PlayServer {
         if self.missions.offers.is_empty() {
             return;
         }
-        let missions = (self.missions.offers.iter_mut())
-            .map(|offer| {
-                let on = offer.by.and_then(|peer| self.players.get(&peer));
-                let on = on.and_then(|player| player.jobs.on.as_ref());
-                offer.watch.is_on = on.is_some_and(|on| on.begun);
-                offer.watch.friends = (self.players.values())
-                    .filter(|player| player.jobs.with.map(|with| with.lead) == offer.by)
-                    .filter(|_| offer.by.is_some())
-                    .count();
-                offer.watch.step = on.and_then(|on| on.runner.current_step());
-                offer.watch.answers = on
-                    .and_then(|on| on.runner.talk())
-                    .map_or_else(Vec::new, |spoken| spoken.answers);
-                let id = &offer.scenario.id;
-                offer.watch.rings = (self.players.values())
-                    .any(|player| player.jobs.calls.ringing().is_some_and(|it| it == id));
-                offer.watch.cast = (offer.cast.iter())
-                    .map(|role| {
-                        let is_out = self.town.somebody(role.id).is_some();
-                        role.spot.filter(|_| is_out).map(|spot| spot.at)
-                    })
-                    .collect();
-                let runner = on.filter(|on| on.begun).map(|on| &on.runner);
-                offer.watch.asked = runner.map_or_else(Vec::new, Runner::asked);
-                let all = offer.by.map_or_else(Vec::new, |lead| {
-                    let others = self.players.iter().filter(|(_, player)| {
-                        let with = player.jobs.with;
-                        with.is_some_and(|with| with.lead == lead)
-                    });
-                    let others = others.map(|(peer, _)| *peer);
-                    std::iter::once(lead).chain(others).collect::<Vec<_>>()
-                });
-                let whos = 0..all.len();
-                offer.watch.tasks = runner.map_or_else(Vec::new, |runner| {
-                    whos.map(|who| runner.goal_for(who)).collect()
-                });
-                offer.watch.sides = (all.iter())
-                    .filter_map(|peer| Some(self.players.get(peer)?.jobs.side))
-                    .collect();
-                let raids = |role: &Role| matches!(role.does, Does::Raids(_));
-                offer.watch.raids = offer.cast.iter().map(raids).collect();
-                let after = |role: &Role| match role.does {
+        let missions = &self.missions;
+        let made = missions.offers.iter().enumerate().skip(missions.standing);
+        let made = made.filter(|(_, offer)| offer.giver.is_none());
+        let first = |standing: usize| {
+            let mut runs = missions.runs_of(standing);
+            runs.next().map_or(standing, |(index, _)| index)
+        };
+        let told = (0..missions.standing)
+            .map(first)
+            .chain(made.map(|(index, _)| index))
+            .filter_map(|index| self.mission_state(index));
+        let runs = missions.offers.iter().enumerate();
+        let runs = runs.filter(|(_, offer)| offer.by.is_some());
+        let watch = MissionWatch {
+            missions: told.collect(),
+            offered: (0..missions.standing)
+                .filter_map(|index| self.mission_state(index))
+                .collect(),
+            runs: runs
+                .filter_map(|(index, _)| self.mission_state(index))
+                .collect(),
+        };
+        context.world.insert_resource(watch);
+    }
+
+    /// How one of the missions stands.
+    fn mission_state(&self, index: usize) -> Option<MissionState> {
+        let offer = self.missions.offers.get(index)?;
+        let on = match offer.by {
+            Some(lead) => self.players.get(&lead).and_then(|it| it.jobs.on.as_ref()),
+            // Whoever is being asked about it.
+            None => (self.players.values())
+                .filter_map(|player| player.jobs.on.as_ref())
+                .find(|on| !on.begun && on.index == index),
+        };
+        let runner = on.filter(|on| on.begun).map(|on| &on.runner);
+        let all = offer
+            .by
+            .map_or_else(Vec::new, |lead| self.on_together(lead));
+        let member = 0..offer.cast.len();
+        let objects = 0..offer.scenario.plot.objects.len();
+        let id = &offer.scenario.id;
+        let roles = || offer.cast.iter();
+        Some(MissionState {
+            id: id.clone(),
+            is_on: runner.is_some(),
+            lead: offer.by,
+            friends: all.len().saturating_sub(1),
+            step: on.and_then(|on| on.runner.current_step()),
+            answers: on
+                .and_then(|on| on.runner.talk())
+                .map_or_else(Vec::new, |spoken| spoken.answers),
+            cast: roles()
+                .map(|role| {
+                    let is_out = self.town.is_about(role.id);
+                    role.spot.filter(|_| is_out).map(|spot| spot.at)
+                })
+                .collect(),
+            along: roles().map(|role| role.does == Does::Follows).collect(),
+            ended: offer.watch.ended,
+            failures: offer.watch.failures.clone(),
+            asked: runner.map_or_else(Vec::new, Runner::asked),
+            tasks: runner.map_or_else(Vec::new, |runner| {
+                (0..all.len()).map(|who| runner.goal_for(who)).collect()
+            }),
+            tasks_done: runner.map_or(0, |runner| {
+                let tasks = runner.tasks();
+                tasks.iter().filter(|(_, is_done)| *is_done).count()
+            }),
+            vehicles: (offer.by).map_or_else(Vec::new, |lead| self.own_vehicles(lead)),
+            objects: runner.map_or_else(Vec::new, |runner| {
+                objects.map(|object| runner.whole(object)).collect()
+            }),
+            scores: runner.map_or_else(Vec::new, Runner::scores),
+            sides: (all.iter())
+                .filter_map(|peer| Some(self.players.get(peer)?.jobs.side))
+                .collect(),
+            raids: roles()
+                .map(|role| matches!(role.does, Does::Raids(_)))
+                .collect(),
+            menaces: roles()
+                .map(|role| match role.does {
                     Does::Menaces(whom) => Some(whom),
                     _ => None,
-                };
-                offer.watch.menaces = offer.cast.iter().map(after).collect();
-                let cast = 0..offer.cast.len();
-                offer.watch.hearts = runner.map_or_else(Vec::new, |runner| {
-                    cast.map(|member| runner.heart(member)).collect()
-                });
-                offer.watch.tasks_done = runner.map_or(0, |runner| {
-                    runner
-                        .tasks()
-                        .iter()
-                        .filter(|(_, is_done)| *is_done)
-                        .count()
-                });
-                let objects = 0..offer.scenario.plot.objects.len();
-                offer.watch.objects = runner.map_or_else(Vec::new, |runner| {
-                    objects.map(|object| runner.whole(object)).collect()
-                });
-                offer.watch.scores = runner.map_or_else(Vec::new, Runner::scores);
-                offer.watch.sees = offer.cast.iter().map(|role| role.wary.sees).collect();
-                let follows = |role: &Role| role.does == Does::Follows;
-                offer.watch.along = offer.cast.iter().map(follows).collect();
-                offer.watch.clone()
-            })
-            .collect();
-        context.world.insert_resource(MissionWatch { missions });
+                })
+                .collect(),
+            hearts: runner.map_or_else(Vec::new, |runner| {
+                member.map(|member| runner.heart(member)).collect()
+            }),
+            sees: roles().map(|role| role.wary.sees).collect(),
+            rings: (self.players.values())
+                .any(|player| player.jobs.calls.ringing().is_some_and(|it| it == id)),
+        })
     }
 
     /// The lines of the phone's page of jobs.
@@ -2322,16 +2219,14 @@ impl PlayServer {
         let line = |(line, index): (usize, &usize)| {
             let offer = self.missions.offers.get(*index)?;
             let title = &offer.scenario.title;
-            let is_joined = (offer.by).is_some_and(|by| self.leads_a_friend(by, player));
-            if player.jobs.is_done_with(&offer.scenario.id) && !is_joined {
-                return Some(format!("{line} {title}: done, do it again"));
-            }
-            // The player is on none, so whoever is on it is somebody else.
-            if let Some(by) = offer.by.filter(|by| self.leads_a_friend(*by, player)) {
+            if let Some(by) = self.friend_on(player, *index) {
                 let name = self.name_of_player(by);
                 return Some(format!("{line} {title}: {name} is on it, join in"));
             }
-            if offer.by.is_some() {
+            if player.jobs.is_done_with(&offer.scenario.id) {
+                return Some(format!("{line} {title}: done, do it again"));
+            }
+            if !self.missions.has_room(*index) {
                 return Some(format!("{line} {title}: somebody else is on it"));
             }
             if offer.scenario.is_offered_by_phone() {
@@ -2358,10 +2253,11 @@ impl PlayServer {
 
     /// The missions a phone lists, the nearest to be done first.
     fn jobs_listed(&self, player: &Player) -> Vec<usize> {
-        let mut listed: Vec<(bool, f64, usize)> = (self.missions.offers.iter().enumerate())
-            .filter(|(_, offer)| {
-                let joins = (offer.by).is_some_and(|by| self.leads_a_friend(by, player));
-                self.is_here(offer) && (joins || offer.scenario.may_follow(&player.jobs.past))
+        let mut listed: Vec<(bool, f64, usize)> = (self.missions.standing())
+            .filter(|(index, offer)| {
+                self.is_here(offer)
+                    && (offer.scenario.may_follow(&player.jobs.past)
+                        || self.friend_on(player, *index).is_some())
             })
             .filter_map(|(index, offer)| {
                 let is_done = player.jobs.is_done_with(&offer.scenario.id);
@@ -2430,10 +2326,11 @@ impl PlayServer {
             let listed = self.players.get(&peer).map(|it| self.jobs_listed(it));
             let index = listed.and_then(|listed| listed.get(line).copied());
             let offer = index.and_then(|index| self.missions.offers.get(index));
-            let friend = offer.and_then(|offer| offer.by).filter(|by| {
-                let player = self.players.get(&peer);
-                player.is_some_and(|it| self.is_free_to_join(it) && self.leads_a_friend(*by, it))
-            });
+            let player = self.players.get(&peer);
+            let player = player.filter(|it| self.is_free_to_join(it));
+            let friend = player
+                .zip(index)
+                .and_then(|(it, index)| self.friend_on(it, index));
             if let Some(lead) = friend {
                 self.join_mission(peer, lead, context.clock.simulated_seconds());
                 if let Some(player) = self.players.get_mut(&peer) {
@@ -2448,8 +2345,9 @@ impl PlayServer {
                 }
                 return;
             }
-            if let Some(index) = index.filter(|_| {
-                offer.is_some_and(|it| it.scenario.is_offered_by_phone() && it.by.is_none())
+            if let Some(index) = index.filter(|index| {
+                offer.is_some_and(|it| it.scenario.is_offered_by_phone())
+                    && self.missions.has_room(*index)
             }) {
                 self.ring_back(peer, index);
                 return;

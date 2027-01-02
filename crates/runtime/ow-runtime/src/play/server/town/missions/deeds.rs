@@ -151,6 +151,13 @@ fn framed(
     }
 }
 
+impl Put {
+    /// What is shown of it.
+    pub(super) fn entity(&self) -> Entity {
+        self.entity
+    }
+}
+
 impl Wary {
     /// Whether they stand and look round now, after another `dt` seconds in which they
     /// `walk` a way, as a compass direction in radians. They do so every so many seconds.
@@ -456,10 +463,12 @@ impl PlayServer {
                         && apart(player.place, middle).0 <= DIRECTS_WITHIN_M;
                     stands.then_some((who, *peer, player.looks_rad, player.place.to_ecef()))
                 });
-                asked.push((
-                    junction,
-                    director.map(|(_, _, looks_rad, at)| (looks_rad, at)),
-                ));
+                // Cars go as the first says who stands there, and count for every group there.
+                let directs = director.map(|(_, _, looks_rad, at)| (looks_rad, at));
+                match asked.iter_mut().find(|(it, _)| *it == junction) {
+                    Some((_, first)) => *first = first.or(directs),
+                    None => asked.push((junction, directs)),
+                }
                 if let Some((who, peer, looks_rad, _)) = director {
                     directing.push((peer, looks_rad));
                     let cars = through.iter().find(|(it, _)| *it == junction);

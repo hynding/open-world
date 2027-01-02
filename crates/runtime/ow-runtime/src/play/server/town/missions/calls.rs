@@ -103,13 +103,6 @@ impl Missions {
         found.map_or(id, |(.., role)| role.own)
     }
 
-    /// The number that somebody who has a part in missions is about under now, if they are.
-    pub(in crate::play::server) fn about_as(&self, own: u64) -> u64 {
-        let mut all = self.all_cast().filter(|(.., role)| role.own == own);
-        all.find(|(.., role)| role.spot.is_some())
-            .map_or(own, |(.., role)| role.id)
-    }
-
     /// What somebody who has a part in missions is called.
     pub(in crate::play::server) fn name_of(&self, own: u64) -> Option<&str> {
         let mut all = self.all_cast();
@@ -135,7 +128,7 @@ impl PlayServer {
     }
 
     /// Who would ring a player up now, and about what: the mission, and who of its cast.
-    fn ring_due(&self, peer: PeerId, player: &Player) -> Option<(usize, usize)> {
+    fn ring_due(&self, player: &Player) -> Option<(usize, usize)> {
         if !self.may_ring(player) || player.panel != Panel::Closed {
             return None;
         }
@@ -151,38 +144,28 @@ impl PlayServer {
             return None;
         }
         let rings_after_s = self.missions.rules.rings_after_s;
-        self.missions
-            .offers
-            .iter()
-            .enumerate()
-            .find_map(|(index, offer)| {
-                let from_s = if offer.rings_at_once {
-                    RINGS_AT_ONCE_S
-                } else {
-                    rings_after_s
-                };
-                let is_due = offer.scenario.is_offered_by_phone()
-                    && calls.free_s >= from_s
-                    && !rests(&offer.scenario.id)
-                    && self.may_take_on(peer, player, index);
-                Some((index, offer.giver.filter(|_| is_due)?))
-            })
+        self.missions.standing().find_map(|(index, offer)| {
+            let from_s = if offer.rings_at_once {
+                RINGS_AT_ONCE_S
+            } else {
+                rings_after_s
+            };
+            let is_due = offer.scenario.is_offered_by_phone()
+                && calls.free_s >= from_s
+                && !rests(&offer.scenario.id)
+                && self.may_take_on(player, index);
+            Some((index, offer.giver.filter(|_| is_due)?))
+        })
     }
 
     /// The mission that somebody would ring a player up about, if they have one for them.
-    pub(in crate::play::server) fn would_ring(
-        &self,
-        peer: PeerId,
-        player: &Player,
-        own: u64,
-    ) -> Option<usize> {
-        let offers = self.missions.offers.iter().enumerate();
-        let mut theirs = offers.filter(|(_, offer)| {
+    pub(in crate::play::server) fn would_ring(&self, player: &Player, own: u64) -> Option<usize> {
+        let mut theirs = self.missions.standing().filter(|(_, offer)| {
             let giver = offer.giver.and_then(|giver| offer.cast.get(giver));
             offer.scenario.is_offered_by_phone() && giver.is_some_and(|it| it.own == own)
         });
         theirs
-            .find(|(index, _)| self.may_ring(player) && self.may_take_on(peer, player, *index))
+            .find(|(index, _)| self.may_ring(player) && self.may_take_on(player, *index))
             .map(|(index, _)| index)
     }
 
@@ -199,7 +182,7 @@ impl PlayServer {
                 continue;
             };
             let is_free = player.world_known && self.is_free_to_join(player);
-            let (can, due) = (self.may_ring(player), self.ring_due(peer, player));
+            let (can, due) = (self.may_ring(player), self.ring_due(player));
             let on_step = (self.on_mission(player)).map(|on| on.runner.current_step());
             let id = due.and_then(|(index, _)| self.missions.offers.get(index));
             let id = id.map(|offer| offer.scenario.id.clone());
@@ -274,7 +257,7 @@ impl PlayServer {
         let Some(ring) = player.jobs.calls.ring.clone() else {
             return false;
         };
-        if self.ring_due(peer, player) != Some((ring.index, ring.member)) {
+        if self.ring_due(player) != Some((ring.index, ring.member)) {
             return false;
         }
         let back_s = self.missions.rules.rings_back_s;
@@ -315,7 +298,7 @@ impl PlayServer {
             player.jobs.again.insert(id.clone());
         }
         player.jobs.calls.dialled = true;
-        let may = (self.players.get(&peer)).is_some_and(|it| self.may_take_on(peer, it, index));
+        let may = (self.players.get(&peer)).is_some_and(|it| self.may_take_on(it, index));
         if may {
             self.asks(peer, index);
         } else if let Some(player) = self.players.get_mut(&peer).filter(|_| is_done) {
@@ -337,10 +320,9 @@ impl PlayServer {
 
     /// How each mission a player has been through ended: what it is called, and what came of it.
     pub(super) fn what_came(&self, player: &Player) -> Vec<String> {
-        let offers = self.missions.offers.iter();
-        let offered = offers.filter(|offer| offer.giver.is_some());
-        offered
-            .filter_map(|offer| {
+        self.missions
+            .standing()
+            .filter_map(|(_, offer)| {
                 let went = player.jobs.past.of(&offer.scenario.id)?;
                 let mut endings = offer.scenario.plot.endings.iter();
                 let ending = endings.find(|it| it.id == went.ending)?;

@@ -97,6 +97,9 @@ pub struct KeptMission {
     /// What tells the mission from another of its name, or from itself as it
     /// was before it was changed.
     pub course: u32,
+    /// The number of this going through it: the same for all who are on it together, and for
+    /// nobody else. 0 where that was not written down.
+    pub run: u64,
     /// The step, counted from 0.
     pub step: u32,
     /// What was noted by then.
@@ -127,6 +130,23 @@ pub struct KeptMissions {
     pub done: Vec<KeptDone>,
     /// The one they are on.
     pub on: Option<KeptMission>,
+}
+
+/// How much of someone's missions was written down when they were.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Written {
+    /// Whether what was noted in those they have been through was.
+    pub(crate) has_notes: bool,
+    /// Whether the number of the going through the one they are on was.
+    pub(crate) has_runs: bool,
+}
+
+impl Written {
+    /// All there is.
+    pub(crate) const NOW: Self = Self {
+        has_notes: true,
+        has_runs: true,
+    };
 }
 
 /// As many of a list as are written.
@@ -169,6 +189,7 @@ pub(crate) fn write_missions(to: &mut ByteWriter, missions: &KeptMissions) {
     };
     to.string(&on.id);
     to.u32(on.course);
+    to.u64(on.run);
     to.varint(u64::from(on.step));
     write_words(to, &on.marks);
     let taken = some_of(&on.taken, MAX_LISTED);
@@ -215,11 +236,10 @@ fn yes(from: &mut ByteReader<'_>) -> Result<Option<bool>, WireError> {
 }
 
 /// Reads someone's missions: `None` inside when the bytes read but say
-/// something that cannot be. Before notes were kept of those they have been through, they are
-/// written without any: `has_notes` is whether these are.
+/// something that cannot be.
 pub(crate) fn read_missions(
     from: &mut ByteReader<'_>,
-    has_notes: bool,
+    written: Written,
 ) -> Result<Option<KeptMissions>, WireError> {
     let Some(count) = listed(from, DONE_BYTES, MAX_DONE)? else {
         return Ok(None);
@@ -227,7 +247,7 @@ pub(crate) fn read_missions(
     let mut done = Vec::with_capacity(count);
     for _ in 0..count {
         let (id, ending) = (from.string()?.to_owned(), from.string()?.to_owned());
-        let notes = if has_notes {
+        let notes = if written.has_notes {
             let Some(notes) = read_words(from)? else {
                 return Ok(None);
             };
@@ -245,6 +265,7 @@ pub(crate) fn read_missions(
     }
     let id = from.string()?.to_owned();
     let course = from.u32()?;
+    let run = if written.has_runs { from.u64()? } else { 0 };
     let Ok(step) = u32::try_from(from.varint()?) else {
         return Ok(None);
     };
@@ -307,6 +328,7 @@ pub(crate) fn read_missions(
         on: Some(KeptMission {
             id,
             course,
+            run,
             step,
             marks,
             taken,
@@ -333,6 +355,7 @@ pub(crate) fn example() -> KeptMissions {
         on: Some(KeptMission {
             id: "audition".to_owned(),
             course: 77,
+            run: 0xA1B2_C3D4_E5F6,
             step: 3,
             marks: vec!["kind".to_owned()],
             taken: vec![0],
@@ -362,7 +385,7 @@ mod tests {
     fn through(missions: &KeptMissions) -> Option<KeptMissions> {
         let mut to = ByteWriter::new();
         write_missions(&mut to, missions);
-        read_missions(&mut ByteReader::new(&to.into_bytes()), true).unwrap()
+        read_missions(&mut ByteReader::new(&to.into_bytes()), Written::NOW).unwrap()
     }
 
     #[test]
@@ -381,10 +404,31 @@ mod tests {
         to.string("ring");
         to.string("returned");
         to.u8(0);
-        let read = read_missions(&mut ByteReader::new(&to.into_bytes()), false).unwrap();
+        let read =
+            read_missions(&mut ByteReader::new(&to.into_bytes()), Written::default()).unwrap();
         let done = read.unwrap().done;
         assert_eq!((done.len(), done[0].ending.as_str()), (1, "returned"));
         assert!(done[0].notes.is_empty());
+    }
+
+    #[test]
+    fn a_mission_from_before_its_runs_had_numbers_is_read() {
+        let mut to = ByteWriter::new();
+        write_missions(&mut to, &example());
+        let mut bytes = to.into_bytes();
+        let mut before = example();
+        if let Some(on) = &mut before.on {
+            let number = on.run.to_le_bytes();
+            let at = bytes.windows(8).position(|it| it == number).unwrap();
+            bytes.drain(at..at + 8);
+            on.run = 0;
+        }
+        let written = Written {
+            has_notes: true,
+            has_runs: false,
+        };
+        let read = read_missions(&mut ByteReader::new(&bytes), written).unwrap();
+        assert_eq!(read, Some(before));
     }
 
     #[test]

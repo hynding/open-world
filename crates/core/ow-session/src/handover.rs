@@ -18,14 +18,14 @@ use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{read_stunts, write_stunts};
 use crate::lobby::{begin, open};
 use crate::look::CarLook;
-use crate::mission::{KeptMissions, read_missions, write_missions};
+use crate::mission::{KeptMissions, Written, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
 use crate::stow::{read_boot, read_stolen, write_boot, write_stolen};
 use crate::trade::{KeptWork, read_work, write_work};
 use crate::{NetId, Snapshot};
 use ow_math::DVec3;
 use ow_vehicles::Parts;
-use ow_wire::WireError;
+use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// The four bytes a [`Handover`] begins with.
 pub const HANDOVER_MAGIC: [u8; 4] = *b"OWHO";
@@ -396,6 +396,30 @@ pub struct HandedGroup {
     pub hides: bool,
 }
 
+/// Writes the group somebody is in, if they are in one.
+pub(crate) fn write_group(to: &mut ByteWriter, group: Option<&HandedGroup>) {
+    to.bool(group.is_some());
+    if let Some(group) = group {
+        to.u64((group.number >> 64) as u64);
+        to.u64(group.number as u64);
+        to.string(&group.invitation);
+        to.bool(group.hides);
+    }
+}
+
+/// Reads it.
+pub(crate) fn read_group(from: &mut ByteReader<'_>) -> Result<Option<HandedGroup>, WireError> {
+    if !from.bool()? {
+        return Ok(None);
+    }
+    let number = u128::from(from.u64()?) << 64 | u128::from(from.u64()?);
+    Ok(Some(HandedGroup {
+        number,
+        invitation: from.string()?.to_owned(),
+        hides: from.bool()?,
+    }))
+}
+
 impl Handover {
     /// Encodes the handover with the key the servers share.
     pub fn encode(&self, key: u64) -> Vec<u8> {
@@ -426,13 +450,7 @@ impl Handover {
         write_missions(&mut w, &self.missions);
         write_work(&mut w, &self.work);
         w.u64(self.rides_with);
-        w.bool(self.group.is_some());
-        if let Some(group) = &self.group {
-            w.u64((group.number >> 64) as u64);
-            w.u64(group.number as u64);
-            w.string(&group.invitation);
-            w.bool(group.hides);
-        }
+        write_group(&mut w, self.group.as_ref());
         for list in [&self.unheard.muted, &self.unheard.blocked] {
             let kept = list.len().min(MAX_UNHEARD);
             w.varint(kept as u64);
@@ -512,19 +530,10 @@ impl Handover {
         let stunts = read_stunts(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
-        let missions = read_missions(&mut r, true)?.ok_or(HandoverError::OutOfRange)?;
+        let missions = read_missions(&mut r, Written::NOW)?.ok_or(HandoverError::OutOfRange)?;
         let work = read_work(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let rides_with = r.u64()?;
-        let group = if r.bool()? {
-            let number = u128::from(r.u64()?) << 64 | u128::from(r.u64()?);
-            Some(HandedGroup {
-                number,
-                invitation: r.string()?.to_owned(),
-                hides: r.bool()?,
-            })
-        } else {
-            None
-        };
+        let group = read_group(&mut r)?;
         let mut unheard = Unheard::default();
         for list in [&mut unheard.muted, &mut unheard.blocked] {
             let count = r.count(8)?;

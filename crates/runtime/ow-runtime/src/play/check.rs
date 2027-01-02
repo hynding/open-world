@@ -31,6 +31,7 @@ mod apart;
 mod asking;
 mod astray;
 mod attempt;
+mod attempt_groups;
 mod attempt_mission;
 #[cfg(test)]
 mod bells;
@@ -166,6 +167,7 @@ mod mission_escort;
 mod mission_for_eight;
 mod mission_together;
 mod missions;
+mod missions_side_by_side;
 mod mods;
 mod nature;
 mod newest_together;
@@ -287,6 +289,7 @@ pub use apart::{ApartReport, check_apart};
 pub use asking::{AskingReport, check_asking};
 pub use astray::{AstrayReport, check_astray};
 pub use attempt::{Attempt, attempt_scenario};
+pub use attempt_groups::{MissionByGroups, MissionTogether, attempt_mission_by_groups};
 pub use attempt_mission::{MissionAttempt, attempt_mission};
 pub use bench::{BenchReport, check_bench};
 pub use berth::{BerthReport, check_berth};
@@ -419,11 +422,10 @@ pub use medics::{MedicsReport, check_medics};
 pub use meters::{MeterReport, check_meters};
 pub use mission_deeds::{MISSION_DEEDS, check_mission_deeds};
 pub use mission_escort::{MISSION_ESCORT, check_mission_escort};
-pub use mission_for_eight::{
-    MissionForEightReport, MissionTogether, attempt_mission_together, check_mission_for_eight,
-};
+pub use mission_for_eight::{MissionForEightReport, check_mission_for_eight};
 pub use mission_together::{MissionTogetherReport, check_mission_together};
 pub use missions::{MissionReport, check_missions};
+pub use missions_side_by_side::{MissionsSideBySideReport, check_missions_side_by_side};
 pub use mods::{ModsReport, check_mods};
 pub use nature::{AfloatReport, NatureReport, check_nature};
 pub use newest_together::{NewestTogetherReport, check_newest_together};

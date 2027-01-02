@@ -6,7 +6,7 @@
 //! to the weather and the ground is done for everybody where they play, so on a server it is
 //! left out of it by the rules under `missions`.
 
-use super::{Jobs, Offer, OnMission, held_kind};
+use super::{Jobs, Missions, Offer, OnMission, held_kind};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use crate::play::server::challenges::{device_of, say, tell};
@@ -18,6 +18,8 @@ use ow_port_telemetry::Severity;
 use ow_scenario::{Effect, Happening, Runner, Scenario};
 use ow_session::ChallengeNews;
 use ow_sky::WorldTime;
+use ow_weather::WeatherKind;
+use std::mem::discriminant;
 
 /// The rule `missions.made_events` from which on moderators and everybody have a mission of
 /// theirs do what it does to a server's world.
@@ -26,6 +28,17 @@ const EVERYBODY_MAY: f64 = 1.5;
 const SECONDS_IN_HOUR: f64 = 3_600.0;
 /// How much nearer a waterspout begins that a mission asks for than one of the weather.
 const MADE_SPOUT_SHARE: f64 = 0.4;
+/// How long what a mission had happen to the world is enough for other groups whose missions have
+/// the same happen, in seconds.
+const SAME_AGAIN_S: f64 = 600.0;
+
+impl Missions {
+    /// What a run wants of the weather, if anything.
+    pub(super) fn sky_wish(&self, index: usize) -> Option<Option<WeatherKind>> {
+        let mut wishes = self.wishes.iter();
+        wishes.find(|(by, _)| *by == index).map(|(_, kind)| *kind)
+    }
+}
 
 impl Jobs {
     /// How many of an item somebody carries are only lent to them.
@@ -70,20 +83,13 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) {
         let seconds = context.clock.simulated_seconds();
-        let mut offer = Offer::of(scenario.clone(), None, peer.0.saturating_add(1));
+        let mut offer = Offer::of(scenario.clone(), None, self.run_number(peer, context));
         offer.by = Some(peer);
         offer.cast = offer.at_first(true);
         let cast = offer.cast.clone();
-        let offers = &mut self.missions.offers;
-        let free = (offers.iter()).position(|it| it.giver.is_none() && it.by.is_none());
-        let index = free.unwrap_or(offers.len());
-        match offers.get_mut(index) {
-            Some(slot) => *slot = offer,
-            None => offers.push(offer),
-        }
+        let index = self.missions.put_in(offer);
         let runner = Runner::new(scenario);
         let caught_up = runner.caught_up().to_vec();
-        let held = held_kind(&self.weather_model);
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -99,7 +105,7 @@ impl PlayServer {
             news: Vec::new(),
             from: (at, heading_rad),
             cast,
-            sky: held,
+            sky: None,
             came_from: Some(came_from),
             since_s: seconds,
             all: Vec::new(),
@@ -118,7 +124,7 @@ impl PlayServer {
                 self.does(peer, peer, index, (effect, false), seconds);
             }
         }
-        let sky = held_kind(&self.weather_model);
+        let sky = self.missions.sky_wish(index);
         let cast = self.missions.offers.get(index).map(|it| it.cast.clone());
         let on = self
             .players
@@ -163,23 +169,35 @@ impl PlayServer {
         true
     }
 
-    /// Does what a mission does to the world that everybody shares.
+    /// Does what a mission does to the world that everybody shares. Where another group has it
+    /// otherwise already, they have to take it as it is.
     pub(super) fn stirs_world(&mut self, index: usize, effect: &Effect, seconds: f64) {
         match effect {
-            Effect::Weather(kind) => {
-                let held = held_kind(&self.weather_model);
-                self.missions.sky_before.get_or_insert(held);
-                if let Some(offer) = self.missions.offers.get_mut(index) {
-                    offer.holds_sky = true;
-                }
-                self.weather_model.hold(*kind);
-            }
+            Effect::Weather(kind) => self.wish_sky(index, *kind),
             Effect::Hour(hour) => {
+                let offers = self.missions.offers.iter().enumerate();
+                let mut others = offers.filter(|(other, _)| *other != index);
+                if others.any(|(_, it)| it.turned_hour && it.by.is_some()) {
+                    return;
+                }
+                if let Some(offer) = self.missions.offers.get_mut(index) {
+                    offer.turned_hour = true;
+                }
                 let ahead = (hour - self.hour(seconds)).rem_euclid(24.0);
                 let start = &mut self.config.start_time;
                 *start = WorldTime::from_unix_seconds(start.unix_seconds + ahead * SECONDS_IN_HOUR);
             }
-            Effect::Happen(happening) => self.happens(*happening),
+            Effect::Happen(happening) => {
+                let by = self.missions.offers.get(index).map_or(0, |it| it.salt);
+                let happened = &mut self.missions.happened;
+                happened.retain(|(.., at_s)| seconds - at_s < SAME_AGAIN_S);
+                let is_alike = |other: &Happening| discriminant(other) == discriminant(happening);
+                if (happened.iter()).any(|(other, who, _)| *who != by && is_alike(other)) {
+                    return;
+                }
+                happened.push((*happening, by, seconds));
+                self.happens(*happening);
+            }
             _ => {}
         }
     }
@@ -230,18 +248,38 @@ impl PlayServer {
         self.surprises.want(surprise);
     }
 
-    /// Has the weather be as it was before a mission that is over, once no other holds it.
+    /// Has the weather be as a run wants it, or once no other before it wants something of it.
+    pub(super) fn wish_sky(&mut self, index: usize, kind: Option<WeatherKind>) {
+        let held = held_kind(&self.weather_model);
+        let wishes = &mut self.missions.wishes;
+        if wishes.is_empty() {
+            self.missions.sky_before = Some(held);
+        }
+        match wishes.iter_mut().find(|(by, _)| *by == index) {
+            Some((_, wish)) => *wish = kind,
+            None => wishes.push((index, kind)),
+        }
+        if let Some((_, first)) = wishes.first() {
+            self.weather_model.hold(*first);
+        }
+    }
+
+    /// Has a run want nothing of the weather any more: it is as the next wants it, or as it was
+    /// before.
     pub(super) fn let_sky_go(&mut self, index: usize) {
-        let Some(offer) = self.missions.offers.get_mut(index) else {
-            return;
-        };
-        if !std::mem::take(&mut offer.holds_sky)
-            || self.missions.offers.iter().any(|offer| offer.holds_sky)
-        {
+        let wishes = &mut self.missions.wishes;
+        let before = wishes.len();
+        wishes.retain(|(by, _)| *by != index);
+        if wishes.len() == before {
             return;
         }
-        if let Some(before) = self.missions.sky_before.take() {
-            self.weather_model.hold(before);
+        match wishes.first() {
+            Some((_, next)) => self.weather_model.hold(*next),
+            None => {
+                if let Some(before) = self.missions.sky_before.take() {
+                    self.weather_model.hold(before);
+                }
+            }
         }
     }
 

@@ -6,8 +6,9 @@ use super::{
     Greeting, Handovers, Lobby, LobbyRules, Member, Members, Moderators, Reports, SafeHere,
     SeenAcross, ServerKey, ServerName, Watchers, send,
 };
+use crate::groups::BACK_WITHIN_S;
 use crate::play::{InTalk, SaidInTalk};
-use crate::{Eyes, Groups, HouseInvitation, KnownDevices, Secrets};
+use crate::{Eyes, Groups, HouseInvitation, KeptGroups, KnownDevices, Secrets};
 use ow_entity::World;
 use ow_port_net::{NetEvent, NetPort, PeerId};
 use ow_port_telemetry::{Severity, TelemetryPort};
@@ -69,6 +70,11 @@ impl<'a> Door<'a> {
         let mut groups = world.remove_resource::<Groups>().unwrap_or_default();
         if let Some(devices) = world.remove_resource::<KnownDevices>() {
             groups.know(devices);
+        }
+        if let Some(kept) = world.remove_resource::<KeptGroups>() {
+            for (token, group) in kept.0 {
+                groups.expect(token, Some(group), seconds + BACK_WITHIN_S);
+            }
         }
         Self {
             seconds,

@@ -139,8 +139,8 @@ impl PlayServer {
         if is(self.mission_prompt(player)) {
             return self.mission_sight(player);
         }
-        if is(self.offer_prompt(peer, player)) {
-            return self.giver_sight(peer, player);
+        if is(self.offer_prompt(player)) {
+            return self.giver_sight(player);
         }
         if is(self.bus_prompt(player, peer)) {
             return self.bus_sight(player);
