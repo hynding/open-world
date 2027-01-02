@@ -318,6 +318,10 @@ const CREDIT_LINE_SHARE: f32 = 1.2;
 /// The gap between the credit line and the screen's corner, in logical
 /// pixels.
 const CREDIT_MARGIN_PX: f32 = 8.0;
+/// How long all the credits stand over the play, in seconds, and what stands there after that.
+/// The licence of the map asks for five seconds and a place where they are found again.
+const CREDITS_STAND_S: f64 = 15.0;
+const CREDITS_FOLDED: &str = "Map credits: see the menu";
 
 /// How an [`EarthViewer`] starts.
 #[derive(Debug, Clone, PartialEq)]
@@ -647,6 +651,9 @@ pub struct EarthViewer {
     hints: Hints,
     /// Whether an open list needs the room of the credits.
     credits_aside: bool,
+    /// How long all of them have stood there, in seconds, and whether that is enough for now.
+    credits_stood_s: f64,
+    credits_folded: bool,
     /// What the player chose to spell out, from the next frame on.
     spells: Option<Spelling>,
 }
@@ -1017,6 +1024,8 @@ impl EarthViewer {
             tally: Tally::default(),
             reads_menu: false,
             credits_aside: false,
+            credits_stood_s: 0.0,
+            credits_folded: false,
             spells: None,
             camera: FlyCamera::new(config.start),
             units: crate::settings::Units::default(),
@@ -1650,7 +1659,12 @@ impl EarthViewer {
         let size_px = credit_text_px(viewport);
         let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
         let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
-        let lines = crate::play::broken_to(&credits.join(" | "), room_px, size_px);
+        let mut words = credits.join(" | ");
+        if self.credits_folded && !words.is_empty() {
+            CREDITS_FOLDED.clone_into(&mut words);
+            self.interpreter.turn(&mut words);
+        }
+        let lines = crate::play::broken_to(&words, room_px, size_px);
         (!credits.is_empty()).then(|| PlacedWidget {
             anchor: Anchor::BottomLeft,
             offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],

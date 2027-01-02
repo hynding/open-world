@@ -4,6 +4,20 @@ use super::*;
 use crate::earth::pins::clear_of_told;
 use ow_world::View;
 impl EarthViewer {
+    /// Leaves one line of the credits once they have stood over the play for long enough. In
+    /// the menu, over the bare globe and in pictures all of them are always there.
+    fn fold_credits(&mut self, context: &ClientContext<'_>) {
+        let asks = self.menu.as_ref().is_some_and(Menu::shows_credits);
+        self.credits_aside &= !asks;
+        if self.play.is_none() || self.menu.is_some() {
+            return;
+        }
+        self.credits_folded = self.credits_stood_s >= CREDITS_STAND_S;
+        if !self.credits_folded && self.credits(context.viewport).is_some() {
+            self.credits_stood_s += context.elapsed_seconds;
+        }
+    }
+
     /// All that is written over the picture now. `height_m` is how high the camera is and
     /// `ground` how high the ground under it, in metres.
     pub(super) fn interface_now(
@@ -31,6 +45,7 @@ impl EarthViewer {
             ));
         }
         self.credits_aside = false;
+        self.credits_folded = false;
         let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
         self.interpreter
             .speak(context.settings.language, &context.settings.books);
@@ -162,6 +177,7 @@ impl EarthViewer {
                 (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
             self.credits_aside = (list_open || is_spelling)
                 && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
+            self.fold_credits(context);
             if let Some(play) = &mut self.play
                 && (context.status).is_some_and(|told| told.activity == PlayerActivity::Driving)
             {

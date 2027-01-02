@@ -4615,6 +4615,10 @@ impl PlayServer {
         if let Some(prompt) = plays {
             return prompt;
         }
+        // While a list is open, as in a talk, E chooses from it and gets into nothing.
+        if player.panel != Panel::Closed {
+            return String::new();
+        }
         let here = player.place.to_ecef();
         let (ground, sea_m) = (&self.ground, self.config.ocean.level_m());
         let reached = self.cars.iter().enumerate().filter(|(_, unit)| {
