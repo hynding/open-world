@@ -390,6 +390,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     };
     let mut asked = letters_in(moment.prompt).filter(|(_, key)| !has_button(*key));
     if let Some((letter, key)) = asked.next() {
+        // Where there is no button for the phone, it is called what it is called elsewhere.
+        let letter = if key == Key::N { "Phone" } else { letter };
         place(OFFERED, letter, key);
         // The second of two that go together, as far as there is a place for it.
         if let Some((letter, key)) = asked.find(|(_, other)| *other != key)

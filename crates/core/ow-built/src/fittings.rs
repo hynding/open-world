@@ -1282,6 +1282,54 @@ pub fn add_fitting_models(mesh: &mut BuiltMesh, fittings: &[Fitting], seen: &dyn
     }
 }
 
+/// How far before the glass its light is laid, in metres.
+const LIT_BEFORE_M: f32 = 0.006;
+
+/// Adds what gives light after dark of those `fittings` that are to be `seen` from near by: the
+/// letters of a sign, the glass of a lantern, a flame. It lies just before the same faces of
+/// their models. What has no lamp on it is not added.
+pub fn add_fitting_lights(mesh: &mut BuiltMesh, fittings: &[Fitting], seen: &dyn Fn(u32) -> bool) {
+    let mut made: Vec<((Prop, [u8; 3]), Solid)> = Vec::new();
+    for fitting in fittings.iter().filter(|fitting| seen(fitting.number)) {
+        let Some(look) = (fitting.kind.look(fitting.number)).filter(|look| look.0.has_lamp())
+        else {
+            continue;
+        };
+        if !made.iter().any(|(other, _)| *other == look) {
+            made.push((look, lit_faces(look.0, linear(look.1, 1.0))));
+        }
+        if let Some((_, model)) = made.iter().find(|(other, _)| *other == look) {
+            add_model(mesh, fitting, model);
+        }
+    }
+}
+
+/// The faces of a model that give light, a little before where they are.
+fn lit_faces(prop: Prop, main: [f32; 4]) -> Solid {
+    let whole = prop.solid(main);
+    let mut lit = Solid::default();
+    // Where each corner went, for those that are wanted.
+    let mut kept: Vec<Option<u32>> = Vec::with_capacity(whole.positions.len());
+    let corners = whole.positions.iter().zip(&whole.normals);
+    for ((place, normal), color) in corners.zip(&whole.colors) {
+        let shines = prop.shines(*color, main);
+        kept.push(shines.then_some(lit.positions.len() as u32));
+        if shines {
+            let before = Vec3::from_array(*place) + Vec3::from_array(*normal) * LIT_BEFORE_M;
+            lit.positions.push(before.to_array());
+            lit.normals.push(*normal);
+            lit.colors.push(*color);
+        }
+    }
+    for corners in whole.indices.as_chunks::<3>().0 {
+        let [a, b, c] = corners.map(|corner| kept.get(corner as usize).copied().flatten());
+        if let (Some(a), Some(b), Some(c)) = (a, b, c) {
+            lit.indices.extend([a, b, c]);
+        }
+    }
+    lit
+}
+
 /// Adds the two chairs of a table of a cafe, each with its front to it.
 fn add_chairs(table: &mut Solid, color: [f32; 4]) {
     let chair = Prop::CafeChair.solid(color);
@@ -1706,6 +1754,39 @@ mod tests {
         assert_eq!(FittingKind::PicnicTable.parts(5).len(), 5);
         // The buttons of a machine stay on it.
         assert!(FittingKind::VendingMachine.parts(8).len() <= 2);
+    }
+
+    #[test]
+    fn the_letters_of_a_sign_give_light_and_lie_before_it() {
+        use crate::OutdoorKind;
+        let tile = main_road();
+        let add = |kind, seen: bool, add: fn(&mut BuiltMesh, &[Fitting], &dyn Fn(u32) -> bool)| {
+            let fitting = Fitting {
+                number: 7,
+                kind,
+                point: GeoPoint::new(-118.4986, 34.0086),
+                base_m: 10.0,
+                heading_rad: 0.0,
+            };
+            let mut mesh = BuiltMesh::new(&tile);
+            add(&mut mesh, &[fitting], &|_| seen);
+            mesh
+        };
+        let sign = FittingKind::Outdoor(OutdoorKind::MotelSign);
+        let (whole, lit) = (
+            add(sign, true, add_fitting_models),
+            add(sign, true, add_fitting_lights),
+        );
+        assert!(lit.triangle_count() > 50);
+        assert!(lit.triangle_count() * 2 < whole.triangle_count());
+        // Each corner is a few millimetres out from one of the sign's own.
+        for (place, normal) in lit.positions.iter().zip(&lit.normals) {
+            let under = Vec3::from_array(*place) - Vec3::from_array(*normal) * LIT_BEFORE_M;
+            let is_there = |it: &[f32; 3]| (Vec3::from_array(*it) - under).length() < 1e-3;
+            assert!(whole.positions.iter().any(is_there));
+        }
+        assert!(add(sign, false, add_fitting_lights).is_empty());
+        assert!(add(FittingKind::Bench, true, add_fitting_lights).is_empty());
     }
 
     #[test]
