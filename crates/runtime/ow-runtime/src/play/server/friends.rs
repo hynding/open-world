@@ -223,6 +223,7 @@ impl PlayServer {
         let mut next = page;
         let mut given: Option<String> = None;
         let mut said = String::new();
+        let mut owed = Vec::new();
         if let Some(cents) = SUMS_CENTS.get(line).copied() {
             let paid = self
                 .players
@@ -258,6 +259,10 @@ impl PlayServer {
             if took && let Some(player) = self.players.get_mut(&peer) {
                 player.inventory = own;
                 given = Some(name);
+                // What they have paid for goes first, and a shop's is owed for by whoever has it.
+                if player.unpaid.count(item) > player.inventory.count(item) {
+                    owed = player.unpaid.part_with(item, 1);
+                }
             } else if is_lent {
                 said = "That is only lent to you.".to_owned();
             } else {
@@ -266,7 +271,15 @@ impl PlayServer {
         }
         if let Some(given) = given {
             if let Some(other) = self.players.get_mut(&friend) {
-                other.said = Some((format!("{own} hands you this: {given}"), until_s));
+                let words = if owed.is_empty() {
+                    format!("{own} hands you this: {given}")
+                } else {
+                    format!("{own} hands you this, still to be paid for at the counter: {given}")
+                };
+                other.said = Some((words, until_s));
+                for owed in owed {
+                    other.unpaid.takes(owed);
+                }
             }
             context.ports.telemetry.log(
                 Severity::Info,

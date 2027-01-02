@@ -254,7 +254,7 @@ impl Runner {
     }
 
     /// Goes on with every task that is open, and does what comes of those that are done.
-    pub(super) fn do_tasks(&mut self, seen: (&Observation, Activity)) -> Vec<ScenarioEvent> {
+    pub(super) fn do_tasks(&mut self, seen: (&Observation, usize)) -> Vec<ScenarioEvent> {
         let count = (self.scenario.steps.get(self.step)).map_or(0, |step| step.tasks.len());
         if count == 0 {
             return Vec::new();

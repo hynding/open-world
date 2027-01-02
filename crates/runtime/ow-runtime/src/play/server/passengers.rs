@@ -183,8 +183,10 @@ impl PlayServer {
     /// The friend whose vehicle a player could get in: what it is, the seat, and who steers.
     /// A car that nobody sits in comes first only where it is nearer.
     fn ride_near(&self, peer: PeerId, player: &Player) -> Option<(NetId, usize, PeerId)> {
+        // Out of the water one climbs into what floats there.
+        let swims = player.character.mode == Mode::Swimming;
         let may = player.is_on_own_feet()
-            && on_foot(player)
+            && (swims || on_foot(player))
             && player.character.is_alive()
             && player.holds.is_none()
             && player.lifts.is_none();
@@ -196,6 +198,10 @@ impl PlayServer {
         self.friends.of(peer).iter().find_map(|(friend, _)| {
             let id = self.driven_by(self.players.get(friend)?)?;
             let vehicle = self.vehicle(id)?;
+            let craft = vehicle.craft.and_then(|index| self.crafts.get(index));
+            if swims && !craft.is_some_and(|unit| unit.craft.is_of_water()) {
+                return None;
+            }
             let (away_m, within_m, slow_m_s) = match vehicle.car {
                 Some(index) => (
                     self.cars.get(index)?.away_m(here),
@@ -350,6 +356,48 @@ impl PlayServer {
         player.character.stamina_s = stamina_s;
         // They find out for themselves whether they stand, fall or swim.
         player.character.mode = Mode::Falling;
+    }
+
+    /// Has everybody who rides along in something come off it at its side, whether or not
+    /// somebody steers it, as when it goes down under them.
+    pub(super) fn all_put_out(&mut self, id: NetId) {
+        let Some(vehicle) = self.vehicle(id) else {
+            return;
+        };
+        let craft = vehicle.craft.and_then(|index| self.crafts.get(index));
+        let heading_rad = craft.map_or(0.0, |unit| unit.craft.heading_rad());
+        let frame = LocalFrame::at(vehicle.place);
+        let riding: Vec<(PeerId, usize)> = (self.players.iter())
+            .filter_map(|(peer, player)| Some((*peer, player.along?)))
+            .filter(|(_, along)| along.vehicle == id)
+            .map(|(peer, along)| (peer, along.seat))
+            .collect();
+        for (peer, seat) in riding {
+            self.is_put_out(peer);
+            // One behind the other, so that nobody comes up where another does.
+            let out = heading_vector(heading_rad + FRAC_PI_2) * OFF_ASIDE_M
+                - heading_vector(heading_rad) * seat as f64;
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.place = Geodetic::from_ecef(frame.to_world(out));
+                player.place.height_m = vehicle.place.height_m;
+                player.world_known = true;
+            }
+        }
+    }
+
+    /// Has whoever steers a vessel that goes down in the water beside it, and not on its deck,
+    /// across from where its passengers come up.
+    pub(super) fn helm_put_out(&mut self, peer: PeerId, index: usize) {
+        let Some(unit) = self.crafts.get(index) else {
+            return;
+        };
+        let (place, heading_rad) = (unit.place, unit.craft.heading_rad());
+        self.thrown_off_craft(peer, index);
+        if let Some(player) = self.players.get_mut(&peer) {
+            let out = heading_vector(heading_rad - FRAC_PI_2) * OFF_ASIDE_M;
+            player.place = Geodetic::from_ecef(LocalFrame::at(place).to_world(out));
+            player.place.height_m = place.height_m;
+        }
     }
 
     fn get_out_of(&mut self, peer: PeerId, vehicle: &Vehicle, context: &mut ServerContext<'_>) {

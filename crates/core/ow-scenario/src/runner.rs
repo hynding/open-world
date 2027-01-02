@@ -277,7 +277,8 @@ pub struct Runner {
     scenario: Scenario,
     step: usize,
     progress: f64,
-    was: Activity,
+    /// How many of those who are on it were in or on a vehicle a tick ago.
+    aboard: usize,
     /// How long this attempt has taken, in seconds, once its first step is
     /// done.
     clock_s: f64,
@@ -369,7 +370,7 @@ impl Runner {
             scenario,
             step: 0,
             progress: 0.0,
-            was: Activity::OnFoot,
+            aboard: 0,
             clock_s: 0.0,
             outcome: None,
             ended_for_s: 0.0,
@@ -988,8 +989,8 @@ impl Runner {
 
     fn take_in(&mut self, seen: &Observation) -> Vec<ScenarioEvent> {
         let mut events = Vec::new();
-        let was = self.was;
-        self.was = seen.activity;
+        let was = self.aboard;
+        self.aboard = self.count_aboard(seen);
         let dt = seen.dt_seconds.max(0.0);
         self.ended_for_s += dt;
         if self.failure.is_some() && self.ended_for_s >= FAILURE_FOR_S {
@@ -1030,6 +1031,9 @@ impl Runner {
         let mut progress = self.progress;
         let done =
             self.is_done((step.goal, &step.function), &mut progress, (seen, was)) && !self.lingers;
+        // Whoever got out on the way, or swam the last of it, need not get in again for that.
+        let is_out = step.goal == Goal::Exit && self.step > 0 && self.aboard == 0;
+        let done = done || is_out;
         self.progress = progress;
         if self.scenario.is_mission() {
             events.extend(self.observe_mission(done, (seen, was)));
@@ -1050,7 +1054,7 @@ impl Runner {
     }
 
     /// Has what comes about once in a mission, whatever step the player is at, do so.
-    fn bring_about(&mut self, seen: (&Observation, Activity)) -> Vec<ScenarioEvent> {
+    fn bring_about(&mut self, seen: (&Observation, usize)) -> Vec<ScenarioEvent> {
         let mut events = Vec::new();
         self.whens.resize(self.scenario.plot.whens.len(), 0.0);
         for index in 0..self.scenario.plot.whens.len() {
@@ -1096,11 +1100,7 @@ impl Runner {
 
     /// What becomes of a mission in one tick, `done` saying whether what the
     /// step in progress asks is.
-    fn observe_mission(
-        &mut self,
-        done: bool,
-        seen: (&Observation, Activity),
-    ) -> Vec<ScenarioEvent> {
+    fn observe_mission(&mut self, done: bool, seen: (&Observation, usize)) -> Vec<ScenarioEvent> {
         let Some(step) = self.scenario.steps.get(self.step) else {
             return Vec::new();
         };
@@ -1147,6 +1147,12 @@ impl Runner {
             .collect()
     }
 
+    /// How many of those who are on it are in or on a vehicle.
+    fn count_aboard(&self, seen: &Observation) -> usize {
+        let all = std::iter::once(seen).chain(&self.friends);
+        all.filter(|one| one.activity == Activity::Driving).count()
+    }
+
     /// Whether another way on from a step is there after what was noted.
     fn is_way(&self, way: &Way) -> bool {
         way.needs.iter().all(|need| self.has(need, &self.known))
@@ -1158,7 +1164,7 @@ impl Runner {
         &self,
         (goal, item): (Goal, &str),
         progress: &mut f64,
-        (seen, was): (&Observation, Activity),
+        (seen, was): (&Observation, usize),
     ) -> bool {
         let dt = seen.dt_seconds.max(0.0);
         let moved = seen.moved_m.max(0.0);
@@ -1202,7 +1208,8 @@ impl Runner {
                 .any(|(did, how_much)| did == kind && how_much >= amount),
             Goal::Script => seen.script_done,
             Goal::Enter => all().any(|one| one.activity == Activity::Driving),
-            Goal::Exit => was == Activity::Driving && seen.activity != Activity::Driving,
+            // Whichever of them it is.
+            Goal::Exit => self.count_aboard(seen) < was,
             Goal::Reach {
                 latitude_deg,
                 longitude_deg,
@@ -1582,6 +1589,39 @@ mod tests {
         assert!(runner.told(34.0002, -118.5).starts_with("To the line."));
         runner.observe(&at(34.0));
         assert_eq!(runner.current_step(), Some(1));
+    }
+
+    #[test]
+    fn whoever_gets_out_has_got_out_for_all() {
+        let text = "scenario t\nstep enter | Get in.\nstep reach 34.0100 -118.4960 30 | Go.\n\
+                    step exit | Get out.\nstep exit | Get out.\nstep travel 4 | Walk.\n";
+        let mut runner = Runner::new(Scenario::parse(text).unwrap());
+        let drives = Observation {
+            activity: Activity::Driving,
+            ..at(34.0101)
+        };
+        let done = |runner: &mut Runner, seen: &Observation, friend: Observation| {
+            runner.see_friends(vec![friend], vec![0, 0]);
+            runner.observe(seen)
+        };
+        assert_eq!(
+            done(&mut runner, &at(34.02), drives),
+            [ScenarioEvent::StepDone(0)]
+        );
+        assert_eq!(
+            done(&mut runner, &at(34.02), drives),
+            [ScenarioEvent::StepDone(1)]
+        );
+        assert!(done(&mut runner, &at(34.02), drives).is_empty());
+        assert_eq!(
+            done(&mut runner, &at(34.02), at(34.0101)),
+            [ScenarioEvent::StepDone(2)]
+        );
+        // Nobody sits in anything any more.
+        assert_eq!(
+            done(&mut runner, &at(34.02), at(34.0101)),
+            [ScenarioEvent::StepDone(3)]
+        );
     }
 
     #[test]

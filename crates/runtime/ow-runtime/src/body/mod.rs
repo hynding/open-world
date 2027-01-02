@@ -2,14 +2,18 @@
 //! it walks, runs, sits or strikes, and the ones near enough to be drawn
 //! limb by limb.
 
+mod adorned;
+mod carried;
 mod coarse;
 mod dress;
 mod exercise;
 mod feet;
 mod figure;
 mod form;
+mod hair;
 mod hand;
 mod head;
+mod headwear;
 mod looks;
 mod manner;
 mod mesh;
