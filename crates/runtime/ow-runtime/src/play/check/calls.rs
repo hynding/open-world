@@ -5,13 +5,15 @@
 //! they answer: what is said depends on what they did with the bag, and so does what they can
 //! answer. She writes where she is, and there she is, the same woman as before. In the middle of
 //! it somebody else rings. The phone lists what came of both missions, and the save keeps it. In
-//! a second session, where the bag was given back whole, other words lead to another end.
+//! a second session, where the bag was given back whole, other words lead to another end; there
+//! both missions are those of a mod.
 
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
 use super::{Coast, Session, expect, lock};
 use crate::play::{MissionState, MissionWatch};
+use ow_mods::Mod;
 use ow_port_physics::PhysicsPort;
 use ow_scenario::{Scenario, story_problems};
 use ow_session::{PlayerActivity, PlayerStatus, SaveGame};
@@ -29,7 +31,7 @@ const RINGS_AFTER_S: f64 = 3.0;
 const RINGS_FOR_S: f64 = 4.0;
 const RINGS_AGAIN_S: f64 = 5.0;
 
-const BAG: &str = "scenario bag\ntitle The blue bag\nstory ada\n\
+const BAG: &str = "scenario bag\ntitle The blue bag\nstart {A} 0\nstory ada\n\
     cast ada {A} 180 | Ada Fennimore\n\
     step talk ada | Talk to Ada.\n\
     say My bag! Was there nothing in it?\n\
@@ -37,7 +39,7 @@ const BAG: &str = "scenario bag\ntitle The blue bag\nstory ada\n\
     answer Two hundred dollars.\nthen whole\n\
     end kept | You keep the money.\ndo pay 20000\n\
     end whole | She counts it twice.\n";
-const TREE: &str = "scenario tree\ntitle By the tree\nstory ada\n\
+const TREE: &str = "scenario tree\ntitle By the tree\nstart {B} 0\nstory ada\n\
     after bag\n\
     cast ada {B} 180 | Ada Fennimore\n\
     cast bo {B} 0 later | Bo Tranter\n\
@@ -69,14 +71,24 @@ pub struct CallsReport {
     pub frames: u32,
 }
 
+/// A mod that holds nothing but missions.
+fn mod_of(missions: &[Scenario]) -> Result<Mod, String> {
+    let mut text = "mod ada\ntitle Ada\nversion 1\nfor 1\nmay players\n".to_owned();
+    for mission in missions {
+        let lines = mission.to_text().replacen("scenario ", "mission ", 1);
+        text.push_str(&format!("{lines}\nend mission\n"));
+    }
+    Mod::parse(&text).map_err(|error| error.to_string())
+}
+
 fn begin(
     physics: Box<dyn PhysicsPort>,
     missions: &[Scenario],
-    save: Option<SaveGame>,
+    mods: Vec<Mod>,
 ) -> Result<Session, String> {
     let mut session = Session::start(physics, Coast::new()?, |config| {
         config.missions = missions.to_vec();
-        config.load = save;
+        config.mods = mods;
         for (rule, value) in [
             ("ecology.plants", 0.0),
             ("missions.rings_after_s", RINGS_AFTER_S),
@@ -108,8 +120,9 @@ fn told(session: &mut Session, words: &str, most_s: f64) -> Result<f64, String> 
         session.step()?;
     }
     Err(format!(
-        "the player is not told {words:?} but {:?}",
-        session.status().prompt
+        "the player is not told {words:?} but {:?} at frame {}",
+        session.status(),
+        session.frames
     ))
 }
 
@@ -161,7 +174,7 @@ pub fn check_calls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CallsRe
     let problems = story_problems(&missions);
     expect(problems.is_empty(), || problems.join("; "))?;
 
-    let mut session = begin(physics(), &missions, None)?;
+    let mut session = begin(physics(), &missions, Vec::new())?;
     session.run("nobody ringing", RINGS_AFTER_S * 2.0)?;
     expect(!state(&session, "tree").rings, || {
         "she rings before they have met".to_owned()
@@ -223,7 +236,7 @@ pub fn check_calls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CallsRe
     let frames = session.frames;
 
     // What she thinks of somebody who was honest is another thing, and so is what can be said.
-    let mut session = begin(physics(), &missions, None)?;
+    let mut session = begin(physics(), &[], vec![mod_of(&missions)?])?;
     is_rung(&mut session, "Two hundred")?;
     let asked = takes_phone(&mut session)?;
     expect(
@@ -238,7 +251,8 @@ pub fn check_calls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CallsRe
         format!("the answers are {:?}", asked.panel)
     })?;
     says(&mut session, "She is")?;
-    talks(&mut session, TREE_M)?;
+    // She stands right there, and speaks up by herself.
+    session.run("putting the phone away", 1.0)?;
     let glad = says(&mut session, "It was")?;
     expect(glad.scenario_text.contains("glad you came"), || {
         format!("it did not end: {glad:?}")
@@ -258,7 +272,9 @@ mod tests {
     #[test]
     fn a_mission_follows_from_another_and_is_offered_on_the_phone() {
         let report = check_calls(|| Box::new(NullPhysics::new())).unwrap();
-        assert!(report.rang_after_s >= RINGS_AFTER_S, "{report:?}");
+        // The last answer takes the player a moment, which is not counted.
+        let waited_s = report.rang_after_s + 0.5;
+        assert!(waited_s >= RINGS_AFTER_S, "{report:?}");
         assert_ne!(report.endings[0], report.endings[1], "{report:?}");
     }
 

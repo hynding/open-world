@@ -1098,7 +1098,7 @@ impl Scenario {
     }
 
     /// Everything the mission does, wherever it does it.
-    pub(crate) fn effects(&self) -> impl Iterator<Item = &Effect> {
+    pub fn effects(&self) -> impl Iterator<Item = &Effect> {
         let of_steps = self.steps.iter().flat_map(|step| {
             let answers = step.talk.iter().flat_map(|talk| &talk.answers);
             (step.effects.iter())

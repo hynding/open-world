@@ -588,14 +588,15 @@ impl MissionPilot {
                 } => !in_vehicle && away_m((latitude_deg, longitude_deg)) <= within_m,
                 _ => false,
             });
-        // The place before, to keep to the line from there, and the next.
+        // The place before, to keep to the line from there or to come down on, and the next.
         let before = self
             .at
             .checked_sub(1)
             .and_then(|before| self.goal_at(before))
             .filter(|_| self.goal_at(self.at) == Some(goal));
         let mut number = 1;
-        if let (Goal::Reach { .. }, Some(before @ Goal::Reach { .. })) = (goal, before) {
+        if let (Goal::Reach { .. } | Goal::Exit, Some(before @ Goal::Reach { .. })) = (goal, before)
+        {
             steps.insert(0, plain(before));
             number = 2;
         }

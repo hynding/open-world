@@ -1802,9 +1802,12 @@ impl PlayServer {
         let mut given_mission = None;
         let mut given_id = None;
         let mut given_at_once = None;
+        let mut offers_missions = false;
         if !config.scenario.is_mission() && !config.scenario.steps.is_empty() {
             // Nobody calls out to a player who has something else to do.
             config.missions.clear();
+        } else {
+            offers_missions = true;
         }
         if config.scenario.practice.is_some() {
             // Whoever is first is taken there at once, and may ask for it again.
@@ -2065,6 +2068,9 @@ impl PlayServer {
         let (mods, mut rules, mod_problems) =
             mods::ready(std::mem::take(&mut config.mods), config.arcade);
         config.mods = mods;
+        if offers_missions {
+            mods::lay_missions(&config.mods, &mut config.missions, given_id.as_deref());
+        }
         let of_mods = rules.clone();
         // Whoever runs the world has the last word, and a scenario is played
         // by its own rules.
