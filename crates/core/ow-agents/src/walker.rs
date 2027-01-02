@@ -102,6 +102,59 @@ pub fn going_round(
     aside_m
 }
 
+/// How far to their right someone at `position` who faces `heading_rad` has to be of their
+/// way to go round large things, in metres, keeping `clear_m` metres from each. Of every thing
+/// `corners` has the boxes it is made of, each by the four corners it has on the ground, in
+/// metres east and north. They pass on the nearer side, through a gap that is wide enough, and
+/// keep to their way where that would take them more than `most_m` metres off it.
+pub fn going_round_large(
+    position: (f64, f64),
+    heading_rad: f64,
+    corners: &[[(f64, f64); 4]],
+    (clear_m, most_m): (f64, f64),
+) -> f64 {
+    let ahead = (heading_rad.sin(), heading_rad.cos());
+    let right = (ahead.1, -ahead.0);
+    let range = |corners: &[(f64, f64); 4], way: (f64, f64)| {
+        let off = corners.map(|(x, y)| (x - position.0) * way.0 + (y - position.1) * way.1);
+        off.iter().fold((f64::MAX, f64::MIN), |(low, high), off| {
+            (low.min(*off), high.max(*off))
+        })
+    };
+    // Where they cannot be: from so far to the right to so far, and how far ahead or behind.
+    let mut shut: Vec<(f64, f64, f64)> = corners
+        .iter()
+        .filter_map(|corners| {
+            let (behind_m, ahead_m) = range(corners, ahead);
+            let along_m = behind_m.max(-ahead_m).max(0.0);
+            let (left_m, right_m) = range(corners, right);
+            (along_m < LEAVES_WITHIN_M).then_some((left_m - clear_m, right_m + clear_m, along_m))
+        })
+        .collect();
+    shut.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut before: Option<(f64, f64, f64)> = None;
+    for next in shut {
+        before = match before {
+            Some((low, high, along_m)) if next.0 <= high => {
+                Some((low, high.max(next.1), along_m.min(next.2)))
+            }
+            // What is to the left of them altogether is not in their way.
+            Some((low, high, _)) if low < 0.0 && high > 0.0 => break,
+            _ => Some(next),
+        };
+    }
+    let Some((low, high, along_m)) = before.filter(|(low, high, _)| *low < 0.0 && *high > 0.0)
+    else {
+        return 0.0;
+    };
+    let away_m = if high <= -low { high } else { low };
+    if away_m.abs() > most_m {
+        return 0.0;
+    }
+    let share = (along_m / LEAVES_WITHIN_M * std::f64::consts::FRAC_PI_2).cos();
+    away_m * (1.0 - (1.0 - share).powi(2))
+}
+
 impl Walker {
     /// Where the walker is on a line now, without moving, as metres east
     /// and north and the compass direction faced. `None` for a line with
@@ -211,6 +264,29 @@ mod tests {
         let end = walker.step(1_000.0, &LINE, &[]).unwrap();
         assert!(end.at_end);
         assert!((walker.along_m - 150.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn large_things_are_gone_round_on_the_nearer_side() {
+        let thing = |left: f64, right: f64, ahead: f64| {
+            let (near, far) = (ahead, ahead + 1.0);
+            [(left, near), (right, near), (right, far), (left, far)]
+        };
+        let aside = |things: &[_]| going_round_large((0.0, 0.0), 0.0, things, (0.4, 2.0));
+        // Walking north: to the right of one that is mostly to the left.
+        assert!((aside(&[thing(-1.0, 0.2, -0.5)]) - 0.6).abs() < 1e-9);
+        assert!((aside(&[thing(-0.3, 1.0, -0.5)]) + 0.7).abs() < 1e-9);
+        // Little by little on the way there, and not for what is far or beside them.
+        let coming = aside(&[thing(-1.0, 0.2, 2.0)]);
+        assert!(coming > 0.05 && coming < 0.6, "{coming}");
+        assert_eq!(aside(&[thing(-1.0, 0.2, 4.0)]), 0.0);
+        assert_eq!(aside(&[thing(0.5, 1.0, 0.0)]), 0.0);
+        // Between the legs of an arch, and not into what stands next to the nearer side.
+        assert_eq!(aside(&[thing(-2.0, -1.0, 0.0), thing(1.0, 2.0, 0.0)]), 0.0);
+        let beside = aside(&[thing(-0.3, 0.2, -0.5), thing(0.5, 1.0, -0.5)]);
+        assert!((beside + 0.7).abs() < 1e-9, "{beside}");
+        // Nobody walks into the road for a wall across their way.
+        assert_eq!(aside(&[thing(-3.0, 3.0, 0.0)]), 0.0);
     }
 
     #[test]

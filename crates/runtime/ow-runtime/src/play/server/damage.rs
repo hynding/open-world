@@ -13,6 +13,7 @@
 mod by_hand;
 mod by_shot;
 mod inspected;
+pub(super) mod solid;
 pub(super) mod windfall;
 pub(super) use by_shot::{Glass, PaneKey};
 pub(super) use inspected::{foot_of, frame_of, meets_post, tells_of_post};
@@ -85,9 +86,6 @@ const POST_MASS_KG: f64 = 95.0;
 /// The part of a post that has to give way for it to come down, in
 /// kilograms: its foot is made to shear off when a car hits it at speed.
 const POST_FOOT_KG: f64 = 35.0;
-/// The part of a thing along the street that has to give way for it to come
-/// off its fixings, as a share of what it weighs.
-const FITTING_FOOT_SHARE: f64 = 0.4;
 /// How fast something knocked off the pavement goes, as a share of the speed
 /// of the car that struck it, how fast it is thrown up, in metres per second,
 /// and how far ahead of where it stood it starts, in metres.
@@ -105,11 +103,12 @@ const FITTING_SCATTER: f64 = 0.25;
 const FITTING_SPINS_RAD_S: f64 = 1.6;
 /// Something struck slower than this is thrown up less, in metres per second.
 const FITTING_LIFTED_FROM_M_S: f32 = 6.0;
-/// The most of it that has to, in kilograms: a bus shelter is mostly roof and
-/// glass on thin posts.
-const FITTING_FOOT_MOST_KG: f64 = 70.0;
+/// What is heavier than this goes off the slower the heavier it is, as against a car of this
+/// weight, both in kilograms.
+const FITTING_LIGHT_KG: f64 = 150.0;
+const FITTING_CAR_KG: f64 = 1500.0;
 /// The slimmest and the widest that a thing along the street is to run
-/// into, as a radius in metres.
+/// into where it is a post, as a radius in metres.
 const FITTING_RADIUS_M: (f64, f64) = (0.06, 0.45);
 /// The weight of what breaks when a square metre of fence or of hedge comes
 /// down, in kilograms: its nails and thin boards, or its stems.
@@ -507,9 +506,7 @@ impl Trunk {
                     * self.top.material().density_kg_m3()
             }
             Top::Lamp(_) => POST_FOOT_KG,
-            Top::Fitting(kind, _) => {
-                (kind.mass_kg() * FITTING_FOOT_SHARE).min(FITTING_FOOT_MOST_KG)
-            }
+            Top::Fitting(kind, _) => kind.breaking_kg(),
             Top::Panel(side) => side.breaking_kg(self.height_m),
             Top::Wires => {
                 std::f64::consts::PI
@@ -530,8 +527,12 @@ impl Trunk {
     /// How much of a car's speed goes into it, in metres per second: all of
     /// it for a trunk or a post, and for a panel what is straight at it. A
     /// car that slides along a wall does it no harm.
-    fn struck_at_m_s(&self, velocity: Vec3) -> f64 {
+    /// Something large, which a car comes up against `from` its side, counts as a panel does.
+    fn struck_at_m_s(&self, velocity: Vec3, from: Option<Vec3>) -> f64 {
         let speed = f64::from(velocity.length());
+        if let Some(into) = from {
+            return f64::from(velocity.dot(into)).clamp(0.0, speed);
+        }
         let Top::Panel(side) = self.top else {
             return speed;
         };
@@ -545,11 +546,17 @@ impl Trunk {
     /// Whether it comes within a car: a box `half_wide` and `half_long`
     /// metres to each side of `middle`, turned by the inverse of `to_car`.
     fn is_reached(&self, middle: DVec3, to_car: Quat, half_wide: f64, half_long: f64) -> bool {
+        if self.lies_flat() {
+            return false;
+        }
         let way = self.foot_ecef - middle;
         let panel_m = match self.top {
             Top::Panel(side) => side.half_long_m(),
             _ => 0.0,
         };
+        if let Some(bulky) = self.bulky() {
+            return bulky.is_reached(way, to_car, (half_wide, half_long), Vec3::ZERO);
+        }
         let least_m = half_wide
             + half_long
             + (self.radius_m + STRIKE_MARGIN_M) * 2.0
@@ -694,6 +701,8 @@ struct PieceUnit {
     /// How it sits in the water, and whether it does.
     loose: Option<ow_nature::Loose>,
     afloat: bool,
+    /// Whether nobody walks through it where it has come to rest.
+    is_large: bool,
 }
 
 /// The damage done in a session and the things it has left lying about.
@@ -708,6 +717,12 @@ pub(super) struct Damage {
     /// log was last told.
     pub(super) fire_told: (usize, usize),
     trunks: BTreeMap<StandingKey, Trunk>,
+    /// Which of the things along the streets each body is.
+    by_body: BTreeMap<BodyId, StandingKey>,
+    /// The large things that stand near the players, as they were last looked for.
+    large: Vec<solid::Large>,
+    /// The kinds of large things whose shape is known.
+    shapes: solid::Shapes,
     pieces: VecDeque<PieceUnit>,
     /// The cars that are against a trunk: a car strikes once each time it
     /// arrives, not once a tick.
@@ -749,6 +764,9 @@ impl Damage {
             fire_steps: 0,
             fire_told: (0, 0),
             trunks: BTreeMap::new(),
+            by_body: BTreeMap::new(),
+            large: Vec::new(),
+            shapes: solid::Shapes::default(),
             pieces: VecDeque::new(),
             against: BTreeSet::new(),
             car_velocity: Vec::new(),
@@ -872,6 +890,7 @@ impl Damage {
                 if nearest(foot_ecef) > TRUNKS_WITHIN_M
                     || self.trunks.contains_key(&key)
                     || self.book.condition(*tile, object).is_destroyed()
+                    || matches!(top, Top::Fitting(kind, _) if !self.shapes.has(kind))
                 {
                     continue;
                 }
@@ -894,27 +913,25 @@ impl Damage {
                 };
                 if cars.iter().any(|(middle, to_car, half_m)| {
                     trunk.is_reached(*middle, *to_car, half_m.0, half_m.1)
-                }) {
+                }) || trunk.holds_any(&spots)
+                {
                     continue;
                 }
-                trunk.body = (solid && afloat != Some(false))
+                trunk.body = (solid && afloat != Some(false) && !trunk.lies_flat())
                     .then(|| {
                         let frame = LocalFrame::at(Geodetic::new(
                             foot.latitude_rad,
                             foot.longitude_rad,
                             foot.height_m + bare_m * 0.5,
                         ));
-                        let (shape, turned) = trunk.shape();
+                        let (turned, parts) = trunk.solid_parts();
                         let transform = Transform::from_translation(frame.origin)
                             .with_rotation(frame.orientation().as_quat() * turned);
                         let body = physics
                             .create_body(BodyDesc::new(BodyKind::Static, transform))
                             .ok()?;
-                        let is_solid = trunk.parts_at_m().iter().all(|right_m| {
-                            let mut collider = ColliderDesc::new(shape.clone());
-                            collider.offset_m = Vec3::new(*right_m, 0.0, 0.0);
-                            physics.add_collider(body, collider).is_ok()
-                        });
+                        let mut parts = parts.into_iter();
+                        let is_solid = parts.all(|part| physics.add_collider(body, part).is_ok());
                         if is_solid {
                             Some(body)
                         } else {
@@ -923,6 +940,9 @@ impl Damage {
                         }
                     })
                     .flatten();
+                if let (Some(body), Top::Fitting(..)) = (trunk.body, trunk.top) {
+                    self.by_body.insert(body, key);
+                }
                 self.trunks.insert(key, trunk);
             }
         }
@@ -968,6 +988,7 @@ impl Damage {
     fn drop_trunk(&mut self, key: StandingKey, physics: &mut dyn PhysicsPort) -> Option<Trunk> {
         let trunk = self.trunks.remove(&key)?;
         if let Some(body) = trunk.body {
+            self.by_body.remove(&body);
             let _ = physics.remove_body(body);
         }
         self.against.retain(|(_, against)| *against != key);
@@ -1275,24 +1296,40 @@ impl Damage {
         velocity: Vec3,
         spin: Vec3,
     ) {
+        let mut part = ColliderDesc::new(shape.clone());
+        part.density_kg_m3 = density_kg_m3;
+        let whole = (vec![part], shape);
+        self.throw_parts_of(context, transform, whole, look, material, (velocity, spin));
+    }
+
+    /// The same for one that is solid as several parts; in the water it sits as `floats` does.
+    fn throw_parts_of(
+        &mut self,
+        context: &mut ServerContext<'_>,
+        transform: Transform,
+        (parts, floats): (Vec<ColliderDesc>, Shape),
+        look: Appearance,
+        material: Material,
+        (velocity, spin): (Vec3, Vec3),
+    ) {
         let physics = context.ports.physics.as_mut();
         let mut desc = BodyDesc::new(BodyKind::Dynamic, transform);
         desc.linear_velocity = velocity;
         desc.angular_velocity = spin;
         desc.angular_damping = 0.6;
+        let is_large = parts.len() > 1;
         let body = physics.create_body(desc).ok().and_then(|body| {
-            let mut collider = ColliderDesc::new(shape.clone());
-            collider.density_kg_m3 = density_kg_m3;
-            collider.friction = 0.8;
-            match physics.add_collider(body, collider) {
-                Ok(_) => Some(body),
-                Err(_) => {
-                    let _ = physics.remove_body(body);
-                    None
-                }
+            let is_solid = parts.into_iter().all(|mut part| {
+                part.friction = 0.8;
+                physics.add_collider(body, part).is_ok()
+            });
+            if is_solid {
+                return Some(body);
             }
+            let _ = physics.remove_body(body);
+            None
         });
-        let loose = body.and_then(|body| super::adrift::sits_as(&shape, body, physics));
+        let loose = body.and_then(|body| super::adrift::sits_as(&floats, body, physics));
         let (entity, _) = spawn_replicated(context.world, transform, look);
         self.pieces.push_back(PieceUnit {
             of: None,
@@ -1302,6 +1339,7 @@ impl Damage {
             life: Debris::new(),
             loose,
             afloat: false,
+            is_large,
         });
     }
 
@@ -1358,9 +1396,14 @@ impl Damage {
                 FITTING_ASIDE_SHARE
             };
             let lift = FITTING_LIFT_M_S * (along.length() / FITTING_LIFTED_FROM_M_S).min(1.0);
-            let velocity = along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * lift;
+            let slowed = ((FITTING_CAR_KG + FITTING_LIGHT_KG) / (FITTING_CAR_KG + kind.mass_kg()))
+                .min(1.0) as f32;
+            let velocity =
+                (along * FITTING_KEEP_SPEED + up.cross(along) * aside + up * lift) * slowed;
+            let spin = spin * slowed;
             let turned = rotation * Quat::from_rotation_y(-heading_rad as f32);
             let already = self.pieces.len();
+            let bulks = trunk.bulky().map_or(&[][..], |bulky| bulky.bulks);
             // What stays whole looks as it did where it stood.
             let look = kind.look(key.1.index).filter(|_| kind.holds_together());
             let parts = look.map_or_else(
@@ -1386,6 +1429,27 @@ impl Damage {
                 });
                 let share = rng.range(1.0 - FITTING_SCATTER, 1.0 + FITTING_SCATTER) as f32;
                 let turns = rng.range(-FITTING_SPINS_RAD_S, FITTING_SPINS_RAD_S) as f32;
+                let material = trunk.top.material();
+                if let Some(model) = model.filter(|_| !bulks.is_empty()) {
+                    // What is large lies there as solid as it stood.
+                    let mut parts = solid::colliders(bulks, size.y * 0.5);
+                    let density_kg_m3 = part.mass_kg as f32 / solid::volume_m3(bulks);
+                    for solid in &mut parts {
+                        solid.density_kg_m3 = density_kg_m3;
+                    }
+                    let floats = Shape::Cuboid {
+                        half_extents_m: size * 0.5,
+                    };
+                    let look = Appearance::Primitive {
+                        shape: PrimitiveShape::Prop(model),
+                        size: model.size_m(),
+                        color: [red, green, blue, 1.0],
+                    };
+                    let going = (velocity * share, spin * share + up * (turns * slowed));
+                    let lies = Transform::from_translation(at).with_rotation(turned);
+                    self.throw_parts_of(context, lies, (parts, floats), look, material, going);
+                    continue;
+                }
                 let look = model.map_or((PrimitiveShape::Cuboid, size), |model| {
                     (PrimitiveShape::Prop(model), model.size_m())
                 });
@@ -1611,6 +1675,7 @@ impl Damage {
             }
             let stage = piece.life.step(dt, speed, &self.rules);
             if stage != DebrisStage::Free
+                && !piece.is_large
                 && let Some(body) = piece.body.take()
             {
                 // At rest: it lies where it is and costs the physics nothing.
@@ -1777,6 +1842,7 @@ impl PlayServer {
     /// cars, the loose pieces, and telling the players and the save.
     pub(super) fn step_damage(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         self.damage.ticks += 1;
+        self.damage.shapes.work_out_one();
         if self.damage.ticks % LOOK_EVERY_TICKS == 1 {
             self.let_through_broken_windows();
             let mut places: Vec<Geodetic> =
@@ -1813,6 +1879,7 @@ impl PlayServer {
                 &standing,
                 context.ports.physics.as_mut(),
             );
+            self.damage.find_large();
             let cars: Vec<Geodetic> = self.cars.iter().map(|unit| unit.place).collect();
             let built: Vec<&BuiltTile> = self.ground.built_tiles().collect();
             self.damage.walls.look(&cars, &built);
@@ -1871,19 +1938,29 @@ impl PlayServer {
                 *from = to_car.rotate(before - state.linear_velocity);
             }
             let middle = Geodetic::from_ecef(state.transform.translation);
-            let reached: Vec<StandingKey> = self
+            // What is as solid as it looks is met by where the car goes, not by how near it
+            // passes; anything else is a post.
+            let at = state.transform.translation;
+            let ahead = struck_at.normalize_or(Vec3::ZERO) * STRIKE_MARGIN_M as f32;
+            let half_m = (half_wide, half_long);
+            let reached: Vec<(StandingKey, Option<Vec3>)> = self
                 .damage
-                .trunks_near(middle, half_long)
-                .filter(|(_, trunk)| {
-                    trunk.is_reached(state.transform.translation, to_car, half_wide, half_long)
+                .trunks_near(middle, half_long + solid::LARGEST_REACH_M)
+                .filter_map(|(key, trunk)| {
+                    let Some(bulky) = trunk.bulky() else {
+                        let is_met = trunk.is_reached(at, to_car, half_wide, half_long);
+                        return is_met.then_some((*key, None));
+                    };
+                    let way = trunk.foot_ecef - at;
+                    let is_met = bulky.is_reached(way, to_car, half_m, ahead);
+                    is_met.then(|| (*key, Some(bulky.side_from(way, to_car, half_m))))
                 })
-                .map(|(key, _)| *key)
                 .collect();
-            self.damage
-                .against
-                .retain(|(car, key)| *car != index || reached.contains(key));
+            self.damage.against.retain(|(car, key)| {
+                *car != index || reached.iter().any(|(reached, _)| reached == key)
+            });
             let mut felled_before = false;
-            for key in reached {
+            for (key, from_side) in reached {
                 if !self.damage.against.insert((index, key)) {
                     continue;
                 }
@@ -1892,7 +1969,7 @@ impl PlayServer {
                 };
                 let speed = f64::from(struck_at.length());
                 let energy_j = impact_energy_j(car_mass_kg, speed);
-                let into_it_m_s = trunk.struck_at_m_s(struck_at);
+                let into_it_m_s = trunk.struck_at_m_s(struck_at, from_side);
                 let (top, breaking_kg) = (trunk.top, trunk.breaking_kg());
                 let share = damage_from(
                     impact_energy_j(car_mass_kg, into_it_m_s),

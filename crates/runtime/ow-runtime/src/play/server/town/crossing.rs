@@ -10,6 +10,7 @@
 use super::super::traffic::{Dark, Stop};
 use super::super::turns::Turns;
 use super::Person;
+use crate::play::server::damage::solid::Large;
 use ow_agents::{Crossing, Oncoming};
 use ow_geo::Geodetic;
 use ow_math::hypot;
@@ -94,6 +95,8 @@ pub(super) struct Streets<'a> {
     pub(super) cars: &'a [(Geodetic, f64, f64)],
     /// Whose turn it is to walk on.
     pub(super) turns: &'a Turns,
+    /// What large things stand about, which is walked round.
+    pub(super) large: &'a [Large],
 }
 
 impl Streets<'_> {

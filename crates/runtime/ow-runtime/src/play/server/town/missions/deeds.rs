@@ -240,7 +240,7 @@ impl PlayServer {
             return true;
         }
         let hit = physics.raycast(from, (way / far_m).as_vec3(), free_m, None);
-        hit.is_none_or(|hit| !self.ground.is_fixed(hit.body))
+        hit.is_none_or(|hit| !self.ground.is_fixed(hit.body) && !self.damage.hides(hit.body))
     }
 
     /// A player takes a picture with their phone: if the mission they are on asks for one of

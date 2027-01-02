@@ -9,6 +9,7 @@
 //! [`Solid`] holds the shapes the models are put together from.
 
 mod broken;
+mod bulk;
 mod glow;
 mod machine;
 mod measure;
@@ -17,6 +18,7 @@ mod prop;
 mod solid;
 
 pub use broken::{BROKEN_LOOKS, Broken};
+pub use bulk::{Bulk, MOST_BULKS};
 pub use machine::{DIGGER_BACK_M, MachinePart, QUAY_CRANE_BACK_M};
 pub use measure::Measure;
 pub use prop::{BURGLAR_ALARM, FIRE_ALARM, Prop, is_fire_alarm};

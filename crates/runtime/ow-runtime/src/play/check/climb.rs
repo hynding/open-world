@@ -36,7 +36,7 @@ pub struct ClimbReport {
 /// Runs at what is ahead to the north with the jump control pressed once.
 /// Returns how the player was drawn on the way, for how long they were
 /// climbing in seconds, and how much higher they stood at the end in metres.
-fn goes_at_it(session: &mut Session) -> Result<(Option<StandIn>, f64, f64), String> {
+pub(super) fn goes_at_it(session: &mut Session) -> Result<(Option<StandIn>, f64, f64), String> {
     let before = session.run("standing before it", 0.5)?;
     session.set(|input| {
         input.heading_rad = 0.0;

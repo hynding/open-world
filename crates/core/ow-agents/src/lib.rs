@@ -67,4 +67,4 @@ pub use street::StreetRules;
 pub use surprises::{Cause, LostHikerRules, MarchRules, WrongWayRules};
 pub use theft::TheftRules;
 pub use visits::{Caller, Drawer, VisitRules, Welcome, is_asleep};
-pub use walker::{Walker, WalkerStep, going_round};
+pub use walker::{Walker, WalkerStep, going_round, going_round_large};

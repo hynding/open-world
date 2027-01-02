@@ -13,6 +13,7 @@ use super::{
     Town, VANISH_BEYOND_M, apart, offset,
 };
 use crate::play::server::PlayServer;
+use crate::play::server::damage::solid::{LARGEST_REACH_M, is_by_large};
 use crate::play::server::offered::Sight;
 use crate::{ServerContext, spawn_replicated};
 use ow_agents::Deed;
@@ -32,11 +33,13 @@ use std::collections::BTreeSet;
 
 /// The item a player carries who takes a box in.
 pub(in crate::play::server) const GOODS: &str = "goods-box";
-/// How far from the middle of the truck towards its back and out from it the boxes stand, in
-/// metres, and how far beyond them the driver does.
-const AT_THE_BACK_M: f64 = 2.6;
+/// How far from the middle of the truck towards its back the boxes stand, in metres, the first
+/// that has room, how far out from it, and how far beyond them the driver does.
+const AT_THE_BACK_M: [f64; 5] = [2.6, 1.2, -0.2, -1.6, -3.0];
 const BESIDE_M: f64 = 1.75;
 const DRIVER_BEYOND_M: f64 = 0.75;
+/// How far from anything large they keep, in metres.
+const OFF_LARGE_M: f64 = 0.35;
 /// How far inside the door they put a box down, and how far to the side of it, in metres.
 const INSIDE_M: f64 = 1.0;
 const ASIDE_M: f64 = 0.55;
@@ -131,15 +134,16 @@ impl Delivery {
     }
 }
 
-/// Where the boxes stand beside a truck on the side of a shop's door, and where the driver does.
-fn beside(truck: &Truck, door: Geodetic) -> (Geodetic, Geodetic) {
+/// Where the boxes stand beside a truck on the side of a shop's door, `back_m` metres behind its
+/// middle, and where the driver does.
+fn beside(truck: &Truck, door: Geodetic, back_m: f64) -> (Geodetic, Geodetic) {
     let frame = LocalFrame::at(truck.place);
     let (sin, cos) = truck.heading_rad.sin_cos();
     let to = frame.to_local(door.to_ecef());
     // To the right of the truck or to its left.
     let side = 1.0_f64.copysign(to.x * cos + to.z * sin);
     let at = |out_m: f64| {
-        let (right_m, ahead_m) = (side * out_m, -AT_THE_BACK_M);
+        let (right_m, ahead_m) = (side * out_m, -back_m);
         let (east, north) = (sin * ahead_m + cos * right_m, cos * ahead_m - sin * right_m);
         offset(&frame, east, north, truck.place.height_m)
     };
@@ -282,7 +286,18 @@ impl PlayServer {
             return false;
         };
         let mut truck = Truck::at(found, &self.car_rules);
-        let (mut pile, mut gate) = beside(&truck, door);
+        // Farther to its front where something large stands at its back.
+        let free = AT_THE_BACK_M.iter().find_map(|back_m| {
+            let (pile, gate) = beside(&truck, door, *back_m);
+            let is_free = [pile, gate].into_iter().all(|at| {
+                let mut near = self.ground.worked_near(at, LARGEST_REACH_M);
+                !near.any(|worked| is_by_large(&worked.posts, at, OFF_LARGE_M))
+            });
+            is_free.then_some((pile, gate))
+        });
+        let Some((mut pile, mut gate)) = free else {
+            return false;
+        };
         for at in [&mut pile, &mut gate] {
             let height = (self.ground).surface_m(at.latitude_rad, at.longitude_rad, at.height_m);
             let Some(height_m) = height else {

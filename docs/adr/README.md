@@ -768,3 +768,5 @@ core crate, and any exception to the engineering standards.
 | [1970](1970-goods-on-shelves-can-be-taken.md) | What stands on the shelves of shops can be taken, paid for, stolen and broken |
 | [1971](1971-furniture-goes-over.md) | Furniture of halls and shops goes over, and so does what stands loose out of doors |
 | [1972](1972-things-are-used-by-kind.md) | What a thing can be used for goes by its kind |
+| [2060](2060-large-things-are-as-solid-as-they-look.md) | Large things outdoors are as solid as they look |
+| [2061](2061-walkers-go-round-large-things.md) | Walkers go round large things |

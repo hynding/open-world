@@ -29,7 +29,7 @@ use ow_sound::NoiseKind;
 const NOBODY: PeerId = PeerId(u64::MAX);
 /// The energy of a blow with the bare hand and of one with a sledgehammer, in joules.
 pub(in crate::play::server) const HAND_J: f64 = 70.0;
-const SLEDGE_J: f64 = 600.0;
+pub(in crate::play::server) const SLEDGE_J: f64 = 600.0;
 /// How many joules of a blow sweep one more thing off a shelf.
 const SWEEPS_J: f64 = 45.0;
 /// How far a blow reaches, in metres, at which heights over the floor, and how thick it is.
