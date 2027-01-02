@@ -4897,6 +4897,8 @@ impl ClientModule for EarthViewer {
             let logical = context.viewport.scale_factor.max(0.1);
             let room_px = [context.viewport.width_px, context.viewport.height_px];
             let [wide_px, high_px] = room_px.map(|side| side as f32 / logical);
+            let mirrored = context.settings.touch.left_handed.then_some(wide_px);
+            let buttons = taken_by(context.on_screen, mirrored);
             if let Some(play) = &self.play {
                 let list_lines = set_aside
                     .as_ref()
@@ -4905,7 +4907,10 @@ impl ClientModule for EarthViewer {
                 if !context.on_screen.is_empty() {
                     Hud::fit_phone(&mut own, wide_px, list_lines > 0);
                 }
-                play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
+                // The board of letters leaves the top as it is.
+                let beside: &[[f32; 4]] = if is_spelling { &[] } else { &buttons };
+                play.hud
+                    .fit_task(&mut own, wide_px, text_scale, list_lines, beside);
             }
             Hud::fit_lines(&mut own, (wide_px, high_px));
             Hud::clear_bars(&mut own, wide_px, text_scale);
@@ -4921,8 +4926,6 @@ impl ClientModule for EarthViewer {
                 Hud::clear_task(&mut own, wide_px);
             } else {
                 // First what is at the sides, which what is in the middle keeps clear of.
-                let mirrored = context.settings.touch.left_handed.then_some(wide_px);
-                let buttons = taken_by(context.on_screen, mirrored);
                 if !is_spelling {
                     Hud::clear_left(&mut own, &buttons, list_open);
                 }

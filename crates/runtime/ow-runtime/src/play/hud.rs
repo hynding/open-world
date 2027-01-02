@@ -817,13 +817,16 @@ impl Hud {
     /// day, and breaks the lines of the task, at the top left of a window `wide_px` logical pixels
     /// wide, between their words where they would reach the money and the time of day. What
     /// is under them moves down, but for an open list: that stays, and the task is cut to
-    /// what there is room for over it. `scale` is how much larger than usual it is drawn.
+    /// what there is room for over it. Lines beside the `buttons` at the top of a touch screen
+    /// end before them. `scale` is how much larger than usual it is drawn. The buttons are as
+    /// they are for the right hand.
     pub fn fit_task(
         &self,
         widgets: &mut Vec<PlacedWidget>,
         wide_px: f32,
         scale: f32,
         list_lines: usize,
+        buttons: &[[f32; 4]],
     ) {
         let list_open = list_lines > 0;
         let list_px = scale * panel_top_px(self.crowded, list_lines);
@@ -875,18 +878,28 @@ impl Hud {
             };
             let room_px = (wide_px - corner_px - BESIDE_MAP_PX - x).max(LEAST_ROOM_PX);
             let line_px = size_px * LINE_SHARE;
-            let mut lines = if text_width_px(&text, size_px) <= room_px {
+            let top_px = placed.offset_px[1];
+            // How long the line may be that is so many under the first.
+            let room_at = |below: usize| {
+                let from_px = top_px + line_px * below as f32;
+                buttons
+                    .iter()
+                    .filter(|[_, top, _, bottom]| *top < from_px + line_px && *bottom > from_px)
+                    .map(|[left, ..]| left - BESIDE_MAP_PX - x)
+                    .fold(room_px, f32::min)
+                    .max(LEAST_ROOM_PX)
+            };
+            let mut lines = if text_width_px(&text, size_px) <= room_at(0) {
                 vec![text]
             } else {
-                broken_to(&text, room_px, size_px)
+                broken_by(&text, room_at, size_px)
             };
-            let top_px = placed.offset_px[1];
             if list_open {
                 let most = ((list_px - top_px) / line_px).max(1.0) as usize;
                 if lines.len() > most {
                     lines.truncate(most);
                     if let Some(last) = lines.last_mut() {
-                        *last = cut_to(last, room_px, size_px);
+                        *last = cut_to(last, room_at(most - 1), size_px);
                     }
                 }
             }
@@ -1166,10 +1179,11 @@ impl Hud {
                 .fold(wide_px - MARGIN_PX, f32::min);
             (from_px, to_px)
         };
-        // In a narrow window the words make do with what there is beside the map.
+        // In a narrow window the words make do with what there is beside the map, and smaller
+        // ones with less, as beside a button at the edge too.
         let least_px = map
             .map_or(LEAST_BESIDE_PX, |(right_px, _)| {
-                wide_px - right_px - BESIDE_MAP_PX - MARGIN_PX
+                (wide_px - right_px - BESIDE_MAP_PX - MARGIN_PX) * smaller
             })
             .clamp(LEAST_ROOM_PX, LEAST_BESIDE_PX);
         let highest_px = map.map_or(high_px * 0.5, |_| HIGH_MAP_TOP_PX.min(high_px * 0.5));
@@ -1326,6 +1340,12 @@ impl Hud {
                 Some((top_px, ends_px)) => {
                     if *y > top_px - 2.0 * SPEED_OVER_MAP_PX && *y < top_px {
                         *y = ends_px + BESIDE_MAP_PX * 0.5;
+                        // There it ends before the buttons of the lower right.
+                        let before_px = (buttons.iter())
+                            .filter(|[_, top, _, bottom]| *top < *y + line_px && *bottom > *y)
+                            .map(|[left, ..]| left - BESIDE_MAP_PX - *x)
+                            .fold(long_px, f32::min);
+                        *size_px *= (before_px / long_px.max(1.0)).clamp(LEAST_SHRUNK, 1.0);
                     }
                 }
                 None => {
@@ -1414,6 +1434,13 @@ impl Hud {
                 continue;
             }
             if !is_upright {
+                // Of a phone that lies, a task that is not done in two lines reaches the buttons.
+                if is_task(placed)
+                    && let Widget::Text { text, size_px, .. } = &mut placed.widget
+                    && text_width_px(text, *size_px) > 2.0 * (wide_px - CLOCK_ROOM_PX)
+                {
+                    *size_px = size_px.min(TASK_UPRIGHT_PX);
+                }
                 continue;
             }
             let is_task = is_task(placed);
@@ -2385,8 +2412,15 @@ fn words_of(line: &str) -> Vec<String> {
 /// A line broken between its words so that each part is at most `room_px` wide, where a word
 /// allows it.
 pub(crate) fn broken_to(line: &str, room_px: f32, size_px: f32) -> Vec<String> {
+    broken_by(line, |_| room_px, size_px)
+}
+
+/// A line broken as [`broken_to`] does, where each part has a room of its own, in logical
+/// pixels by how many parts are before it.
+fn broken_by(line: &str, room_at: impl Fn(usize) -> f32, size_px: f32) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     for word in words_of(line) {
+        let room_px = room_at(parts.len().saturating_sub(1));
         match parts.last_mut() {
             Some(part) if text_width_px(&format!("{part} {word}"), size_px) <= room_px => {
                 part.push(' ');
@@ -3097,25 +3131,39 @@ mod tests {
     #[test]
     fn on_a_small_phone_held_upright_nothing_lies_under_the_buttons() {
         let window_px = (375.0, 630.0);
-        let buttons = upright_buttons(window_px);
-        for (activity, prompt, title) in [
-            (PlayerActivity::Driving, "Press E to get out", ""),
+        let mut buttons = upright_buttons(window_px);
+        buttons.push([310.0, 199.0, 360.0, 249.0]);
+        let sea = "Go down to the sea and swim";
+        let practice = "Try what you like: nothing here counts. Leave by the menu, under Things \
+                        to do. 0 of 7 done. Drive the car for 300 metres.";
+        for (activity, prompt, title, task) in [
+            (PlayerActivity::Driving, "Press E to get out", "", sea),
+            (PlayerActivity::Driving, "", "The practice field", practice),
+            (PlayerActivity::OnFoot, "", "The practice field", practice),
             (
                 PlayerActivity::OnFoot,
                 "Press E to kick it, or C with E to lift it",
                 "",
+                sea,
             ),
             (
                 PlayerActivity::Helicopter,
                 "Dip the bucket in water. Press F to wind it in",
                 "",
+                sea,
             ),
             (
                 PlayerActivity::Swimming,
                 "A rip current pulls you out. Swim along the shore to leave it",
                 "",
+                sea,
             ),
-            (PlayerActivity::Driving, "Press E to get out", "First steps"),
+            (
+                PlayerActivity::Driving,
+                "Press E to get out",
+                "First steps",
+                sea,
+            ),
         ] {
             let mut hud = Hud::new();
             hud.set_crowded(true);
@@ -3126,7 +3174,7 @@ mod tests {
                 fuel: 1.0,
                 gear: 1,
                 scenario_title: title.to_owned(),
-                scenario_text: "Go down to the sea and swim".to_owned(),
+                scenario_text: task.to_owned(),
                 ..PlayerStatus::default()
             };
             let mut widgets = hud.widgets(&status, None, "");
@@ -3140,9 +3188,12 @@ mod tests {
                     color: WHITE,
                 },
             });
+            if title == "The practice field" {
+                widgets.push(Hud::told("Driving. Go and brake: Go and Brake".to_owned()));
+            }
             Hud::clear_credits(&mut widgets, 94.0, 1.0);
             Hud::fit_phone(&mut widgets, window_px.0, false);
-            hud.fit_task(&mut widgets, window_px.0, 1.0, 0);
+            hud.fit_task(&mut widgets, window_px.0, 1.0, 0, &buttons);
             Hud::fit_lines(&mut widgets, window_px);
             Hud::clear_left(&mut widgets, &buttons, false);
             Hud::clear_task(&mut widgets, window_px.0);
@@ -3357,7 +3408,7 @@ mod tests {
             let mut widgets = hud.widgets(&status, None, "");
             widgets.push(Hud::sky_line(&status, 0.0));
             let before = widgets.clone();
-            hud.fit_task(&mut widgets, 640.0, 1.0, status.panel.len());
+            hud.fit_task(&mut widgets, 640.0, 1.0, status.panel.len(), &[]);
             let clock_from_px = 640.0 - MARGIN_PX - text_width_px("00:00  clear, 20 C", 16.0);
             let mut bottom_px = 0.0_f32;
             for placed in &widgets {
@@ -3401,7 +3452,7 @@ mod tests {
         let left_px = |wide_px: f32| {
             let words = "On foot. Walk: W A S D";
             let mut widgets = vec![clock.clone(), Hud::told(words.to_owned())];
-            Hud::new().fit_task(&mut widgets, wide_px, 1.0, 0);
+            Hud::new().fit_task(&mut widgets, wide_px, 1.0, 0, &[]);
             let from_px = wide_px * 0.5 + widgets[1].offset_px[0];
             let ends_px = from_px + text_width_px(words, TEXT_PX);
             assert!(ends_px < wide_px - 200.0 - text_width_px("12:39", 16.0));
