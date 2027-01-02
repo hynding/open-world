@@ -432,7 +432,7 @@ mod tests {
 
     #[test]
     fn no_key_is_told_for_two_things_at_once() {
-        for activity in PlayerActivity::ALL {
+        for activity in PlayerActivity::ALL.iter().copied() {
             let (_, can) = doable(activity, &|key| Some(format!("{key:?}")));
             let own = ways(activity).own.len();
             for (at, one) in can.iter().enumerate().skip(own) {
