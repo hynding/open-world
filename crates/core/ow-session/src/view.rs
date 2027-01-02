@@ -230,10 +230,11 @@ impl Entry {
         entity_sum(self.id, place_m, rotation, look)
     }
 
-    fn wire_bytes(&self) -> usize {
-        let mut w = ByteWriter::new();
-        self.write(&mut w);
-        w.len()
+    /// How many bytes it takes, written behind what else is in `scratch`.
+    fn wire_bytes(&self, scratch: &mut ByteWriter) -> usize {
+        let before = scratch.len();
+        self.write(scratch);
+        scratch.len() - before
     }
 }
 
@@ -387,7 +388,8 @@ struct Sent {
 /// What the server remembers having sent one client.
 #[derive(Default)]
 pub struct PeerView {
-    sent: BTreeMap<NetId, Sent>,
+    /// Each on its own: most looks through them need only the numbers.
+    sent: BTreeMap<NetId, Box<Sent>>,
     /// Bytes this client may still be sent, carried from earlier sends.
     allowance: f64,
     sends: u64,
@@ -583,6 +585,7 @@ impl PeerView {
         let room = max_bytes.saturating_sub(HEADER_BYTES + gone.len() * 10);
         let mut updates = vec![blank(gone)];
         let mut used = 0;
+        let mut scratch = ByteWriter::new();
         for due in due {
             let entry = Entry {
                 id: due.entity.id,
@@ -594,7 +597,7 @@ impl PeerView {
                     (scale, entity.appearance.clone(), entity.guise)
                 }),
             };
-            let bytes = entry.wire_bytes();
+            let bytes = entry.wire_bytes(&mut scratch);
             if bytes as f64 > self.allowance {
                 // The rest wait their turn; nearer things went first.
                 break;
@@ -624,22 +627,25 @@ impl PeerView {
                 Some(_) if !due.fresh => tick + refresh_ticks,
                 _ => tick + first_refresh_after(entry.id, refresh_ticks),
             };
-            self.sent.insert(
-                entry.id,
-                Sent {
-                    transform: due.entity.transform,
-                    appearance: due.entity.appearance.clone(),
-                    guise: due.entity.guise,
-                    refresh_at,
-                    told: tick,
-                    shown,
-                    held,
-                    sum,
-                    look,
-                    moving,
-                    again: due.fresh && self.own == Some(entry.id),
-                },
-            );
+            let now = Sent {
+                transform: due.entity.transform,
+                appearance: due.entity.appearance.clone(),
+                guise: due.entity.guise,
+                refresh_at,
+                told: tick,
+                shown,
+                held,
+                sum,
+                look,
+                moving,
+                again: due.fresh && self.own == Some(entry.id),
+            };
+            match self.sent.get_mut(&entry.id) {
+                Some(sent) => **sent = now,
+                None => {
+                    self.sent.insert(entry.id, Box::new(now));
+                }
+            }
             if let Some(update) = updates.last_mut() {
                 update.entries.push(entry);
             }
