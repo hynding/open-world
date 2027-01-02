@@ -27,7 +27,7 @@ main street met red by chance, and those who turn left had nothing but gaps.
   error. Shorter ones would leave people too little time to walk where both streets have an arrow.
   A junction goes over to another plan by holding the main street's green until that street has it
   under the new one, so no light jumps.
-- In step: half a round later for every stretch that is driven in half a round, by how far along the
+- In step: half a round later for every stretch that is driven in half a round at 8 m/s, by how far along the
   main street the junction is. That is the same for both ways. Of two streets as large, which is the
   main one follows from the way it runs, so that it is the same one all along it.
 - People may cross only while the other street goes straight on, never while an arrow is green.

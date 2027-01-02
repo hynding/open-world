@@ -82,7 +82,7 @@ rule_struct! {
         /// it: 1 for yes, 0 for each at a time of its own.
         lights_in_step: 1.0,
         /// The speed they are in step for, in metres per second.
-        lights_in_step_m_s: 11.0,
+        lights_in_step_m_s: 8.0,
         /// Whoever turns left has a lane of their own before the lights of larger junctions,
         /// where there is room: 1 for yes, 0 for no.
         left_lanes: 1.0,
