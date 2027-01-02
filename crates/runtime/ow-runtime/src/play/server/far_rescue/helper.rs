@@ -7,7 +7,7 @@ use super::super::town::apart;
 use super::super::{PlayServer, Player};
 use super::crew::{HELD_UP_M, HOOK_DOWN_M, Line, raised};
 use super::spots::aside;
-use super::{ABOARD_AT_M, Call, Stage, Stranded, Who};
+use super::{ABOARD_AT_M, Call, Plight, Stage, Stranded, Who};
 use crate::ServerContext;
 use crate::seats::{aboard, seat};
 use ow_character::Mode;
@@ -114,6 +114,12 @@ impl PlayServer {
             is_free
                 .then(|| self.can_take(player, someone.place, call.is_sea))
                 .flatten()
+                // From a roof only a helicopter takes them, and nobody from a window.
+                .filter(|with| match someone.plight {
+                    Plight::OnARoof => *with == With::Helicopter,
+                    Plight::AtAWindow => false,
+                    _ => true,
+                })
                 .map(|with| (index, with))
         })
     }

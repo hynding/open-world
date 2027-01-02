@@ -2101,6 +2101,7 @@ impl PlayServer {
                 if unit.health >= 1.0 {
                     unit.mending = false;
                     unit.fixings.mend();
+                    self.equipment.holes.mend(unit.body);
                     tyres.push(index);
                     context.ports.telemetry.log(
                         Severity::Info,

@@ -106,6 +106,12 @@ impl Town {
         self.thief_on_the_run() == Some(id) || self.fair_game.contains(&id)
     }
 
+    /// Whether somebody snatched the bag that is sought, whether or not they still have it.
+    pub(super) fn has_stolen(&self, id: u64) -> bool {
+        let theft = self.thieves.now.as_ref();
+        theft.is_some_and(|theft| theft.thief == id)
+    }
+
     /// The thief who runs now, by number.
     pub(super) fn thief_on_the_run(&self) -> Option<u64> {
         let theft = self.thieves.now.as_ref()?;

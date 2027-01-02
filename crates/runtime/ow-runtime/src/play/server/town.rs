@@ -15,12 +15,14 @@ mod block;
 mod booths;
 mod brawl;
 mod buskers;
+pub(super) mod calming;
 mod camp;
 mod chats;
 mod company;
 mod concert;
 mod crossing;
 mod crowd;
+mod custody;
 mod deliveries;
 mod doings;
 mod drivers;
@@ -717,6 +719,8 @@ struct Person {
     fighter: Fighter,
     /// The player they strike back at.
     foe: Option<PeerId>,
+    /// Whether they wear handcuffs.
+    is_cuffed: bool,
     /// Whom they go along with, if they are hired.
     hired: Option<Hired>,
     /// Where they were at each of the last ticks, for judging what a
@@ -747,6 +751,8 @@ pub(super) struct Town {
     /// Those whom nobody is blamed for stopping, by their numbers: they are after something
     /// that a mission has players keep whole.
     fair_game: std::collections::BTreeSet<u64>,
+    /// Those the police have taken away, by their numbers, with the day of it.
+    taken_away: std::collections::BTreeMap<u64, i64>,
     /// How people remember what was done to them.
     pub(super) regard: RegardRules,
     /// How music is played on the streets.
@@ -1163,6 +1169,7 @@ impl Town {
             customers: Vec::new(),
             thieves: thieves::Thieves::new(theft),
             fair_game: std::collections::BTreeSet::new(),
+            taken_away: std::collections::BTreeMap::new(),
             regard,
             street,
             street_watch: StreetWatch::default(),
@@ -1577,6 +1584,7 @@ impl Town {
                         || away_m > APPEAR_WITHIN_M
                         || (slot.has_left && away_m < INDOORS_BEYOND_M)
                         || !is_wanted(slot)
+                        || self.taken_away.get(&slot.id) == Some(&self.today)
                         || PlayServer::is_ceded(ceded, slot.home)
                         || self.people.iter().any(|person| person.id == slot.id)
                         || self.passengers.iter().any(|along| along.is(slot.id))
@@ -1685,6 +1693,7 @@ impl Town {
                         treat: None,
                         fighter: Fighter::default(),
                         foe: None,
+                        is_cuffed: false,
                         hired: None,
                         trail: Trail::default(),
                         entity,

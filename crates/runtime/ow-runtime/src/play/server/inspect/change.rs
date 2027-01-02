@@ -361,6 +361,7 @@ impl PlayServer {
                 unit.health = 1.0;
                 unit.mending = false;
                 unit.fixings.mend();
+                self.equipment.holes.mend(unit.body);
                 unit.car.parts = unit.fixings.parts();
                 self.set_tyres_flat(index, false);
                 Ok("It is as good as new".to_owned())
@@ -413,6 +414,9 @@ impl PlayServer {
             Action::Mend => {
                 unit.mend();
                 unit.repaint(context.world);
+                if let Some(body) = unit.solid {
+                    self.equipment.holes.mend(body);
+                }
                 let fixings = unit.wear.fixings.as_ref();
                 if let Some(parts) = fixings.map(|it| it.parts()) {
                     crate::play::server::parts::show_parts(context.world, unit.entity, parts);

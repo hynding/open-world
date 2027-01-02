@@ -283,6 +283,9 @@ impl PlayServer {
         }
         unit.mend();
         unit.repaint(context.world);
+        if let Some(body) = unit.solid {
+            self.equipment.holes.mend(body);
+        }
         self.car_fires.closes_tank(unit.net_id);
         if let Craft::Plane { make, rigging, .. } = &unit.craft {
             let shown = rigging::shown(rigging, *make);

@@ -51,6 +51,7 @@ mod heavy_helicopter_mesh;
 mod helicopter_mesh;
 mod horse_mesh;
 mod ice_cream_truck_mesh;
+mod in_skin;
 mod inspect;
 mod jet_mesh;
 mod jet_ski_mesh;

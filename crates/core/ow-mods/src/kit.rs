@@ -146,7 +146,8 @@ mod tests {
         };
         let from = usize::from(Prop::CerealBox.number());
         let missing: Vec<&str> = (Prop::ALL.iter().skip(from))
-            .filter(|prop| !has(prop))
+            // A hole is in something else, and nothing to put down.
+            .filter(|prop| **prop != Prop::ShotHole && !has(prop))
             .map(|prop| prop.word())
             .collect();
         assert!(missing.is_empty(), "{missing:?}");

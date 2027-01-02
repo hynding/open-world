@@ -52,7 +52,9 @@ mod voice;
 
 pub use about::{ABOUT_MAGIC, ASK_MAGIC, About, Ask, parse_servers};
 pub use agreement::{Agreement, CHECKS_TOLD, Check, Checks, PartSum};
-pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, Rigged, SCREEN_BYTES, StandIn};
+pub use appearance::{
+    Appearance, CarriedAt, Dents, OnHull, PrimitiveShape, Rigged, SCREEN_BYTES, StandIn,
+};
 pub use arrivals::Arrivals;
 pub use attempt::{AttemptStatus, Finish};
 pub use bans::{Ban, BanError, BanList};

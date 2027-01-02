@@ -79,6 +79,14 @@ props! {
     Torch "torch" (0.056, 0.056, 0.22) tools::torch;
     /// A forked stick with a rubber band.
     Slingshot "slingshot" (0.13, 0.2, 0.05) tools::slingshot;
+    /// A bow with its string, held upright.
+    Bow "bow" (0.05, 1.3, 0.24) tools::bow;
+    /// An arrow that points ahead.
+    Arrow "arrow" (0.038, 0.034, 0.74) tools::arrow;
+    /// A small can that sprays pepper.
+    PepperSpray "pepper-spray" (0.05, 0.16, 0.05) tools::pepper_spray;
+    /// A pair of handcuffs.
+    Handcuffs "handcuffs" (0.2, 0.02, 0.09) tools::handcuffs;
     /// A gun that fires balls of paint, with its hopper on top.
     PaintMarker "paint-marker" (0.08, 0.26, 0.52) tools::paint_marker;
     /// A tube that fires a net.
@@ -4833,6 +4841,8 @@ props! {
     WaterTankInABed "water-tank-in-a-bed" (1.02, 1.03, 1.77) bed_loads::water_tank_in_a_bed;
     /// Crates of fruit from a farm.
     FruitInABed "fruit-in-a-bed" (1.24, 0.55, 1.68) bed_loads::fruit_in_a_bed;
+    /// A hole that something fast has made in a board or a door, with its rim torn up.
+    ShotHole "shot-hole" (0.05, 0.007, 0.05) tools::shot_hole;
 }
 
 impl Prop {

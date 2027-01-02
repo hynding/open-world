@@ -2,6 +2,8 @@
 //! for each.
 
 use super::*;
+use crate::earth::camera::FOV_Y_RAD;
+
 impl EarthViewer {
     /// Lets each page that is open take its keys, and answers whether the keys are taken.
     pub(super) fn step_pages(&mut self, context: &mut ClientContext<'_>) -> bool {
@@ -81,6 +83,10 @@ impl EarthViewer {
         if Self::pressed(context.input, Key::L) && !typing {
             self.labels_on = !self.labels_on;
         }
+        if Self::pressed(context.input, Key::Semicolon) && !typing && self.play.is_some() {
+            self.closer.turn();
+        }
+        self.closer.step(context.real_seconds);
         let typing = self.step_survey(context, typing) || typing;
         self.step_pins(context, typing);
         if Self::pressed(context.input, Key::Z) && !typing && !list_open {
@@ -191,10 +197,13 @@ impl EarthViewer {
             let chosen_rad = (chosen != Settings::default().view_deg)
                 .then(|| (f64::from(chosen).to_radians(), 0.0));
             let is_scope = self.scope.1 && self.play.is_some();
+            let usual_rad = chosen_rad.map_or(FOV_Y_RAD, |(lens_rad, _)| lens_rad);
+            let closer = self.closer.lens_rad(usual_rad);
             let of_shot = self.studio.lens_rad().map(|lens_rad| (lens_rad, 0.0));
             self.camera.set_lens(
                 of_shot
                     .or(is_scope.then_some((SCOPE_LENS_RAD, 0.0)))
+                    .or(closer.map(|lens_rad| (lens_rad, 0.0)))
                     .or(chosen_rad),
             );
         }

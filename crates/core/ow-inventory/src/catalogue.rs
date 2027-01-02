@@ -375,6 +375,11 @@ pub enum Strike {
         /// How long it holds, in seconds.
         seconds: f64,
     },
+    /// It stings in their eyes: they stand there and rub them, and come to no harm.
+    Sting {
+        /// How long it does, in seconds.
+        seconds: f64,
+    },
 }
 
 /// How something flies when it is thrown or fired.
@@ -1226,6 +1231,51 @@ held
 fires rubber-balls 38 0.9
 sold-by sport
 
+item arrows
+name Arrows
+mass 0.025
+price 6.00
+pack 6
+look arrow 0.038 0.034 0.74 0.5 0.35 0.16
+flies 0.004 1.4 0.1
+strikes smart 1.4
+sold-by sport
+
+item bow
+name Bow
+mass 1.1
+price 165.00
+look bow 0.05 1.3 0.24 0.32 0.14 0.05
+held
+fires arrows 76 1.4
+sold-by sport
+
+item pepper-charges
+name Pepper charges
+mass 0.004
+price 1.50
+pack 10
+look round 0.07 0.07 0.07 0.85 0.4 0.12
+flies 0.045 1.1 0
+strikes sting 6
+sold-by sport hardware
+
+item pepper-spray
+name Pepper spray
+mass 0.09
+price 16.00
+look pepper-spray 0.05 0.16 0.05 0.1 0.1 0.11
+held
+fires pepper-charges 15 0.7
+sold-by sport hardware
+
+item handcuffs
+name Handcuffs
+mass 0.25
+price 28.00
+look handcuffs 0.2 0.02 0.09 0.55 0.56 0.58
+sold-by sport hardware
+
 item paint-balls
 name Paint balls
 mass 0.003
@@ -1692,7 +1742,13 @@ fn strike(words: &str) -> Result<Strike, String> {
         Some("hold") => Strike::Hold {
             seconds: number(words.next(), "the time in seconds")?,
         },
-        other => return Err(format!("it strikes smart, paint or hold, not {other:?}")),
+        Some("sting") => Strike::Sting {
+            seconds: number(words.next(), "the time in seconds")?,
+        },
+        other => {
+            let known = "smart, paint, hold or sting";
+            return Err(format!("it strikes {known}, not {other:?}"));
+        }
     };
     ends(words)?;
     Ok(strike)

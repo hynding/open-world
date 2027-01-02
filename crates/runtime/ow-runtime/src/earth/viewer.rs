@@ -24,6 +24,7 @@ use crate::earth::burials::BurialLayer;
 use crate::earth::characters::CharacterLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
+use crate::earth::closer::Closer;
 use crate::earth::cranes::CraneLayer;
 use crate::earth::crawlers::{self, Crawlers};
 use crate::earth::cross::Cross;
@@ -69,7 +70,7 @@ use crate::earth::marks::MarkLayer;
 use crate::earth::outlines::Outlines;
 use crate::earth::perchers::{self, Perchers, Posts, way_to_sea};
 use crate::earth::photo::{Asked, Photo};
-use crate::earth::pigeons::{self, Pigeons};
+use crate::earth::pigeons::{self, PIGEONS, Pigeons, SPARROWS};
 use crate::earth::pins::covers;
 use crate::earth::plans::Plans;
 use crate::earth::puddles::PuddleLayer;
@@ -96,6 +97,7 @@ use crate::earth::surprises::SurpriseLayer;
 use crate::earth::survey::{self, Survey, Surveyed};
 use crate::earth::swash::SwashLayer;
 use crate::earth::swimmers::{Swimmers, Water};
+use crate::earth::terns::Terns;
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::tide_pools::TidePoolLife;
@@ -110,9 +112,9 @@ use crate::earth::wisps::Wisps;
 use crate::earth::wrack::WrackLayer;
 use crate::earth::{
     AtlasLayer, BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide,
-    LandmarkLayer, LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats,
-    TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs,
-    plan,
+    LandmarkLayer, LayerStats, Lines, Moment, Pins, RainLayer, SkyLayer, TerrainLayer,
+    TerrainStats, TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels, place_names,
+    place_signs, plan,
 };
 use crate::garbage_truck_mesh::reached_m;
 use crate::play::building::Site;
@@ -396,6 +398,9 @@ pub struct EarthViewerConfig {
     pub air_routes: Vec<AirRoute>,
     /// The ways boats take over the sea. When playing, the server must be given the same ones.
     pub sea_routes: Vec<SeaRoute>,
+    /// The bus lines and the stations of the trams, for the guide to a place. When playing, the
+    /// server must be given the same ones.
+    pub transit: Lines,
 }
 
 impl EarthViewerConfig {
@@ -429,6 +434,7 @@ impl EarthViewerConfig {
             fireworks_from: None,
             air_show_at: None,
             air_routes: Vec::new(),
+            transit: Lines::default(),
             sea_routes: Vec::new(),
         }
     }
@@ -487,6 +493,8 @@ pub struct EarthViewer {
     map_changes: Option<(u64, u64)>,
     inbox: TileInbox,
     labels_on: bool,
+    /// Whether the picture is made larger.
+    closer: Closer,
     map_on: bool,
     pins: Pins,
     /// Looking at the world while nobody plays.
@@ -594,8 +602,12 @@ pub struct EarthViewer {
     plumes: [Plume; MAX_PLUMES],
     small: SmallLife,
     pigeons: Pigeons,
+    /// The sparrows about the same places.
+    sparrows: Pigeons,
     perchers: Perchers,
     waders: Waders,
+    /// The terns over the surf.
+    terns: Terns,
     crawlers: Crawlers,
     tide_pools: TidePoolLife,
     /// The sea that runs up the sand.
@@ -859,6 +871,7 @@ impl Play {
             length_m: 0.0,
             seconds: 0.0,
             by: By::Foot,
+            ride: None,
         });
         self.guide_age = GUIDE_REFRESH_FRAMES;
     }
@@ -1053,6 +1066,7 @@ impl EarthViewer {
             map_changes: None,
             inbox: TileInbox::new(),
             labels_on: config.labels,
+            closer: Closer::default(),
             map_on: false,
             pins: Pins::default(),
             roam: Roam::new(config.start_time, config.style, config.climate.clone()),
@@ -1132,9 +1146,11 @@ impl EarthViewer {
             flames: FlameLayer::default(),
             plumes: [Plume::NONE; MAX_PLUMES],
             small: SmallLife::default(),
-            pigeons: Pigeons::default(),
+            pigeons: Pigeons::new(&PIGEONS),
+            sparrows: Pigeons::new(&SPARROWS),
             perchers: Perchers::default(),
             waders: Waders::default(),
+            terns: Terns::default(),
             crawlers: Crawlers::default(),
             tide_pools: TidePoolLife::default(),
             swash: SwashLayer::default(),
@@ -2141,7 +2157,7 @@ impl EarthViewer {
         play.controls.set_turning(if status.looks_through {
             SCOPE_TURNS
         } else {
-            1.0
+            self.closer.turns()
         });
         if status.looks_through {
             let (up_m, ahead_m) = LOOKS_FROM_M;
@@ -2286,6 +2302,7 @@ impl EarthViewer {
                 length_m: 0.0,
                 seconds: 0.0,
                 by,
+                ride: None,
             });
             replan = true;
         }
@@ -2314,6 +2331,7 @@ impl EarthViewer {
                         length_m: 0.0,
                         seconds: 0.0,
                         by,
+                        ride: None,
                     });
                     replan = true;
                 }
@@ -2347,7 +2365,30 @@ impl EarthViewer {
                 play.erase_guide(context.ports.render.as_mut());
             } else if replan || play.guide_age >= GUIDE_REFRESH_FRAMES {
                 let roads = self.built.iter().flat_map(BuiltLayer::roads);
-                let fresh = plan(&guide.name, roads, place, guide.target, by);
+                let mut fresh = plan(&guide.name, roads, place, guide.target, by);
+                let is_aboard = matches!(
+                    status.activity,
+                    PlayerActivity::OnBus | PlayerActivity::OnTrain
+                );
+                let stops = || -> Vec<Geodetic> {
+                    let layers = self.built.iter();
+                    layers.flat_map(BuiltLayer::bus_stops).collect()
+                };
+                let corners = self.built.iter().flat_map(BuiltLayer::crossroads);
+                let lines = &self.config.transit;
+                fresh.ride = match by {
+                    By::Foot => {
+                        let ends = (place, guide.target);
+                        lines.ride(&stops(), corners, ends, fresh.seconds)
+                    }
+                    // What was taken is known from when they waited for it, and the stop where
+                    // they get off once they come near it.
+                    By::Road if is_aboard => guide.ride.clone().map(|mut ride| {
+                        lines.name_again(&mut ride, &stops(), corners);
+                        ride
+                    }),
+                    _ => None,
+                };
                 if replan {
                     context.ports.telemetry.log(
                         Severity::Info,
@@ -2933,6 +2974,7 @@ impl EarthViewer {
                     .and_then(|built| built.flat_top_under(latitude, longitude, at.height_m + 0.3));
                 Some((ground_m + laid_m).max(deck_m.unwrap_or(f64::MIN)))
             };
+            self.sparrows.look(eye, seconds, spots.clone(), &ground_m);
             self.pigeons.look(eye, seconds, spots, &ground_m);
         }
         let figures = context.snapshot.entities.iter().filter_map(|entity| {
@@ -2961,9 +3003,13 @@ impl EarthViewer {
             let now = (&day, seconds, self.sea_level_m, self.swash.waves());
             self.waders
                 .update(context.ports, eye, now, &figures, &ground_m);
+            let now = (&day, seconds, self.sea_level_m);
+            self.terns.update(context.ports, eye, now, &ground_m);
         }
         self.look_for_perchers(eye, seconds);
         self.perchers.update(context.ports, &day, seconds, &figures);
+        self.sparrows
+            .update(context.ports, &day, seconds, figures.clone());
         self.pigeons.update(context.ports, &day, seconds, figures);
         let place = Geodetic::from_ecef(eye);
         let local_hours =
@@ -2981,6 +3027,8 @@ impl EarthViewer {
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.flying_home", self.flyway.count() as f64);
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
+        telemetry.gauge("wildlife.sparrows", self.sparrows.count() as f64);
+        telemetry.gauge("wildlife.terns", self.terns.count() as f64);
         telemetry.gauge("wildlife.perchers", self.perchers.count() as f64);
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
         telemetry.gauge("wildlife.sanderlings", self.waders.count() as f64);
@@ -4233,6 +4281,7 @@ impl EarthViewer {
         self.studio.leave();
         self.set_map(false);
         self.scope.1 = false;
+        self.closer.leave();
         self.cross.1 = None;
         self.camera.set_near_cap(None);
         self.camera.set_lens(None);

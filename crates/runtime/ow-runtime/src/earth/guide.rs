@@ -1,6 +1,7 @@
 //! Finding a place by its name, and the way there: along the roads, or straight over the
 //! ground and the water for whoever flies or is in a boat.
 
+use super::rides::Ride;
 use ow_agents::compass_words;
 use ow_built::{Label, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
@@ -140,6 +141,8 @@ pub struct Guide {
     pub seconds: f64,
     /// What it was worked out for.
     pub by: By,
+    /// The bus or the tram that is quicker, for somebody on foot.
+    pub ride: Option<Ride>,
 }
 
 /// Takes the first stretch of a line away, unless that is most of it. `road_m` goes with its
@@ -237,6 +240,7 @@ pub fn plan<'a>(
             length_m,
             seconds: length_m / m_s.max(1.0),
             by,
+            ride: None,
         };
     }
     let frame = LocalFrame::at(Geodetic::new(from.latitude_rad, from.longitude_rad, 0.0));
@@ -327,6 +331,7 @@ pub fn plan<'a>(
                 length_m: route.length_m + off_road,
                 seconds: route.seconds + off_road / WALKING_M_S,
                 by,
+                ride: None,
             }
         }
         None => Guide {
@@ -336,6 +341,7 @@ pub fn plan<'a>(
             length_m: straight,
             seconds: straight / WALKING_M_S,
             by,
+            ride: None,
         },
     }
 }
@@ -367,8 +373,18 @@ impl Guide {
             By::Air(_) => "by air",
             By::Water(_) => "by boat",
         };
+        // On board there is one thing to know.
+        if let (By::Road, Some(ride)) = (self.by, &self.ride) {
+            return format!("{}. {}", self.name, ride.on_board(&self.name));
+        }
         if matches!(self.by, By::Foot | By::Road) {
-            return format!("{}: {far}, about {minutes:.0} min {how}", self.name);
+            let way = format!("{}: {far}, about {minutes:.0} min {how}", self.name);
+            return match (&self.ride, self.line.first()) {
+                (Some(ride), Some(here)) => {
+                    format!("{way}\n{}", ride.words(*here, &self.name))
+                }
+                _ => way,
+            };
         }
         let bearing_rad = self.line.first().map_or(0.0, |from| {
             let way = LocalFrame::at(*from).to_local(self.target.to_ecef());

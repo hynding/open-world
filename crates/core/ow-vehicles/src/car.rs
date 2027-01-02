@@ -94,6 +94,14 @@ const DRIVES_ALONE: f32 = 0.55;
 const LOOSE_GRIP: f32 = 0.6;
 const LOOSE_DRAGS: f32 = 0.05;
 const LOOSE_TOE_RAD: f32 = 0.09;
+/// The wind from the side that a driver holds the car against without a thought, in metres per
+/// second, and how fast a car goes that feels all of a stronger one.
+const BREEZE_M_S: f32 = 7.0;
+const FELT_FROM_M_S: f32 = 8.0;
+/// How much of its length times its height a car holds against the wind, and how far ahead of its
+/// balance point that pushes, as a share of its length.
+const SIDE_SHARE: f32 = 0.75;
+const AHEAD_SHARE: f32 = 0.04;
 
 rule_struct! {
     /// One car. The defaults are a compact front-wheel-drive saloon.
@@ -134,6 +142,9 @@ rule_struct! {
         brake_force_n: 15_000.0,
         /// Drag area: frontal area times drag coefficient, in square metres.
         drag_area_m2: 0.66,
+        /// How much of the push of a strong wind from the side a car takes: 0 for none, 1 for
+        /// what its height and its length make of it.
+        side_wind: 1.0,
         /// Rolling resistance as a share of the weight on a wheel.
         rolling_resistance: 0.013,
         /// Tyre grip: the sideways or braking force a tyre can give as a
@@ -290,6 +301,8 @@ pub struct Car {
     pulled_n: [Option<f32>; WHEELS],
     /// What the ground under the car does for it.
     pub footing: Footing,
+    /// How the air round the car moves, in metres per second, in the same axes as its velocity.
+    pub wind_m_s: Vec3,
     /// Which of its parts hang loose or are gone.
     pub parts: Parts,
 }
@@ -314,6 +327,7 @@ impl Car {
             pulled_n: [None; WHEELS],
             straight_s: 0.0,
             footing: Footing::default(),
+            wind_m_s: Vec3::ZERO,
             parts: Parts::WHOLE,
         }
     }
@@ -768,7 +782,40 @@ impl Car {
                 offset_m: Vec3::ZERO,
             });
         }
+        forces.extend(self.side_wind(view, (forward, right, up)));
         forces
+    }
+
+    /// What a strong wind from the side does to a car that goes along: it pushes high up and
+    /// ahead of the middle, so that a tall one leans and turns away. A breeze the driver holds
+    /// against without a thought, and a car that stands is held by its tyres.
+    fn side_wind(
+        &self,
+        view: &CarView,
+        (forward, right, up): (Vec3, Vec3, Vec3),
+    ) -> Option<CarForce> {
+        let rules = &self.rules;
+        let across_m_s = self.wind_m_s.dot(right);
+        let over_m_s = across_m_s.abs() - BREEZE_M_S;
+        if over_m_s <= 0.0 || rules.side_wind <= 0.0 || !self.grounded.contains(&true) {
+            return None;
+        }
+        let moves = (self.speed_m_s.abs() / FELT_FROM_M_S).min(1.0);
+        let past = self.wind_m_s - view.linear_velocity;
+        let side_m2 = (rules.length_m * rules.height_m) as f32 * SIDE_SHARE;
+        let push_n = 0.5
+            * AIR_DENSITY_KG_M3
+            * past.length()
+            * over_m_s
+            * side_m2
+            * rules.side_wind as f32
+            * moves;
+        let over_balance_m = (rules.height_m * 0.5 - rules.balance_height_m) as f32;
+        Some(CarForce {
+            force: right * push_n.copysign(across_m_s),
+            offset_m: up * over_balance_m.max(0.0)
+                + forward * (rules.length_m as f32 * AHEAD_SHARE),
+        })
     }
 }
 
@@ -898,6 +945,45 @@ mod tests {
         assert!(rig.car.grounded.iter().all(|g| *g));
         assert!(rig.rotation.rotate(Vec3::Y).y > 0.999);
         assert!(rig.position.x.abs() < 0.01 && rig.position.z.abs() < 0.01);
+    }
+
+    #[test]
+    fn a_strong_wind_from_the_side_pushes_a_tall_car_more_and_a_breeze_none() {
+        let drift = |kind: CarKind, wind_m_s: f32, at_m_s: f32| {
+            let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
+            rig.run(1.0, CarControls::default());
+            let goes = |rig: &mut Rig, seconds: f32| {
+                for _ in 0..(seconds / 0.1) as u32 {
+                    let throttle = ((at_m_s - rig.forward_speed()) * 0.5).clamp(0.0, 1.0);
+                    let controls = CarControls {
+                        throttle,
+                        ..CarControls::default()
+                    };
+                    rig.run(0.1, controls);
+                }
+            };
+            goes(&mut rig, 12.0);
+            let (was, heading) = (rig.position, rig.rotation);
+            rig.car.wind_m_s = Vec3::X * wind_m_s;
+            goes(&mut rig, 4.0);
+            assert!(rig.rotation.rotate(Vec3::Y).y > 0.97, "{kind:?} fell over");
+            (rig.position - was).dot(heading.rotate(Vec3::X))
+        };
+        assert_eq!(
+            drift(CarKind::Saloon, 5.0, 14.0),
+            drift(CarKind::Saloon, 0.0, 14.0)
+        );
+        let (low, tall) = (
+            drift(CarKind::Saloon, 20.0, 14.0),
+            drift(CarKind::Van, 20.0, 14.0),
+        );
+        assert!((0.1..6.0).contains(&low), "the saloon went {low} m aside");
+        assert!(
+            tall > low * 1.1 && tall < 15.0,
+            "a van {tall} m, a saloon {low} m"
+        );
+        let stands = drift(CarKind::Van, 20.0, 0.0);
+        assert!(stands.abs() < 0.2, "it went {stands} m as it stood");
     }
 
     #[test]

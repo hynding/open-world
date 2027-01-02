@@ -1,4 +1,4 @@
-//! Pigeons on the pavements round the eye: they peck about by benches, litter bins
+//! Pigeons and sparrows on the pavements round the eye: they peck about by benches, litter bins
 //! and picnic tables, and fly up when somebody comes at them.
 //!
 //! Nothing of them is sent. Which places have a flock follows from where they are, and
@@ -15,20 +15,13 @@ use ow_port_render::{
 use ow_session::NetId;
 use ow_wildlife::{
     FLOCK_SPREADS_M, Outdoors, Pigeon, PigeonWings, flock_flies_s, flock_size, pigeon,
-    pigeon_shy_m, pigeons_are_out,
+    pigeon_shy_m, pigeons_are_out, sparrow, sparrow_shy_m, sparrows_fly_s, sparrows_in_flock,
 };
 use std::collections::BTreeMap;
 
 /// How far from the eye they are drawn, in metres, and the most flocks at one time.
 pub(crate) const SEEN_WITHIN_M: f64 = 80.0;
 const FLOCKS_MOST: usize = 6;
-/// The share of the places they keep to that have a flock, and how far apart two are,
-/// in metres.
-const SHARE: f64 = 0.25;
-const APART_M: f64 = 22.0;
-/// How far from a bench or a bin the middle of its flock is, in metres, on the side away
-/// from the road.
-const BESIDE_M: f64 = 2.0;
 /// How often it is looked where there are some, in seconds, and how far the eye goes
 /// before it is again, in metres.
 const LOOKED_EVERY_S: f64 = 3.0;
@@ -37,8 +30,66 @@ const LOOKED_AFTER_M: f64 = 10.0;
 const LEVEL_WITHIN_M: f64 = 0.35;
 /// The nearest a bird on the ground lets anyone stand, in metres: it steps aside.
 const STEPS_ASIDE_M: f64 = 0.7;
-/// Mixed into the number of a place, so that it draws lots of its own.
-const SALT: u64 = 0x7069_6765_6f6e;
+
+/// How a bird is, by the seed of its flock, its number in it, the clock in seconds, and how long
+/// ago the flock was frightened, in seconds, with the compass direction to fly in, in radians.
+type BirdAt = fn(u64, u32, f64, Option<(f64, f64)>) -> Pigeon;
+
+/// What one kind of bird of the pavements does and looks like.
+#[derive(Debug)]
+pub(crate) struct Kind {
+    /// Mixed into the number of a place, so that each kind draws lots of its own.
+    salt: u64,
+    /// The share of the places they keep to that have a flock, and how far apart two are, in
+    /// metres.
+    share: f64,
+    apart_m: f64,
+    /// How far from a bench or a bin the middle of its flock is, in metres, on the side away
+    /// from the road.
+    beside_m: f64,
+    /// How large one is, as a share of a pigeon.
+    size: f32,
+    /// What they look like: each bird wears one of these.
+    coats: &'static [Coat],
+    /// Gives a colour of the coat to the bird with a lot of its own between 0 and 1.
+    painted: fn([f32; 3], f64) -> [f32; 3],
+    /// How many a flock has, how one of them is, how near one lets somebody come, in metres, and
+    /// how long a flock stays away, in seconds.
+    count: fn(u64) -> u32,
+    bird: BirdAt,
+    shy_m: fn(f64) -> f64,
+    flies_s: fn(u64) -> f64,
+}
+
+/// The pigeons.
+pub(crate) const PIGEONS: Kind = Kind {
+    salt: 0x7069_6765_6f6e,
+    share: 0.25,
+    apart_m: 22.0,
+    beside_m: 2.0,
+    size: 1.0,
+    coats: &[PIGEON],
+    painted,
+    count: flock_size,
+    bird: pigeon,
+    shy_m: pigeon_shy_m,
+    flies_s: flock_flies_s,
+};
+
+/// The house sparrows: they keep nearer to where people eat.
+pub(crate) const SPARROWS: Kind = Kind {
+    salt: 0x7370_6172_726f,
+    share: 0.3,
+    apart_m: 14.0,
+    beside_m: 1.1,
+    size: 0.47,
+    coats: &[COCK_SPARROW, HEN_SPARROW],
+    painted: |color, own| color.map(|channel| channel * (0.85 + own as f32 * 0.3)),
+    count: sparrows_in_flock,
+    bird: sparrow,
+    shy_m: sparrow_shy_m,
+    flies_s: sparrows_fly_s,
+};
 
 /// What a bird of this build looks like. The colours are linear.
 #[derive(Debug, Clone, Copy)]
@@ -62,6 +113,8 @@ pub(super) struct Coat {
     pub(super) neck_m: f32,
     /// How far it leans back when it stands, in radians.
     pub(super) upright_rad: f32,
+    /// How long its wings are, as a share of those of a pigeon.
+    pub(super) wings: f32,
 }
 
 const PIGEON: Coat = Coat {
@@ -78,6 +131,33 @@ const PIGEON: Coat = Coat {
     legs_m: 0.0,
     neck_m: 0.0,
     upright_rad: 0.0,
+    wings: 1.0,
+};
+/// A male has a grey crown, a black bib and a chestnut back, a female is brown all over.
+const COCK_SPARROW: Coat = Coat {
+    back: [0.2, 0.085, 0.035],
+    wing: [0.17, 0.08, 0.035],
+    breast: [0.42, 0.4, 0.36],
+    neck: [[0.02, 0.018, 0.016], [0.16, 0.05, 0.02]],
+    head: [0.17, 0.165, 0.155],
+    bars: [0.05, 0.03, 0.02],
+    tail: [0.06, 0.04, 0.028],
+    beak: [0.03, 0.03, 0.03],
+    feet: [0.3, 0.15, 0.1],
+    beak_m: -0.012,
+    legs_m: -0.012,
+    neck_m: -0.02,
+    upright_rad: 0.12,
+    wings: 0.85,
+};
+const HEN_SPARROW: Coat = Coat {
+    back: [0.17, 0.11, 0.06],
+    wing: [0.16, 0.1, 0.055],
+    breast: [0.38, 0.33, 0.25],
+    neck: [[0.34, 0.29, 0.21], [0.3, 0.25, 0.18]],
+    head: [0.19, 0.14, 0.085],
+    beak: [0.3, 0.22, 0.12],
+    ..COCK_SPARROW
 };
 /// How much lighter or darker than most each may be, and the share of them that are
 /// nearly white and nearly black.
@@ -116,9 +196,10 @@ struct Flock {
     rises: (f64, f64),
 }
 
-/// The pigeons round the eye.
-#[derive(Debug, Default)]
+/// The flocks of one kind round the eye.
+#[derive(Debug)]
 pub(crate) struct Pigeons {
+    kind: &'static Kind,
     flocks: Vec<Flock>,
     looked: Option<(DVec3, f64)>,
     /// When each flock that is in the air was frightened, in seconds.
@@ -132,26 +213,27 @@ pub(crate) struct Pigeons {
     rose: Vec<DVec3>,
 }
 
-/// The flock at a bench or a bin, if it has one: `faces_rad` is the compass direction
+/// The flock of a kind at a bench or a bin, if it has one: `faces_rad` is the compass direction
 /// across the road beside it, in radians.
 /// `ground_m` gives the height of what one stands on.
 fn flock_at(
+    kind: &Kind,
     place: Geodetic,
     faces_rad: f64,
     ground_m: &dyn Fn(Geodetic) -> Option<f64>,
 ) -> Option<Flock> {
     let whole = |degrees: f64| (degrees * 1e6).round() as i64 as u64;
     let number = whole(place.latitude_deg()) ^ whole(place.longitude_deg()).rotate_left(32);
-    let mut rng = SeededRng::new(number ^ SALT);
-    if rng.next_f64() >= SHARE {
+    let mut rng = SeededRng::new(number ^ kind.salt);
+    if rng.next_f64() >= kind.share {
         return None;
     }
     let seed = rng.next_u64();
     let frame = LocalFrame::at(place);
     let at = |east_m: f64, north_m: f64| {
         let (east_m, north_m) = (
-            east_m - faces_rad.sin() * BESIDE_M,
-            north_m - faces_rad.cos() * BESIDE_M,
+            east_m - faces_rad.sin() * kind.beside_m,
+            north_m - faces_rad.cos() * kind.beside_m,
         );
         let over = Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, 0.0, -north_m)));
         let height_m = ground_m(Geodetic {
@@ -425,7 +507,7 @@ fn push_spread(
     up_rad: f32,
     (coat, paint): (&Coat, &impl Fn([f32; 3]) -> [f32; 3]),
 ) {
-    let (span_m, deep_m) = WING_M;
+    let (span_m, deep_m) = (WING_M.0 * coat.wings, WING_M.1);
     let (light, bars) = (coat.wing, coat.bars);
     for side in [-1.0_f32, 1.0] {
         // The hand lags behind the arm.
@@ -475,6 +557,21 @@ fn push_spread(
 }
 
 impl Pigeons {
+    /// No flocks of a kind yet.
+    pub(crate) fn new(kind: &'static Kind) -> Self {
+        Self {
+            kind,
+            flocks: Vec::new(),
+            looked: None,
+            flew: BTreeMap::new(),
+            seen: (BTreeMap::new(), 0.0),
+            material: None,
+            drawn: None,
+            count: 0,
+            rose: Vec::new(),
+        }
+    }
+
     /// How many are drawn.
     pub(crate) fn count(&self) -> usize {
         self.count
@@ -499,7 +596,7 @@ impl Pigeons {
         self.looked = Some((eye, seconds));
         let mut found: Vec<Flock> = spots
             .into_iter()
-            .filter_map(|(place, faces_rad)| flock_at(place, faces_rad, ground_m))
+            .filter_map(|(place, faces_rad)| flock_at(self.kind, place, faces_rad, ground_m))
             .collect();
         // Of two side by side the same one always goes, wherever the eye is.
         found.sort_by_key(|flock| flock.seed);
@@ -507,7 +604,7 @@ impl Pigeons {
         for flock in found {
             if flocks
                 .iter()
-                .all(|other| other.at.distance(flock.at) > APART_M)
+                .all(|other| other.at.distance(flock.at) > self.kind.apart_m)
             {
                 flocks.push(flock);
             }
@@ -516,7 +613,7 @@ impl Pigeons {
         flocks.truncate(FLOCKS_MOST);
         self.flocks = flocks;
         self.flew
-            .retain(|seed, when| (0.0..flock_flies_s(*seed)).contains(&(seconds - *when)));
+            .retain(|seed, when| (0.0..(self.kind.flies_s)(*seed)).contains(&(seconds - *when)));
     }
 
     /// Has the flocks fly up that someone comes at: `who` is where everyone near is.
@@ -529,7 +626,7 @@ impl Pigeons {
             } else {
                 0.0
             };
-            let shy_m = pigeon_shy_m(speed_m_s) + FLOCK_SPREADS_M * 0.6;
+            let shy_m = (self.kind.shy_m)(speed_m_s) + FLOCK_SPREADS_M * 0.6;
             for flock in &self.flocks {
                 if flock.at.distance(*at) > shy_m || self.flew.contains_key(&flock.seed) {
                     continue;
@@ -563,7 +660,7 @@ impl Pigeons {
         }
         self.frighten(seconds, &who);
         self.flew
-            .retain(|seed, when| (0.0..flock_flies_s(*seed)).contains(&(seconds - *when)));
+            .retain(|seed, when| (0.0..(self.kind.flies_s)(*seed)).contains(&(seconds - *when)));
         let Some(first) = self.flocks.first() else {
             return;
         };
@@ -574,12 +671,13 @@ impl Pigeons {
             .collect();
         let mut mesh = MeshData::default();
         let mut count = 0;
+        let size = self.kind.size;
         for flock in &self.flocks {
             let home = middle.to_local(flock.at).as_vec3();
             let flew = self.flew.get(&flock.seed);
             let flew = flew.map(|when| (seconds - when, flock.open_rad));
-            for number in 0..flock_size(flock.seed) {
-                let bird = pigeon(flock.seed, number, seconds, flew);
+            for number in 0..(self.kind.count)(flock.seed) {
+                let bird = (self.kind.bird)(flock.seed, number, seconds, flew);
                 let (mut east, up, mut north) = bird.at_m;
                 if bird.wings == PigeonWings::Folded {
                     (east, north) = stepped_aside((east, north), home, &near);
@@ -588,15 +686,19 @@ impl Pigeons {
                 let (sin, cos) = (bird.heading_rad as f32).sin_cos();
                 let axes = Axes {
                     at: home + Vec3::new(east as f32, up as f32, -north as f32),
-                    ahead: Vec3::new(sin, 0.0, -cos),
-                    up: Vec3::Y,
-                    right: Vec3::new(cos, 0.0, sin),
+                    ahead: Vec3::new(sin, 0.0, -cos) * size,
+                    up: Vec3::Y * size,
+                    right: Vec3::new(cos, 0.0, sin) * size,
                 };
                 let own = SeededRng::new(flock.seed)
                     .fork(u64::from(number))
                     .next_f64();
-                let paint = |color: [f32; 3]| painted(color, own);
-                push_bird(&mut mesh, &axes, &bird, &PIGEON, paint);
+                let paint = |color: [f32; 3]| (self.kind.painted)(color, own);
+                let coats = self.kind.coats;
+                let Some(coat) = coats.get(number as usize % coats.len().max(1)) else {
+                    continue;
+                };
+                push_bird(&mut mesh, &axes, &bird, coat, paint);
                 count += 1;
             }
         }
@@ -705,7 +807,7 @@ mod tests {
     #[test]
     fn some_benches_have_a_flock_that_flies_up_when_someone_runs_at_it() {
         let mut ports = ClientPorts::null();
-        let mut pigeons = Pigeons::default();
+        let mut pigeons = Pigeons::new(&PIGEONS);
         let ground = |_: Geodetic| Some(20.1);
         let eye = benches()[0].0.to_ecef();
         assert!(pigeons.wants_a_look(eye, 0.0));
@@ -740,6 +842,29 @@ mod tests {
         };
         pigeons.update(&mut ports, &night, 31.0, Vec::new());
         assert_eq!(pigeons.count(), 0);
+    }
+
+    #[test]
+    fn sparrows_keep_to_places_of_their_own_and_are_small() {
+        let mut ports = ClientPorts::null();
+        let mut sparrows = Pigeons::new(&SPARROWS);
+        let eye = benches()[0].0.to_ecef();
+        sparrows.look(eye, 0.0, benches(), &|_| Some(20.1));
+        sparrows.update(&mut ports, &NOON, 0.0, Vec::new());
+        assert!(sparrows.count() >= FLOCKS_MOST * 3);
+        let places = |kind: &Kind| -> Vec<bool> {
+            let found = |(at, faces)| flock_at(kind, at, faces, &|_| Some(20.1)).is_some();
+            benches().into_iter().map(found).collect()
+        };
+        assert_ne!(places(&PIGEONS), places(&SPARROWS));
+        // Someone who walks at them has them gone.
+        let flock = sparrows.flocks[0];
+        for tick in 0..30 {
+            let off = DVec3::new(0.0, 0.0, 5.0 - f64::from(tick) * 0.15);
+            let who = vec![(NetId(1), flock.at + off)];
+            sparrows.update(&mut ports, &NOON, f64::from(tick) * 0.1, who);
+        }
+        assert!(sparrows.flew.contains_key(&flock.seed));
     }
 
     #[test]

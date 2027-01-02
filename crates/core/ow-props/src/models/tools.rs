@@ -186,6 +186,78 @@ pub(crate) fn slingshot(it: &mut Solid, color: Color) {
     );
 }
 
+pub(crate) fn bow(it: &mut Solid, color: Color) {
+    let limb = |up: f32| {
+        [
+            at(0.0, up * 0.07, -0.09),
+            at(0.0, up * 0.25, -0.1),
+            at(0.0, up * 0.45, -0.04),
+            at(0.0, up * 0.58, 0.05),
+            at(0.0, up * 0.64, 0.11),
+        ]
+    };
+    it.bevelled(at(0.0, 0.0, -0.085), at(0.04, 0.2, 0.05), 0.008, RUBBER);
+    for up in [-1.0, 1.0] {
+        it.pipe(&limb(up), 0.011, 8, color);
+    }
+    let string = [at(0.0, -0.64, 0.11), at(0.0, 0.64, 0.11)];
+    it.pipe(&string, 0.002, 5, [0.7, 0.68, 0.6, 1.0]);
+}
+
+pub(crate) fn arrow(it: &mut Solid, color: Color) {
+    let shaft = [at(0.0, 0.0, -0.33), at(0.0, 0.0, 0.37)];
+    it.pipe(&shaft, 0.004, 8, color);
+    it.pipe(&[at(0.0, 0.0, -0.37), at(0.0, 0.0, -0.33)], 0.0055, 8, IRON);
+    for turn in [0.0_f32, 2.094, 4.189] {
+        let (sin, cos) = turn.sin_cos();
+        let out = at(sin * 0.013, cos * 0.013, 0.31);
+        let wide = at(0.002 + sin.abs() * 0.016, 0.002 + cos.abs() * 0.016, 0.08);
+        it.bevelled(out, wide, 0.0005, [0.8, 0.25, 0.1, 1.0]);
+    }
+}
+
+pub(crate) fn pepper_spray(it: &mut Solid, color: Color) {
+    it.turned(
+        (at(0.0, -0.08, 0.0), Vec3::Y),
+        &[(0.0, 0.019), (0.004, 0.022), (0.1, 0.022), (0.115, 0.014)],
+        14,
+        color,
+    );
+    it.band(
+        (at(0.0, -0.045, 0.0), Vec3::Y),
+        ((0.0, 0.0225), (0.045, 0.0225)),
+        14,
+        [0.75, 0.72, 0.68, 1.0],
+    );
+    it.bevelled(at(0.0, 0.055, 0.0), at(0.03, 0.045, 0.034), 0.005, RUBBER);
+    it.bevelled(
+        at(0.0, 0.07, -0.018),
+        at(0.01, 0.01, 0.012),
+        0.002,
+        [0.6, 0.1, 0.05, 1.0],
+    );
+}
+
+pub(crate) fn handcuffs(it: &mut Solid, color: Color) {
+    const AROUND: usize = 16;
+    for side in [-1.0_f32, 1.0] {
+        let ring: Vec<Vec3> = (0..=AROUND)
+            .map(|step| {
+                let turn = std::f32::consts::TAU * step as f32 / AROUND as f32;
+                at(side * 0.06 + turn.sin() * 0.034, 0.0, turn.cos() * 0.039)
+            })
+            .collect();
+        it.pipe(&ring, 0.005, 8, color);
+        it.bevelled(
+            at(side * 0.024, 0.0, 0.0),
+            at(0.014, 0.016, 0.026),
+            0.003,
+            color,
+        );
+    }
+    it.pipe(&[at(-0.018, 0.0, 0.0), at(0.018, 0.0, 0.0)], 0.004, 6, IRON);
+}
+
 /// The grip of something fired, with a guard before it, below `under` and at `z`.
 fn trigger_grip(it: &mut Solid, under: f32, z: f32) {
     it.placed(
@@ -583,4 +655,40 @@ pub(crate) fn line_launcher(it: &mut Solid, color: Color) {
     it.bevelled(at(0.0, 0.04, 0.24), at(0.03, 0.08, 0.16), 0.01, RUBBER);
     it.bevelled(at(0.0, 0.086, 0.02), at(0.014, 0.02, 0.08), 0.003, IRON);
     trigger_grip(it, 0.022, 0.13);
+}
+
+/// Lies flat, with the side that one looks at up.
+pub(crate) fn shot_hole(it: &mut Solid, color: Color) {
+    const DARK: Color = [0.006, 0.006, 0.006, 1.0];
+    it.turned(
+        (at(0.0, 0.0, 0.0), Vec3::Y),
+        &[(0.0, 0.0165), (0.0015, 0.0165)],
+        9,
+        DARK,
+    );
+    // The rim stands up in torn points, some longer than others.
+    const POINTS: usize = 9;
+    let on = |turn: f32, out: f32, up: f32| {
+        let (sin, cos) = (turn * std::f32::consts::TAU / POINTS as f32).sin_cos();
+        at(sin * out, up, cos * out)
+    };
+    for (point, reach) in [
+        0.025, 0.0205, 0.023, 0.0195, 0.025, 0.021, 0.024, 0.02, 0.025,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let turn = point as f32;
+        let tip = on(turn + 0.5, reach, 0.0);
+        let (left, right) = (on(turn, 0.014, 0.0), on(turn + 1.0, 0.014, 0.0));
+        let (high_left, high_right) = (
+            on(turn, 0.0155, 0.007 * reach / 0.025),
+            on(turn + 1.0, 0.0155, 0.004),
+        );
+        it.face(
+            &[high_left, high_right, tip],
+            shade(color, 0.85 + 0.3 * (turn % 2.0)),
+        );
+        it.face(&[left, right, high_right, high_left], shade(color, 0.5));
+    }
 }

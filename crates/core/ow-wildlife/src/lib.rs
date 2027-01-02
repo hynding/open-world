@@ -8,7 +8,8 @@
 //! machine.
 //!
 //! [`pigeon`] says how the birds of a flock on the pavement walk about and fly up when
-//! somebody comes, and [`squirrel`] how one looks for nuts and runs up its
+//! somebody comes, [`sparrow`] the same of sparrows, [`tern`] how terns dive into the surf, and
+//! [`squirrel`] how one looks for nuts and runs up its
 //! tree, and [`sanderling`] how waders run after the waves, and [`percher`] how gulls,
 //! cormorants, pelicans and herons rest on posts by the water. As with [`Small`] animals nothing
 //! of them is sent.
@@ -43,8 +44,10 @@ mod sanderling;
 mod shoal;
 mod skunk;
 mod snake;
+mod sparrow;
 mod species;
 mod squirrel;
+mod tern;
 mod territory;
 
 pub use bay::{Afloat, BayKind, opens_m};
@@ -76,6 +79,8 @@ pub use sanderling::{
 pub use shoal::{SHOAL_DEPTH_M, Shoal, shoals_near};
 pub use skunk::SkunkRules;
 pub use snake::{Snake, SnakeMood, SnakeRules};
+pub use sparrow::{sparrow, sparrow_shy_m, sparrows_fly_s, sparrows_in_flock};
 pub use species::{Habitat, Species, WildlifeRules};
 pub use squirrel::{Squirrel, squirrel, squirrel_hides_s, squirrel_shy_m, squirrels_are_out};
+pub use tern::{TERNS_ROAM_M, Tern, tern, terns_are_out, terns_in_band};
 pub use territory::{Stand, TerritoryRules};
