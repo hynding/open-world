@@ -4,12 +4,15 @@ use ow_rules::rule_struct;
 use std::f64::consts::TAU;
 
 rule_struct! {
-    /// How fire crews close off the place they work at.
+    /// How crews close off the place they work at.
     pub struct CordonRules under "cordon" {
         /// 1 has crews put tape up; 0 has them leave everything open.
         enabled: 1.0,
         /// How far from the middle of it the tape runs, in metres.
         radius_m: 12.0,
+        /// The same round somebody who lies in the street while an ambulance is with them, in
+        /// metres; 0 for no tape there.
+        ambulance_radius_m: 7.0,
         /// How long it takes to put up one length of tape, in seconds.
         puts_up_s: 0.5,
         /// How far before the tape a driver stops, in metres.

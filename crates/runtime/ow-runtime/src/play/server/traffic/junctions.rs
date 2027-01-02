@@ -3,19 +3,22 @@
 
 use super::super::supply::Grid;
 use super::director::{Directed, MOST_DIRECTED, Told};
+use super::left_lanes::{End, lay_left_lanes};
 use super::lefts::left_gap_s;
+use super::timing::{LightsNow, Lit};
 use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar, Way};
 use crate::play::GroundTiles;
 use crate::play::lamps::{Shows, lamp_color};
 use crate::spawn_replicated;
-use ow_built::{BuiltTile, RoadMark};
+use ow_built::{BuiltTile, LeftLane, RoadMark, Ways};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, Quarter, TileId};
 use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::{Appearance, StandIn};
 use ow_traffic::{
-    Arm, Control, Lamp, Movement, RoadClass, SignalFaultRules, TrafficRules, controls, place_on,
+    Arm, Control, Lamp, Movement, RoadClass, SignalFaultRules, TrafficRules, controls, length_of,
+    place_on,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
@@ -119,11 +122,19 @@ pub(in crate::play::server) struct Stop {
     middle: DVec3,
     /// The quarter its power comes from.
     quarter: Quarter,
-    control: Control,
+    pub(super) control: Control,
     /// How far from the middle the stop line is, in metres.
     pub(super) back_m: f64,
     /// The roundabout it leads onto, if it does.
     pub(super) ring: Option<Ring>,
+    /// Which ways cars may go on from it, and from where they turn left.
+    pub(super) ways: Ways,
+    pub(super) left: LeftLane,
+    /// How far left of the middle of the road there is room for whoever waits there to turn
+    /// left, in metres: those who come the other way go by beyond it.
+    pub(super) faces_m: f64,
+    /// How its lights are run, if it has any.
+    pub(super) lit: Lit,
 }
 
 impl Stop {
@@ -156,33 +167,6 @@ impl Stop {
     pub(in crate::play::server) fn has_lights(&self) -> bool {
         matches!(self.control, Control::Lights(_))
     }
-
-    /// What the light shows the cars that come to this stop, if there is
-    /// one.
-    pub(in crate::play::server) fn lamp(&self, rules: &TrafficRules, seconds: f64) -> Option<Lamp> {
-        match self.control {
-            Control::Lights(group) => Some(rules.lamp(group, seconds, self.offset_s(rules))),
-            _ => None,
-        }
-    }
-
-    /// How long the cars that come to this stop still have red, in
-    /// seconds, if there are lights.
-    pub(in crate::play::server) fn red_left_s(
-        &self,
-        rules: &TrafficRules,
-        seconds: f64,
-    ) -> Option<f64> {
-        match self.control {
-            Control::Lights(group) => Some(rules.red_left_s(group, seconds, self.offset_s(rules))),
-            _ => None,
-        }
-    }
-
-    /// How far this junction's lights are ahead of the clock, in seconds.
-    fn offset_s(&self, rules: &TrafficRules) -> f64 {
-        (self.junction % 1_024) as f64 / 1_024.0 * rules.light_cycle_s
-    }
 }
 
 /// Which traffic lights do not run the junctions they stand at.
@@ -211,7 +195,6 @@ impl Dark {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Light {
     stop: Stop,
-    group: u8,
     place: Geodetic,
     /// The compass direction it faces, in radians.
     heading_rad: f64,
@@ -220,19 +203,18 @@ pub(super) struct Light {
 }
 
 impl Light {
-    /// What it shows at a time in seconds. People may set off while the cars whose way they
-    /// cross have red for long enough: those that come to this light, or, while these go, the
-    /// ones of the road across.
-    fn shows(&self, rules: &TrafficRules, seconds: f64) -> Shows {
-        let offset_s = self.stop.offset_s(rules);
-        let lamp = rules.lamp(self.group, seconds, offset_s);
-        let crossed = match lamp {
-            Lamp::Red => self.group,
-            Lamp::Yellow | Lamp::Green => (self.group + 1) % 2,
+    /// What it shows at a moment. People may set off while the cars whose way they cross have
+    /// red for long enough: those that come to this light, or, while these go, the ones of the
+    /// road across.
+    fn shows(&self, now: &LightsNow) -> Shows {
+        let lamp = self.stop.lamp(now);
+        let left_s = match lamp {
+            Some(Lamp::Red) => self.stop.walk_left_s(now),
+            Some(Lamp::Green) => self.stop.walk_beside_s(now),
+            _ => None,
         };
-        let walk = lamp != Lamp::Yellow
-            && rules.red_left_s(crossed, seconds, offset_s) > WALK_ENDS_BEFORE_S;
-        Shows::new(Some(lamp), walk)
+        let walk = left_s.is_some_and(|left_s| left_s > WALK_ENDS_BEFORE_S);
+        Shows::new(lamp, walk).with_arrow(self.stop.arrow(now))
     }
 }
 
@@ -316,11 +298,10 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
             (point.point.longitude_deg * 1.0e6).round() as i64,
         )
     };
-    /// Road ends that share a point, with the width of each road and
-    /// whether its cars come to the point and leave by it.
+    /// Road ends that share a point.
     #[derive(Default)]
     struct Meeting {
-        ends: Vec<(RoadEnd, Arm, f64, (bool, bool))>,
+        ends: Vec<End>,
         /// The widest road that goes straight through here, in metres.
         through_m: f64,
         /// The roundabout it is on, with how wide the road round it is, in metres.
@@ -343,7 +324,7 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
                 (local.x, -local.z)
             })
             .collect();
-        let length_m = ow_traffic::length_of(&line);
+        let length_m = length_of(&line);
         let last = road.points.len().saturating_sub(1);
         for (index, point) in road.points.iter().enumerate() {
             let meeting = meetings.entry(key(point)).or_default();
@@ -365,34 +346,35 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
             let Some((_, heading_rad)) = place_on(&line, along_m, !at_end, 0.0) else {
                 continue;
             };
-            meeting.ends.push((
-                (number, at_end),
-                Arm { heading_rad, class },
-                f64::from(road.width_m),
-                if road.goes_one_way() {
-                    (at_end, !at_end)
-                } else {
-                    (true, true)
-                },
-            ));
+            let is_one_way = road.goes_one_way();
+            meeting.ends.push(End {
+                end: (number, at_end),
+                arm: Arm { heading_rad, class },
+                width_m: f64::from(road.width_m),
+                length_m,
+                comes: !is_one_way || at_end,
+                leaves: !is_one_way || !at_end,
+            });
         }
     }
     let mut stops = BTreeMap::new();
     for ((latitude, longitude), mut meeting) in meetings {
         if meeting.ring.is_some() {
             // Whoever is on a roundabout has nothing to stop for.
-            meeting.ends.retain(|((number, _), ..)| {
+            meeting.ends.retain(|end| {
                 tile.roads
-                    .get(*number)
+                    .get(end.end.0)
                     .is_some_and(|road| road.round.is_none())
             });
         }
-        let arms: Vec<Arm> = meeting.ends.iter().map(|(_, arm, ..)| *arm).collect();
+        let arms: Vec<Arm> = meeting.ends.iter().map(|end| end.arm).collect();
         if arms.iter().all(|arm| arm.class == RoadClass::Motorway) {
             // Nobody stops on a motorway: ramps run into it.
             continue;
         }
-        let ways: Vec<(bool, bool)> = meeting.ends.iter().map(|(.., ways)| *ways).collect();
+        let ways: Vec<(bool, bool)> = (meeting.ends.iter())
+            .map(|end| (end.comes, end.leaves))
+            .collect();
         if meeting.ring.is_none() && meeting.through_m == 0.0 && nobody_crosses(&ways) {
             continue;
         }
@@ -411,27 +393,34 @@ pub(in crate::play::server) fn stops_of(tile: &BuiltTile) -> BTreeMap<RoadEnd, S
         let junction = ow_math::SeededRng::new(latitude as u64)
             .fork(longitude as u64)
             .next_u64();
-        for (index, (end, ..)) in meeting.ends.iter().enumerate() {
+        let mut met: Vec<Stop> = Vec::new();
+        for (index, control) in run.iter().enumerate() {
             let widest_m = meeting
                 .ends
                 .iter()
                 .enumerate()
                 .filter(|(other, _)| *other != index)
-                .map(|(_, (_, _, width_m, _))| *width_m)
+                .map(|(_, end)| end.width_m)
                 .fold(meeting.through_m, f64::max);
             let widest_m = meeting.ring.map_or(widest_m, |(_, wide_m)| wide_m);
-            stops.insert(
-                *end,
-                Stop {
-                    junction,
-                    middle,
-                    quarter,
-                    control: run[index],
-                    back_m: widest_m * 0.5 + CROSSWALK_M,
-                    ring: meeting.ring.map(|(ring, _)| ring),
-                },
-            );
+            met.push(Stop {
+                junction,
+                middle,
+                quarter,
+                control: *control,
+                back_m: widest_m * 0.5 + CROSSWALK_M,
+                ring: meeting.ring.map(|(ring, _)| ring),
+                ways: Ways::default(),
+                left: LeftLane::Shared,
+                faces_m: 0.0,
+                lit: Lit::default(),
+            });
         }
+        if met.iter().any(Stop::has_lights) {
+            let road = |number: usize| tile.roads.get(number);
+            lay_left_lanes(&mut met, &meeting.ends, road, (tile.id, middle));
+        }
+        stops.extend(meeting.ends.iter().map(|end| end.end).zip(met));
     }
     stops
 }
@@ -462,6 +451,8 @@ pub(crate) fn road_marks(tile: &BuiltTile) -> Vec<RoadMark> {
             back_m: stop.back_m,
             crossing: stop.has_lights(),
             gives_way: stop.control == Control::Round,
+            ways: stop.ways,
+            left: stop.left,
         })
         .collect()
 }
@@ -475,15 +466,14 @@ pub(super) fn light_for(
     forward: bool,
     width_m: f64,
 ) -> Option<Light> {
-    let Control::Lights(group) = stop.control else {
+    if !stop.has_lights() {
         return None;
-    };
+    }
     let left_m = (stop.back_m - LIGHT_PAST_M).clamp(0.0, length_m);
     let along_m = if forward { length_m - left_m } else { left_m };
     let ((east, north), heading) = place_on(line, along_m, forward, width_m * 0.5 + LIGHT_ASIDE_M)?;
     Some(Light {
         stop: *stop,
-        group,
         place: Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north))),
         heading_rad: heading + PI,
         shown: None,
@@ -895,12 +885,13 @@ impl Junctions {
         })
     }
 
-    /// Whether someone from the road across is still crossing a junction
-    /// with lights.
-    fn is_not_clear(&self, stop: &Stop) -> bool {
-        self.crossing
-            .get(&stop.junction)
-            .is_some_and(|cars| cars.iter().any(|other| other.control != stop.control))
+    /// Whether someone from the road across is still crossing a junction with lights, or
+    /// somebody who has begun to turn left across the way that `goes` leads.
+    fn is_not_clear(&self, stop: &Stop, goes: Movement) -> bool {
+        self.crossing_of(stop.junction).any(|other| {
+            other.control != stop.control
+                || (other.turns_in && in_each_others_way(Some(goes), other.goes))
+        })
     }
 
     /// Whether a car coming to `stop` in the direction `heading_rad` may
@@ -1001,10 +992,14 @@ impl Junctions {
         (id, goes): (u64, Option<Movement>),
         gap_s: f64,
         players: &[(DVec3, f64)],
+        now: &LightsNow,
     ) -> bool {
         let coming = self.coming.get(&stop.junction).into_iter().flatten();
-        let mut across = coming
-            .filter(|other| other.control != stop.control && in_each_others_way(goes, other.goes));
+        // Those from the other way may have an arrow to turn left while it is red here.
+        let lefts_go = stop.lefts_go(now);
+        let mut across = coming.filter(|other| {
+            (other.control != stop.control || lefts_go) && in_each_others_way(goes, other.goes)
+        });
         !self.is_taken(stop.junction, id, goes)
             && !Self::player_comes(stop, gap_s, players)
             && !across.any(|other| {
@@ -1106,11 +1101,11 @@ pub(super) fn order(
     stop: &Stop,
     front_m: f64,
     goes: Movement,
-    rules: &TrafficRules,
-    seconds: f64,
+    now: &LightsNow,
     junctions: &Junctions,
     players: &[(DVec3, f64)],
 ) -> Order {
+    let rules = &now.rules;
     let way = Way::of(ow_math::wrap_angle(goes.to_rad - goes.from_rad));
     if rules.junctions <= 0.0 || car.let_go || front_m > MINDS_WITHIN_M {
         return Order::Go;
@@ -1165,8 +1160,11 @@ pub(super) fn order(
     match stop.control {
         Control::Free if blocked(false) || lets_round || lets_in => Order::Stop,
         Control::Free => Order::Go,
-        Control::Lights(group) => {
-            let lamp = rules.lamp(group, seconds, stop.offset_s(rules));
+        Control::Lights(_) => {
+            let lamp = stop.lamp_for(left, now).unwrap_or(Lamp::Red);
+            // Nobody comes the other way while the arrow is green.
+            let has_arrow = left && stop.arrow(now) == Some(Lamp::Green);
+            let blocked = |ending: bool| !has_arrow && blocked(ending);
             let speed_m_s = car.driver.speed_m_s;
             let waited_to_turn =
                 left && lamp == Lamp::Yellow && front_m < FIRST_WITHIN_M && !blocked(true);
@@ -1174,13 +1172,13 @@ pub(super) fn order(
             let waits = lamp == Lamp::Green
                 && front_m > 0.0
                 && speed_m_s < SETTING_OFF_M_S
-                && junctions.is_not_clear(stop);
+                && junctions.is_not_clear(stop, goes);
             let turns_on_red = way == Way::Right
                 && lamp == Lamp::Red
                 && rules.right_on_red > 0.5
                 && car.waited_s >= STOPS_FOR_RED_S
                 && is_first(car, front_m)
-                && junctions.may_turn_right(stop, who, gap_s, players);
+                && junctions.may_turn_right(stop, who, gap_s, players, now);
             if turns_on_red {
                 Order::LetGo
             } else if stops || waits || (lamp == Lamp::Green && (blocked(false) || lets_round)) {
@@ -1276,7 +1274,7 @@ impl Traffic {
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) {
-        let rules = self.rules;
+        let (rules, now) = (self.rules, self.lights_at(seconds));
         let with_bodies = physics.capabilities().collisions;
         let mut up = 0;
         for light in self.lights.values_mut().flatten() {
@@ -1286,14 +1284,15 @@ impl Traffic {
                 .map(|player| player.distance(at))
                 .fold(f64::MAX, f64::min);
             let is_directed = self.dark.directed.contains(&Some(light.stop.junction));
+            let arrow = light.stop.arrow(&now).map(|_| Lamp::Red);
             let shows = if is_directed || !self.dark.grid.is_on_in(light.stop.quarter) {
-                Shows::default()
+                Shows::default().with_arrow(arrow)
             } else if let Some((_, faults)) =
                 self.dark.fails.filter(|_| self.dark.is_at(&light.stop))
             {
-                Shows::new(faults.flashes(seconds), false)
+                Shows::new(faults.flashes(seconds), false).with_arrow(arrow)
             } else {
-                light.shows(&rules, seconds)
+                light.shows(&now)
             };
             match &mut light.shown {
                 Some(_) if away_m > LIGHT_WITHIN_M.1 || rules.junctions <= 0.0 => {
@@ -1391,6 +1390,7 @@ fn post_body(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_traffic::SignalPlan;
     use std::f64::consts::FRAC_PI_2;
 
     /// A place this far east and north of a crossing, in metres.
@@ -1426,37 +1426,57 @@ mod tests {
 
     #[test]
     fn people_are_told_to_walk_only_while_the_cars_they_cross_have_red_for_long() {
-        let rules = TrafficRules::default();
-        let stop = Stop {
+        let stop = |group: u8| Stop {
             junction: 77,
             middle: DVec3::ZERO,
             quarter: Quarter::at(Geodetic::new(0.0, 0.0, 0.0)),
-            control: Control::Lights(0),
+            control: Control::Lights(group),
             back_m: 9.0,
             ring: None,
+            ways: Ways::default(),
+            left: LeftLane::Shared,
+            faces_m: 1.2,
+            lit: Lit {
+                site: ow_traffic::SignalSite {
+                    lefts: [true, false],
+                    ..Default::default()
+                },
+                has_arrow: group == 0,
+                goes_with_lefts: false,
+            },
         };
-        for group in [0, 1] {
+        let plans = [SignalPlan::Quiet, SignalPlan::Usual, SignalPlan::Busy];
+        for (plan, group) in plans.into_iter().flat_map(|plan| [(plan, 0), (plan, 1)]) {
             let light = Light {
-                stop,
-                group,
+                stop: stop(group),
                 place: place(0.0, 0.0),
                 heading_rad: 0.0,
                 shown: None,
             };
+            let mut now = LightsNow {
+                rules: TrafficRules::default(),
+                signals: ow_traffic::Signals::default(),
+                seconds: 0.0,
+            };
+            now.signals.go_over_to(plan, 0.0, &now.rules);
             let mut walks = [0; 3];
-            for tenth in 0..(rules.light_cycle_s * 10.0) as u32 {
-                let seconds = f64::from(tenth) * 0.1;
-                let shows = light.shows(&rules, seconds);
-                let lamp = shows.lamp.unwrap();
+            for _ in 0..(now.round_s() * 10.0) as u32 {
+                now = now.later(0.1);
+                let shows = light.shows(&now);
+                assert_eq!(shows.arrow.is_some(), group == 0);
                 if !shows.walk {
                     continue;
                 }
+                let lamp = shows.lamp.unwrap();
                 walks[lamp as usize] += 1;
-                let crossed = if lamp == Lamp::Red { group } else { 1 - group };
-                let red_left_s = rules.red_left_s(crossed, seconds, stop.offset_s(&rules));
-                assert!(red_left_s > WALK_ENDS_BEFORE_S);
+                let left_s = match lamp {
+                    Lamp::Red => light.stop.walk_left_s(&now),
+                    _ => light.stop.walk_beside_s(&now),
+                };
+                assert!(left_s.unwrap() > WALK_ENDS_BEFORE_S);
+                assert_ne!(shows.arrow, Some(Lamp::Green));
             }
-            // Either road can be crossed for some seconds of each cycle.
+            // Either road can be crossed for some seconds of each round.
             let [red, yellow, green] = walks;
             assert!(red > 50 && yellow == 0 && green > 50, "{walks:?}");
         }

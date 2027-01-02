@@ -34,6 +34,8 @@ const TOO_NEAR_M: f64 = 120.0;
 /// to turn left anywhere else, and to turn right, in milliseconds.
 const ACROSS_MS: u32 = 9_000;
 const LEFT_MS: u32 = 4_000;
+/// The same where they have a lane and a green arrow for it.
+const BY_ARROW_MS: u32 = 6_000;
 const RIGHT_MS: u32 = 2_000;
 /// How long it takes to get over into the lane beside, in milliseconds.
 const LANE_OVER_MS: u32 = 4_000;
@@ -140,6 +142,7 @@ fn turn_ms(way: Way, stop: Option<Stop>) -> u32 {
     match way {
         Way::On => 0,
         Way::Right => RIGHT_MS,
+        Way::Left if stop.is_some_and(|stop| stop.lit.has_arrow) => BY_ARROW_MS,
         Way::Left if stop.is_some() => ACROSS_MS,
         Way::Left => LEFT_MS,
     }
@@ -387,7 +390,7 @@ impl Lane {
     /// beside it.
     pub(super) fn may_turn(&self, way: Way) -> bool {
         match way {
-            Way::On => true,
+            Way::On => !self.is_for_lefts,
             Way::Left => self.index == 0,
             Way::Right => self.index + 1 == self.of,
         }

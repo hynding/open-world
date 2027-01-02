@@ -372,7 +372,7 @@ pub use hillside::{HillsideReport, check_hillside};
 pub use hitch::{HitchReport, check_hitch};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
-pub use hurt::{DeathReport, HurtReport, check_death, check_hurt, check_ways_on};
+pub use hurt::{DeathReport, HurtReport, check_death, check_hurt, check_tape, check_ways_on};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
 pub use indoors::{IndoorsReport, check_indoors};
@@ -380,7 +380,7 @@ pub use inspect::{InspectReport, check_inspect};
 pub use jet::{JetReport, check_jet};
 pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use jobs::{JobsReport, check_jobs};
-pub use junctions::{JunctionReport, check_junctions};
+pub use junctions::{JunctionReport, check_junctions, check_left_lanes};
 pub use kerb::{KerbReport, check_kerb};
 pub use kinds::{KindDrive, KindsReport, check_car_kinds};
 pub use knock::{KnockReport, check_knock};
@@ -859,6 +859,8 @@ pub(super) struct Coast {
     has_gardens: bool,
     /// Whether four roads with junctions of every kind lie to the north.
     crossroads: bool,
+    /// Whether two streets wide enough for a lane to turn left from cross north of the start.
+    left_lanes: bool,
     /// How far from its middle the road round the roundabout to the north runs, in metres, if
     /// there is one, with a street to each side of it.
     roundabout_m: Option<f64>,
@@ -894,6 +896,10 @@ fn is_in_the_way_west(hole: &ow_built::Pothole) -> bool {
     const ON_M: std::ops::Range<f64> = 40.0..80.0;
     hole.left_m > 1.0 && ON_M.contains(&(STREET_REACH_M - hole.along_m))
 }
+
+/// A straight road: its kind, its width in metres, and where it begins and ends, in metres east
+/// and north of the start.
+type Straight = (RoadKind, f32, (f64, f64), (f64, f64));
 
 impl Coast {
     fn new() -> Result<Self, String> {
@@ -972,6 +978,7 @@ impl Coast {
             hangar_north_m: None,
             mole_north_m: None,
             crossroads: false,
+            left_lanes: false,
             roundabout_m: None,
             is_rough: false,
             rough_kind: RoadKind::Residential,
@@ -1129,6 +1136,13 @@ impl Coast {
         Ok(coast)
     }
 
+    /// The coast with two streets that cross at lights and have a lane for turning left there.
+    fn with_left_lanes() -> Result<Self, String> {
+        let mut coast = Self::new()?;
+        coast.left_lanes = true;
+        Ok(coast)
+    }
+
     /// The coast with a roundabout whose road runs `radius_m` metres from its middle, and four
     /// streets that lead to it.
     fn with_roundabout(radius_m: f64) -> Result<Self, String> {
@@ -1201,7 +1215,7 @@ impl Coast {
         // Metres east and north of the start.
         let (side, lit) = ((-80.0, 60.0), (40.0, 60.0));
         let (middle, back) = ((-80.0, 140.0), (40.0, 140.0));
-        [
+        self.straight_roads(&[
             (Major, 14.0, (-200.0, 60.0), side),
             (Major, 14.0, side, lit),
             (Major, 14.0, lit, (200.0, 60.0)),
@@ -1212,27 +1226,46 @@ impl Coast {
             (Residential, 7.0, middle, (-80.0, 220.0)),
             (Residential, 7.0, (-160.0, 140.0), middle),
             (Residential, 7.0, middle, back),
-        ]
-        .into_iter()
-        .map(|(kind, width_m, from, to)| Road {
-            points: [from, to]
-                .into_iter()
-                .map(|(east_m, north_m)| {
-                    let at = self.place(east_m, north_m);
-                    RoadPoint {
-                        point: GeoPoint::new(
-                            at.longitude_rad.to_degrees(),
-                            at.latitude_rad.to_degrees(),
-                        ),
-                        height_m: coast_height_m(north_m) as f32,
-                    }
-                })
-                .collect(),
-            width_m,
-            kind,
-            ..Road::default()
-        })
-        .collect()
+        ])
+    }
+
+    /// The two streets with lanes for turning left, cut where they cross.
+    fn wide_streets(&self) -> Vec<Road> {
+        use RoadKind::Minor;
+        // Metres east and north of the start.
+        let lit = (20.0, 110.0);
+        self.straight_roads(&[
+            (Minor, 10.5, (-190.0, 110.0), lit),
+            (Minor, 10.5, lit, (210.0, 110.0)),
+            (Minor, 9.0, (20.0, 5.0), lit),
+            (Minor, 9.0, lit, (20.0, 215.0)),
+        ])
+    }
+
+    /// Roads that run straight from one place to another, in metres east and north of the
+    /// start, each with its kind and its width in metres.
+    fn straight_roads(&self, roads: &[Straight]) -> Vec<Road> {
+        roads
+            .iter()
+            .map(|&(kind, width_m, from, to)| Road {
+                points: [from, to]
+                    .into_iter()
+                    .map(|(east_m, north_m)| {
+                        let at = self.place(east_m, north_m);
+                        RoadPoint {
+                            point: GeoPoint::new(
+                                at.longitude_rad.to_degrees(),
+                                at.latitude_rad.to_degrees(),
+                            ),
+                            height_m: coast_height_m(north_m) as f32,
+                        }
+                    })
+                    .collect(),
+                width_m,
+                kind,
+                ..Road::default()
+            })
+            .collect()
     }
 
     /// A road running north just west of the car's way, short enough to
@@ -2129,6 +2162,11 @@ impl Coast {
         {
             things.roads.extend(self.crossing_roads());
         }
+        if self.left_lanes
+            && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
+        {
+            things.roads.extend(self.wide_streets());
+        }
         if let Some(radius_m) = self.roundabout_m
             && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
         {
@@ -2349,6 +2387,8 @@ struct Shared {
     swing_seats: Vec<ow_math::DVec3>,
     /// Where every car in traffic is: every car but the player's own.
     traffic: Vec<Geodetic>,
+    /// Where the motorcycles and bicycles among them are.
+    on_two_wheels: Vec<Geodetic>,
     /// The cars that signal a turn: whether to the right, and how each stands.
     signalling: std::collections::BTreeMap<ow_session::NetId, (bool, ow_math::Transform)>,
     /// The lowest point of every car and bus drawn, right under its middle.
@@ -2653,6 +2693,19 @@ impl ClientModule for Scripted {
             })
             .map(|entity| Geodetic::from_ecef(entity.transform.translation))
             .collect();
+        let entities = context.snapshot.entities.iter();
+        shared.on_two_wheels = entities
+            .filter(|entity| {
+                matches!(
+                    entity.appearance,
+                    Appearance::Figure {
+                        kind: StandIn::Bike,
+                        ..
+                    }
+                )
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
     }
 }
 
@@ -2893,6 +2946,18 @@ impl Session {
             .traffic
             .iter()
             .filter(|place| !is_one_of(&parked, place))
+            .map(|place| {
+                let local = self.frame.to_local(place.to_ecef());
+                (local.x, -local.z)
+            })
+            .collect()
+    }
+
+    /// Where every motorcycle and bicycle is, in the same way.
+    fn on_two_wheels(&self) -> Vec<(f64, f64)> {
+        let shared = lock(&self.shared);
+        let places = shared.on_two_wheels.iter();
+        places
             .map(|place| {
                 let local = self.frame.to_local(place.to_ecef());
                 (local.x, -local.z)

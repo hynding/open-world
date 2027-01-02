@@ -16,6 +16,7 @@ use crate::mesh::{
 use crate::rings::add_rings;
 use crate::steps::add_flights;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, Road, RoadKind, Roof};
+use crate::turn_lanes::{LeftLane, Pocket, Ways, arrow, arrows_at, lanes_at};
 use crate::verge::{add_pits, add_verge, verge_beside_m};
 use crate::worn::{ROUND_COVER_M, covers_along, gutters, seed_of, worn};
 use ow_geo::{Geodetic, LocalFrame};
@@ -87,6 +88,9 @@ const SQUARE_M: f64 = 24.0;
 const WORN_CLEAR_M: f64 = 2.0;
 /// The thickness of a stop line, in metres.
 const STOP_LINE_M: f64 = 0.35;
+/// The length of a dash and of a dash with its gap of the line beside a lane for bicycles where
+/// cars may come over it, in metres.
+const SHORT_DASH_M: (f64, f64) = (0.6, 1.8);
 /// How wide a triangle is that is painted where cars give way, how long, and how far it is from
 /// the next, in metres.
 const TOOTH_M: (f64, f64, f64) = (0.45, 0.65, 0.3);
@@ -146,6 +150,10 @@ pub struct RoadMark {
     /// Whether cars only give way there, as before a roundabout: a row of triangles is painted
     /// instead of a line, and the sign is another one.
     pub gives_way: bool,
+    /// Which ways cars may go on from there, where arrows say so.
+    pub ways: Ways,
+    /// From where they turn left.
+    pub left: LeftLane,
 }
 
 /// What a strip along a road keeps off beside every other road.
@@ -214,6 +222,11 @@ impl Strip {
             slabs: false,
             off_medians: false,
         }
+    }
+
+    /// Whether it is one of the lines between those who go one way and those who go the other.
+    fn is_down_the_middle(&self) -> bool {
+        self.color == YELLOW && (self.from_m + self.to_m).abs() < PAIR_M * 4.0
     }
 
     /// The same strip on the other side of the road.
@@ -1114,6 +1127,7 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
     add_corners(mesh, &world, up, (&corners.round, &roads), ROAD_LIFT_M);
     add_bicycles(mesh, &world, up, tile, (&way, &roads));
     add_teeth(mesh, &world, up, tile, (&roads, marks));
+    add_arrows(mesh, &world, up, tile, (&roads, marks));
     add_rings(mesh, &world, up, (tile, &frame), (&way, &roads));
     let holes = potholes_of(tile, &frame, &roads, &way);
     add_holes(mesh, &world, up, &roads, &holes);
@@ -1142,13 +1156,18 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
                 lay(&surface, laid, piece);
             }
         }
+        let pockets = Pockets::of((own, road), laid.length_m(), marks);
         for strip in strips(
             road.kind,
             half_m,
             road.lanes_each_way(),
             road.goes_one_way(),
         ) {
-            for stretch in laid.clear_stretches(&strip, own, &way) {
+            let mut stretches = laid.clear_stretches(&strip, own, &way);
+            if strip.is_down_the_middle() {
+                stretches = pockets.beyond(&stretches);
+            }
+            for stretch in stretches {
                 let pieces = match strip.dashes {
                     Some(dash) => dashes_in(stretch, dash),
                     None => vec![stretch],
@@ -1161,8 +1180,14 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
         if let Some(wide_m) = bike_lane_m(road) {
             let line = Strip::line(half_m - wide_m, WHITE, None);
             for strip in [line, line.across()] {
-                for piece in laid.clear_stretches(&strip, own, &way) {
+                let clear = laid.clear_stretches(&strip, own, &way);
+                for piece in pockets.beyond(&clear) {
                     lay(&strip, laid, piece);
+                }
+                for piece in pockets.beside(&clear) {
+                    for dash in dashes_in(piece, SHORT_DASH_M) {
+                        lay(&strip, laid, dash);
+                    }
                 }
             }
             let own_marks = marks.iter().filter(|mark| mark.road == own);
@@ -1178,6 +1203,12 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
                     }
                 })
             }) {
+                lay(&strip, laid, piece);
+            }
+        }
+        for (strip, stretch) in pockets.lines() {
+            let clear = laid.clear_stretches(&strip, own, &way);
+            for piece in within(&clear, stretch) {
                 lay(&strip, laid, piece);
             }
         }
@@ -1222,6 +1253,145 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
                     lay(&strip, laid, piece);
                 }
             }
+        }
+    }
+}
+
+/// The parts of some stretches that are within another.
+fn within(stretches: &[(f64, f64)], other: (f64, f64)) -> Vec<(f64, f64)> {
+    let parts = stretches.iter();
+    parts
+        .map(|(from_m, to_m)| (from_m.max(other.0), to_m.min(other.1)))
+        .filter(|(from_m, to_m)| to_m - from_m > SHORTEST_M)
+        .collect()
+}
+
+/// The lanes for turning left in the middle of a road, each with whether it is at the end of the
+/// road's line.
+struct Pockets {
+    at: Vec<(bool, Pocket)>,
+    length_m: f64,
+}
+
+impl Pockets {
+    fn of((own, road): (usize, &Road), length_m: f64, marks: &[RoadMark]) -> Self {
+        let own_marks = marks.iter().filter(|mark| mark.road == own);
+        let at = own_marks.filter_map(|mark| match mark.left {
+            LeftLane::Middle(pocket) if road.round.is_none() => Some((mark.at_end, pocket)),
+            _ => None,
+        });
+        Self {
+            at: at.collect(),
+            length_m,
+        }
+    }
+
+    /// The stretch of the road from so many metres from one of its ends to so many.
+    fn along(&self, at_end: bool, near_m: f64, far_m: f64) -> (f64, f64) {
+        if at_end {
+            (self.length_m - far_m, self.length_m - near_m)
+        } else {
+            (near_m, far_m)
+        }
+    }
+
+    /// The parts of some stretches where there is none, and no way into one.
+    fn beyond(&self, stretches: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let (mut from_m, mut to_m) = (f64::NEG_INFINITY, f64::INFINITY);
+        for (at_end, pocket) in &self.at {
+            let (near, far) = self.along(*at_end, 0.0, pocket.reaches_m());
+            if *at_end {
+                to_m = to_m.min(near);
+            } else {
+                from_m = from_m.max(far);
+            }
+        }
+        if self.at.is_empty() {
+            return stretches.to_vec();
+        }
+        within(stretches, (from_m, to_m))
+    }
+
+    /// The parts of some stretches beside one or beside the way into it.
+    fn beside(&self, stretches: &[(f64, f64)]) -> Vec<(f64, f64)> {
+        let all = self.at.iter();
+        all.flat_map(|(at_end, pocket)| {
+            within(stretches, self.along(*at_end, 0.0, pocket.reaches_m()))
+        })
+        .collect()
+    }
+
+    /// The lines along them: yellow to the side of those who come the other way, and white to
+    /// that of those who go by. Each with the stretch of road it is on.
+    fn lines(&self) -> Vec<(Strip, (f64, f64))> {
+        let all = self.at.iter();
+        all.flat_map(|(at_end, pocket)| {
+            // Left of the road's line, for whoever comes to its end, is left of them too.
+            let left = if *at_end { 1.0 } else { -1.0 };
+            let out_m = pocket.half_wide_m() * left;
+            let stretch = self.along(*at_end, pocket.back_m, pocket.back_m + pocket.long_m);
+            [
+                (Strip::line(out_m, YELLOW, None), stretch),
+                (Strip::line(-out_m, WHITE, None), stretch),
+            ]
+        })
+        .collect()
+    }
+}
+
+/// Paints the arrows that say which way cars go on from each lane, and the line that leads
+/// round a lane for turning left.
+fn add_arrows(
+    mesh: &mut BuiltMesh,
+    world: &dyn Fn(Plan, f64) -> DVec3,
+    up: DVec3,
+    tile: &BuiltTile,
+    (roads, marks): (&[Option<Laid>], &[RoadMark]),
+) {
+    let (white, yellow) = (linear(WHITE, 1.0), linear(YELLOW, 1.0));
+    for mark in marks.iter().filter(|mark| mark.ways.left || mark.ways.on) {
+        let (Some(road), Some(Some(laid))) = (tile.roads.get(mark.road), roads.get(mark.road))
+        else {
+            continue;
+        };
+        let length_m = laid.length_m();
+        // To the right of whoever comes, and so far from where they are going.
+        let mut corner = |right_m: f64, from_end_m: f64, color: [f32; 4]| {
+            let (along_m, left_m) = if mark.at_end {
+                (length_m - from_end_m, -right_m)
+            } else {
+                (from_end_m, right_m)
+            };
+            let (at, height_m) = laid.at(along_m)?.beside(left_m);
+            mesh.vertex(world(at, height_m + ROAD_LIFT_M + PAINT_LIFT_M), up, color)
+        };
+        let mut faces: Vec<[Option<u32>; 4]> = Vec::new();
+        let room_m = match mark.left {
+            LeftLane::Middle(pocket) => {
+                let opens_m = mark.back_m + pocket.long_m;
+                let half_m = LINE_M * 0.5;
+                let out_m = pocket.half_wide_m();
+                faces.push([
+                    corner(half_m, pocket.reaches_m(), yellow),
+                    corner(half_m - out_m, opens_m, yellow),
+                    corner(-half_m - out_m, opens_m, yellow),
+                    corner(-half_m, pocket.reaches_m(), yellow),
+                ]);
+                pocket.long_m
+            }
+            _ => length_m * 0.5 - mark.back_m,
+        };
+        for (right_m, ways) in lanes_at(road, mark.left, mark.ways) {
+            for foot_m in arrows_at(room_m) {
+                faces.extend(arrow(ways).into_iter().map(|face| {
+                    face.map(|(aside_m, ahead_m)| {
+                        corner(right_m + aside_m, mark.back_m + foot_m - ahead_m, white)
+                    })
+                }));
+            }
+        }
+        for corners in faces {
+            face(mesh, corners, true);
         }
     }
 }
@@ -1676,6 +1846,8 @@ mod tests {
             back_m: 5.0,
             crossing: true,
             gives_way: false,
+            ways: Ways::default(),
+            left: LeftLane::Shared,
         };
         let painted = painted(&tile, &[mark]);
         let green = of(GREEN, &painted);
@@ -1856,6 +2028,8 @@ mod tests {
             back_m: 8.0,
             crossing,
             gives_way: false,
+            ways: Ways::default(),
+            left: LeftLane::Shared,
         };
         let line = of(WHITE, &painted(&tile, &[mark(true, false)]));
         assert_eq!(line.len(), 2, "{line:?}");

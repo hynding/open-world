@@ -102,6 +102,7 @@ mod terrace;
 mod tile;
 mod tree;
 mod trim;
+mod turn_lanes;
 mod verge;
 mod wares;
 mod wings;
@@ -245,6 +246,7 @@ pub use tile::{
 };
 pub use tree::{Perch, TREE_LIMBS, hides_climbers, limb_at, perch_in, trunk_tapers};
 pub use trim::balconies;
+pub use turn_lanes::{LeftLane, Pocket, Ways};
 pub use verge::{Planting, planting_at, verge_beside_m};
 pub use wares::Wares;
 pub use wings::{

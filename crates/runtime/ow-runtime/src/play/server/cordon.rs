@@ -1,4 +1,5 @@
-//! Tape round the places where fire crews work.
+//! Tape round the places where fire crews work, and round whoever lies in a street while the
+//! crew of an ambulance is with them.
 //!
 //! Once a crew is out it puts up tape on posts in a circle, one length after another, but
 //! not through buildings, trees or vehicles. Drivers stop before it or take another street,
@@ -58,6 +59,7 @@ struct Length {
 struct Cordon {
     number: u64,
     place: Geodetic,
+    radius_m: f64,
     /// The lengths that are not up yet, the next one last.
     to_come: Vec<(Geodetic, Transform, f64)>,
     next_in_s: f64,
@@ -83,24 +85,23 @@ impl Cordons {
 
     /// Where places are closed off, each with how far from it, in metres.
     pub(super) fn places(&self) -> impl Iterator<Item = (Geodetic, f64)> + '_ {
-        let radius_m = self.rules.radius_m.max(1.0);
-        self.now.iter().map(move |one| (one.place, radius_m))
+        self.now.iter().map(|one| (one.place, one.radius_m))
     }
 }
 
 impl PlayServer {
-    /// Has a crew begin to close off a place, under a number.
+    /// Has a crew begin to close off a place to so many metres from it, under a number.
     pub(super) fn close_off(
         &mut self,
         number: u64,
-        place: Geodetic,
+        (place, radius_m): (Geodetic, f64),
         context: &mut ServerContext<'_>,
     ) {
         let rules = self.cordons.rules;
         if rules.enabled < 0.5 || self.cordons.now.iter().any(|one| one.number == number) {
             return;
         }
-        let radius_m = rules.radius_m.max(1.0);
+        let radius_m = radius_m.max(1.0);
         self.traffic
             .close_off(number, place, (radius_m, rules.stops_before_m.max(0.0)));
         let to_come = self.tape_about(place, radius_m);
@@ -117,6 +118,7 @@ impl PlayServer {
         self.cordons.now.push(Cordon {
             number,
             place,
+            radius_m,
             to_come,
             next_in_s: 0.0,
             lengths: Vec::new(),
@@ -227,8 +229,13 @@ impl PlayServer {
                 !is_torn
             });
             if now_s - one.told_s >= rules.told_every_s {
-                let within_m = rules.radius_m - 1.0;
-                for player in self.players.values_mut() {
+                let within_m = one.radius_m - 1.0;
+                let helps = self.medics.helps_at(one.place);
+                for (peer, player) in &mut self.players {
+                    // Not to whoever lies there or gives first aid.
+                    if helps.contains(peer) {
+                        continue;
+                    }
                     let (off_m, up_m) = apart(one.place, player.place);
                     if off_m < within_m && up_m.abs() < 4.0 && player.world_known {
                         one.told_s = now_s;

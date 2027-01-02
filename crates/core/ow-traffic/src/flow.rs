@@ -61,8 +61,28 @@ rule_struct! {
         /// Drivers obey lights and signs and give way: 1 for yes, 0 for
         /// no.
         junctions: 1.0,
-        /// The time traffic lights take to come round again, in seconds.
+        /// The time traffic lights take to come round again when few are out, in seconds.
         light_cycle_s: 50.0,
+        /// How much longer it is during the day, and how much in the rush, as a multiple.
+        lights_day_times: 1.3,
+        /// See [`TrafficRules::lights_day_times`].
+        lights_rush_times: 1.7,
+        /// How long those who turn left from a lane of their own have a green arrow during the
+        /// day, in seconds; 0 for no arrow.
+        arrow_day_s: 6.0,
+        /// The same in the rush.
+        arrow_rush_s: 9.0,
+        /// The share of the time for driving on that the main street of a junction has where it
+        /// is a greater road than the one across, 0 to 1.
+        lights_main_share: 0.56,
+        /// The lights along a main street turn green one after another for those who drive along
+        /// it: 1 for yes, 0 for each at a time of its own.
+        lights_in_step: 1.0,
+        /// The speed they are in step for, in metres per second.
+        lights_in_step_m_s: 11.0,
+        /// Whoever turns left has a lane of their own before the lights of larger junctions,
+        /// where there is room: 1 for yes, 0 for no.
+        left_lanes: 1.0,
         /// How long a light is yellow, in seconds.
         yellow_s: 3.5,
         /// How long every light at a junction is red between one road's
