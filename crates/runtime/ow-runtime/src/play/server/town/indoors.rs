@@ -731,7 +731,7 @@ impl PlayServer {
                 first,
                 rules.officer_m_s,
                 dt,
-                &self.ground,
+                (&self.ground, &self.damage),
                 context.ports.physics.as_ref(),
                 context.world,
             );

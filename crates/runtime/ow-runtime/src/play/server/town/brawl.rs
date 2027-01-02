@@ -473,7 +473,7 @@ impl PlayServer {
                 .is_none()
                 && !self.strike_room(peer, blow.heading_rad, context)
             {
-                self.strike_street(peer, blow.heading_rad, context);
+                self.strike_street(peer, (blow.heading_rad, false), context);
             }
             return;
         };

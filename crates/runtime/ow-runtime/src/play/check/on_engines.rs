@@ -830,6 +830,15 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn large_things_are_as_solid_as_they_look() {
+            let report = check_large_things(|| $engine).unwrap();
+            assert!(
+                report.stood_m > 0.5 && report.blows > 1 && report.car_came_m > 1.0,
+                "{report:?}"
+            );
+        }
+
+        #[test]
         fn a_world_goes_on_when_its_server_is_started_again() {
             let physics = || -> Engine { $engine };
             let report = check_lasting(physics).unwrap();

@@ -8,7 +8,7 @@
 
 mod broken;
 
-pub(in crate::play::server) use broken::{BLOW_REACH_M, Blow, HAND_J};
+pub(in crate::play::server) use broken::{BLOW_REACH_M, Blow, HAND_J, SLEDGE_J};
 
 use super::buskers::number_of;
 use super::halls::HallKey;
