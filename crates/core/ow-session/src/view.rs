@@ -17,8 +17,8 @@
 //! smoothly between what it was told.
 
 use crate::agreement::{
-    Agreement, Asked, Check, Checks, PART_SUM_BYTES, PARTS_AT_ONCE, PartSum, Sums, entity_sum,
-    look_sum, part_of,
+    Agreement, Asked, Check, Checks, PART_SUM_BYTES, PARTS, PARTS_AT_ONCE, PartSum, Sums,
+    entity_sum, look_sum, part_of,
 };
 use crate::{Appearance, Arrivals, Guise, NetId, ReplicatedEntity, Snapshot};
 use ow_math::{DVec3, Quat, Transform, Vec3};
@@ -388,8 +388,7 @@ struct Sent {
 /// What the server remembers having sent one client.
 #[derive(Default)]
 pub struct PeerView {
-    /// Each on its own: most looks through them need only the numbers.
-    sent: BTreeMap<NetId, Box<Sent>>,
+    sent: BTreeMap<NetId, Sent>,
     /// Bytes this client may still be sent, carried from earlier sends.
     allowance: f64,
     sends: u64,
@@ -640,12 +639,7 @@ impl PeerView {
                 moving,
                 again: due.fresh && self.own == Some(entry.id),
             };
-            match self.sent.get_mut(&entry.id) {
-                Some(sent) => **sent = now,
-                None => {
-                    self.sent.insert(entry.id, Box::new(now));
-                }
-            }
+            self.sent.insert(entry.id, now);
             if let Some(update) = updates.last_mut() {
                 update.entries.push(entry);
             }
@@ -662,14 +656,24 @@ impl PeerView {
     /// sent is not sent in full again for a while, and what it does not hold so is at once.
     pub fn heard(&mut self, checks: &Checks, tick: u64, rules: &ViewRules, tick_hz: f64) {
         let refresh_at = tick + (rules.refresh_seconds * tick_hz).max(1.0) as u64;
+        // All that was sent is gone through once for all the parts that were answered.
+        let mut of_part: [Vec<(u64, bool)>; PARTS as usize] = Default::default();
         for (asked_at, part, same) in self.asked.answers(checks) {
-            for (id, sent) in &mut self.sent {
+            if let Some(answers) = of_part.get_mut(usize::from(part)) {
+                answers.push((asked_at, same));
+            }
+        }
+        if of_part.iter().all(Vec::is_empty) {
+            return;
+        }
+        for (id, sent) in &mut self.sent {
+            for (asked_at, same) in of_part.get(part_of(*id)).into_iter().flatten() {
                 // What was shown after that is not part of it.
-                if part_of(*id) != usize::from(part) || sent.shown > asked_at {
+                if sent.shown > *asked_at {
                     continue;
                 }
-                if same {
-                    sent.held = sent.held.max(asked_at);
+                if *same {
+                    sent.held = sent.held.max(*asked_at);
                     sent.refresh_at = sent.refresh_at.max(refresh_at);
                 } else {
                     sent.refresh_at = 0;

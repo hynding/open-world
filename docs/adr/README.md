@@ -707,4 +707,4 @@ core crate, and any exception to the engineering standards.
 | [1891](1891-costly-looks-come-last.md) | What is costly to ask is asked last |
 | [1892](1892-grown-trees-are-drawn-by-a-job.md) | The trees of a tile are drawn again by a job |
 | [1893](1893-detail-is-tried-again-on-a-steady-screen.md) | Detail is tried again on a screen that waits for its next picture |
-| [1894](1894-what-was-sent-is-kept-apart.md) | What each client was sent is kept in boxes of their own |
+| [1894](1894-what-was-sent-is-gone-through-once.md) | What a client was sent is gone through once |
