@@ -941,7 +941,8 @@ impl Hud {
 
     /// Breaks the words in the lower middle of a window `wide_px` logical pixels wide, which
     /// has no small map, where they are wider than it, and keeps them clear of credits that
-    /// reach `credits_px` up it.
+    /// reach `credits_px` up it. What is told at the top and would begin outside the window is
+    /// written smaller, as it stands on a line of its own.
     pub fn break_words(widgets: &mut [PlacedWidget], wide_px: f32, credits_px: f32) {
         let room_px = (wide_px - 2.0 * MARGIN_PX).max(LEAST_ROOM_PX);
         for placed in widgets {
@@ -959,6 +960,16 @@ impl Hud {
                 let up_px = placed.offset_px[1].min(-credits_px - BESIDE_MAP_PX);
                 placed.offset_px = [-0.5 * widest_px, up_px];
                 *text = lines.join("\n");
+            } else if placed.anchor == Anchor::TopCenter
+                && let Widget::Text { text, size_px, .. } = &mut placed.widget
+            {
+                let begins_px = wide_px * 0.5 + placed.offset_px[0];
+                let long_px = block_width_px(text, *size_px);
+                let room_px = begins_px + long_px - MARGIN_PX;
+                if begins_px < MARGIN_PX && room_px > 0.0 && long_px > room_px {
+                    *size_px *= room_px / long_px;
+                    placed.offset_px[0] = MARGIN_PX - wide_px * 0.5;
+                }
             }
         }
     }
@@ -2532,6 +2543,23 @@ mod tests {
             width_m: 8.0,
             kind,
             ..Road::default()
+        }
+    }
+
+    #[test]
+    fn what_is_told_begins_inside_a_small_window() {
+        let words = "Or bus 2 to Ocean Avenue from Wilshire & 17th, 150 m south-east";
+        for wide_px in [800.0, 1_280.0] {
+            let mut widgets = [Hud::told(words.to_owned())];
+            Hud::break_words(&mut widgets, wide_px, 0.0);
+            let Widget::Text { text, size_px, .. } = &widgets[0].widget else {
+                panic!("no text");
+            };
+            let begins_px = wide_px * 0.5 + widgets[0].offset_px[0];
+            assert!(begins_px >= MARGIN_PX - 0.1, "{begins_px} of {wide_px}");
+            let ends_px = begins_px + text_width_px(text, *size_px);
+            assert!(ends_px <= wide_px * 0.5 + TOLD_ROOM_PX + 0.1, "{ends_px}");
+            assert_eq!(*size_px == TEXT_PX, wide_px > 1_000.0);
         }
     }
 

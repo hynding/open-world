@@ -164,13 +164,13 @@ fn ladders_games_on_fields_and_buses_to_a_place_are_told() {
         ),
         (
             "City Hall: 2.3 km, about 28 min on foot\nOr bus 2 to Westwood from Main & 2nd, \
-             120 m north. Get off at Main & 30th: about 14 min",
+             120 m north\nGet off at Main & 30th: about 14 min",
             "City Hall: 2.3 km, unos 28 min a pie\nO toma el autobús 2 a Westwood desde Main & \
-             2nd, a 120 m hacia el norte. Baja en Main & 30th: unos 14 min",
+             2nd, a 120 m hacia el norte\nBaja en Main & 30th: unos 14 min",
         ),
         (
-            "Or tram to Sepulveda from here. Get off near City Hall: about 9 min",
-            "O toma el tranvía a Sepulveda desde aquí. Baja cerca de City Hall: unos 9 min",
+            "Or tram to Sepulveda from here\nGet off near City Hall: about 9 min",
+            "O toma el tranvía a Sepulveda desde aquí\nBaja cerca de City Hall: unos 9 min",
         ),
     ] {
         assert_eq!(spanish(text), said);
