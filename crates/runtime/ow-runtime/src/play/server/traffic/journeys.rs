@@ -25,6 +25,9 @@ const WAYS_OUT: usize = 14;
 const STREETS: usize = 8;
 /// Two places to go to are at least so far apart, in metres.
 const APART_M: f64 = 50.0;
+/// No way that takes longer than this is looked for, in milliseconds: on a server with players far
+/// apart there are many streets, and nobody drives from one end of them to the other.
+const FARTHEST_MS: u32 = 600_000;
 /// How near a place is for a journey to there not to be worth it, in metres.
 const TOO_NEAR_M: f64 = 120.0;
 /// How much longer it takes than driving on to turn left across those who come the other way,
@@ -89,8 +92,9 @@ pub(in crate::play::server) struct Journeys {
     lines: Vec<f64>,
     /// How long each takes now.
     takes_ms: Vec<u32>,
-    /// The places to go to, with how often they are gone to, and the times to each.
-    goals: BTreeMap<LaneKey, (f64, Times)>,
+    /// The places to go to, with how often they are gone to, and the times to each once they are
+    /// worked out. There is no way to one in a street that is shut.
+    goals: BTreeMap<LaneKey, (f64, Option<Times>)>,
     /// Those whose times are still to be worked out.
     due: VecDeque<LaneKey>,
     since_s: f64,
@@ -317,7 +321,7 @@ impl Journeys {
             });
         }
         places.sort_by(|a, b| b.score.total_cmp(&a.score).then(a.number.cmp(&b.number)));
-        let mut goals: BTreeMap<LaneKey, (f64, Times)> = BTreeMap::new();
+        let mut goals: BTreeMap<LaneKey, (f64, Option<Times>)> = BTreeMap::new();
         let mut taken: BTreeMap<([i64; 3], bool), Vec<DVec3>> = BTreeMap::new();
         for place in places {
             let area = [place.at.x, place.at.y, place.at.z].map(|m| (m / AREA_M).floor() as i64);
@@ -334,7 +338,7 @@ impl Journeys {
                 local / STREETS as f64
             };
             if let Some(key) = self.keys.get(place.number) {
-                goals.insert(*key, (counts, Times::new()));
+                goals.insert(*key, (counts, None));
             }
         }
         self.goals = goals;
@@ -426,12 +430,13 @@ impl Traffic {
             for (lane, _) in &closed {
                 takes_ms[*lane] = NO_WAY;
             }
-            let left = journeys.net.times_to(number, &takes_ms);
+            let left = journeys.net.times_to(number, &takes_ms, FARTHEST_MS);
             for (lane, ms) in closed {
                 takes_ms[lane] = ms;
             }
             journeys.takes_ms = takes_ms;
             if let Some((_, times)) = journeys.goals.get_mut(&goal) {
+                let times = times.get_or_insert_default();
                 times.clear();
                 times.extend(
                     (0..)
@@ -491,7 +496,9 @@ impl Traffic {
             goal.is_some_and(|(_, times)| {
                 // Nothing is known of the ways there yet, or there is one.
                 journey.goal != here
-                    && (times.is_empty() || journeys.from_end_ms(times, here).is_some())
+                    && times
+                        .as_ref()
+                        .is_none_or(|times| journeys.from_end_ms(times, here).is_some())
             })
         });
         if goes_on {
@@ -514,7 +521,10 @@ impl Traffic {
             if *goal == here || far_m < TOO_NEAR_M {
                 continue;
             }
-            let Some(left_ms) = journeys.from_end_ms(times, here) else {
+            let left_ms = times
+                .as_ref()
+                .and_then(|times| journeys.from_end_ms(times, here));
+            let Some(left_ms) = left_ms else {
                 continue;
             };
             // Where they are lies on their way: nobody is on the road to where they came from.
@@ -550,7 +560,7 @@ impl Traffic {
         roads: impl Iterator<Item = (TileId, &'a [usize], Way)>,
     ) -> Option<usize> {
         let journey = car.journey?;
-        let (_, times) = self.journeys.goals.get(&journey.goal)?;
+        let times = self.journeys.goals.get(&journey.goal)?.1.as_ref()?;
         let stop = self.lanes.get(&car.tile)?.get(car.lane)?.stop;
         let driven = car.lanes_driven.saturating_sub(journey.since) as f64;
         let guess_ms = self.journeys.rules.guesses_within_s.max(0.0) * 1e3 * GUESSES_FOR
@@ -586,7 +596,7 @@ impl Traffic {
         let times = car
             .journey
             .and_then(|journey| self.journeys.goals.get(&journey.goal));
-        let Some((_, times)) = times else {
+        let Some(times) = times.and_then(|(_, times)| times.as_ref()) else {
             return (None, false);
         };
         let from_ms = |index: usize| {
@@ -621,11 +631,5 @@ impl Traffic {
             (car.lane + next).checked_sub(lane.index)
         });
         (over, stays)
-    }
-
-    /// The places that journeys go to now, for looking at.
-    #[cfg(test)]
-    pub(super) fn goals(&self) -> std::collections::BTreeSet<LaneKey> {
-        self.journeys.goals.keys().copied().collect()
     }
 }

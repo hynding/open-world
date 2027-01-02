@@ -115,8 +115,8 @@ impl RoadNet {
 
     /// How long it is from the start of each lane to the end of the lane `goal`, in
     /// milliseconds, where each lane takes as long as `takes_ms` says and one that takes
-    /// [`NO_WAY`] is shut.
-    pub fn times_to(&self, goal: u32, takes_ms: &[u32]) -> Vec<u32> {
+    /// [`NO_WAY`] is shut. Ways that take longer than `most_ms` are not looked for.
+    pub fn times_to(&self, goal: u32, takes_ms: &[u32], most_ms: u32) -> Vec<u32> {
         let mut left = vec![NO_WAY; self.len()];
         let takes = |lane: u32| takes_ms.get(lane as usize).copied().unwrap_or(NO_WAY);
         let Some(at_goal) = left.get_mut(goal as usize) else {
@@ -140,7 +140,8 @@ impl RoadNet {
                     .saturating_add(step.takes_ms)
                     .saturating_add(own_ms)
                     .min(NO_WAY - 1);
-                if let Some(known) = left.get_mut(step.to as usize)
+                if from_ms <= most_ms
+                    && let Some(known) = left.get_mut(step.to as usize)
                     && from_ms < *known
                 {
                     *known = from_ms;
@@ -175,7 +176,7 @@ mod tests {
     #[test]
     fn the_time_left_is_that_of_the_quickest_way() {
         let takes = [1_000; 6];
-        let left = net().times_to(4, &takes);
+        let left = net().times_to(4, &takes, NO_WAY);
         assert_eq!(left, [3_000, 2_000, 4_000, 3_000, 1_000, NO_WAY]);
         assert_eq!(net().onward(0), [to(1, 0), to(2, 500)]);
         assert_eq!(net().onward(77), []);
@@ -186,14 +187,26 @@ mod tests {
     fn a_street_that_is_shut_or_full_is_gone_round() {
         let mut takes = [1_000; 6];
         takes[1] = NO_WAY;
-        let left = net().times_to(4, &takes);
+        let left = net().times_to(4, &takes, NO_WAY);
         assert_eq!(left, [5_500, NO_WAY, 4_000, 3_000, 1_000, NO_WAY]);
         takes[1] = 9_000;
-        assert_eq!(net().times_to(4, &takes)[0], 5_500);
+        assert_eq!(net().times_to(4, &takes, NO_WAY)[0], 5_500);
+        assert_eq!(net().times_to(4, &takes, 5_500)[0], 5_500);
+        assert_eq!(net().times_to(4, &takes, 5_499)[0], NO_WAY);
         // Nobody gets to a street that is shut itself, or to one that is not there.
         takes[4] = NO_WAY;
-        assert!(net().times_to(4, &takes).iter().all(|ms| *ms == NO_WAY));
-        assert!(net().times_to(80, &takes).iter().all(|ms| *ms == NO_WAY));
+        assert!(
+            net()
+                .times_to(4, &takes, NO_WAY)
+                .iter()
+                .all(|ms| *ms == NO_WAY)
+        );
+        assert!(
+            net()
+                .times_to(80, &takes, NO_WAY)
+                .iter()
+                .all(|ms| *ms == NO_WAY)
+        );
         assert!(RoadNet::default().is_empty());
     }
 }

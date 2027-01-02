@@ -124,11 +124,15 @@ pub enum Tally {
     /// For how long lights were green to lanes in which somebody had stood before them, in
     /// seconds of one lane.
     GreenToQueues,
+    /// Drivers who came to where they were going.
+    Arrived,
+    /// Drivers who turned round in a street that was shut.
+    TurnedBack,
 }
 
 impl Tally {
     /// Every kind.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Junctions,
         Self::RoadsCrossed,
         Self::TreesDown,
@@ -139,6 +143,8 @@ impl Tally {
         Self::BuildingsDown,
         Self::QueuedThrough,
         Self::GreenToQueues,
+        Self::Arrived,
+        Self::TurnedBack,
     ];
 
     /// The kind as an experiment's file and its tables write it.
@@ -154,6 +160,8 @@ impl Tally {
             Self::BuildingsDown => "buildings_down",
             Self::QueuedThrough => "queued_through",
             Self::GreenToQueues => "green_to_queues_s",
+            Self::Arrived => "arrived",
+            Self::TurnedBack => "turned_back",
         }
     }
 
@@ -173,6 +181,8 @@ impl Tally {
             Self::GreenToQueues => {
                 "seconds of green to lanes in which somebody had stood, all lanes added up"
             }
+            Self::Arrived => "drivers who came to where they were going",
+            Self::TurnedBack => "drivers who turned round in a street that was shut",
         }
     }
 }

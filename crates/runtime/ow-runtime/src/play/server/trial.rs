@@ -131,6 +131,8 @@ impl PlayServer {
         let counts = Tally::ALL.map(|tally| {
             let count = match tally {
                 Tally::QueuedThrough => traffic.map_or(0, |watch| watch.queued_through),
+                Tally::Arrived => traffic.map_or(0, |watch| watch.arrived),
+                Tally::TurnedBack => traffic.map_or(0, |watch| watch.turned_back),
                 Tally::GreenToQueues => {
                     let green_s = traffic.map_or(0.0, |watch| watch.green_to_queues_s);
                     return (tally, green_s);

@@ -23,6 +23,7 @@ mod ice_cream;
 mod inspected;
 mod journeys;
 mod junctions;
+mod lefts;
 mod lines;
 mod near;
 mod parking;
@@ -39,6 +40,7 @@ mod standing;
 mod surface;
 mod sweeping;
 mod towing;
+mod turning_back;
 mod works;
 
 use super::PlayServer;
@@ -273,6 +275,8 @@ pub struct TrafficWatch {
     /// How many times a driver has set out for somewhere, and how many times one has got
     /// there.
     pub set_out: u32,
+    /// How many have turned round in a street that was shut, so far.
+    pub turned_back: u32,
     /// See [`TrafficWatch::set_out`].
     pub arrived: u32,
     /// How many times a player has got on a bus, and off one.
@@ -718,6 +722,8 @@ struct Placed {
     stays: bool,
     /// Whether its driver signals to the right.
     to_right: bool,
+    /// Whether its driver signals to the left.
+    to_left: bool,
     /// Half its width and half its length, in metres.
     half_m: (f64, f64),
     /// The room whoever comes behind leaves beyond the usual, in metres.
@@ -781,6 +787,11 @@ struct TrafficCar {
     has_no_room: bool,
     /// How it goes through the junction that it crosses.
     goes: Option<Movement>,
+    /// How far along its way to the left across a junction it waits for those who come the
+    /// other way, in metres.
+    waits_at_m: Option<f64>,
+    /// How long it has stood in a street that is shut, in seconds.
+    shut_in_s: f64,
     entity: Entity,
     body: Option<BodyId>,
     /// Half its width and half its length, in metres.
@@ -1340,6 +1351,8 @@ fn put_out(
         has_queued: false,
         has_no_room: false,
         goes: None,
+        waits_at_m: None,
+        shut_in_s: 0.0,
         entity,
         body,
         half_m: (f64::from(shape.size.x) * 0.5, f64::from(shape.size.z) * 0.5),
@@ -2187,18 +2200,22 @@ impl Traffic {
         let places: Vec<Placed> = self
             .cars
             .iter()
-            .map(|car| Placed {
-                at: car.place.to_ecef(),
-                heading_rad: car.heading_rad,
-                speed_m_s: car.driver.speed_m_s,
-                stays: car.goes_nowhere() || car.waits_aside(),
-                to_right: self.signals_to(car) == Some(Way::Right),
-                half_m: car.half_m,
-                room_m: car.wants_room_m(
-                    self.lanes
-                        .get(&car.tile)
-                        .and_then(|list| list.get(car.lane)),
-                ),
+            .map(|car| {
+                let signals = self.signals_to(car);
+                Placed {
+                    at: car.place.to_ecef(),
+                    heading_rad: car.heading_rad,
+                    speed_m_s: car.driver.speed_m_s,
+                    stays: car.goes_nowhere() || car.waits_aside(),
+                    to_right: signals == Some(Way::Right),
+                    to_left: signals == Some(Way::Left),
+                    half_m: car.half_m,
+                    room_m: car.wants_room_m(
+                        self.lanes
+                            .get(&car.tile)
+                            .and_then(|list| list.get(car.lane)),
+                    ),
+                }
             })
             .collect();
         let sirens = self.sirens();
@@ -2780,6 +2797,28 @@ impl Traffic {
             } else {
                 keeps_m
             };
+            // Before a junction those who turn left and the others stand side by side.
+            let to_left = |number: usize| places.get(number).is_some_and(|placed| placed.to_left);
+            let takes_side_m = (keeps_m == 0.0 && turn.is_none())
+                .then(|| {
+                    let left_m = lane.left_m(car.driver.along_m);
+                    let behind_one = || {
+                        let stop = lane.stop.map(|stop| stop.run(&self.dark));
+                        stop.is_some_and(|stop| junctions.left_waits(&stop, car.heading_rad))
+                            || on_lane((car.tile, car.lane)).any(|number| {
+                                lined_up.get(number).is_some_and(|other| {
+                                    other.lane == (car.tile, car.lane)
+                                        && !other.turning
+                                        && other.left_m < left_m
+                                        && to_left(number)
+                                })
+                            })
+                    };
+                    let is_left = to_left(index);
+                    car.takes_side_m(lane, is_left, !is_left && behind_one())
+                })
+                .flatten();
+            let keeps_m = takes_side_m.unwrap_or(keeps_m);
             let (keeps_off_m, over_holes_m_s) = car.minds_holes(lane, keeps_m, potholes);
             let keeps_off = keeps_off_m != keeps_m;
             let keeps_m = keeps_off_m;
@@ -2806,6 +2845,7 @@ impl Traffic {
                             && room_m < own_length_m + ROOM_BEYOND_M
                     })
                 });
+            let mut waits_to_turn = false;
             let goes = Movement {
                 from_rad: car.heading_rad,
                 to_rad: onward.unwrap_or(car.heading_rad),
@@ -2847,6 +2887,17 @@ impl Traffic {
                 }
                 _ => Order::Go,
             };
+            if let Some((turn, stop)) = turn.zip(car.came_by).filter(|_| !hurries)
+                && let Some(there) = car.waits_to_turn(
+                    &turn,
+                    &junctions,
+                    &self.rules,
+                    (seconds, stop.run(&self.dark)),
+                )
+            {
+                waits_to_turn = true;
+                nearer(there, false);
+            }
             // Of two lanes that go on into one, a car from each in turn.
             let gives_way = turn.is_none()
                 && lane.of > 1
@@ -3142,7 +3193,9 @@ impl Traffic {
                 let step = driver.step(dt, &self.rules, usual, ahead, turn.length_m());
                 car.driver.speed_m_s = driver.speed_m_s;
                 // Whoever works their way out does so until they are across.
-                car.stuck_s = if driver.speed_m_s < STANDING_M_S || works_out {
+                car.stuck_s = if waits_to_turn {
+                    0.0
+                } else if driver.speed_m_s < STANDING_M_S || works_out {
                     car.stuck_s + dt
                 } else {
                     0.0
@@ -3192,7 +3245,8 @@ impl Traffic {
             if !car.rounding && car.aside_m != aside_m {
                 // Out to pass something slow, or on the way over from the
                 // other side of the road or from the lane beside this one.
-                car.move_across(aside_m, beside_it, dt);
+                let share = takes_side_m.map_or(1.0, |_| car.slides());
+                car.move_across(aside_m, beside_it, dt * share);
             }
             let step = car.driver.step(dt, &self.rules, usual, ahead, lane_length);
             car.stuck_s = if car.let_go && car.driver.speed_m_s < STANDING_M_S {
@@ -3210,6 +3264,7 @@ impl Traffic {
             let moved_m = Self::show(car, lane, ground, world, physics);
             self.watch.largest_step_m = self.watch.largest_step_m.max(moved_m);
         }
+        self.turn_back(dt, &others);
         self.step_kerb_cars(dt, &others, ground, world, physics);
         self.step_pumps(
             dt,
@@ -3286,11 +3341,16 @@ impl Traffic {
                 from_rad: car.heading_rad,
                 to_rad,
             });
+            let middle_m = from.map_or(0.0, |from| from.side_m + car.aside_m);
             car.turn = entry
                 .map(|(place, heading)| (moved_aside(place, heading, aside_m), heading))
                 .filter(|(place, _)| place.to_ecef().distance(car.place.to_ecef()) > ACROSS_FROM_M)
                 .map(|to| Turn::between(junction, (car.place, car.heading_rad), to, aside_m))
                 .map(|turn| if on_or_off { turn.of_a_ring() } else { turn });
+            car.waits_at_m = car
+                .turn
+                .filter(|_| came_by.is_some_and(|stop| stop.waits_within()))
+                .map(|turn| turn.waits_at_m(car.half_m, middle_m));
             self.watch.crossed += u32::from(junction.is_some());
             self.watch.queued_through += u32::from(car.has_queued);
             car.has_queued = false;

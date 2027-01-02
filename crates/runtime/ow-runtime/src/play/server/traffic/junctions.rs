@@ -3,6 +3,7 @@
 
 use super::super::supply::Grid;
 use super::director::{Directed, MOST_DIRECTED, Told};
+use super::lefts::left_gap_s;
 use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar, Way};
 use crate::play::GroundTiles;
 use crate::play::lamps::{Shows, lamp_color};
@@ -714,10 +715,12 @@ pub(super) struct Junctions {
 
 /// A car that crosses a junction, or has been let go to.
 #[derive(Debug, Clone, Copy)]
-struct Crossing {
+pub(super) struct Crossing {
     id: u64,
     control: Control,
-    goes: Option<Movement>,
+    pub(super) goes: Option<Movement>,
+    /// Whether it stands in the junction.
+    pub(super) stands: bool,
 }
 
 /// Whether two cars are in each other's way in a junction. One whose way is not known is in
@@ -780,7 +783,9 @@ impl Junctions {
                     && car.driver.speed_m_s > LEAVES_FROM_M_S;
                 let stop = car.came_by;
                 if let Some(stop) = stop.filter(|_| !is_out && car.stuck_s < STUCK_FROM_S) {
-                    found.let_go(&stop.run(dark), car.id, car.goes);
+                    found.crosses(&stop.run(dark), car.id, car.goes, {
+                        car.driver.speed_m_s < STANDING_M_S
+                    });
                 }
                 continue;
             }
@@ -826,6 +831,11 @@ impl Junctions {
 
     /// Notes that a car has been let go, so that nobody else is.
     pub(super) fn let_go(&mut self, stop: &Stop, id: u64, goes: Option<Movement>) {
+        self.crosses(stop, id, goes, false);
+    }
+
+    /// Notes a car that crosses a junction, and whether it stands there.
+    fn crosses(&mut self, stop: &Stop, id: u64, goes: Option<Movement>, stands: bool) {
         self.crossing
             .entry(stop.junction)
             .or_default()
@@ -833,7 +843,27 @@ impl Junctions {
                 id,
                 control: stop.control,
                 goes,
+                stands,
             });
+    }
+
+    /// Those who cross a junction, or are let go to.
+    pub(super) fn crossing_of(&self, junction: u64) -> impl Iterator<Item = &Crossing> {
+        self.crossing.get(&junction).into_iter().flatten()
+    }
+
+    /// Whether somebody who came the other way still crosses where the car `id` turns left, which
+    /// `goes` so from `stop`.
+    pub(super) fn comes_across(&self, stop: &Stop, id: u64, goes: Movement) -> bool {
+        self.crossing_of(stop.junction).any(|other| {
+            other.id != id
+                && other.control == stop.control
+                && other.goes.is_some_and(|its| {
+                    (its.from_rad - goes.from_rad).cos() < 0.0
+                        && !is_left(its.from_rad, its.to_rad)
+                        && its.conflicts(&goes)
+                })
+        })
     }
 
     /// Whether someone from the road across is still crossing a junction
@@ -847,7 +877,13 @@ impl Junctions {
     /// Whether a car coming to `stop` in the direction `heading_rad` may
     /// turn left across those who come the other way. `ending` is whether
     /// the light is about to be red, when those who stand will stay.
-    fn may_turn_left(&self, stop: &Stop, heading_rad: f64, gap_s: f64, ending: bool) -> bool {
+    pub(super) fn may_turn_left(
+        &self,
+        stop: &Stop,
+        heading_rad: f64,
+        gap_s: f64,
+        ending: bool,
+    ) -> bool {
         !self
             .coming
             .get(&stop.junction)
@@ -857,6 +893,7 @@ impl Junctions {
             .any(|other| {
                 let standing = other.speed_m_s <= STANDING_M_S;
                 other.control == stop.control
+                    && !other.has_no_room
                     && (other.heading_rad - heading_rad).cos() < 0.0
                     && !other
                         .goes
@@ -1030,11 +1067,13 @@ pub(super) fn order(
     let who = (car.id, Some(goes));
     // The careful wait for more room than others.
     let gap_s = rules.gap_wanted_s * car.driver.manner.headway;
-    // Someone turning left lets those who come the other way go first.
+    // Someone turning left lets those who come the other way go first. The first of them waits
+    // for that out in the junction, the next one at the line.
     let blocked = |ending: bool| {
         left && front_m > 0.0
             && front_m < DECIDES_AT_M
-            && !junctions.may_turn_left(stop, car.heading_rad, gap_s, ending)
+            && (ending || junctions.left_waits(stop, car.heading_rad))
+            && !junctions.may_turn_left(stop, car.heading_rad, left_gap_s(gap_s), ending)
     };
     match stop.control {
         Control::Free if blocked(false) => Order::Stop,

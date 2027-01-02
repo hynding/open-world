@@ -707,3 +707,5 @@ core crate, and any exception to the engineering standards.
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
 | [1720](1720-experiments-are-described-in-a-text-file.md) | An experiment on the town is a text file, and its results are tables |
 | [1721](1721-what-an-experiment-changes-in-the-town.md) | What an experiment changes in the town is a rule or a happening |
+| [1840](1840-who-crosses-a-junction-together.md) | Cars whose ways do not cross go through a junction together |
+| [1841](1841-drivers-go-somewhere.md) | Drivers go somewhere, by the way that takes the least time |

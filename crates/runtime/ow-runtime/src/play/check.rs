@@ -1071,7 +1071,7 @@ impl Coast {
 
     /// The coast with roads that meet: a main road, with a road across it
     /// and a street off it, and streets that cross each other behind.
-    fn with_crossroads() -> Result<Self, String> {
+    pub(super) fn with_crossroads() -> Result<Self, String> {
         let mut coast = Self::new()?;
         coast.crossroads = true;
         Ok(coast)
