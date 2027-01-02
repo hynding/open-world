@@ -37,14 +37,17 @@ pub mod sound;
 mod voice;
 
 pub use client::{CameraRoom, PlayControls};
-pub(crate) use client::{digit, key_of, typed, typed_with_shift};
+pub(crate) use client::{digit, key_of, typed, typed_in_arabic, typed_with_shift};
 pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
 pub(crate) use ground::solid_errand;
 pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]
 pub(crate) use hud::panel_line_middle_px;
+pub(crate) use hud::{
+    BAR_WIDE_PX, MAP_ENDS_PX, MAP_UPRIGHT_PX, TOP_LINES_PX, panel_line_at_px, prompt_lines,
+    text_width_px,
+};
 pub use hud::{Hud, MapShape, MapSign, Minimap};
-pub(crate) use hud::{MAP_ENDS_PX, TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
 pub(crate) use level::horizon;
 pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use ring::{Ring, is_wheel, on_ring, reach_px, toward};

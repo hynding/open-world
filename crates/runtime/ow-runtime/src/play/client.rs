@@ -4,7 +4,7 @@
 use super::chase::Chase;
 use super::film::Film;
 use super::level::Level;
-use crate::{Spelling, Steering};
+use crate::{Alphabet, Spelling, Steering};
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, LEANS_OUT_M, Surroundings};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, Vec3};
@@ -190,7 +190,7 @@ const ARABIC_LETTERS: [(Key, &str); 34] = [
 
 /// What a key types on an Arabic keyboard, if anything. The marks and the digits are where they
 /// are on others.
-fn typed_in_arabic(key: Key) -> Option<&'static str> {
+pub(crate) fn typed_in_arabic(key: Key) -> Option<&'static str> {
     let mut keys = ARABIC_LETTERS.iter();
     keys.find(|(candidate, _)| *candidate == key)
         .map(|(_, letters)| *letters)
@@ -487,14 +487,22 @@ impl PlayControls {
         }
     }
 
+    /// The letters in which the player types what they type now.
+    pub fn alphabet(&self) -> Alphabet {
+        match (
+            self.knows_arabic && self.spells.is_in_own_language(),
+            self.in_arabic,
+        ) {
+            (false, _) => Alphabet::LatinAlone,
+            (true, false) => Alphabet::Latin,
+            (true, true) => Alphabet::Arabic,
+        }
+    }
+
     /// The letters that the left Alt key changes to while the player types what they say, where
     /// it does.
     pub fn other_letters(&self) -> Option<&'static str> {
-        (self.knows_arabic && self.spells.is_in_own_language()).then_some(if self.in_arabic {
-            "abc"
-        } else {
-            "أبت"
-        })
+        self.alphabet().other()
     }
 
     /// Whether the keys are spelling something out.

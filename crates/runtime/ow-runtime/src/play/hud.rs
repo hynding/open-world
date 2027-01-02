@@ -94,6 +94,8 @@ pub(crate) const MAP_ENDS_PX: f32 = MARGIN_PX + MAP_SIDE_PX as f32 + BESIDE_MAP_
 const BARS_WIDE_PX: f32 = 320.0;
 /// How far up something is tried next where a button is in the way, in logical pixels.
 const STEP_UP_PX: f32 = 8.0;
+/// And for words, which a gap of a line is enough for.
+const WORDS_UP_PX: f32 = 2.0;
 /// The least room beside buttons that words are broken for, in logical pixels.
 const LEAST_BESIDE_PX: f32 = 300.0;
 /// How far over the middle of a window a notice about the session begins when it is one line, in
@@ -109,6 +111,33 @@ const LEAST_TALK_PX: f32 = 200.0;
 /// How small a line is written at the least that is too long for the window, as a share of the
 /// usual size.
 const LEAST_SHRUNK: f32 = 0.5;
+/// And beside the buttons of a touch screen, before it goes elsewhere.
+const LEAST_BESIDE_BUTTONS: f32 = 0.8;
+/// A window narrower than this is a phone's held upright, in logical pixels.
+const UPRIGHT_PX: f32 = 480.0;
+/// One narrower than this is a phone's, held either way.
+const PHONE_PX: f32 = 960.0;
+/// The size a task is written in held upright, in logical pixels.
+const TASK_UPRIGHT_PX: f32 = 16.0;
+/// How many lines it may take there, and the size it is written in where it takes more.
+const TASK_LINES_UPRIGHT: f32 = 3.0;
+const LONG_TASK_UPRIGHT_PX: f32 = 13.0;
+/// How small what is told at the top is written there, as a share of its size, and broken.
+const TOLD_UPRIGHT: f32 = 0.65;
+/// And how long it may be to stay there, in characters.
+const TOLD_UPRIGHT_CHARS: usize = 76;
+/// How long the small map's sides are at most on a small phone held upright, in logical pixels.
+pub(crate) const MAP_UPRIGHT_PX: u32 = 128;
+/// The shares of their size that words between a touch screen's buttons are tried at.
+const SMALLER: [f32; 5] = [1.0, 0.86, 0.73, 0.64, 0.56];
+/// Below this share sentences that have lines of their own are run together.
+const RUN_TOGETHER_BELOW: f32 = 0.8;
+/// A board of letters that begins lower than this, in logical pixels, leaves room for a list.
+const LOW_BOARD_PX: f32 = 200.0;
+/// How much nearer the bars of health and stamina they are then, in logical pixels.
+const CLOSER_PX: f32 = 18.0;
+/// What stands between something told and the key for it, in every language.
+const KEY_TOLD: &str = "   (";
 /// How far one line lies over the next, as a share of the size of its letters.
 const LINE_SHARE: f32 = 1.3;
 /// A prompt longer than this is split at its sentences, in characters.
@@ -152,7 +181,7 @@ const SPEED_OVER_MAP_PX: f32 = 26.0;
 const UNDER_BAR_PX: f32 = 34.0;
 
 /// How long a bar is drawn, in logical pixels.
-const BAR_WIDE_PX: f32 = 140.0;
+pub(crate) const BAR_WIDE_PX: f32 = 140.0;
 /// How far down the screen the lines of the task begin at most, in logical pixels.
 const TASK_ENDS_PX: f32 = 60.0;
 
@@ -729,9 +758,10 @@ impl Hud {
 
     /// Fits the small map to an interface drawn at a share of its usual size: it shrinks
     /// by the square of that, for a prompt beside it needs more of a small window's width,
-    /// and never grows.
-    pub fn fit(&mut self, scale: f32) {
+    /// and never grows. `most_px` is how long its sides are at most, in logical pixels.
+    pub fn fit(&mut self, scale: f32, most_px: u32) {
         let side = (MAP_SIDE_PX as f32 * scale.clamp(0.1, 1.0).powi(2)).round() as u32;
+        let side = side.min(most_px);
         self.smaller = 1.0 - scale.clamp(0.1, 1.0);
         if side != self.map.side {
             let revision = self.map.revision.wrapping_add(1);
@@ -1046,14 +1076,35 @@ impl Hud {
     }
 
     /// Has what is in the lower middle of a window `wide_px` by `high_px` logical pixels keep
-    /// clear of a touch screen's buttons and of the small map: beside them where there is room,
-    /// and above them otherwise. The buttons are as they are for the right hand.
+    /// clear of a touch screen's buttons, of the small map and of what is at its sides: beside
+    /// them where there is room, and above them otherwise. Where there is none at all, as on a
+    /// small phone held upright, the words are written smaller. The buttons are as they are for
+    /// the right hand.
     pub fn clear_buttons(
         widgets: &mut Vec<PlacedWidget>,
         buttons: &[[f32; 4]],
-        (wide_px, high_px): (f32, f32),
+        window_px: (f32, f32),
         scale: f32,
     ) {
+        for smaller in SMALLER {
+            let mut tried = widgets.clone();
+            if Self::lay_beside(&mut tried, buttons, window_px, (scale, smaller))
+                || smaller == SMALLER[SMALLER.len() - 1]
+            {
+                *widgets = tried;
+                return;
+            }
+        }
+    }
+
+    /// Lays what is in the lower middle as [`Hud::clear_buttons`] says, with its words at a
+    /// share of their size, and says whether there was room for all of it.
+    fn lay_beside(
+        widgets: &mut Vec<PlacedWidget>,
+        buttons: &[[f32; 4]],
+        (wide_px, high_px): (f32, f32),
+        (scale, smaller): (f32, f32),
+    ) -> bool {
         let (mut lower, others): (Vec<_>, Vec<_>) = std::mem::take(widgets)
             .into_iter()
             .partition(|placed| placed.anchor == Anchor::BottomCenter);
@@ -1074,26 +1125,68 @@ impl Hud {
                 )),
                 _ => None,
             });
+        // The words at either side, such as what the radio plays and how fast a vehicle goes.
+        let words: Vec<(Anchor, [f32; 4])> = widgets
+            .iter()
+            .filter_map(|placed| {
+                let Widget::Text { text, size_px, .. } = &placed.widget else {
+                    return None;
+                };
+                let [x, y] = placed.offset_px;
+                let long_px = block_width_px(text, *size_px);
+                let ends_px = y + size_px * LINE_SHARE * text.lines().count().max(1) as f32;
+                match placed.anchor {
+                    Anchor::TopLeft => Some((placed.anchor, [x, y, x + long_px, ends_px])),
+                    Anchor::TopRight => {
+                        let right_px = wide_px + x;
+                        Some((placed.anchor, [right_px - long_px, y, right_px, ends_px]))
+                    }
+                    _ => None,
+                }
+            })
+            .collect();
         // From where to where across the window nothing is between two heights.
         let room = |top_px: f32, bottom_px: f32| {
+            let beside = |side: Anchor| {
+                words.iter().filter_map(move |(anchor, span)| {
+                    (*anchor == side && span[1] < bottom_px && span[3] > top_px).then_some(span)
+                })
+            };
             let from_px = map
                 .filter(|(_, ends_px)| top_px < *ends_px)
                 .map_or(MARGIN_PX, |(right_px, _)| right_px + BESIDE_MAP_PX);
+            let from_px = beside(Anchor::TopLeft)
+                .map(|[_, _, right, _]| right + BESIDE_MAP_PX)
+                .fold(from_px, f32::max);
             let to_px = buttons
                 .iter()
+                .chain(beside(Anchor::TopRight))
                 .filter(|[_, top, _, bottom]| *top < bottom_px && *bottom > top_px)
                 .map(|[left, ..]| left - BESIDE_MAP_PX)
                 .fold(wide_px - MARGIN_PX, f32::min);
             (from_px, to_px)
         };
+        // In a narrow window the words make do with what there is beside the map.
+        let least_px = map
+            .map_or(LEAST_BESIDE_PX, |(right_px, _)| {
+                wide_px - right_px - BESIDE_MAP_PX - MARGIN_PX
+            })
+            .clamp(LEAST_ROOM_PX, LEAST_BESIDE_PX);
+        let highest_px = map.map_or(high_px * 0.5, |_| HIGH_MAP_TOP_PX.min(high_px * 0.5));
+        let mut all_fit = true;
+        let mut last_px: Option<f32> = None;
         // As near the middle as there is room for.
         let begins = |(from_px, to_px): (f32, f32), long_px: f32| {
             ((wide_px - long_px) * 0.5)
                 .min(to_px - long_px)
                 .max(from_px)
+                .min((wide_px - long_px - BESIDE_MAP_PX).max(0.0))
         };
         // From the lowest up, and the two bars, which are side by side, as one.
         lower.sort_by(|a, b| b.offset_px[1].total_cmp(&a.offset_px[1]));
+        if smaller < RUN_TOGETHER_BELOW {
+            lower = run_together(lower);
+        }
         let mut lift_px = 0.0;
         let mut bars: Option<f32> = None;
         for mut placed in lower {
@@ -1119,6 +1212,10 @@ impl Hud {
                 continue;
             }
             placed.offset_px[1] -= lift_px;
+            // Smaller words need less room over the bars.
+            if smaller < 1.0 && bars.is_some() {
+                placed.offset_px[1] += CLOSER_PX;
+            }
             let Widget::Text {
                 text,
                 size_px,
@@ -1128,20 +1225,29 @@ impl Hud {
                 widgets.push(placed);
                 continue;
             };
+            let size_px = size_px * smaller;
             let line_px = size_px * LINE_SHARE;
+            // What is run together leaves a gap, which the next closes.
+            if let Some(ends_px) = last_px.filter(|_| smaller < RUN_TOGETHER_BELOW) {
+                placed.offset_px[1] = ends_px;
+            }
             let mut left = text;
             // The last words are the lowest, so that a line more moves only what is above.
             while !left.is_empty() {
                 let mut at_px = high_px + placed.offset_px[1];
-                let wanted_px = text_width_px(&left, size_px).min(LEAST_BESIDE_PX);
+                let wanted_px = text_width_px(&left, size_px).min(least_px);
                 let span = loop {
                     let span = room(at_px - line_px, at_px);
-                    if span.1 - span.0 >= wanted_px || at_px <= high_px * 0.5 {
+                    if span.1 - span.0 >= wanted_px {
                         break span;
                     }
-                    at_px -= STEP_UP_PX;
-                    lift_px += STEP_UP_PX;
-                    placed.offset_px[1] -= STEP_UP_PX;
+                    if at_px - line_px - WORDS_UP_PX < highest_px {
+                        all_fit = false;
+                        break span;
+                    }
+                    at_px -= WORDS_UP_PX;
+                    lift_px += WORDS_UP_PX;
+                    placed.offset_px[1] -= WORDS_UP_PX;
                 };
                 let room_px = (span.1 - span.0).max(LEAST_ROOM_PX);
                 let mut parts = broken_to(&left, room_px, size_px);
@@ -1164,6 +1270,165 @@ impl Hud {
                     lift_px += line_px;
                 }
             }
+            last_px = Some(placed.offset_px[1] - line_px);
+        }
+        all_fit
+    }
+
+    /// Has the lines at the left keep clear of the buttons at the top of a touch screen, which on
+    /// a phone held upright reach nearly to the small map. How fast a vehicle goes, over the map,
+    /// is written a little smaller, or stands under the map. What is told of something looked
+    /// at goes under the buttons, and the heading of a list, if one is open, ends before the one
+    /// that closes it. The buttons are as they are for the right hand.
+    pub fn clear_left(widgets: &mut [PlacedWidget], buttons: &[[f32; 4]], list_open: bool) {
+        let map = widgets
+            .iter()
+            .find_map(|placed| match (placed.anchor, &placed.widget) {
+                (Anchor::TopLeft, Widget::Image { height_px, .. }) => {
+                    let top_px = placed.offset_px[1];
+                    Some((top_px, top_px + *height_px as f32))
+                }
+                _ => None,
+            });
+        // Under which the lines go that several buttons lie over.
+        let mut under: Option<f32> = None;
+        for placed in widgets {
+            let Widget::Text { text, size_px, .. } = &mut placed.widget else {
+                continue;
+            };
+            if placed.anchor != Anchor::TopLeft {
+                continue;
+            }
+            let [x, y] = &mut placed.offset_px;
+            if let Some(down_px) = under {
+                *y += down_px;
+                continue;
+            }
+            let long_px = text_width_px(text, *size_px);
+            let line_px = *size_px * LINE_SHARE;
+            let (right_px, bottom_px) = (*x + long_px, *y + line_px);
+            // Of an open list a button that only touches the top of a line leaves it as it is.
+            let touched_px = if list_open { *y + line_px * 0.6 } else { *y };
+            let met = (buttons.iter()).filter(|[left, top, _, bottom]| {
+                *left < right_px && *top < bottom_px && *bottom > touched_px
+            });
+            let Some(left_px) = met.map(|[left, ..]| *left).reduce(f32::min) else {
+                continue;
+            };
+            let share = (left_px - BESIDE_MAP_PX - *x) / long_px.max(1.0);
+            // The lines of an open list stay where they are tapped, beside the button to close it.
+            if share >= LEAST_BESIDE_BUTTONS || list_open {
+                *size_px *= share.max(LEAST_SHRUNK);
+                continue;
+            }
+            match map {
+                // Only the line over the map, not a task above it.
+                Some((top_px, ends_px)) => {
+                    if *y > top_px - 2.0 * SPEED_OVER_MAP_PX && *y < top_px {
+                        *y = ends_px + BESIDE_MAP_PX * 0.5;
+                    }
+                }
+                None => {
+                    let rows_end_px = (buttons.iter())
+                        .filter(|[left, top, ..]| {
+                            *left < right_px && *top < bottom_px + PANEL_TOP_PX
+                        })
+                        .map(|[.., bottom]| *bottom)
+                        .fold(*y, f32::max);
+                    let down_px = rows_end_px + BESIDE_MAP_PX - *y;
+                    *y += down_px;
+                    under = Some(down_px);
+                }
+            }
+        }
+    }
+
+    /// Makes room at the top of a phone's window `wide_px` logical pixels wide. What is told
+    /// beside a task goes over what is offered, in the lower middle. In one held upright the
+    /// time of day goes without the weather while there is a task, something is told or a list
+    /// is open, and a task is written smaller.
+    pub fn fit_phone(widgets: &mut [PlacedWidget], wide_px: f32, list_open: bool) {
+        if wide_px >= PHONE_PX {
+            return;
+        }
+        let is_upright = wide_px < UPRIGHT_PX;
+        let is_task = |placed: &PlacedWidget| {
+            placed.anchor == Anchor::TopLeft
+                && placed.offset_px[1] < TASK_ENDS_PX
+                && matches!(placed.widget, Widget::Text { .. })
+        };
+        let is_told = |placed: &PlacedWidget| {
+            placed.anchor == Anchor::TopCenter && placed.offset_px[1] < TASK_ENDS_PX
+        };
+        if !list_open
+            && !widgets
+                .iter()
+                .any(|placed| is_task(placed) || is_told(placed))
+        {
+            return;
+        }
+        let has_task = !list_open && widgets.iter().any(is_task);
+        // A task of many lines is written smaller again.
+        let room_px = wide_px - 2.0 * MARGIN_PX - BESIDE_MAP_PX - text_width_px("$250.00", TEXT_PX);
+        let task_lines: f32 = widgets
+            .iter()
+            .filter(|placed| is_task(placed))
+            .filter_map(|placed| match &placed.widget {
+                Widget::Text { text, .. } => {
+                    Some((text_width_px(text, TASK_UPRIGHT_PX) / room_px.max(1.0)).ceil())
+                }
+                _ => None,
+            })
+            .sum();
+        let task_px = if task_lines > TASK_LINES_UPRIGHT {
+            LONG_TASK_UPRIGHT_PX
+        } else {
+            TASK_UPRIGHT_PX
+        };
+        // There is one line for what is told at the top of a narrow window.
+        let mut has_told = false;
+        let mut over_px = widgets
+            .iter()
+            .filter(|placed| placed.anchor == Anchor::BottomCenter)
+            .map(|placed| match placed.widget {
+                // As far over the bars as what is offered usually is.
+                Widget::Progress { .. } => placed.offset_px[1] - size_of_bar_px(1.0) - CLOSER_PX,
+                _ => placed.offset_px[1],
+            })
+            .reduce(f32::min);
+        for placed in widgets {
+            let goes_down = is_told(placed)
+                && (has_task
+                    || (is_upright
+                        && (has_told
+                            || matches!(&placed.widget, Widget::Text { text, .. }
+                                if text.chars().count() > TOLD_UPRIGHT_CHARS))));
+            has_told |= is_told(placed);
+            if goes_down
+                && let Widget::Text { text, size_px, .. } = &placed.widget
+                && let Some(over_px) = &mut over_px
+            {
+                *over_px -= TEXT_PX * LINE_SHARE;
+                placed.anchor = Anchor::BottomCenter;
+                placed.offset_px = [-0.5 * text_width_px(text, *size_px), *over_px];
+                continue;
+            }
+            if !is_upright {
+                continue;
+            }
+            let is_task = is_task(placed);
+            let is_right = placed.anchor == Anchor::TopRight && placed.offset_px[1] < TOP_LINES_PX;
+            let Widget::Text { text, size_px, .. } = &mut placed.widget else {
+                continue;
+            };
+            if is_task {
+                *size_px = size_px.min(task_px);
+            } else if is_right
+                && let Some((time, _)) = text.split_once("  ")
+                && time.contains(':')
+            {
+                *text = time.to_owned();
+            }
         }
     }
 
@@ -1177,6 +1442,44 @@ impl Hud {
                 *top < bottom_px && *bottom > top_px && *right > left_px
             })
         };
+        // What is told, which a task may have sent down to the buttons, ends before them where
+        // nothing at the left is in the way.
+        let left: Vec<[f32; 3]> = (widgets.iter())
+            .filter_map(|placed| match &placed.widget {
+                Widget::Text { text, size_px, .. } if placed.anchor == Anchor::TopLeft => {
+                    let [x, y] = placed.offset_px;
+                    Some([
+                        x + text_width_px(text, *size_px),
+                        y,
+                        y + size_px * LINE_SHARE,
+                    ])
+                }
+                _ => None,
+            })
+            .collect();
+        for placed in widgets.iter_mut() {
+            let Widget::Text { text, size_px, .. } = &placed.widget else {
+                continue;
+            };
+            if placed.anchor != Anchor::TopCenter {
+                continue;
+            }
+            let long_px = block_width_px(text, *size_px);
+            let [x, y] = placed.offset_px;
+            let ends_px = y + size_px * LINE_SHARE * text.lines().count().max(1) as f32;
+            let from_px = wide_px * 0.5 + x;
+            let before_px = met(y, ends_px, from_px)
+                .filter(|[left, ..]| *left < from_px + long_px)
+                .map(|[left, ..]| left - BESIDE_MAP_PX - long_px)
+                .reduce(f32::min);
+            let free_px = (left.iter())
+                .filter(|[_, top, bottom]| *top < ends_px && *bottom > y)
+                .map(|[right, ..]| right + BESIDE_MAP_PX)
+                .fold(MARGIN_PX, f32::max);
+            if let Some(before_px) = before_px.filter(|before_px| *before_px >= free_px) {
+                placed.offset_px[0] = before_px - wide_px * 0.5;
+            }
+        }
         let mut lines: Vec<&mut PlacedWidget> = (widgets.iter_mut())
             .filter(|placed| {
                 placed.anchor == Anchor::TopRight && matches!(placed.widget, Widget::Text { .. })
@@ -1193,16 +1496,32 @@ impl Hud {
             let [x, y] = &mut placed.offset_px;
             *y = y.max(free_from_px);
             let left_px = wide_px + *x - long_px;
-            // Under the row it meets. Lower down the buttons are beside it, not above.
-            let row_ends_px = met(*y, *y + line_px, left_px)
+            // Under the row it meets, and under the next as well where that leaves no room.
+            // Lower down the buttons are beside it, not above.
+            let mut beside = None;
+            while let Some(ends_px) = met(*y, *y + line_px, left_px)
                 .map(|[_, _, _, bottom]| *bottom)
-                .reduce(f32::min);
-            if let Some(ends_px) = row_ends_px {
+                .reduce(f32::min)
+                .filter(|_| {
+                    beside.is_none_or(|side_px| side_px - map_px - BESIDE_MAP_PX < LEAST_ROOM_PX)
+                })
+            {
                 *y = ends_px + BESIDE_MAP_PX * 0.5;
-                let side_px = met(*y, *y + line_px, left_px)
-                    .map(|[left, ..]| left - BESIDE_MAP_PX)
-                    .fold(wide_px - MARGIN_PX, f32::min);
+                beside = Some(
+                    met(*y, *y + line_px, left_px)
+                        .map(|[left, ..]| left - BESIDE_MAP_PX)
+                        .fold(wide_px - MARGIN_PX, f32::min),
+                );
+            }
+            if let Some(side_px) = beside {
                 let room_px = side_px - map_px - BESIDE_MAP_PX;
+                // Which key it is goes first, for a button says so.
+                if long_px > room_px
+                    && let Some((played, _)) = text.split_once(KEY_TOLD)
+                {
+                    *text = played.to_owned();
+                }
+                let long_px = text_width_px(text, *size_px);
                 if long_px > room_px && room_px >= LEAST_ROOM_PX {
                     *text = broken_to(text, room_px, *size_px).join("\n");
                 }
@@ -1213,10 +1532,38 @@ impl Hud {
     }
 
     /// Leaves out what would show through the board of letters on a touch screen: what is at
-    /// the bottom and in its middle.
-    pub fn leave_to_board(widgets: &mut Vec<PlacedWidget>) {
-        widgets
-            .retain(|placed| !matches!(placed.anchor, Anchor::BottomCenter | Anchor::BottomLeft));
+    /// the bottom and in its middle. Of what is told at the left, as of something looked at,
+    /// the lines stay that end over the board, which begins `board_px` down the window, and the
+    /// first at least.
+    pub fn leave_to_board(widgets: &mut Vec<PlacedWidget>, board_px: f32) {
+        let mut is_first = true;
+        // Over a board that leaves room for a list what is typed stands between the two.
+        let typed_px = if board_px > LOW_BOARD_PX {
+            TEXT_PX * LINE_SHARE + BESIDE_MAP_PX
+        } else {
+            0.0
+        };
+        widgets.retain_mut(|placed| {
+            let Widget::Text { size_px, .. } = &placed.widget else {
+                return !matches!(placed.anchor, Anchor::BottomCenter | Anchor::BottomLeft);
+            };
+            match placed.anchor {
+                Anchor::BottomCenter | Anchor::BottomLeft => false,
+                Anchor::TopLeft => {
+                    let highest_px = board_px - typed_px - size_px * LINE_SHARE;
+                    let y = &mut placed.offset_px[1];
+                    let stays = is_first || *y <= highest_px;
+                    *y = y.min(highest_px);
+                    is_first = false;
+                    stays
+                }
+                Anchor::TopCenter if typed_px > 0.0 => {
+                    placed.offset_px[1] = board_px - typed_px;
+                    true
+                }
+                _ => true,
+            }
+        });
     }
 
     /// Breaks what was said, at the lower left of a window `wide_px` logical pixels wide, where
@@ -1375,9 +1722,16 @@ impl Hud {
                     });
                 let share = ((ends_px(best) - MARGIN_PX) / width_px).clamp(LEAST_SHRUNK, 1.0);
                 placed.offset_px = [f32::INFINITY, best];
-                width_px *= share;
-                if let Widget::Text { size_px, .. } = &mut placed.widget {
-                    *size_px *= share;
+                if let Widget::Text { text, size_px, .. } = &mut placed.widget {
+                    if wide_px < UPRIGHT_PX && share < TOLD_UPRIGHT {
+                        *size_px *= TOLD_UPRIGHT;
+                        let room_px = ends_px(best) - MARGIN_PX;
+                        *text = broken_to(text, room_px.max(LEAST_ROOM_PX), *size_px).join("\n");
+                        width_px = block_width_px(text, *size_px);
+                    } else {
+                        *size_px *= share;
+                        width_px *= share;
+                    }
                 }
             }
             let y = placed.offset_px[1];
@@ -2066,6 +2420,31 @@ pub(crate) fn prompt_lines(prompt: &str) -> Vec<String> {
     lines
 }
 
+/// Lines over one another, the lowest first, with those of one size and colour made one.
+fn run_together(lines: Vec<PlacedWidget>) -> Vec<PlacedWidget> {
+    let mut joined: Vec<PlacedWidget> = Vec::with_capacity(lines.len());
+    for placed in lines {
+        if let Widget::Text {
+            text: above,
+            size_px: above_px,
+            color: above_color,
+        } = &placed.widget
+            && let Some(Widget::Text {
+                text,
+                size_px,
+                color,
+            }) = joined.last_mut().map(|last| &mut last.widget)
+            && *above_px == *size_px
+            && above_color == color
+        {
+            *text = format!("{above} {text}");
+            continue;
+        }
+        joined.push(placed);
+    }
+    joined
+}
+
 /// Lines of a prompt with short ones put together, for a screen with little height.
 fn packed(lines: Vec<String>) -> Vec<String> {
     let mut packed: Vec<String> = Vec::with_capacity(lines.len());
@@ -2547,7 +2926,7 @@ mod tests {
         let (wide_px, high_px) = (480.0, 270.0);
         let mut hud = Hud::new();
         let before = hud.map_mut().revision;
-        hud.fit(scale);
+        hud.fit(scale, u32::MAX);
         hud.set_crowded(true);
         assert!(hud.map_is_due());
         assert_ne!(hud.map_mut().revision, before);
@@ -2692,6 +3071,129 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The buttons at the top of a phone held upright, in two rows of three, and the four of
+    /// whoever drives over credits that reach 94 pixels up.
+    fn upright_buttons((wide_px, high_px): (f32, f32)) -> Vec<[f32; 4]> {
+        let round = |x: f32, y: f32, radius: f32| [x - radius, y - radius, x + radius, y + radius];
+        let mut buttons: Vec<[f32; 4]> = (0..6)
+            .map(|at| {
+                let (across, down) = ((at % 3) as f32, (at / 3) as f32);
+                round(wide_px - 40.0 - 60.0 * across, 104.0 + 60.0 * down, 25.0)
+            })
+            .collect();
+        for (left, up, radius) in [
+            (68.0, 68.0, 40.0),
+            (160.0, 56.0, 34.0),
+            (66.0, 160.0, 32.0),
+            (146.0, 136.0, 30.0),
+        ] {
+            buttons.push(round(wide_px - left, high_px - 94.0 - up, radius));
+        }
+        buttons
+    }
+
+    #[test]
+    fn on_a_small_phone_held_upright_nothing_lies_under_the_buttons() {
+        let window_px = (375.0, 630.0);
+        let buttons = upright_buttons(window_px);
+        for (activity, prompt, title) in [
+            (PlayerActivity::Driving, "Press E to get out", ""),
+            (
+                PlayerActivity::OnFoot,
+                "Press E to kick it, or C with E to lift it",
+                "",
+            ),
+            (
+                PlayerActivity::Helicopter,
+                "Dip the bucket in water. Press F to wind it in",
+                "",
+            ),
+            (
+                PlayerActivity::Swimming,
+                "A rip current pulls you out. Swim along the shore to leave it",
+                "",
+            ),
+            (PlayerActivity::Driving, "Press E to get out", "First steps"),
+        ] {
+            let mut hud = Hud::new();
+            hud.set_crowded(true);
+            hud.fit(1.0, MAP_UPRIGHT_PX);
+            let status = PlayerStatus {
+                activity,
+                prompt: prompt.to_owned(),
+                fuel: 1.0,
+                gear: 1,
+                scenario_title: title.to_owned(),
+                scenario_text: "Go down to the sea and swim".to_owned(),
+                ..PlayerStatus::default()
+            };
+            let mut widgets = hud.widgets(&status, None, "");
+            let dial = "Radio: off   (Radio turns the dial)";
+            widgets.push(PlacedWidget {
+                anchor: Anchor::TopRight,
+                offset_px: [-MARGIN_PX, 102.0],
+                widget: Widget::Text {
+                    text: dial.to_owned(),
+                    size_px: TEXT_PX,
+                    color: WHITE,
+                },
+            });
+            Hud::clear_credits(&mut widgets, 94.0, 1.0);
+            Hud::fit_phone(&mut widgets, window_px.0, false);
+            hud.fit_task(&mut widgets, window_px.0, 1.0, 0);
+            Hud::fit_lines(&mut widgets, window_px);
+            Hud::clear_left(&mut widgets, &buttons, false);
+            Hud::clear_task(&mut widgets, window_px.0);
+            Hud::clear_top_buttons(&mut widgets, &buttons, window_px.0);
+            Hud::clear_buttons(&mut widgets, &buttons, window_px, 1.0);
+            for placed in &widgets {
+                let Widget::Text { text, size_px, .. } = &placed.widget else {
+                    continue;
+                };
+                let long_px = block_width_px(text, *size_px);
+                let tall_px = size_px * LINE_SHARE * text.lines().count() as f32;
+                let [x, y] = placed.offset_px;
+                let (left, top) = match placed.anchor {
+                    Anchor::TopLeft => (x, y),
+                    Anchor::TopCenter => (window_px.0 * 0.5 + x, y),
+                    Anchor::TopRight => (window_px.0 + x - long_px, y),
+                    Anchor::BottomCenter => (window_px.0 * 0.5 + x, window_px.1 + y - tall_px),
+                    _ => continue,
+                };
+                assert!(left >= 0.0 && left + long_px <= window_px.0, "{placed:?}");
+                for [from, high, to, low] in &buttons {
+                    let meets = left + 2.0 < *to
+                        && *from < left + long_px - 2.0
+                        && top + 2.0 < *low
+                        && *high < top + tall_px - 2.0;
+                    assert!(!meets, "{activity:?} {placed:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_phone_held_upright_tells_the_time_alone_beside_a_task() {
+        let clock = |wide_px: f32, title: &str| {
+            let status = PlayerStatus {
+                scenario_title: title.to_owned(),
+                scenario_text: "Go down to the sea and swim".to_owned(),
+                ..PlayerStatus::default()
+            };
+            let mut widgets = Hud::new().widgets(&status, None, "");
+            widgets.push(Hud::sky_line(&status, 0.0));
+            Hud::fit_phone(&mut widgets, wide_px, false);
+            let is_it = |placed: &PlacedWidget| match &placed.widget {
+                Widget::Text { text, .. } if text.starts_with("00:00") => Some(text.clone()),
+                _ => None,
+            };
+            widgets.iter().find_map(is_it).unwrap()
+        };
+        assert_eq!(clock(375.0, "First steps"), "00:00");
+        assert!(clock(844.0, "First steps").len() > 5);
+        assert!(clock(375.0, "").len() > 5);
     }
 
     #[test]
@@ -2927,6 +3429,7 @@ mod tests {
                 at_right("12:36  partly cloudy, 23 C", MARGIN_PX + 28.0),
                 Hud::told(words.to_owned()),
             ];
+            Hud::fit_phone(&mut widgets, wide_px, false);
             Hud::clear_task(&mut widgets, wide_px);
             let boxes: Vec<[f32; 4]> = widgets
                 .iter()
@@ -2934,13 +3437,14 @@ mod tests {
                     let Widget::Text { text, size_px, .. } = &placed.widget else {
                         panic!("all are words");
                     };
-                    let long_px = text_width_px(text, *size_px);
+                    let long_px = block_width_px(text, *size_px);
+                    let tall_px = size_px * LINE_SHARE * text.lines().count() as f32;
                     let [x, y] = placed.offset_px;
                     let from_px = match placed.anchor {
                         Anchor::TopRight => wide_px + x - long_px,
                         _ => wide_px * 0.5 + x,
                     };
-                    [from_px, y, from_px + long_px, y + size_px * LINE_SHARE]
+                    [from_px, y, from_px + long_px, y + tall_px]
                 })
                 .collect();
             let told = boxes[2];

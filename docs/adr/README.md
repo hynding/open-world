@@ -707,3 +707,6 @@ core crate, and any exception to the engineering standards.
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
 | [1810](1810-a-waterspout-throws-a-helicopter-about.md) | A waterspout throws a helicopter about |
 | [1811](1811-what-stands-for-good-asks-for-little-ground.md) | What stands for good asks for little ground |
+| [1900](1900-letters-of-another-script-have-a-key.md) | Letters of another script have a key on the board |
+| [1901](1901-a-fight-brings-up-the-button-to-guard.md) | A fight brings up the button to guard |
+| [1902](1902-a-phone-held-upright-has-room-for-its-words.md) | A phone held upright has room for its words |

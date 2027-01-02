@@ -1,6 +1,8 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Aside, Device, Devices, InHand, Moment, Rumbler, Shown, Spelling, Steering};
+use crate::devices::{
+    Alphabet, Aside, Brawl, Device, Devices, InHand, Moment, Rumbler, Shown, Spelling, Steering,
+};
 use crate::health::{self, Health};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
@@ -745,10 +747,11 @@ impl ClientContext<'_> {
 
     /// Says for this frame that the player is spelling something out, which asks
     /// for the keys as they are too. Whoever has no keyboard gets letters to choose
-    /// from on the screen.
-    pub fn spell(&mut self, spelling: Spelling) {
+    /// from on the screen, those of `alphabet`.
+    pub fn spell(&mut self, spelling: Spelling, alphabet: Alphabet) {
         self.aside.raw_keys = true;
         self.aside.spelling = Some(spelling);
+        self.aside.alphabet = alphabet;
     }
 
     /// Says for this frame which escalators are drawn, and how each carries whoever
@@ -1008,6 +1011,8 @@ pub struct Client {
     server_chosen: Option<usize>,
     door: Door,
     aside: Aside,
+    /// Whether the player is in a fight.
+    brawl: Brawl,
     can_wait: bool,
     /// For how many ticks a world that stands still goes on.
     steps: u32,
@@ -1081,6 +1086,7 @@ impl Client {
             server_chosen: None,
             door: Door::default(),
             aside: Aside::default(),
+            brawl: Brawl::default(),
             can_wait: false,
             steps: 0,
             laws_asked: None,
@@ -2231,6 +2237,7 @@ impl Client {
         let viewport = self.ports.platform.viewport();
         let mut aside = std::mem::take(&mut self.aside);
         aside.door = self.door.stands;
+        aside.fights = self.brawl.follow(self.status.as_ref(), real_seconds);
         // Asked for while the scene was presented, for the modules of this frame.
         self.aside.characters_wanted = std::mem::take(&mut aside.characters_wanted);
         for words in std::mem::take(&mut aside.tells) {
@@ -2251,6 +2258,7 @@ impl Client {
                 input.push(InputEvent::Key { key, pressed });
             }
         }
+        self.brawl.strikes(&input, self.status.as_ref());
         // It is read whatever is used, so that nothing old is felt on the first press
         // of a gamepad.
         let rumbles = self
