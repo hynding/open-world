@@ -2,8 +2,10 @@
 //! handcuffs for somebody a player has hold of.
 //!
 //! Nobody is hurt by any of it. Who listens is settled by how bold they are, what they think of
-//! the player, what the player holds, and how often they were asked (`calm.*`).
+//! the player, what the player holds, and how often they were asked (`calm.*`). Whoever is in
+//! handcuffs for a reason is fetched by the police: see [`super::custody`].
 
+use super::custody::Custody;
 use super::{Player, apart, given};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
@@ -21,6 +23,8 @@ const HANDCUFFS: &str = "handcuffs";
 const CUFFS_REACH_M: f64 = 1.8;
 /// How far above or below the player an angry person may stand, in metres.
 const LEVEL_M: f64 = 2.5;
+/// How much longer the handcuffs hold at the least while the police are on their way, in seconds.
+const WAITS_ON_S: f64 = 3.0;
 /// How long a player is told what came of it, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
 /// Mixed into the numbers drawn for who listens.
@@ -44,12 +48,18 @@ pub struct CalmWatch {
     pub cuffed: u32,
     /// See [`CalmWatch::cuffed`].
     pub in_cuffs: Vec<Geodetic>,
+    /// How many of them the police have taken away.
+    pub taken_away: u32,
+    /// Where the officers are who have got out of their cars for that.
+    pub officers: Vec<Geodetic>,
 }
 
 /// Somebody in handcuffs.
 struct Cuffed {
     id: u64,
     left_s: f64,
+    /// How long they have worn them, in seconds.
+    worn_s: f64,
 }
 
 /// Who was asked to calm down, and who wears handcuffs.
@@ -63,6 +73,7 @@ pub(in crate::play::server) struct Calming {
     /// When an officer last let each player off.
     let_off_s: BTreeMap<PeerId, f64>,
     cuffed: Vec<Cuffed>,
+    pub(super) custody: Custody,
     draws: u64,
     watch: CalmWatch,
 }
@@ -135,7 +146,9 @@ impl PlayServer {
         if let Some(index) = self.officer_to_talk_to(peer, player.place, rules.officer_reach_m) {
             return Some(Offer::Officer(index));
         }
-        let wears = |id: u64| calming.cuffed.iter().any(|one| one.id == id);
+        // Nobody is taken out of the hands of an officer.
+        let wears =
+            |id: u64| calming.cuffed.iter().any(|one| one.id == id) && !calming.custody.leads(id);
         self.town
             .people
             .iter()
@@ -277,7 +290,9 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let hold_s = self.calming.rules.cuffs_s.max(1.0);
         let name = self.name_of_person(id);
-        let is_due = self.town.is_thief(id) || self.calming.has_come_at(peer, id, seconds);
+        let is_due = self.town.is_thief(id)
+            || self.town.has_stolen(id)
+            || self.calming.has_come_at(peer, id, seconds);
         let Some(player) = self.players.get_mut(&peer) else {
             return String::new();
         };
@@ -292,9 +307,19 @@ impl PlayServer {
         player.holds = None;
         person.composure = Composure::Held { left_s: hold_s };
         person.is_cuffed = true;
-        self.calming.cuffed.push(Cuffed { id, left_s: hold_s });
+        self.calming.cuffed.push(Cuffed {
+            id,
+            left_s: hold_s,
+            worn_s: 0.0,
+        });
         self.calming.watch.cuffed += 1;
-        let follows = if is_due {
+        let police_come = self.calming.rules.police_come >= 0.5;
+        if is_due && police_come {
+            self.calming.custody.ring(id, peer);
+        }
+        let follows = if is_due && police_come {
+            " The police will come for them."
+        } else if is_due {
             " They will stay here until they have calmed down."
         } else {
             self.offend_by(peer, id, Offence::Push, context)
@@ -339,11 +364,19 @@ impl PlayServer {
         let mut dropped = Vec::new();
         let mut in_cuffs = Vec::new();
         let people = &mut self.town.people;
+        let (custody, waits_s) = (&self.calming.custody, self.calming.rules.police_wait_s);
         self.calming.cuffed.retain_mut(|one| {
             let Some(person) = people.iter_mut().find(|person| person.id == one.id) else {
                 return false;
             };
             one.left_s -= dt;
+            one.worn_s += dt;
+            let is_fetched =
+                custody.leads(one.id) || custody.comes_for(one.id) && one.worn_s < waits_s;
+            if is_fetched && person.composure.is_held() {
+                one.left_s = one.left_s.max(WAITS_ON_S);
+                person.composure = Composure::Held { left_s: one.left_s };
+            }
             if one.left_s > 0.0 && person.composure.is_held() {
                 in_cuffs.push(person.place);
                 return true;
@@ -365,6 +398,8 @@ impl PlayServer {
         }
         self.calming.watch.angry = angry;
         self.calming.watch.in_cuffs = in_cuffs;
+        self.calming.watch.taken_away = self.calming.custody.taken;
+        self.calming.watch.officers = self.calming.custody.officers();
         world.insert_resource(self.calming.watch.clone());
     }
 }

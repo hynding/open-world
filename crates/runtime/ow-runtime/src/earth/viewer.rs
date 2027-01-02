@@ -2352,18 +2352,23 @@ impl EarthViewer {
                     status.activity,
                     PlayerActivity::OnBus | PlayerActivity::OnTrain
                 );
+                let stops = || -> Vec<Geodetic> {
+                    let layers = self.built.iter();
+                    layers.flat_map(BuiltLayer::bus_stops).collect()
+                };
+                let corners = self.built.iter().flat_map(BuiltLayer::crossroads);
+                let lines = &self.config.transit;
                 fresh.ride = match by {
                     By::Foot => {
-                        let stops: Vec<Geodetic> = (self.built.iter())
-                            .flat_map(BuiltLayer::bus_stops)
-                            .collect();
-                        let corners = self.built.iter().flat_map(BuiltLayer::crossroads);
                         let ends = (place, guide.target);
-                        let lines = &self.config.transit;
-                        lines.ride(&stops, corners, ends, fresh.seconds)
+                        lines.ride(&stops(), corners, ends, fresh.seconds)
                     }
-                    // What was taken is known from when they waited for it.
-                    By::Road if is_aboard => guide.ride.clone(),
+                    // What was taken is known from when they waited for it, and the stop where
+                    // they get off once they come near it.
+                    By::Road if is_aboard => guide.ride.clone().map(|mut ride| {
+                        lines.name_again(&mut ride, &stops(), corners);
+                        ride
+                    }),
                     _ => None,
                 };
                 if replan {

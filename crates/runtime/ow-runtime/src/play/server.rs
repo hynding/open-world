@@ -5880,6 +5880,7 @@ impl ServerModule for PlayServer {
             self.step_street_race(dt, context);
             let now_s = context.clock.simulated_seconds();
             self.step_calming(dt, now_s, context.world);
+            self.step_custody(dt, context);
             self.step_gala(dt, context);
         });
         context.timed("play.walk", |context| {

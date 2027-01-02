@@ -32,6 +32,15 @@ rule_struct! {
         gives_up_share: 0.5,
         /// How long handcuffs hold somebody, in seconds.
         cuffs_s: 90.0,
+        /// 1 has the police come for a thief or an attacker in handcuffs and take them away; 0
+        /// leaves them there until the handcuffs give.
+        police_come: 1.0,
+        /// How long after somebody is in handcuffs the police set out, in seconds.
+        police_after_s: 4.0,
+        /// How long the handcuffs hold at most while the police are on their way, in seconds.
+        police_wait_s: 240.0,
+        /// What the police give a player for somebody they take away, in dollars.
+        thanks_dollars: 20.0,
         /// How long after they came at a player somebody may be held back without offence, in
         /// seconds.
         attacked_s: 30.0,

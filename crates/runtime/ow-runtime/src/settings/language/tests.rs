@@ -172,6 +172,14 @@ fn ladders_games_on_fields_and_buses_to_a_place_are_told() {
             "Or tram to Sepulveda from here\nGet off near City Hall: about 9 min",
             "O toma el tranvía a Sepulveda desde aquí\nBaja cerca de City Hall: unos 9 min",
         ),
+        (
+            "Change at Main & 30th to bus 4 to Westwood",
+            "Cambia en Main & 30th al autobús 4 a Westwood",
+        ),
+        (
+            "City Hall. Change to tram to Sepulveda",
+            "City Hall. Cambia al tranvía a Sepulveda",
+        ),
     ] {
         assert_eq!(spanish(text), said);
     }

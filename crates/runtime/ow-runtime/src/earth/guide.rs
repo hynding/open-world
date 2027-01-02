@@ -355,7 +355,7 @@ impl Guide {
         };
         // On board there is one thing to know.
         if let (By::Road, Some(ride)) = (self.by, &self.ride) {
-            return format!("{}. {}", self.name, ride.gets_off(&self.name));
+            return format!("{}. {}", self.name, ride.on_board(&self.name));
         }
         if matches!(self.by, By::Foot | By::Road) {
             let way = format!("{}: {far}, about {minutes:.0} min {how}", self.name);
