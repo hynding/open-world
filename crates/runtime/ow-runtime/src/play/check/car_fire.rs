@@ -9,7 +9,7 @@ use super::medics::count;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
-use crate::play::{BrigadeWatch, BurnCar, CarFireWatch, CordonWatch};
+use crate::play::{BrigadeWatch, BurnCar, CarFireWatch, CordonWatch, TrafficWatch};
 use ow_destruction::CordonRules;
 use ow_entity::Entity;
 use ow_geo::LocalFrame;
@@ -36,6 +36,8 @@ pub struct CarFireReport {
     pub put_out_after_s: f64,
     /// How many lengths of tape its crew put up round it.
     pub lengths: usize,
+    /// How many drivers turned round before it.
+    pub turned_back: u32,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -205,6 +207,7 @@ pub fn check_car_fire(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CarF
         health_left,
         put_out_after_s,
         lengths: tape.lengths_most,
+        turned_back: resource::<TrafficWatch>(&session).turned_back,
         frames,
     })
 }
@@ -218,5 +221,6 @@ mod tests {
     fn cars_burn_and_are_put_out_on_the_null_engine() {
         let report = check_car_fire(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.put_out_after_s > 15.0, "{report:?}");
+        assert!(report.turned_back > 0, "{report:?}");
     }
 }

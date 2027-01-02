@@ -61,9 +61,11 @@ impl Traffic {
         }
     }
 
-    /// How far ahead of its middle a car has to stop for tape, in metres.
+    /// How far ahead of its middle a car has to stop for tape, in metres. Whoever turns round
+    /// before it drives on.
     pub(super) fn tape_ahead_m(&self, car: &TrafficCar) -> Option<f64> {
-        if self.cordons.is_empty() || car.errand.is_some() {
+        let turns_back = car.turn.is_some_and(|turn| turn.leads_back());
+        if self.cordons.is_empty() || car.errand.is_some() || turns_back {
             return None;
         }
         let (sin, cos) = car.heading_rad.sin_cos();

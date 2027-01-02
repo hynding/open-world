@@ -7,7 +7,8 @@
 //! goes in the order they came.
 
 use crate::{RoadClass, TrafficRules};
-use std::f64::consts::{FRAC_PI_4, PI};
+use ow_math::wrap_angle;
+use std::f64::consts::{FRAC_PI_4, PI, TAU};
 
 /// The fewest roads that must meet to make a junction: fewer is one road
 /// going on.
@@ -80,6 +81,53 @@ pub fn controls(arms: &[Arm]) -> Option<Vec<Control>> {
             })
             .collect(),
     )
+}
+
+/// How a car goes through a junction: the compass directions it comes in and goes out in, in
+/// radians.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Movement {
+    /// The direction it drives in as it comes.
+    pub from_rad: f64,
+    /// The direction it drives in as it leaves.
+    pub to_rad: f64,
+}
+
+impl Movement {
+    /// How far to the side of the middle of a road its cars come and go, as an angle seen from
+    /// the middle of the junction, in radians. Cars keep to the right.
+    const ASIDE_RAD: f64 = 0.12;
+    /// Two roads out of a junction that are nearer to each other than this are one, in radians.
+    const SAME_ROAD_RAD: f64 = 0.2;
+
+    /// Where on the edge of the junction the car comes in and goes out, as compass directions
+    /// from its middle, in radians from 0 to a full turn.
+    fn on_edge(&self) -> (f64, f64) {
+        (
+            (self.from_rad + PI - Self::ASIDE_RAD).rem_euclid(TAU),
+            (self.to_rad + Self::ASIDE_RAD).rem_euclid(TAU),
+        )
+    }
+
+    /// Whether two cars that go like this get into each other's way: their ways cross, or lead
+    /// into the same road from different ones.
+    pub fn conflicts(&self, other: &Self) -> bool {
+        let apart = |one: f64, two: f64| wrap_angle(one - two).abs();
+        if apart(self.from_rad, other.from_rad) < Self::SAME_ROAD_RAD {
+            // One is behind the other.
+            return false;
+        }
+        if apart(self.to_rad, other.to_rad) < Self::SAME_ROAD_RAD {
+            return true;
+        }
+        // Two lines across a circle meet if only one end of the one lies between those of the
+        // other.
+        let (in_rad, out_rad) = self.on_edge();
+        let long_rad = (out_rad - in_rad).rem_euclid(TAU);
+        let is_between = |at_rad: f64| (at_rad - in_rad).rem_euclid(TAU) < long_rad;
+        let (other_in, other_out) = other.on_edge();
+        is_between(other_in) != is_between(other_out)
+    }
 }
 
 /// What a traffic light shows.
@@ -173,6 +221,41 @@ mod tests {
         assert_eq!(controls(&side), Some(run.to_vec()));
         let equals = [arm(0.0, Street), arm(PI, Street), arm(FRAC_PI_2, Street)];
         assert_eq!(controls(&equals), Some(vec![Control::AllStop; 3]));
+    }
+
+    #[test]
+    fn only_cars_whose_ways_cross_or_join_are_in_each_others_way() {
+        let (north, east, south, west) = (0.0, FRAC_PI_2, PI, -FRAC_PI_2);
+        let goes = |from_rad: f64, to_rad: f64| Movement { from_rad, to_rad };
+        let meet = |one: Movement, other: Movement| {
+            assert_eq!(one.conflicts(&other), other.conflicts(&one));
+            one.conflicts(&other)
+        };
+        let on = goes(north, north);
+        // Who comes the other way passes, unless they turn left across it.
+        assert!(!meet(on, goes(south, south)));
+        assert!(!meet(on, goes(south, west)), "they turn right");
+        assert!(meet(on, goes(south, east)), "they turn left");
+        // Two who turn left pass before each other.
+        assert!(!meet(goes(north, west), goes(south, east)));
+        // From the sides.
+        assert!(meet(on, goes(east, east)) && meet(on, goes(west, west)));
+        assert!(
+            meet(on, goes(east, north)),
+            "from the left into the same road"
+        );
+        assert!(
+            meet(on, goes(west, north)),
+            "from the right into the same road"
+        );
+        assert!(meet(on, goes(west, south)), "it turns left across");
+        assert!(!meet(on, goes(east, south)), "it turns right, clear of it");
+        // A turn to the right keeps out of all but what goes its way.
+        let right = goes(north, east);
+        assert!(!meet(right, goes(west, west)) && !meet(right, goes(south, south)));
+        assert!(meet(right, goes(east, east)) && meet(right, goes(south, east)));
+        // Nobody is in the way of who comes behind them.
+        assert!(!meet(on, goes(north, west)));
     }
 
     #[test]

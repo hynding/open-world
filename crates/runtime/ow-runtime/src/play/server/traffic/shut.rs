@@ -48,6 +48,7 @@ impl Traffic {
 
     /// Finds which of the lanes that are here are shut.
     pub(super) fn find_shut_lanes(&mut self) {
+        self.ways_changed();
         self.shut.clear();
         let shut_by: Vec<(DVec3, f64)> =
             (self.shut_by.iter().copied().chain(self.cordoned_places())).collect();

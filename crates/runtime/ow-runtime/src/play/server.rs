@@ -1923,6 +1923,7 @@ impl PlayServer {
         let mut time_rules = TimeRules::default();
         let mut inspect_rules = ow_inspect::InspectRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
+        let mut journey_rules = ow_traffic::JourneyRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
         let mut ice_cream_rules = ow_traffic::IceCreamRules::default();
         let mut school_rules = ow_traffic::SchoolRules::default();
@@ -2080,6 +2081,7 @@ impl PlayServer {
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| inspect_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
+            .and_then(|()| journey_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
             .and_then(|()| ice_cream_rules.apply(&rules))
             .and_then(|()| school_rules.apply(&rules))
@@ -2265,6 +2267,7 @@ impl PlayServer {
                     refuel_rules,
                     bus_lines,
                 );
+                traffic.journeys.rules = journey_rules;
                 traffic.draw_of(chance);
                 traffic.know_halls(config_at_start.halls.clone(), gala_rules);
                 let stations = config_at_start.stations.fire.iter();
@@ -2472,6 +2475,7 @@ impl PlayServer {
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
             self.traffic.rules.rule_set(),
+            self.traffic.journeys.rules.rule_set(),
             self.trams.rules.rule_set(),
             self.railway.rules.rule_set(),
             self.wildlife.rules.rule_set(),
