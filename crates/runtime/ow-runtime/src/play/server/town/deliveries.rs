@@ -369,11 +369,15 @@ impl PlayServer {
         })
     }
 
-    /// What a player has with them that is theirs to keep: not a box that is for a shop, which
-    /// nobody takes along out of the world.
+    /// What a player has with them that is theirs to keep: not a box that is for a shop, nor
+    /// what they have off its shelves and have not paid for, which nobody takes along out of the
+    /// world.
     pub(in crate::play::server) fn own_belongings(player: &Player) -> Vec<(String, u32)> {
         let mut all = player.own_inventory().everything();
-        all.retain(|(item, _)| item != GOODS);
+        for (item, count) in &mut all {
+            *count -= Self::unpaid_in_bag(player, item).min(*count);
+        }
+        all.retain(|(item, count)| item != GOODS && *count > 0);
         all
     }
 

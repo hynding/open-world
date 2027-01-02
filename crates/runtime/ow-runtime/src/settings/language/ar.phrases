@@ -8814,6 +8814,7 @@ Press E to take: {} = اضغط E لأخذ: {}
 Press E to pay {} = اضغط E لدفع {}
 Press E to pay {} for {} things = اضغط E لدفع {} مقابل {} أشياء
 {}: {}. Pay at the counter = {}: {}. ادفع عند المنضدة
+{} hands you this, still to be paid for at the counter: {} = يعطيك {} هذا، ولم يُدفع ثمنه بعد عند المنضدة: {}
 {}: still to be paid for at the counter = {}: لم يُدفع ثمنه بعد عند المنضدة
 You break it, you pay for it: {} at the counter = من يكسر يدفع: {} عند المنضدة
 That is {}, and you have not got that much. Put something back = الحساب {} وليس معك هذا المبلغ. أعد شيئاً

@@ -8814,6 +8814,7 @@ Press E to take: {} = Pulsa E para coger: {}
 Press E to pay {} = Pulsa E para pagar {}
 Press E to pay {} for {} things = Pulsa E para pagar {} por {} cosas
 {}: {}. Pay at the counter = {}: {}. Paga en el mostrador
+{} hands you this, still to be paid for at the counter: {} = {} te da esto, falta pagarlo en el mostrador: {}
 {}: still to be paid for at the counter = {}: falta pagarlo en el mostrador
 You break it, you pay for it: {} at the counter = Quien rompe, paga: {} en el mostrador
 That is {}, and you have not got that much. Put something back = Son {} y no tienes tanto. Devuelve algo
