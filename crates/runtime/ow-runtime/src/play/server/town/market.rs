@@ -5,7 +5,7 @@
 //! A stall is a shop whose keeper stands in the open.
 
 use super::booths::Booths;
-use super::buskers::{Music, Stage, StageKind, is_in_one, is_looked_at, number_of};
+use super::buskers::{Music, Stage, StageKind, is_in_one, is_looked_at, looked_at_m, number_of};
 use super::street_turns::StreetTurns;
 use super::{
     APPEAR_WITHIN_M, INDOORS_BEYOND_M, KEEPER_COLOR, KEEPER_SALT, POPULATE_EVERY_TICKS, Person,
@@ -440,7 +440,7 @@ impl Town {
         let middle = stretch.middle();
         let reach_m = stretch.reach_m() + STALL_REACH_M;
         let buildings: Vec<&Building> = ground
-            .built_tiles()
+            .built_tiles_near(middle, looked_at_m(reach_m))
             .flat_map(|tile| &tile.buildings)
             .filter(|building| is_looked_at(building, middle, reach_m))
             .collect();
@@ -527,9 +527,13 @@ impl Town {
     /// The roads and footpaths that may be near a stall beside a footpath.
     fn roads_by(&self, stretch: &Stretch) -> Vec<&Stretch> {
         let (middle, reach_m) = (stretch.middle().to_ecef(), stretch.reach_m());
+        // The widest road keeps stalls no farther off than this, and the corner of the square
+        // that is looked at below is half as far again.
+        let clear_m = self.stretches.widest_m().max(CLEAR_OF_ROADS_M);
+        let most_m = (reach_m + STALL_REACH_M + clear_m) * 1.5;
         self.stretches
-            .values()
-            .flatten()
+            .tiles_near(middle, most_m)
+            .flat_map(|(_, list)| list)
             .filter(|other| {
                 let local = other.frame.to_local(middle);
                 // How far out cars drive, or a stall has to stay.
@@ -697,7 +701,7 @@ pub(in crate::play::server) fn is_by_tree(
     within_m: f64,
 ) -> bool {
     let nearby = Nearby::new(at, within_m);
-    ground.built_tiles().any(|tile| {
+    ground.built_tiles_round(at, within_m).any(|tile| {
         let mut trees =
             (tile.trees.iter()).filter(|tree| !tree.is_gone() && nearby.has(tree.point));
         trees.any(|tree| {

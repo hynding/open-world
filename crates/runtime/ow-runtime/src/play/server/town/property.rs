@@ -219,6 +219,31 @@ impl Houses {
         })
     }
 
+    /// Those of them with their front door within so many metres of one of `places`, where `near`
+    /// are the tiles round each of these. Only who may be near a tile is asked about its houses.
+    fn standing_by(
+        &self,
+        places: &[Geodetic],
+        near: &[NearTiles],
+        within_m: f64,
+    ) -> impl Iterator<Item = &House> {
+        self.found.iter().flat_map(move |(tile, houses)| {
+            let there = places.iter().zip(near);
+            let there = there.filter(|(_, near)| near.has(*tile));
+            let there: Vec<Geodetic> = there.map(|(place, _)| *place).collect();
+            let houses = if there.is_empty() {
+                &[][..]
+            } else {
+                houses.as_slice()
+            };
+            houses.iter().filter(move |house| {
+                let mut there = there.iter();
+                there.any(|place| is_within(*place, house.door, within_m))
+                    && !self.fallen.contains(&(*tile, house.building))
+            })
+        })
+    }
+
     /// Every house there is: its tile, which building of it it is, and its front door.
     pub(super) fn all(&self) -> impl Iterator<Item = (TileId, u32, Geodetic)> + '_ {
         self.found.iter().flat_map(|(tile, houses)| {
@@ -733,14 +758,11 @@ impl PlayServer {
             let mut players = places.iter();
             players.any(|place| is_within(*place, house.door, BELLS_WITHIN_M))
         };
-        let flats = self.houses.flats.values().flatten();
-        let in_street = (self
-            .houses
-            .standing_in(|tile| tiles.iter().any(|near| near.has(tile))))
-        .filter(|house| !self.houses.flats.contains_key(&house.key()));
+        let flats = self.houses.flats.values().flatten().filter(is_near);
+        let in_street = (self.houses.standing_by(&places, &tiles, BELLS_WITHIN_M))
+            .filter(|house| !self.houses.flats.contains_key(&house.key()));
         in_street
             .chain(flats)
-            .filter(is_near)
             .filter(|house| !self.is_owned(house.door))
             .copied()
             .collect()

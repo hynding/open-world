@@ -8,7 +8,7 @@ use crate::mesh::{BuiltMesh, ROAD_LIFT_M, linear};
 use crate::paint::{InTheWay, Laid, LaidPoint, PAINT_FROM_LEVEL, Plan, pavement};
 use crate::tile::{BuiltTile, GeoPoint, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{DVec3, length_2d};
+use ow_math::DVec3;
 
 /// How far a deck goes on beyond the pavement on each side, in metres.
 const LEDGE_M: f64 = 0.35;
@@ -53,13 +53,11 @@ const COLUMN_CLEAR_M: f64 = 1.0;
 /// How far beyond each end of a bridge its road goes on over a slab, in metres. The ground falls
 /// away from an end to whatever the bridge is over, and its heights are up to 12 m apart, so that
 /// before the end it lies lower than the road that is drawn there.
-const APPROACH_M: f64 = 15.0;
+pub(crate) const APPROACH_M: f64 = 15.0;
 /// How much farther it goes down into the ground, and how far down that is, in metres: where the
 /// ground still lies lower than the road, it is a ramp and no step.
-const TAIL_M: f64 = 7.0;
-const TAIL_DOWN_M: f64 = 1.4;
-/// How far from the line of its road the widest deck goes, in metres.
-const WIDEST_HALF_M: f64 = 20.0;
+pub(crate) const TAIL_M: f64 = 7.0;
+pub(crate) const TAIL_DOWN_M: f64 = 1.4;
 /// How far apart in height two roads that meet at the end of a bridge may be, in metres.
 const MEETS_M: f32 = 0.5;
 /// How near each other two points of the map are one, in degrees.
@@ -151,15 +149,15 @@ pub(crate) fn add_bar(
 }
 
 /// A point of a road and how high the road is there, in metres.
-type Lies = (GeoPoint, f32);
+pub(crate) type Lies = (GeoPoint, f32);
 
-fn lies(road: &Road, index: usize) -> Option<Lies> {
+pub(crate) fn lies(road: &Road, index: usize) -> Option<Lies> {
     let point = road.points.get(index)?;
     Some((point.point, point.height_m))
 }
 
 /// Both ends of every bridge of some roads.
-fn bridge_ends(roads: &[Road]) -> impl Iterator<Item = Lies> {
+pub(crate) fn bridge_ends(roads: &[Road]) -> impl Iterator<Item = Lies> {
     roads.iter().flat_map(|road| {
         let ends = road
             .bridges
@@ -172,7 +170,7 @@ fn bridge_ends(roads: &[Road]) -> impl Iterator<Item = Lies> {
 /// Where the slabs of a road begin that lead onto bridges, its own or one that ends where the
 /// road does: the place of the point each begins at, and whether it runs on along the road from
 /// there or back. `ends` are the ends of bridges that are near.
-fn approaches(road: &Road, ends: &[Lies]) -> Vec<(usize, bool)> {
+pub(crate) fn approaches(road: &Road, ends: &[Lies]) -> Vec<(usize, bool)> {
     let last = road.points.len().saturating_sub(1);
     let is_over = |from: usize| {
         let mut bridges = road.bridges.iter();
@@ -411,87 +409,10 @@ pub fn bridges_mesh(tile: &BuiltTile) -> BuiltMesh {
 
 /// The height of the highest bridge deck over a place, in metres, that is
 /// no higher than `below_m`, or of the slab that leads onto one. `None` when neither is there.
-pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64> {
-    let metres = |point: GeoPoint| {
-        let north = (point.latitude_deg - at.latitude_deg).to_radians() * EARTH_RADIUS_M;
-        let east = (point.longitude_deg - at.longitude_deg).to_radians()
-            * EARTH_RADIUS_M
-            * at.latitude_deg.to_radians().cos();
-        (east, north)
-    };
-    let mut highest: Option<f64> = None;
-    // Takes a straight piece of deck, and says how long it is. Of a slab, it is so many metres
-    // from the end of the bridge that the piece begins.
-    let mut take = |half_m: f64, a: Lies, b: Lies, slab_m: Option<f64>| {
-        let (from, to) = (metres(a.0), metres(b.0));
-        let along = (to.0 - from.0, to.1 - from.1);
-        let length_m = length_2d(along.0, along.1);
-        if length_m < 1e-3 {
-            return 0.0;
-        }
-        let share = -(from.0 * along.0 + from.1 * along.1) / (length_m * length_m);
-        let gone_m = slab_m.map_or(0.0, |slab_m| slab_m + share * length_m);
-        if gone_m > APPROACH_M + TAIL_M {
-            // Beyond the far end of a slab.
-            return length_m;
-        }
-        let share = share.clamp(0.0, 1.0);
-        let away_m = length_2d(from.0 + along.0 * share, from.1 + along.1 * share);
-        let down_m = ((gone_m - APPROACH_M) / TAIL_M).max(0.0) * TAIL_DOWN_M;
-        let height_m = f64::from(a.1) + f64::from(b.1 - a.1) * share - down_m;
-        if away_m <= half_m
-            && height_m <= below_m
-            && highest.is_none_or(|other_m| height_m > other_m)
-        {
-            highest = Some(height_m);
-        }
-        length_m
-    };
-    for road in tile.roads.iter().filter(|road| !road.bridges.is_empty()) {
-        let half_m = deck_half_width_m(road);
-        for (first, last) in &road.bridges {
-            let points = road.points.get(usize::from(*first)..=usize::from(*last));
-            for pair in points.unwrap_or_default().windows(2) {
-                let [a, b] = pair else { continue };
-                let (a, b) = ((a.point, a.height_m), (b.point, b.height_m));
-                let _ = take(half_m, a, b, None);
-            }
-        }
-    }
-    // Hardly any place is near the end of a bridge.
-    let near: Vec<Lies> = bridge_ends(&tile.roads)
-        .filter(|(end, _)| {
-            let (east, north) = metres(*end);
-            length_2d(east, north) < APPROACH_M + TAIL_M + WIDEST_HALF_M
-        })
-        .collect();
-    if near.is_empty() {
-        return highest;
-    }
-    for road in &tile.roads {
-        for (index, runs_on) in approaches(road, &near) {
-            let half_m = deck_half_width_m(road);
-            let (mut here, mut gone_m) = (index, 0.0);
-            while gone_m < APPROACH_M + TAIL_M {
-                let next = if runs_on {
-                    Some(here + 1)
-                } else {
-                    here.checked_sub(1)
-                };
-                let Some((to, next)) = next.and_then(|next| Some((lies(road, next)?, next))) else {
-                    break;
-                };
-                let Some(from) = lies(road, here) else { break };
-                gone_m += take(half_m, from, to, Some(gone_m));
-                here = next;
-            }
-        }
-    }
-    highest
+#[cfg(test)]
+pub(crate) fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64> {
+    crate::RaisedWays::of(tile).height_m(tile, at, below_m)
 }
-
-/// The earth's mean radius in metres, to measure a few metres by.
-const EARTH_RADIUS_M: f64 = 6_371_009.0;
 
 #[cfg(test)]
 mod tests {

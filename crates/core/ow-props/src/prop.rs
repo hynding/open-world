@@ -34,6 +34,8 @@ use crate::models::{
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
+use std::collections::HashMap;
+use std::sync::OnceLock;
 
 macro_rules! props {
     ($($(#[$doc:meta])* $name:ident $word:literal ($wide:literal, $high:literal, $long:literal) $group:ident::$make:ident $(($style:literal))?;)*) => {
@@ -4838,7 +4840,14 @@ props! {
 impl Prop {
     /// The kind of thing with this word.
     pub fn from_word(word: &str) -> Option<Self> {
-        Self::ALL.iter().copied().find(|prop| prop.word() == word)
+        // There are thousands of them, and missions ask for theirs in every step.
+        static BY_WORD: OnceLock<HashMap<&'static str, Prop>> = OnceLock::new();
+        let by_word = BY_WORD.get_or_init(|| {
+            // Of two with one word the first would be meant.
+            let all = Self::ALL.iter().rev();
+            all.map(|prop| (prop.word(), *prop)).collect()
+        });
+        by_word.get(word).copied()
     }
 
     /// Whether it hangs from the hand by a handle at its top.

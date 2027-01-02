@@ -25,7 +25,10 @@ pub(super) fn slides_off(
     height_m: f64,
     facing_rad: f64,
 ) -> Option<DVec3> {
-    let under = others.map(|at| frame.to_local(at)).find(|at| {
+    // No farther off than the corner of what is looked at below, and a little more.
+    let reach_m = feet_m.abs() + height_m * OVER_SHARES.1 + OVER_WITHIN_M + 0.1;
+    let near = others.filter(|at| (*at - frame.origin).length_squared() < reach_m * reach_m);
+    let under = near.map(|at| frame.to_local(at)).find(|at| {
         let over_m = feet_m - at.y;
         over_m > height_m * OVER_SHARES.0
             && over_m < height_m * OVER_SHARES.1

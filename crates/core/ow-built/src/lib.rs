@@ -79,6 +79,7 @@ mod piles;
 mod playground;
 mod prune;
 mod put_down;
+mod raised_ways;
 mod rebuilding;
 mod rings;
 mod roof;
@@ -126,10 +127,12 @@ pub use barrier::{
 };
 pub use bays::{BAY_DEEP_M, BAYS_ASIDE_M, BAYS_HIGH_M, StationBay, station_bays};
 pub use billboard::lit_billboards;
-pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
+#[cfg(test)]
+pub(crate) use bridge::deck_height_m;
+pub use bridge::{bridges_mesh, deck_half_width_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
-pub use car_park_gate::{CarParkGate, car_park_gates};
+pub use car_park_gate::{CarParkGate, car_park_gates, car_park_gates_in};
 pub use car_ramps::lay_car_ramps;
 pub use changes::{
     Added, BadChanges, Changed, Changes, Inside, Listed, MOST_CORNERS, MOST_INSIDE, MapThing,
@@ -231,6 +234,7 @@ pub use playground::{
     SEESAW_SEAT_M, SLIDE_END_M, SLIDE_FOOT_M, SLIDE_HALF_M, SLIDE_LEDGE_M, SLIDE_PLATFORM_M,
     SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M, playthings,
 };
+pub use raised_ways::RaisedWays;
 pub use rebuilding::{HouseNow, HouseSite, HouseStage, Rebuilding, Rebuilt, SitePost};
 pub use roof_things::{is_on_roof_of, roof_things};
 pub use room::{hall_places, home_places, room_places};
@@ -242,7 +246,6 @@ pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use span::{BridgePart, bridge_parts};
 pub use species::{Dress, Fruit, TreeSpecies};
 pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
-pub use steps::step_height_m;
 pub use stock::{Stocking, add_next_stand, add_stock};
 pub use street_room::StreetRoom;
 pub use street_sign::{StreetSign, add_street_signs, street_signs, street_signs_in};

@@ -82,17 +82,17 @@ impl PlayServer {
         let here = player.place.to_ecef();
         let up = here.normalize_or(here);
         let mut nearest: Option<(f64, StandingKey, &'static str)> = None;
-        for (key, foot) in self.damage.planted() {
+        // No farther than the corner of what is asked about below.
+        let reach_m = UP_OR_DOWN_M + WIDEST_M + ARM_M;
+        for (key, foot) in self.damage.planted_near(here, reach_m) {
             let apart = here - foot;
             let high_m = apart.dot(up);
             let far_m = (apart - up * high_m).length();
             if high_m.abs() > UP_OR_DOWN_M || far_m > WIDEST_M + ARM_M {
                 continue;
             }
-            let tiles = self.ground.built_tiles();
-            let tree = tiles
-                .filter(|tile| tile.id == key.0)
-                .find_map(|tile| tile.trees.get(key.1.index as usize));
+            let tile = self.ground.built_tile(key.0);
+            let tree = tile.and_then(|tile| tile.trees.get(key.1.index as usize));
             let bears = tree.filter(|tree| {
                 tree.is_of_age()
                     && tree.species.is_ripe(days.rem_euclid(YEAR_DAYS))

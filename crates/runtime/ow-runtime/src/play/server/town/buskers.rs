@@ -66,6 +66,8 @@ const LOOKED_AT_DEG: f64 = 0.003;
 const ASIDE_DEG: f64 = 0.000_001;
 /// Less than a degree of latitude is anywhere, in metres.
 const LEAST_M_PER_DEG: f64 = 110_000.0;
+/// More than a degree of latitude, or of longitude, is anywhere, in metres.
+const MOST_M_PER_DEG: f64 = 112_000.0;
 /// Where those who look a stall over stand, likewise from its keeper.
 const STANDS_AT: [(f64, f64); 3] = [(-0.3, 2.0), (0.32, 2.05), (0.0, 1.95)];
 /// How near a stall those who walk by see what it has, in metres.
@@ -973,6 +975,12 @@ fn midway(from: Geodetic, to: Geodetic) -> Geodetic {
 pub(super) fn is_in_building(ground: &GroundTiles, at: Geodetic) -> bool {
     let tiles = ground.built_tiles_near(at, 1.0);
     is_in_one(tiles.flat_map(|tile| &tile.buildings), at)
+}
+
+/// No building has its walls looked at from this near a place whose corners are all farther from
+/// it than what this gives, in metres.
+pub(super) fn looked_at_m(reach_m: f64) -> f64 {
+    LOOKED_AT_DEG * MOST_M_PER_DEG + reach_m * MOST_M_PER_DEG / LEAST_M_PER_DEG
 }
 
 /// Whether a building is near enough to a place for its walls to be looked

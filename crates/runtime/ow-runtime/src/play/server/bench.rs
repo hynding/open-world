@@ -119,6 +119,8 @@ pub struct BenchWatch {
     pub sitting: usize,
     /// How many of the people on the streets do.
     pub townspeople: usize,
+    /// What [`super::damage::Damage::standing_change`] said when the benches were noted.
+    of_change: u64,
 }
 
 /// A place `ahead_m` metres in front of the middle of a bench and `along_m`
@@ -276,12 +278,14 @@ impl PlayServer {
         let rules = self.rest_rules;
         let full = self.character_rules;
         let mut up = Vec::new();
-        let standing: Vec<StandingKey> = self
-            .damage
-            .benches()
-            .chain(self.town.hall_seats())
-            .map(|bench| bench.key)
-            .collect();
+        // Nothing is looked for while nobody sits.
+        let sits = self.players.values().any(|player| player.sits.is_some());
+        let seats = || self.damage.benches().chain(self.town.hall_seats());
+        let standing: Vec<StandingKey> = if sits {
+            seats().map(|bench| bench.key).collect()
+        } else {
+            Vec::new()
+        };
         for (peer, player) in &mut self.players {
             let Some(sits) = player.sits else {
                 continue;
@@ -307,17 +311,21 @@ impl PlayServer {
         for peer in up {
             self.gets_up(peer);
         }
-        let watch = BenchWatch {
-            benches: self
-                .damage
-                .benches()
+        // Where the benches are is told anew only when something has come or gone.
+        let of_change = self.damage.standing_change();
+        let known = context.world.resource_mut::<BenchWatch>();
+        let known = known.filter(|watch| watch.of_change == of_change);
+        let benches = match known {
+            Some(watch) => std::mem::take(&mut watch.benches),
+            None => (self.damage.benches())
                 .map(|bench| (bench.foot, bench.heading_rad))
                 .collect(),
-            sitting: self
-                .players
-                .values()
-                .filter(|player| player.sits.is_some())
-                .count(),
+        };
+        let sitting = self.players.values().filter(|it| it.sits.is_some());
+        let watch = BenchWatch {
+            benches,
+            of_change,
+            sitting: sitting.count(),
             townspeople: self.town.sitting(),
         };
         context.world.insert_resource(watch);

@@ -10,6 +10,7 @@ mod sewers;
 use super::offered::{COVER_M, Sight};
 use super::playground::{AtPlay, On};
 use super::{PlayServer, Player};
+use crate::play::near_tiles::NearTiles;
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_assembly::DrainRules;
 use ow_assembly::SewerRules;
@@ -348,7 +349,9 @@ impl PlayServer {
         let within_deg = REACH_M * 2.0 * DEGREES_A_M;
         let frame = LocalFrame::at(here);
         let mut nearest: Option<(f64, (TileId, usize))> = None;
-        for (tile, work) in self.ground.built_worked() {
+        let near = NearTiles::new(here, REACH_M);
+        let tiles = self.ground.built_worked();
+        for (tile, work) in tiles.filter(|(tile, _)| near.has(tile.id)) {
             for (index, cover) in work.manholes.0.iter().enumerate() {
                 let point = cover.point;
                 if (point.latitude_deg - latitude_deg).abs() > within_deg

@@ -122,7 +122,8 @@ impl PlayServer {
             DVec3::new(at.x, 0.0, at.z)
         };
         let nearby = Nearby::new(spot, PATH_WITHIN_M);
-        let paths = self.ground.built_tiles().flat_map(|tile| {
+        let tiles = self.ground.built_tiles_near(spot, PATH_WITHIN_M);
+        let paths = tiles.flat_map(|tile| {
             let paths = tile.roads.iter().filter(|road| road.kind == RoadKind::Path);
             paths.flat_map(|road| {
                 road.points.windows(2).filter_map(|pair| match pair {

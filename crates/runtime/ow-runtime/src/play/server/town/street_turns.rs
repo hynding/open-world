@@ -72,7 +72,8 @@ impl StreetTurns {
 impl PlayServer {
     /// What goes on round each player after so many seconds of play.
     pub(super) fn street_turns(&self, simulated_seconds: f64) -> StreetTurns {
-        let outdoors = |at: DVec3| self.weather_near(at).outdoor_share();
+        let skies = self.skies();
+        let outdoors = |at: DVec3| skies.at(at).outdoor_share();
         let each = self.watchers().into_iter().map(|at| {
             let turn = self.street_turn(simulated_seconds, outdoors(at));
             (at, turn)

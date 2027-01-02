@@ -15,6 +15,8 @@ pub(super) const LISTED_WITHIN_M: f64 = 80.0;
 
 /// What is left of a circle for how much the ground curves and for heights, in metres.
 const ROOM_M: f64 = 20.0;
+/// How far from the edge of a street people on the pavement beside it are at most, in metres.
+const BESIDE_M: f64 = 10.0;
 
 /// A circle on the ground.
 #[derive(Debug, Clone, Copy)]
@@ -82,6 +84,8 @@ pub(super) struct StreetMap {
     circles: BTreeMap<TileId, Option<Circle>>,
     /// The streets that pass each square or near it, by tile and number, in that order.
     squares: BTreeMap<TileId, Vec<(TileId, u32)>>,
+    /// How far from the middle of its road the edge of the widest there has been is, in metres.
+    widest_m: f64,
 }
 
 impl Deref for StreetMap {
@@ -98,6 +102,7 @@ impl StreetMap {
         self.remove(&tile);
         self.circles.insert(tile, Circle::around(&list));
         for (number, stretch) in (0_u32..).zip(&list) {
+            self.widest_m = self.widest_m.max(stretch.side_m);
             for square in squares_of(stretch) {
                 let listed = self.squares.entry(square).or_default();
                 let at = listed.partition_point(|known| *known < (tile, number));
@@ -105,6 +110,11 @@ impl StreetMap {
             }
         }
         self.tiles.insert(tile, list);
+    }
+
+    /// None has its edge farther from the middle of its road than this, in metres.
+    pub(super) fn widest_m(&self) -> f64 {
+        self.widest_m
     }
 
     /// Forgets those of a tile that has gone.
@@ -145,14 +155,39 @@ impl StreetMap {
         near.filter_map(|(tile, _)| self.tiles.get_key_value(tile))
     }
 
+    /// The streets of each tile as [`Self::tiles_mut`] gives them, with those of `places` that may
+    /// be within so many metres of something on or beside one of them. Tiles by which none is are
+    /// left out. Places are in Earth-centred metres.
+    pub(super) fn tiles_mut_by<'a>(
+        &'a mut self,
+        places: &'a [DVec3],
+        within_m: f64,
+    ) -> impl Iterator<Item = (&'a TileId, &'a mut Vec<Stretch>, Vec<DVec3>)> {
+        let within_m = within_m + self.widest_m + BESIDE_M;
+        let circles = &self.circles;
+        self.tiles.iter_mut().filter_map(move |(tile, list)| {
+            let circle = circles.get(tile).copied().flatten()?;
+            let by = places.iter().copied();
+            let by: Vec<DVec3> = by.filter(|at| circle.may_reach(*at, within_m)).collect();
+            (!by.is_empty()).then_some((tile, list, by))
+        })
+    }
+
     /// The streets whose middle may be within [`LISTED_WITHIN_M`] of a place, each with its tile
     /// and its number there, in the order of those.
     pub(super) fn by(&self, at: Geodetic) -> impl Iterator<Item = (TileId, usize, &Stretch)> {
         let square = TileId::containing(SQUARES_LEVEL, at.latitude_rad, at.longitude_rad);
         let listed = self.squares.get(&square).into_iter().flatten();
-        listed.filter_map(|(tile, number)| {
+        // Those of one tile come one after the other.
+        let mut last: Option<(TileId, &Vec<Stretch>)> = None;
+        listed.filter_map(move |(tile, number)| {
+            let known = last.filter(|(of, _)| of == tile);
+            let list = known
+                .map(|(_, list)| list)
+                .or_else(|| self.tiles.get(tile))?;
+            last = Some((*tile, list));
             let number = *number as usize;
-            Some((*tile, number, self.tiles.get(tile)?.get(number)?))
+            Some((*tile, number, list.get(number)?))
         })
     }
 }

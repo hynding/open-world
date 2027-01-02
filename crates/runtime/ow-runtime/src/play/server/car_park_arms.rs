@@ -7,8 +7,9 @@
 use super::PlayServer;
 use super::struck::Oncoming;
 use super::traffic::car_transform;
+use crate::play::ground::BuiltWork;
 use crate::{ServerContext, spawn_replicated};
-use ow_built::{BuiltTile, car_park_gates};
+use ow_built::BuiltTile;
 use ow_destruction::Material;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, TileId};
@@ -278,11 +279,11 @@ impl Arms {
     /// Learns of the arms in the tiles that are here, and forgets those of tiles that have gone.
     fn settle<'a>(
         &mut self,
-        tiles: impl Iterator<Item = &'a BuiltTile> + Clone,
+        tiles: impl Iterator<Item = (&'a BuiltTile, &'a BuiltWork)> + Clone,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
     ) {
-        let here: BTreeSet<TileId> = tiles.clone().map(|tile| tile.id).collect();
+        let here: BTreeSet<TileId> = tiles.clone().map(|(tile, _)| tile.id).collect();
         self.by_tile.retain(|tile, arms| {
             let stays = here.contains(tile);
             if !stays {
@@ -291,10 +292,10 @@ impl Arms {
             }
             stays
         });
-        for tile in tiles {
+        for (tile, work) in tiles {
             self.by_tile
                 .entry(tile.id)
-                .or_insert_with(|| car_park_gates(tile).iter().map(Arm::new).collect());
+                .or_insert_with(|| work.gates_of(tile).iter().map(Arm::new).collect());
         }
         self.watch.known = self.by_tile.values().map(Vec::len).sum();
     }
@@ -317,7 +318,7 @@ impl PlayServer {
         }
         let physics = context.ports.physics.as_mut();
         if context.clock.tick().0.is_multiple_of(LOOKED_AT_EVERY_TICKS) {
-            let tiles: Vec<&BuiltTile> = self.ground.built_tiles().collect();
+            let tiles: Vec<(&BuiltTile, &BuiltWork)> = self.ground.built_worked().collect();
             let tiles = tiles.iter().copied();
             self.car_park_arms.settle(tiles, context.world, physics);
         }

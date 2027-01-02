@@ -13,6 +13,7 @@
 mod by_hand;
 mod by_shot;
 mod inspected;
+mod standing;
 pub(super) mod windfall;
 pub(super) use by_shot::{Glass, PaneKey};
 pub(super) use inspected::{foot_of, frame_of, meets_post, tells_of_post};
@@ -259,6 +260,29 @@ fn fitting_of(key: &StandingKey, trunk: &Trunk, wanted: FittingKind) -> Option<B
             heading_rad,
             way: BenchWay::Bench,
         }),
+        _ => None,
+    }
+}
+
+/// A trunk as a tree that somebody can sit in, if it is one.
+fn crown_of((key, trunk): (&StandingKey, &Trunk)) -> Option<Crown> {
+    Some(Crown {
+        key: *key,
+        foot: trunk.foot_ecef,
+        radius_m: trunk.radius_m,
+        perch: trunk.perch?,
+    })
+}
+
+/// A trunk as a thing of the map that somebody works on or a machine could lift, if it is one:
+/// what it is, its foot in Earth-centred metres and the compass direction it faces, in radians.
+fn outdoor_of(
+    (key, trunk): (&StandingKey, &Trunk),
+) -> Option<(StandingKey, OutdoorKind, DVec3, f64)> {
+    match trunk.top {
+        Top::Fitting(FittingKind::Outdoor(kind), heading_rad) if trunk.afloat.is_none() => {
+            Some((*key, kind, trunk.foot_ecef, heading_rad))
+        }
         _ => None,
     }
 }
@@ -707,7 +731,7 @@ pub(super) struct Damage {
     /// How many things were burning and how many had burnt out when the
     /// log was last told.
     pub(super) fire_told: (usize, usize),
-    trunks: BTreeMap<StandingKey, Trunk>,
+    trunks: standing::Trunks,
     pieces: VecDeque<PieceUnit>,
     /// The cars that are against a trunk: a car strikes once each time it
     /// arrives, not once a tick.
@@ -748,7 +772,7 @@ impl Damage {
             book,
             fire_steps: 0,
             fire_told: (0, 0),
-            trunks: BTreeMap::new(),
+            trunks: standing::Trunks::default(),
             pieces: VecDeque::new(),
             against: BTreeSet::new(),
             car_velocity: Vec::new(),
@@ -806,13 +830,14 @@ impl Damage {
             let mut spots = by.1.iter();
             spots.any(|spot| spot.distance(at) <= TRUNKS_DROP_BEYOND_M)
         };
+        let here: BTreeSet<TileId> = tiles.iter().map(|(tile, ..)| *tile).collect();
         let far: Vec<StandingKey> = self
             .trunks
             .iter()
             .filter(|(key, trunk)| {
                 !is_by_one(key.0, trunk.foot_ecef)
                     // Wild plants can be switched off.
-                    || is_wild(key) && !tiles.iter().any(|(tile, ..)| *tile == key.0)
+                    || is_wild(key) && !here.contains(&key.0)
             })
             .map(|(key, _)| *key)
             .collect();
@@ -983,6 +1008,18 @@ impl Damage {
             .map(|(key, trunk)| (*key, trunk.foot_ecef))
     }
 
+    /// Those of them within so many metres of a place, which is in Earth-centred metres.
+    pub(super) fn planted_near(
+        &self,
+        place: DVec3,
+        within_m: f64,
+    ) -> impl Iterator<Item = (StandingKey, DVec3)> + '_ {
+        let trunks = self.trunks.by(place, within_m);
+        let trees =
+            trunks.filter(|(key, trunk)| matches!(trunk.top, Top::Crown(..)) && !is_wild(key));
+        trees.map(|(key, trunk)| (*key, trunk.foot_ecef))
+    }
+
     /// The trunks of the trees that stand near the players.
     pub(super) fn stems(&self) -> impl Iterator<Item = Stem> + '_ {
         self.trunks
@@ -996,16 +1033,26 @@ impl Damage {
             })
     }
 
+    /// A number that is another one whenever something that stood near the players has gone or
+    /// something has come.
+    pub(super) fn standing_change(&self) -> u64 {
+        self.trunks.changes()
+    }
+
     /// The trees near the players that somebody can sit in.
     pub(super) fn crowns(&self) -> impl Iterator<Item = Crown> + '_ {
-        self.trunks.iter().filter_map(|(key, trunk)| {
-            Some(Crown {
-                key: *key,
-                foot: trunk.foot_ecef,
-                radius_m: trunk.radius_m,
-                perch: trunk.perch?,
-            })
-        })
+        self.trunks.iter().filter_map(crown_of)
+    }
+
+    /// Those of them whose bark may be within so many metres of a place, which is in
+    /// Earth-centred metres.
+    pub(super) fn crowns_near(
+        &self,
+        place: DVec3,
+        within_m: f64,
+    ) -> impl Iterator<Item = Crown> + '_ {
+        let within_m = within_m + self.trunks.widest_m();
+        self.trunks.by(place, within_m).filter_map(crown_of)
     }
 
     /// The things of the map near the players that somebody works on or a machine could lift,
@@ -1014,14 +1061,16 @@ impl Damage {
     pub(super) fn outdoors(
         &self,
     ) -> impl Iterator<Item = (StandingKey, OutdoorKind, DVec3, f64)> + '_ {
-        self.trunks
-            .iter()
-            .filter_map(|(key, trunk)| match trunk.top {
-                Top::Fitting(FittingKind::Outdoor(kind), heading_rad) if trunk.afloat.is_none() => {
-                    Some((*key, kind, trunk.foot_ecef, heading_rad))
-                }
-                _ => None,
-            })
+        self.trunks.iter().filter_map(outdoor_of)
+    }
+
+    /// Those of them within so many metres of a place, which is in Earth-centred metres.
+    pub(super) fn outdoors_near(
+        &self,
+        place: DVec3,
+        within_m: f64,
+    ) -> impl Iterator<Item = (StandingKey, OutdoorKind, DVec3, f64)> + '_ {
+        self.trunks.by(place, within_m).filter_map(outdoor_of)
     }
 
     /// Takes a thing of the map from where it stands, as if it had been broken, and gives what
@@ -1050,7 +1099,8 @@ impl Damage {
         at: Geodetic,
         within_m: f64,
     ) -> impl Iterator<Item = Bench> + '_ {
-        as_benches(move |kind| self.of_kind_near(kind, at, within_m))
+        // One sits beside the foot of a table.
+        as_benches(move |kind| self.of_kind_near(kind, at, within_m + TABLE_SEAT_OUT_M + 0.1))
     }
 
     /// The things of one kind along the streets near the players: where each is and which way
@@ -1060,14 +1110,14 @@ impl Damage {
         trunks.filter_map(move |(key, trunk)| fitting_of(key, trunk, wanted))
     }
 
-    /// Those of them that may be within so many metres of a place.
+    /// Those of them within so many metres of a place.
     pub(super) fn of_kind_near(
         &self,
         wanted: FittingKind,
         at: Geodetic,
         within_m: f64,
     ) -> impl Iterator<Item = Bench> + '_ {
-        let trunks = self.trunks_near(at, within_m);
+        let trunks = self.trunks.by(at.to_ecef(), within_m);
         trunks.filter_map(move |(key, trunk)| fitting_of(key, trunk, wanted))
     }
 

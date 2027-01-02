@@ -47,8 +47,10 @@ const LEVEL_STEPS: f32 = 64.0;
 const COLUMNS: usize = 6;
 const FIRST: usize = 5;
 const SMALLER: [usize; 2] = [8, 6];
-/// How many balls are put into a picture in a frame: a cloud has some 1,700.
+/// How many balls are put into a picture in a frame: a cloud has some 1,700. Then so many rows of
+/// it are coloured in a frame.
 const BALLS_A_FRAME: usize = 150;
+const ROWS_A_FRAME: usize = 16;
 /// How much smaller those are.
 const SMALLER_SHARE: (f64, f64) = (0.3, 0.58);
 /// How much brighter a cloud in sun is than the haze at the horizon.
@@ -283,10 +285,17 @@ struct Painting {
     /// Its lit and its shaded colour.
     colors: [[f32; 3]; 2],
     noise: Noise,
+    /// How rough a ball's rim is at each pixel, which is the same for all balls. Not a number where
+    /// it has not been asked for.
+    rims: Vec<f32>,
     balls: Vec<Ball>,
     /// How many of them are in the picture already.
     done: usize,
     seen: Vec<Seen>,
+    /// How deep it lies round each pixel, close by and farther round, once all balls are in.
+    around: Option<[Vec<f32>; 2]>,
+    /// The colours of the rows that are finished.
+    pixels: Vec<u8>,
 }
 
 impl Painting {
@@ -302,9 +311,12 @@ impl Painting {
             made,
             colors,
             noise: Noise::of(tower.seed),
+            rims: vec![f32::NAN; SIDE * SIDE],
             balls: balls(tower),
             done: 0,
             seen: vec![empty; SIDE * SIDE],
+            around: None,
+            pixels: Vec::with_capacity(SIDE * SIDE * 4),
         }
     }
 
@@ -313,20 +325,27 @@ impl Painting {
         ((self.tower.half_m / self.tower.tall_m.max(1.0)) as f32).clamp(0.1, 0.8)
     }
 
-    /// Adds so many more balls.
-    fn goes_on(&mut self, count: usize) {
-        let end = (self.done + count).min(self.balls.len());
-        for index in self.done..end {
-            if let Some(ball) = self.balls.get(index).copied() {
-                self.add(&ball);
+    /// Adds so many more balls, or once all are in it colours so many more rows.
+    fn goes_on(&mut self, balls: usize, rows: usize) {
+        let end = self.done.saturating_add(balls).min(self.balls.len());
+        if self.done < end {
+            for index in self.done..end {
+                if let Some(ball) = self.balls.get(index).copied() {
+                    self.add(&ball);
+                }
             }
+            self.done = end;
+        } else if self.around.is_none() {
+            // What lies deeper than what is round it gets less light from the sky.
+            self.around = Some([SIDE / 44, SIDE / 11].map(|reach| blurred(&self.seen, reach)));
+        } else {
+            self.color(rows);
         }
-        self.done = end;
     }
 
-    /// Whether all are in it.
+    /// Whether the picture is finished.
     fn is_done(&self) -> bool {
-        self.done == self.balls.len()
+        self.pixels.len() == SIDE * SIDE * 4
     }
 
     fn add(&mut self, ball: &Ball) {
@@ -347,13 +366,19 @@ impl Painting {
             let up = up_of(row) - ball.at.y;
             for column in columns.clone() {
                 let right = right_of(column) - ball.at.x;
-                let (x, y) = (right_of(column) * 30.0, up_of(row) * 30.0);
-                let radius = ball.radius * (1.0 + 0.24 * self.noise.rough(x, y));
+                let index = row * SIDE + column;
+                let Some(rim) = self.rims.get_mut(index) else {
+                    continue;
+                };
+                if rim.is_nan() {
+                    *rim = (self.noise).rough(right_of(column) * 30.0, up_of(row) * 30.0);
+                }
+                let radius = ball.radius * (1.0 + 0.24 * *rim);
                 let out = right.hypot(up) / radius;
                 if out >= 1.0 {
                     continue;
                 }
-                let Some(seen) = self.seen.get_mut(row * SIDE + column) else {
+                let Some(seen) = self.seen.get_mut(index) else {
                     continue;
                 };
                 let toward = (1.0 - out * out).sqrt();
@@ -372,14 +397,16 @@ impl Painting {
         }
     }
 
-    /// The picture, once all is in it.
-    fn finish(&self) -> TextureData {
+    /// Colours so many more rows of the picture, once all balls are in it.
+    fn color(&mut self, rows: usize) {
+        let Some([fine, broad]) = &self.around else {
+            return;
+        };
         let (half, sun, tower) = (self.half(), self.made.sun, &self.tower);
-        let (seen, noise, [lit, shaded]) = (&self.seen, &self.noise, self.colors);
-        // What lies deeper than what is round it gets less light from the sky.
-        let (fine, broad) = (blurred(seen, SIDE / 44), blurred(seen, SIDE / 11));
-        let mut pixels = Vec::with_capacity(SIDE * SIDE * 4);
-        for (index, seen) in seen.iter().enumerate() {
+        let (noise, [lit, shaded]) = (&self.noise, self.colors);
+        let from = self.pixels.len() / 4;
+        let seen = self.seen.iter().enumerate().skip(from);
+        for (index, seen) in seen.take(rows.saturating_mul(SIDE)) {
             let (right, up) = (right_of(index % SIDE), up_of(index / SIDE));
             let deep = (fine[index] - seen.near) * 5.0 + (broad[index] - seen.near) * 1.6;
             let (mut hides, mut light) = (seen.hides, seen.lit * (1.0 - deep).clamp(0.45, 1.15));
@@ -409,15 +436,19 @@ impl Painting {
             let light = light.clamp(0.0, 1.0);
             for channel in 0..3 {
                 let linear = shaded[channel] + (lit[channel] - shaded[channel]) * light;
-                pixels.push((srgb(linear) * 255.0) as u8);
+                self.pixels.push((srgb(linear) * 255.0) as u8);
             }
-            pixels.push((hides * 255.0) as u8);
+            self.pixels.push((hides * 255.0) as u8);
         }
+    }
+
+    /// The picture, which is to be finished.
+    fn picture(self) -> TextureData {
         TextureData {
             width: SIDE as u32,
             height: SIDE as u32,
             format: TextureFormat::Rgba8Srgb,
-            pixels,
+            pixels: self.pixels,
             repeat: false,
         }
     }
@@ -559,7 +590,7 @@ impl Towers {
             return Ok(());
         }
         if let Some(one) = self.painting.as_mut() {
-            one.goes_on(BALLS_A_FRAME);
+            one.goes_on(BALLS_A_FRAME, ROWS_A_FRAME);
         }
         let mesh = match self.mesh {
             Some(mesh) => mesh,
@@ -607,10 +638,11 @@ impl Towers {
                 self.painting = Some(Painting::of(tower, wants, colors));
             }
             let is_ready = |one: &&Painting| one.is_done() && one.tower.seed == tower.seed;
-            if let Some(painting) = self.painting.as_ref().filter(is_ready) {
+            if self.painting.as_ref().filter(is_ready).is_some()
+                && let Some(painting) = self.painting.take()
+            {
                 let made = painting.made;
-                let texture = render.create_texture(painting.finish())?;
-                self.painting = None;
+                let texture = render.create_texture(painting.picture())?;
                 let material = render.create_material(MaterialDesc {
                     base_color: look,
                     base_color_texture: Some(texture),
@@ -697,9 +729,13 @@ mod tests {
         };
         let mut painting = Painting::of(tower, made, colors);
         assert!(!painting.is_done());
-        painting.goes_on(usize::MAX / 2);
+        // The balls, what lies round them, and the colours.
+        for _ in 0..3 {
+            assert!(!painting.is_done());
+            painting.goes_on(usize::MAX, usize::MAX);
+        }
         assert!(painting.is_done());
-        painting.finish()
+        painting.picture()
     }
 
     #[test]
@@ -758,5 +794,28 @@ mod tests {
         assert!(hides(SIDE - 12) > SIDE / 6);
         // The flat top reaches farther out than the middle of the cloud.
         assert!(hides(SIDE / 9) > hides(SIDE / 3));
+    }
+
+    #[test]
+    fn a_picture_is_the_same_however_many_frames_it_takes() {
+        let (sun, colors) = (
+            Vec3::new(0.6, 0.6, 0.5).normalize_or(Vec3::Y),
+            [[1.0; 3], [0.4; 3]],
+        );
+        let at_once = picture(&grown(), sun, colors);
+        let made = MadeFor {
+            tall_m: 9_000.0,
+            anvil: 1.0,
+            sun,
+            colors: [0; 6],
+        };
+        let mut painting = Painting::of(&grown(), made, colors);
+        let mut frames = 0;
+        while !painting.is_done() {
+            painting.goes_on(BALLS_A_FRAME, ROWS_A_FRAME);
+            frames += 1;
+        }
+        assert!((10..60).contains(&frames), "{frames}");
+        assert!(painting.picture().pixels == at_once.pixels);
     }
 }

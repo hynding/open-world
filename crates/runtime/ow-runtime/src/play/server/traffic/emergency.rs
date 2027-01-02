@@ -303,10 +303,7 @@ impl Lane {
     /// The compass direction cars go in where they leave it, as a unit vector
     /// in the Earth-centred frame.
     pub(super) fn end_direction(&self) -> Option<DVec3> {
-        let along_m = if self.forward { self.length_m } else { 0.0 };
-        let (_, heading) = self.place(along_m, 0.0)?;
-        let (sin, cos) = heading.sin_cos();
-        Some(self.frame.direction_to_world(DVec3::new(sin, 0.0, -cos)))
+        self.end_direction
     }
 }
 

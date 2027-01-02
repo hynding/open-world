@@ -1919,10 +1919,12 @@ impl DrawnBuilt {
         let east_m = north_m * eye.latitude_rad.cos();
         let (longitude_deg, latitude_deg) = (eye.longitude_deg(), eye.latitude_deg());
         let away_m = |thing: &Fitting| {
-            hypot(
+            let along_m = hypot(
                 (thing.point.longitude_deg - longitude_deg) * east_m,
                 (thing.point.latitude_deg - latitude_deg) * north_m,
-            )
+            );
+            // Who flies over a street is as far from it as who looks along it.
+            hypot(along_m, eye.height_m - f64::from(thing.base_m))
         };
         let with_model = || {
             let things = self.fittings.iter();
@@ -5194,6 +5196,11 @@ mod tests {
         assert_eq!(drawn.models_for(eye(20.0)), None);
         assert_eq!(drawn.models_for(eye(50.0)), Some(numbers[..3].to_vec()));
         assert_eq!(drawn.models_for(eye(600.0)), Some(Vec::new()));
+        let over = Geodetic {
+            height_m: 130.0,
+            ..eye(0.0)
+        };
+        assert_eq!(drawn.models_for(over), Some(Vec::new()));
         // Each is drawn once: with the posts, or by itself.
         let counted = |made: MadeModels| {
             let triangles = |pieces: Vec<ReadyPiece>| -> usize {

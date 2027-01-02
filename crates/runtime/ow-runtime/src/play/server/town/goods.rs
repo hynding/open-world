@@ -14,6 +14,7 @@ use super::buskers::number_of;
 use super::halls::HallKey;
 use super::{NOWHERE, Player, ShopUnit, apart, given};
 use crate::ServerContext;
+use crate::play::near_tiles::NearTiles;
 use crate::play::server::PlayServer;
 use crate::play::server::heard_of;
 use crate::play::server::offered::Sight;
@@ -212,6 +213,20 @@ impl Goods {
     pub(in crate::play::server) fn furniture(&self) -> impl Iterator<Item = (Prop, DVec3, f64)> {
         let rooms = self.rooms.values();
         rooms.flat_map(|room| {
+            let all = room.furniture.iter();
+            all.map(|it| (it.prop, it.foot, it.heading_rad))
+        })
+    }
+
+    /// That of the halls that may be within so many metres of a place.
+    pub(in crate::play::server) fn furniture_near(
+        &self,
+        at: Geodetic,
+        within_m: f64,
+    ) -> impl Iterator<Item = (Prop, DVec3, f64)> {
+        let near = NearTiles::new(at, within_m);
+        let rooms = (self.rooms.iter()).filter(move |((tile, _), _)| near.has(*tile));
+        rooms.flat_map(|(_, room)| {
             let all = room.furniture.iter();
             all.map(|it| (it.prop, it.foot, it.heading_rad))
         })

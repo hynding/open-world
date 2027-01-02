@@ -7,6 +7,7 @@
 use super::craft::Craft;
 use super::{PlayServer, Player};
 use crate::ServerContext;
+use crate::play::near_tiles::NearTiles;
 use ow_built::{BerthedBoat, berthed_boats, is_a_boat};
 use ow_character::heading_vector;
 use ow_destruction::{Condition, ObjectKey, ObjectKind};
@@ -131,7 +132,13 @@ impl PlayServer {
         let sea_m = self.tide_level_m();
         let half_m = self.gear.boat.length_m * 0.5;
         let mut nearest: Option<(f64, TileId, BerthedBoat)> = None;
-        for (tile, boats) in &self.berths.boats {
+        let near = NearTiles::new(player.place, half_m + REACH_M);
+        let by = self
+            .berths
+            .boats
+            .iter()
+            .filter(|(tile, _)| near.has(**tile));
+        for (tile, boats) in by {
             for boat in boats {
                 let mut at = boat.at;
                 at.height_m = sea_m;
