@@ -633,7 +633,7 @@ impl Block {
                 mesh,
                 site,
                 (&holes, HALL_FLOOR),
-                Some(Under::Stairwell).filter(|_| sees && near),
+                (sees && near).then_some(Under::Stairwell),
             );
             if sees && near {
                 // No board runs across a door that is shut.
@@ -649,7 +649,7 @@ impl Block {
                 mesh,
                 site,
                 (&holes, floor_color),
-                Some(Under::Home).filter(|_| sees && near),
+                (sees && near).then_some(Under::Home),
             );
             home.add_things(mesh, site, &holes, (sees, near));
         }

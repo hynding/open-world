@@ -3955,7 +3955,7 @@ props! {
     /// Umbrellas in a tall pot.
     UmbrellasInAPot "umbrellas-in-a-pot" (0.327, 0.927, 0.324) flat_halls::umbrellas_in_a_pot;
     /// A tall plant in a square pot.
-    TallPlantForAHall "tall-plant-for-a-hall" (0.471, 1.55, 0.318) flat_halls::tall_plant_for_a_hall;
+    TallPlantForAHall "tall-plant-for-a-hall" (0.471, 1.55, 0.32) flat_halls::tall_plant_for_a_hall;
     /// A mop, a bucket and a sign for wet floors.
     BucketAndFloorSign "bucket-and-floor-sign" (0.78, 1.3, 0.28) flat_halls::bucket_and_floor_sign;
     /// A fire hose and a bell in a red case.

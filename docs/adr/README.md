@@ -686,3 +686,5 @@ core crate, and any exception to the engineering standards.
 | [1740](1740-an-eighth-library-of-models.md) | An eighth library of models, for bars, roofs, tables and where goods come in |
 | [1741](1741-roofs-and-shop-doors-are-furnished-from-the-tile.md) | Roofs and shop doors are furnished from the tile, not in it |
 | [1742](1742-graves-keep-clear-of-tombs.md) | Graves keep clear of whatever stands among them |
+| [1830](1830-a-ninth-library-of-models.md) | A ninth library of models, for the insides of shops, garages, halls and drains |
+| [1831](1831-the-floors-of-rooms-are-furnished-from-the-building.md) | Shop floors, garages, halls of flats, ceilings and drains are furnished from what is there |
