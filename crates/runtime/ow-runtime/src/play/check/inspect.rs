@@ -298,10 +298,12 @@ fn alone(
         .ok_or("the session kept no recording")?;
     let read = Recording::decode(&recording.encode())
         .map_err(|error| format!("the recording does not read back: {error}"))?;
-    // The same coast, tree and all: a body the fewer shows in how somebody falls.
-    let mut coast = Coast::with_town()?;
-    coast.spreading_tree_m = Some(TREE_M);
-    let outcome = replay(&read, &coast, physics(), Box::new(NullScript::new()))?;
+    let outcome = replay(
+        &read,
+        &session.coast,
+        physics(),
+        Box::new(NullScript::new()),
+    )?;
     expect(outcome.matched() && outcome.compared > 10, || {
         format!("the replay did not match the recording: {outcome:?}")
     })?;
