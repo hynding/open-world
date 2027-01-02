@@ -136,7 +136,7 @@ pub(crate) fn deck_words(deck_m: Option<f64>) -> String {
 }
 
 /// Reads the rest of a `start` line.
-fn start(rest: &str) -> Result<Start, String> {
+pub(crate) fn start(rest: &str) -> Result<Start, String> {
     let mut words = rest.split_whitespace();
     let (latitude_deg, longitude_deg, heading_deg) = spot(&mut words)?;
     let mut ahead = words.clone();

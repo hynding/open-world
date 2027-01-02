@@ -34,7 +34,7 @@ const CLEAR_OF_OTHERS_M: f64 = 1.7;
 /// How far from a table the street or path may be whose height is its own, in metres.
 const HEIGHT_WITHIN_M: f64 = 14.0;
 /// How far the ground at a table may be over or under the floor of its shop, in metres.
-const LEVEL_WITHIN_M: f64 = 0.6;
+pub(crate) const LEVEL_WITHIN_M: f64 = 0.6;
 /// How far from the middle of a table the middle of a chair is, in metres.
 pub const CHAIR_OUT_M: f64 = 0.66;
 /// How high over the ground the edge of a parasol and its top are, and how wide it is from
@@ -73,17 +73,17 @@ const PLANTS_M: [(f64, f64, f64); 4] = [
 const EARTH_M: f64 = 0.5;
 
 /// The plan of a tile, in metres east and north of its middle.
-struct TilePlan {
+pub(crate) struct TilePlan {
     frame: LocalFrame,
 }
 
 impl TilePlan {
-    fn of(tile: &BuiltTile) -> Self {
+    pub(crate) fn of(tile: &BuiltTile) -> Self {
         let frame = LocalFrame::at(tile.id.bounds().center());
         Self { frame }
     }
 
-    fn local(&self, point: GeoPoint) -> Plan {
+    pub(crate) fn local(&self, point: GeoPoint) -> Plan {
         let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);
         let at = self.frame.to_local(at.to_ecef());
         (at.x, -at.z)
@@ -198,7 +198,7 @@ pub fn street_tables_in(
 
 /// How high the ground is by the wall at the door of a place, in metres above the ellipsoid,
 /// where the tile says.
-fn at_the_wall_m(tile: &BuiltTile, place: &Place) -> Option<f32> {
+pub(crate) fn at_the_wall_m(tile: &BuiltTile, place: &Place) -> Option<f32> {
     let building = tile.buildings.get(place.building as usize)?;
     let corner = usize::from(place.edge);
     let from = building.ground_m.get(corner)?;
@@ -208,7 +208,7 @@ fn at_the_wall_m(tile: &BuiltTile, place: &Place) -> Option<f32> {
 }
 
 /// Where the doors of a tile's shops are.
-fn door_places(tile: &BuiltTile, plan: &TilePlan) -> Vec<Plan> {
+pub(crate) fn door_places(tile: &BuiltTile, plan: &TilePlan) -> Vec<Plan> {
     let mut doors = Vec::new();
     each_front(tile, &|_| 0, |_, site, _, fronts| {
         for (_, layout) in fronts {
@@ -375,7 +375,7 @@ pub(crate) fn add_plants(mesh: &mut BuiltMesh, site: &Site, number: u32, heading
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::fittings::fittings;
     use crate::lights::tests::street;
@@ -384,7 +384,7 @@ mod tests {
     const CAFE: u8 = 1;
 
     /// A street with a cafe whose wall is `back_m` metres from its middle.
-    fn before_a_cafe(back_m: f64) -> BuiltTile {
+    pub(crate) fn before_a_cafe(back_m: f64) -> BuiltTile {
         let mut tile = street();
         let at = |east_m: f64, north_m: f64| {
             GeoPoint::new(-118.4986 + east_m / 92_300.0, 34.0086 + north_m / 110_900.0)

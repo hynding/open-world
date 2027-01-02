@@ -1,8 +1,9 @@
 //! The client side of play: the player's controls and the camera that
 //! follows them.
 
-use super::chase::Chase;
+use super::chase::{Chase, Course};
 use super::film::Film;
+use super::key_wheel::KeyWheel;
 use super::level::Level;
 use crate::{Spelling, Steering};
 use ow_character::{Blocked, CameraKind, CameraRig, Ground, LEANS_OUT_M, Surroundings};
@@ -25,6 +26,10 @@ const LOWERS_PER_S: f64 = 9.0;
 const VEHICLE_FOCUS_M: f64 = 1.0;
 /// How far behind a vehicle the camera sits compared with a person.
 const VEHICLE_DISTANCE: f64 = 1.7;
+/// How much farther back behind a car or a motorbike the camera is at this speed and faster, in
+/// metres and metres per second, to see more of what comes.
+const FAST_BACK_M: f64 = 1.8;
+const FAST_M_S: f64 = 35.0;
 /// How far behind an aeroplane the camera sits compared with a person.
 const PLANE_DISTANCE: f64 = 4.0;
 /// How quickly it goes farther back once something is towed, and back again, in metres a second.
@@ -283,6 +288,10 @@ pub struct PlayControls {
     film: Film,
     /// Whether the player was in a vehicle when the camera was last placed.
     in_vehicle: bool,
+    /// The wheel that the keys for left and right turn.
+    key_wheel: KeyWheel,
+    eases_keys: bool,
+    flies_by_hand: bool,
     /// How much of its distance walls leave the camera, 0 to 1.
     drawn_out: f64,
     /// How much lower than usual the camera follows them, in metres.
@@ -301,6 +310,10 @@ pub struct PlayControls {
     carried_rad: Option<f64>,
     /// What keeps the view behind the vehicle they are in.
     chase: Chase,
+    /// How fast what carries the player goes, in metres per second, and how much farther back the
+    /// camera is for it by now, in metres.
+    goes_m_s: f64,
+    hurries_m: f64,
     /// The height the view is kept at for somebody who wants it level.
     level: Level,
     is_level: bool,
@@ -380,6 +393,9 @@ impl PlayControls {
             rig: CameraRig::new(heading_rad),
             film: Film::default(),
             in_vehicle: false,
+            key_wheel: KeyWheel::default(),
+            eases_keys: true,
+            flies_by_hand: false,
             drawn_out: 1.0,
             low_m: 0.0,
             towed_m: 0.0,
@@ -391,6 +407,8 @@ impl PlayControls {
             turns: 1.0,
             carried_rad: None,
             chase: Chase::default(),
+            goes_m_s: 0.0,
+            hurries_m: 0.0,
             held: Held::default(),
             pointer_free: false,
             pointer_looks: false,
@@ -660,19 +678,26 @@ impl PlayControls {
         self.carried_rad = heading_rad;
     }
 
-    /// Keeps the view behind what the player drives, rides or sits in, given its compass heading
-    /// in radians and its speed in metres per second, unless they are looking about.
-    pub(crate) fn chase(
-        &mut self,
-        activity: PlayerActivity,
-        (heading_rad, speed_m_s): (f64, f64),
-        elapsed_s: f64,
-    ) {
+    /// Keeps the view behind what the player drives, rides or sits in, unless they are looking
+    /// about. Whoever has the view kept from rising and falling has it tilt with no hill either.
+    pub(crate) fn chase(&mut self, activity: PlayerActivity, mut course: Course, elapsed_s: f64) {
         if self.held.pointer {
             self.chase.looked();
         }
-        let vehicle = (heading_rad, speed_m_s);
-        (self.chase).follow(&mut self.rig, activity, vehicle, elapsed_s);
+        self.key_wheel.speed_m_s = (self.eases_keys && activity == PlayerActivity::Driving)
+            .then_some(course.speed_m_s as f32);
+        self.goes_m_s = course.speed_m_s.abs();
+        if self.is_level {
+            course.nose_up_rad = 0.0;
+        }
+        (self.chase).follow(&mut self.rig, activity, course, elapsed_s);
+    }
+
+    /// Whether keys turn the wheel of a car little by little, and whether an aeroplane is held
+    /// steady for its pilot.
+    pub fn help_with(&mut self, eases_keys: bool, holds_steady: bool) {
+        self.eases_keys = eases_keys;
+        self.flies_by_hand = !holds_steady;
     }
 
     /// Has the view turn so fast from now on, as a multiple of how fast it usually does: slower
@@ -876,11 +901,14 @@ impl PlayControls {
             self.chase.looked();
         }
         self.sequence = self.sequence.wrapping_add(1);
+        let sides = axis(self.held.right, self.held.left) as f32;
+        let sides = self.key_wheel.turned(sides, dt as f32);
         PlayerInput {
             sequence: self.sequence,
             forward: (axis(self.held.forward, self.held.back) as f32 + steering.forward)
                 .clamp(-1.0, 1.0),
-            right: (axis(self.held.right, self.held.left) as f32 + steering.right).clamp(-1.0, 1.0),
+            right: (sides + steering.right).clamp(-1.0, 1.0),
+            flies_by_hand: self.flies_by_hand,
             heading_rad: self.rig.heading_rad as f32,
             looked_rad: ow_math::wrap_angle(self.rig.heading_rad - looked.0) as f32,
             sprint: self.held.sprint,
@@ -993,6 +1021,16 @@ impl PlayControls {
         self.towed_m += (room.towed_m - self.towed_m).clamp(-step_m, step_m);
         if driving {
             rig.distance_m += self.towed_m;
+        }
+        let is_on_the_road = matches!(activity, PlayerActivity::Driving | PlayerActivity::Riding);
+        let hurries_m = if is_on_the_road {
+            FAST_BACK_M * (self.goes_m_s / FAST_M_S).min(1.0)
+        } else {
+            0.0
+        };
+        self.hurries_m += (hurries_m - self.hurries_m) * (1.0 - (-room.elapsed_s.max(0.0)).exp());
+        if is_on_the_road {
+            rig.distance_m += self.hurries_m;
         }
         let shows_self = self.shows_self && !driving && !activity.airborne();
         if shows_self {
@@ -1161,6 +1199,50 @@ mod tests {
         let round = looks_after(PlayerActivity::Climbing, 3);
         assert!(round < 1.7, "it still looks away from them: {round}");
         assert!(looks_after(PlayerActivity::OnFoot, 3) > 3.0);
+    }
+
+    #[test]
+    fn keys_turn_a_car_little_by_little_unless_somebody_wants_them_raw() {
+        let asks = |eases: bool, activity| {
+            let mut controls = PlayControls::new(0.0);
+            controls.help_with(eases, true);
+            let course = Course {
+                heading_rad: 0.0,
+                speed_m_s: 20.0,
+                nose_up_rad: 0.0,
+            };
+            controls.chase(activity, course, 0.016);
+            controls.handle(&[key(Key::D, true)], 0.016).right
+        };
+        assert!((0.05..0.6).contains(&asks(true, PlayerActivity::Driving)));
+        assert_eq!(asks(false, PlayerActivity::Driving), 1.0);
+        assert_eq!(asks(true, PlayerActivity::Flying), 1.0);
+    }
+
+    #[test]
+    fn the_camera_is_farther_back_behind_a_fast_car() {
+        let ground = |_: f64, _: f64| Some(20.0);
+        let place = Geodetic::from_degrees(34.01, -118.49, 21.0);
+        let stands = LocalFrame::at(place).orientation().as_quat();
+        let followed = Transform::from_translation(place.to_ecef()).with_rotation(stands);
+        let away_m = |speed_m_s| {
+            let mut controls = PlayControls::new(0.0);
+            let course = Course {
+                heading_rad: 0.0,
+                speed_m_s,
+                nose_up_rad: 0.0,
+            };
+            let mut at = place;
+            for _ in 0..10 {
+                controls.chase(PlayerActivity::Driving, course, 1.0);
+                at = controls
+                    .view(&followed, PlayerActivity::Driving, &open(&ground))
+                    .0;
+            }
+            at.to_ecef().distance(place.to_ecef())
+        };
+        let more_m = away_m(40.0) - away_m(0.0);
+        assert!((1.2..2.2).contains(&more_m), "{more_m} m");
     }
 
     #[test]

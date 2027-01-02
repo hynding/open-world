@@ -6,7 +6,7 @@
 //! nothing left after riding a bicycle at a wall falls off it.
 
 use super::traversal::{swim_round_the_boat, walk_to};
-use super::{Coast, HOUSE_HALF_DEPTH_M, HOUSE_NORTH_M, Session, expect};
+use super::{Coast, HOUSE_HALF_DEPTH_M, HOUSE_HALF_WIDTH_M, HOUSE_NORTH_M, Session, expect};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
 use ow_vehicles::{BoatRules, SubRules};
@@ -66,7 +66,9 @@ fn drive_at_the_mole(
 fn nearest_to_the_mole(session: &mut Session, seconds: f64) -> Result<f64, String> {
     let mut nearest_m = f64::INFINITY;
     for _ in 0..(seconds * super::RATE_HZ) as u32 {
-        if let Some(moment) = session.step()? {
+        if let Some(moment) = session.step()?
+            && moment.east_m.abs() < HOUSE_HALF_WIDTH_M
+        {
             nearest_m = nearest_m.min(moment.north_m - MOLE_FACE_M);
         }
     }
@@ -112,7 +114,7 @@ fn check_hulls(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<(f32, f64)
         input.forward = 1.0;
         input.right = 0.6;
     });
-    session.run("turning", 1.2)?;
+    session.run("turning", 2.4)?;
     session.set(|input| input.right = 0.0);
     let from = session.run("setting off", 0.1)?;
     let nearest_m = nearest_to_the_mole(&mut session, 5.0)?;

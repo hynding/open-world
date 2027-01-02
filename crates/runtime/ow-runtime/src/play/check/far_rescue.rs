@@ -417,7 +417,8 @@ fn steers(
         session.set(|input| {
             input.right = (off_rad * 2.0).clamp(-1.0, 1.0) as f32;
             input.forward = if off_rad.abs() > 0.6 {
-                0.0
+                // With no way on and no power a boat does not come round.
+                if here.speed_m_s < 2.0 { 0.35 } else { 0.0 }
             } else {
                 ((wants_m_s - here.speed_m_s) * 0.4).clamp(-1.0, 1.0) as f32
             };

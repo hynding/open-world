@@ -7,6 +7,9 @@ rule_struct! {
     pub struct TrafficRules under "traffic" {
         /// The number of cars is multiplied by this; 0 empties the roads.
         density: 1.0,
+        /// 1 has traffic at the weekend that is unlike that of working days; 0 has every day a
+        /// working day.
+        weekends: 1.0,
         /// The share of the places at the kerb of a residential street that
         /// have a car parked in them, 0 to 1.
         parked_share: 0.35,
@@ -210,32 +213,55 @@ impl RoadClass {
     }
 }
 
-/// How high the morning's rush and the traffic of midday stand over the night's, as shares,
-/// while there is school and while there is none for weeks.
-const SCHOOL_BUMPS: (f64, f64) = (0.75, 0.5);
-const HOLIDAY_BUMPS: (f64, f64) = (0.52, 0.6);
+/// What sort of day it is for those who drive.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum DriversDay {
+    /// People go to work and children to school.
+    School,
+    /// People go to work, and there is no school for weeks.
+    SchoolHoliday,
+    /// Saturday or Sunday: hardly anybody has to be anywhere early.
+    Weekend,
+}
+
+/// A bulge in the traffic of a day: the hour in its middle, how many hours wide it is, and how
+/// high it stands over the night's, as a share.
+type Bulge = (f64, f64, f64);
+
+impl DriversDay {
+    /// The morning, the middle of the day, the evening and the night out.
+    fn bulges(self) -> [Bulge; 4] {
+        const EVENING_RUSH: Bulge = (17.5, 1.8, 0.85);
+        const NOBODY_OUT: Bulge = (23.0, 1.0, 0.0);
+        match self {
+            Self::School => [(8.0, 1.3, 0.75), (13.0, 3.2, 0.5), EVENING_RUSH, NOBODY_OUT],
+            Self::SchoolHoliday => [(8.0, 1.3, 0.52), (13.0, 3.2, 0.6), EVENING_RUSH, NOBODY_OUT],
+            Self::Weekend => [
+                (10.0, 1.6, 0.16),
+                (14.0, 3.4, 0.72),
+                (19.0, 1.8, 0.26),
+                (23.5, 2.0, 0.14),
+            ],
+        }
+    }
+}
 
 /// The share of the cars a road can hold that are on it at an hour of
-/// the local day, 0 to 1: a few at night, peaks at the morning and
-/// evening rush, and steady traffic between them.
+/// the local day, 0 to 1.
 ///
-/// While schools have holidays there is less of a rush in the morning, and more goes on in the
-/// middle of the day.
-pub fn share_on_road(hour: f64, is_school_holiday: bool) -> f64 {
+/// On a working day there are a few at night, peaks at the morning and evening rush, and steady
+/// traffic between them. While schools have holidays there is less of a rush in the morning, and
+/// more goes on in the middle of the day. At the weekend there is no rush: the roads fill up
+/// late, are fullest in the early afternoon, and some are still out at midnight.
+pub fn share_on_road(hour: f64, day: DriversDay) -> f64 {
     let hour = hour.rem_euclid(24.0);
-    let bump = |centre: f64, width: f64, height: f64| {
+    let bulge = |(centre, width, height): Bulge| {
         // The day wraps, so an evening peak still tails off after midnight.
         let away = (hour - centre).abs();
         let x = away.min(24.0 - away) / width;
         height * (-x * x).exp()
     };
-    let (morning, midday) = if is_school_holiday {
-        HOLIDAY_BUMPS
-    } else {
-        SCHOOL_BUMPS
-    };
-    (0.05 + bump(8.0, 1.3, morning) + bump(13.0, 3.2, midday) + bump(17.5, 1.8, 0.85))
-        .clamp(0.0, 1.0)
+    (0.05 + day.bulges().into_iter().map(bulge).sum::<f64>()).clamp(0.0, 1.0)
 }
 
 /// The share of grip, 0 to 1, below which drivers are at their slowest
@@ -268,19 +294,35 @@ pub fn weather_speed_factor(
 
 #[cfg(test)]
 mod tests {
+    use super::DriversDay::{School, SchoolHoliday, Weekend};
     use super::*;
 
     #[test]
+    fn nobody_rushes_at_the_weekend_and_more_are_out_at_night() {
+        let at = |hour| share_on_road(hour, Weekend);
+        assert!(at(8.0) < share_on_road(8.0, School) * 0.5, "{}", at(8.0));
+        assert!(at(17.5) < share_on_road(17.5, School) - 0.15);
+        assert!(at(14.0) > share_on_road(14.0, School) + 0.1);
+        assert!(at(23.5) > share_on_road(23.5, School) + 0.08);
+        // Fullest in the early afternoon, and quiet before dawn.
+        let fullest = (0..48).map(|half| f64::from(half) * 0.5);
+        let fullest = fullest.max_by(|a, b| at(*a).total_cmp(&at(*b))).unwrap();
+        assert!((12.0..16.0).contains(&fullest), "{fullest}");
+        assert!(at(5.0) < 0.1);
+        assert!((at(23.999) - at(0.0)).abs() < 0.01);
+    }
+
+    #[test]
     fn the_rush_hours_are_busier_than_midday_and_the_night_is_quiet() {
-        assert!(share_on_road(8.0, false) > share_on_road(11.0, false));
-        assert!(share_on_road(17.5, false) > share_on_road(13.0, false));
-        assert!(share_on_road(3.0, false) < 0.1);
-        assert!(share_on_road(13.0, false) > 0.4);
+        assert!(share_on_road(8.0, School) > share_on_road(11.0, School));
+        assert!(share_on_road(17.5, School) > share_on_road(13.0, School));
+        assert!(share_on_road(3.0, School) < 0.1);
+        assert!(share_on_road(13.0, School) > 0.4);
         // The day wraps without a jump.
         // Without school the morning is calmer and midday busier.
-        assert!(share_on_road(8.0, true) < share_on_road(8.0, false) - 0.1);
-        assert!(share_on_road(13.0, true) > share_on_road(13.0, false) + 0.05);
-        assert!((share_on_road(23.999, false) - share_on_road(0.0, false)).abs() < 0.01);
+        assert!(share_on_road(8.0, SchoolHoliday) < share_on_road(8.0, School) - 0.1);
+        assert!(share_on_road(13.0, SchoolHoliday) > share_on_road(13.0, School) + 0.05);
+        assert!((share_on_road(23.999, School) - share_on_road(0.0, School)).abs() < 0.01);
     }
 
     #[test]

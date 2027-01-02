@@ -6,8 +6,10 @@
 //! follows the curve of the Earth and meets its neighbours without gaps. Pools and
 //! ponds are openings in it, with a floor, sides and water of their own, and
 //! creeks lie along it. Tunnels run under it, and so do caves; crags stand on it.
+//! What the ground is made of below the surface follows from what a geologic map has there.
 
 mod basin;
+mod below;
 mod bore;
 mod cut;
 mod error;
@@ -18,9 +20,10 @@ mod stream;
 mod tile;
 
 pub use basin::{
-    Basin, BasinCorner, BasinKind, BasinMesh, BasinPart, Footing, Fountain, build_basin_mesh,
-    fountains_of,
+    Basin, BasinCorner, BasinKind, BasinMesh, BasinPart, DivingSpot, Footing, Fountain,
+    build_basin_mesh, diving_spots_of, fountains_of,
 };
+pub use below::{Below, Formation, Formations, Layer, Lie, Rock, Soil};
 pub use bore::{Bore, BoreSection, InBore};
 pub use cut::{Cut, cut_out};
 pub use error::{geometric_error_m, skirt_height_m};

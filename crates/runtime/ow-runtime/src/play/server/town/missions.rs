@@ -219,6 +219,8 @@ pub(in crate::play::server) struct OnMission {
     came_from: Option<Geodetic>,
     /// The second of play it began at.
     since_s: f64,
+    /// Everybody on it as they were counted last, whoever took it on first.
+    all: Vec<PeerId>,
 }
 
 /// What somebody has to do with the mission of a friend who took it on.
@@ -881,6 +883,7 @@ impl PlayServer {
             sky: None,
             came_from: None,
             since_s: 0.0,
+            all: Vec::new(),
         });
         player.jobs.seeks = None;
         // What they called out has been answered.
@@ -1569,6 +1572,7 @@ impl PlayServer {
             sky: None,
             came_from: None,
             since_s: context.clock.simulated_seconds(),
+            all: Vec::new(),
         });
         let props = offer.scenario.props.clone();
         self.stage.add_props(peer, &props);
@@ -1678,12 +1682,14 @@ impl PlayServer {
         let mut seen = Vec::new();
         player.jobs.who = 0;
         let mut sides = vec![player.jobs.side];
-        for player in self.players.values_mut() {
+        let mut all = vec![peer];
+        for (friend, player) in &mut self.players {
             if player.jobs.with.is_some_and(|with| with.lead == peer) {
                 near.push(player.place);
                 seen.push(player.jobs.seen.unwrap_or_default());
                 player.jobs.who = seen.len();
                 sides.push(player.jobs.side);
+                all.push(*friend);
             }
         }
         for role in offer.cast.iter_mut().filter(|_| is_there) {
@@ -1700,6 +1706,11 @@ impl PlayServer {
             .and_then(|it| it.jobs.on.as_mut());
         if let (Some(on), Some(known)) = (on, known) {
             on.runner.know(known);
+            if on.all != all {
+                let was = all.iter().map(|one| on.all.iter().position(|it| it == one));
+                on.runner.count_anew(&was.collect::<Vec<_>>());
+                on.all = all;
+            }
             on.runner.see_friends(seen, sides);
         }
         self.take_mission_news(peer, peer, context);

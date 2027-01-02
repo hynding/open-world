@@ -24,6 +24,8 @@ use ow_sky::WorldTime;
 const MODERATORS_MAY: f64 = 0.5;
 const EVERYBODY_MAY: f64 = 1.5;
 const SECONDS_IN_HOUR: f64 = 3_600.0;
+/// How much nearer a waterspout begins that a mission asks for than one of the weather.
+const MADE_SPOUT_SHARE: f64 = 0.4;
 
 impl Jobs {
     /// How many of an item somebody carries are only lent to them.
@@ -100,6 +102,7 @@ impl PlayServer {
             sky: held,
             came_from: Some(came_from),
             since_s: seconds,
+            all: Vec::new(),
         });
         // Where it is taken up later, what came before is done, but for what is over by then.
         for effect in &caught_up {
@@ -181,7 +184,8 @@ impl PlayServer {
         }
     }
 
-    fn happens(&mut self, happening: Happening) {
+    /// Has something happen to the world.
+    pub(in crate::play::server) fn happens(&mut self, happening: Happening) {
         let surprise = match happening {
             Happening::Quake(magnitude) => {
                 self.quakes.ask(magnitude);
@@ -209,6 +213,11 @@ impl PlayServer {
             }
             Happening::GasLeak => {
                 self.gas.ask(0.0);
+                return;
+            }
+            Happening::Waterspout => {
+                self.waterspouts
+                    .ask(self.waterspouts.rules.begins_m * MADE_SPOUT_SHARE);
                 return;
             }
             Happening::LostHiker => Surprise::LostHiker,

@@ -99,6 +99,24 @@ pub(super) fn said(session: &Session, kind: ow_sound::NoiseKind) -> u32 {
     watch.made.get(&kind).copied().unwrap_or(0)
 }
 
+/// Says what is amiss unless each of these was heard in a server's world.
+pub(super) fn were_heard(
+    world: &ow_entity::World,
+    kinds: &[ow_sound::NoiseKind],
+) -> Result<(), String> {
+    let watch = world.resource::<NoiseWatch>();
+    let is_missed =
+        |kind: &&ow_sound::NoiseKind| watch.is_none_or(|it| !it.made.contains_key(*kind));
+    let missed: Vec<_> = kinds.iter().filter(is_missed).collect();
+    expect(missed.is_empty(), || format!("nobody heard {missed:?}"))
+}
+
+/// The same of a session with one player.
+pub(super) fn heard_in(session: &Session, kinds: &[ow_sound::NoiseKind]) -> Result<(), String> {
+    let server = session.simulation.server().ok_or("there is no server")?;
+    were_heard(server.world(), kinds)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

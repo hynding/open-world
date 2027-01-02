@@ -28,9 +28,11 @@ mod parking;
 mod passing;
 mod patrol;
 mod pumps;
+mod renewed;
 mod riders;
 pub(super) mod runaway;
 mod schools;
+mod shut;
 mod signals;
 mod standing;
 mod surface;
@@ -78,9 +80,9 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use ow_traffic::{
-    Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, Manner, RefuelRules,
-    RoadClass, SchoolRules, TrafficRules, height_on, length_of, place_on, share_on_road,
-    weather_speed_factor,
+    Ahead, BusLine, CollectionRules, Driver, DriversDay, EmergencyRules, IceCreamRules, Manner,
+    RefuelRules, RoadClass, SchoolRules, TrafficRules, height_on, length_of, place_on,
+    share_on_road, weather_speed_factor,
 };
 use ow_vehicles::{
     BOX_TRUCK_PAINTS, Build, CAR_CARRIER_PAINTS, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS,
@@ -338,6 +340,11 @@ const MOTORWAY_SPACING: f64 = 1.5;
 const APPEAR_HEADWAY_S: f64 = 2.0;
 /// How far ahead a driver looks for something in the way, in metres.
 const LOOK_AHEAD_M: f64 = 60.0;
+/// Half the length from which on a driver minds the ends of another vehicle that is aslant to
+/// them too, in metres: buses and trucks.
+const LONG_HALF_M: f64 = 4.0;
+/// The cosine of the angle up to which it is alongside and not aslant.
+const ALONGSIDE: f64 = 0.97;
 /// The room a driver leaves before the middle of a track, in metres: half a
 /// tram's width and some to spare.
 const ROOM_FOR_TRAMS_M: f64 = 3.0;
@@ -349,6 +356,10 @@ const ON_TRACK_M: f64 = 1.9;
 const ROOM_FOR_OTHERS_M: f64 = 1.0;
 /// How slow a car is that counts as standing, in metres per second.
 const STANDING_M_S: f64 = 0.3;
+/// How long something stands within a junction before its driver works their way out past the
+/// others that stand there across it, in seconds: each of them may wait for the next in a
+/// ring, and then none would ever go.
+const WORKS_OUT_FROM_S: f64 = 15.0;
 /// How near something standing ahead must be for a driver to count as
 /// held up by it, in metres of clear road.
 const HELD_WITHIN_M: f64 = 3.0;
@@ -706,6 +717,20 @@ struct Placed {
     room_m: f64,
 }
 
+impl Placed {
+    /// The middles of its front and of its back, each half its width from the end, if it is long
+    /// and near a place. What is shorter is where its middle is.
+    fn ends_near(&self, at: DVec3) -> Option<[DVec3; 2]> {
+        let (half_wide_m, half_long_m) = self.half_m;
+        let is_near = self.at.distance(at) < LOOK_AHEAD_M;
+        (half_long_m > LONG_HALF_M && is_near).then(|| {
+            let way = ow_character::heading_vector(self.heading_rad) * (half_long_m - half_wide_m);
+            let way = LocalFrame::at_ecef(self.at).direction_to_world(way);
+            [self.at + way, self.at - way]
+        })
+    }
+}
+
 /// Where a car is in the line of cars along its lane.
 struct LinedUp {
     id: u64,
@@ -796,6 +821,9 @@ struct TrafficCar {
     blows: [f64; 4],
     /// What holds its parts, once it has been struck.
     fixings: Option<ow_vehicles::Fixings>,
+    /// How long it has stood within a junction, or before one that it has been let go into, in
+    /// seconds.
+    stuck_s: f64,
     /// How much longer its driver stays stopped after a crash, in seconds.
     halted_s: f64,
     /// Whether its tyres are flat.
@@ -856,6 +884,12 @@ pub(super) struct Traffic {
     pump_watch: RefuelWatch,
     /// The stretches that road works close.
     closed: Vec<works::Closure>,
+    /// The lanes nobody may drive into, and the places they are shut by: each in Earth-centred
+    /// metres at sea level, and how far from it, in metres.
+    shut: BTreeSet<(TileId, usize)>,
+    shut_by: Vec<(DVec3, f64)>,
+    /// What the seeds of a tile are mixed with, for who drives there.
+    salt: u64,
     /// How fast everybody goes for the grip there is in this world, as a share of usual.
     pub(super) pace: f64,
     /// The share of the cars that are police on patrol, 0 to 1.
@@ -882,6 +916,8 @@ pub(super) struct Traffic {
     /// are, in Earth-centred metres, each with whether they stand still.
     ice_cream: IceCreamRules,
     sells_ice_cream: bool,
+    /// Whether it is Saturday or Sunday.
+    is_weekend: bool,
     /// Evenings on which guests are driven to a hall.
     galas: galas::Galas,
     /// How schools are come to, and whether it is the hour for that.
@@ -943,6 +979,15 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
     paints
         .get(pick)
         .map_or_else(|| plain_paint(id), |[r, g, b]| [*r, *g, *b, 1.0])
+}
+
+/// Whether the car made from a number is a van or a box truck that stands in a yard at the
+/// weekend: two of three of them do.
+fn rests_at_weekends(id: u64) -> bool {
+    let mixes = (COLORS.len() * TINTS.len()) as u64;
+    let lot = id / mixes % KIND_LOTS;
+    let works = (SPORTS_LOTS..SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS).contains(&lot);
+    works && !(id / mixes / KIND_LOTS).is_multiple_of(3)
 }
 
 /// The paint of an ordinary car, or of a motorcycle or a bicycle, made from a number.
@@ -1320,6 +1365,7 @@ fn put_out(
         health: 1.0,
         blows: [0.0; 4],
         fixings: None,
+        stuck_s: 0.0,
         halted_s: 0.0,
         is_flat: false,
         is_broken: false,
@@ -1384,6 +1430,7 @@ impl Traffic {
             sweeping: BTreeSet::new(),
             ice_cream,
             sells_ice_cream: false,
+            is_weekend: false,
             schools,
             school_run: false,
             galas: galas::Galas::default(),
@@ -1407,6 +1454,9 @@ impl Traffic {
             pace: 1.0,
             patrol_share: 0.0,
             closed: Vec::new(),
+            shut: BTreeSet::new(),
+            shut_by: Vec::new(),
+            salt: 0,
             since_filled: FILL_EVERY_TICKS,
             since_parked: 0,
             set_off_in_s: 0.0,
@@ -1490,7 +1540,7 @@ impl Traffic {
 
     /// Splits the roads of a tile that has just arrived into lanes.
     fn roads_arrive(&mut self, tile: &BuiltTile, worked: &BuiltWork) {
-        let tile_seed = tile_seed(tile.id);
+        let tile_seed = tile_seed(tile.id) ^ self.salt;
         let every = self.rules.car_every_m.max(10.0);
         let mut lanes = Vec::new();
         let mut lights = Vec::new();
@@ -1720,6 +1770,7 @@ impl Traffic {
             }
         }
         self.see_stations(ground);
+        self.find_shut_lanes();
         self.since_filled = FILL_EVERY_TICKS;
         self.settled = here;
         true
@@ -1751,6 +1802,7 @@ impl Traffic {
         let collecting = &self.collecting;
         let sweeping = &self.sweeping;
         let sells_ice_cream = self.sells_ice_cream;
+        let is_weekend = self.is_weekend;
         let more = more_for_schools;
         self.cars.retain_mut(|car| {
             let away = nearest(car.place.to_ecef());
@@ -1769,6 +1821,7 @@ impl Traffic {
                     Ride::GarbageTruck => collecting.contains(&car.home.0),
                     Ride::Sweeper => sweeping.contains(&car.home.0),
                     Ride::IceCreamTruck => sells_ice_cream,
+                    Ride::Car if is_weekend && rests_at_weekends(slot.id) => false,
                     _ => *is_out,
                 })
             });
@@ -1854,6 +1907,7 @@ impl Traffic {
                             sweeping.contains(tile) && sweepers.iter().all(is_far)
                         }
                         Ride::IceCreamTruck => next_truck == Some((*tile, number, place)),
+                        Ride::Car if is_weekend && rests_at_weekends(slot.id) => false,
                         _ => lane.is_out(slot.off_below, near_share, more),
                     };
                     if slot.out
@@ -1865,6 +1919,7 @@ impl Traffic {
                             away_m < room || (away_m < in_lane_m && *in_lane == (*tile, number))
                         })
                         || PlayServer::is_ceded(ceded, slot.home)
+                        || self.shut.contains(&(*tile, number))
                         || Self::is_closed(&self.closed, lane, (*tile, number), slot.along_m)
                     {
                         continue;
@@ -1928,7 +1983,20 @@ impl Traffic {
     /// one that starts near there and does not double straight back,
     /// chosen by the car's own number so that it is the same every run.
     /// At a dead end the car turns round onto the same road's other lane.
+    ///
+    /// Nobody drives into a street that is shut, unless there is no other way at all.
     fn next_lane(&self, car: &TrafficCar) -> Option<(TileId, usize)> {
+        self.next_lane_but(car, &self.shut).or_else(|| {
+            (!self.shut.is_empty()).then(|| self.next_lane_but(car, &BTreeSet::new()))?
+        })
+    }
+
+    /// The same, where nobody drives into some lanes.
+    fn next_lane_but(
+        &self,
+        car: &TrafficCar,
+        shut: &BTreeSet<(TileId, usize)>,
+    ) -> Option<(TileId, usize)> {
         let lane = self.lanes.get(&car.tile)?.get(car.lane)?;
         let facing = {
             let frame = LocalFrame::at(car.place);
@@ -1950,6 +2018,7 @@ impl Traffic {
         for (tile, list) in &self.lanes {
             for (number, other) in list.iter().enumerate() {
                 if (*tile, number) == (car.tile, car.lane)
+                    || shut.contains(&(*tile, number))
                     || !lane.leads_to(other)
                     || (other.entry_height_m() - lane.exit_height_m()).abs() > LEVELS_APART_M
                     || (car.ride == Ride::Bicycle && other.class == RoadClass::Motorway)
@@ -2432,6 +2501,7 @@ impl Traffic {
                     slow = Some(found);
                 }
             };
+            let works_out = turn.is_some() && car.stuck_s >= WORKS_OUT_FROM_S;
             let mut others_seen: Vec<Seen> = Vec::new();
             let half_m = car.half_m;
             let mut beside_it = Beside::default();
@@ -2519,15 +2589,33 @@ impl Traffic {
                         }
                     }
                 }
-                let found = if standing {
+                let is_across = along < SAME_WAY && placed.speed_m_s < STANDING_M_S;
+                let found = if works_out && is_across && !placed.stays {
+                    None
+                } else if standing {
                     seen_standing(placed.at, reach(Some(placed.heading_rad), placed.half_m))
                 } else {
                     seen(placed.at, placed.half_m.0)
                 };
-                if let Some(distance) = found {
+                // At a corner a long one reaches into the way with an end of it, while its
+                // middle is still well out of that.
+                let found = found.map(|distance| (distance, placed.half_m.1));
+                let found = if !standing && along < ALONGSIDE && found.is_none() {
+                    placed
+                        .ends_near(own_at)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|end| {
+                            seen(end, placed.half_m.0).map(|distance| (distance, placed.half_m.0))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                } else {
+                    found
+                };
+                if let Some((distance, its_half_m)) = found {
                     nearer(
                         Ahead {
-                            gap_m: distance - half_length - placed.half_m.1 - placed.room_m,
+                            gap_m: distance - half_length - its_half_m - placed.room_m,
                             speed_m_s: (placed.speed_m_s * along).max(0.0),
                         },
                         standing,
@@ -3063,6 +3151,12 @@ impl Traffic {
                 };
                 let step = driver.step(dt, &self.rules, usual, ahead, turn.length_m());
                 car.driver.speed_m_s = driver.speed_m_s;
+                // Whoever works their way out does so until they are across.
+                car.stuck_s = if driver.speed_m_s < STANDING_M_S || works_out {
+                    car.stuck_s + dt
+                } else {
+                    0.0
+                };
                 turn.at_m = driver.along_m;
                 car.turn = (!step.at_end).then_some(turn);
                 car.lie_on(lane, dt, potholes);
@@ -3111,6 +3205,11 @@ impl Traffic {
                 car.move_across(aside_m, beside_it, dt);
             }
             let step = car.driver.step(dt, &self.rules, usual, ahead, lane_length);
+            car.stuck_s = if car.let_go && car.driver.speed_m_s < STANDING_M_S {
+                car.stuck_s + dt
+            } else {
+                0.0
+            };
             if step.at_end || lane.left_m(car.driver.along_m) <= early_m {
                 finished.push(index);
                 continue;
@@ -3204,6 +3303,7 @@ impl Traffic {
             (car.aside_m, car.lean_rad, car.rounding) = (aside_m, 0.0, stays_out_m.is_some());
             car.passing = None;
             car.came_by = came_by;
+            car.stuck_s = 0.0;
             car.next = None;
             car.from = Some((car.tile, car.lane));
             car.slowed_s = 0.0;
@@ -3385,7 +3485,9 @@ impl PlayServer {
             );
             self.traffic.since_filled = 0;
             let players = self.watchers();
-            let share = share_on_road(hour, self.is_school_holiday(seconds))
+            let day = self.drivers_day(seconds);
+            self.traffic.is_weekend = day == DriversDay::Weekend;
+            let share = share_on_road(hour, day)
                 * self.traffic.rules.density.max(0.0)
                 * self.traffic.galas.rules.traffic(gala);
             let before = self.traffic.count();

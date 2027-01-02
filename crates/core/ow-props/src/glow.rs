@@ -119,6 +119,27 @@ impl Prop {
                 | Self::HeatLampPass
                 | Self::TelevisionWall
                 | Self::PinballMachine
+                | Self::BackBar
+                | Self::BeerFridge
+                | Self::OneArmedBandit
+                | Self::BulbArrowSign
+                | Self::StringLightPosts
+                | Self::TaxiwaySign
+                | Self::ApronFloodlights
+                | Self::SchoolMarquee
+                | Self::EmergencySign
+                | Self::FlameHeater
+                | Self::GraveLanterns
+                | Self::RoofLounge
+                | Self::CandleAndWine
+                | Self::TripodLamp
+                | Self::PaperGlobeLamp
+                | Self::MirrorBall
+                | Self::NeonWave
+                | Self::KaraokeCorner
+                | Self::RoofAntennaMast
+                | Self::RunwayEdgeLights
+                | Self::TallTotemOfScreens
         )
     }
 
@@ -126,11 +147,17 @@ impl Prop {
     /// the colour it was made in.
     pub fn shines(self, face: Color, main: Color) -> bool {
         match self {
-            Self::TableLamp | Self::BedsideTable | Self::Sideboard => face == LAMPSHADE,
+            Self::TableLamp
+            | Self::BedsideTable
+            | Self::Sideboard
+            | Self::TripodLamp
+            | Self::PaperGlobeLamp => face == LAMPSHADE,
             // Their shades have the main colour, and nothing else of them has.
             Self::FloorLamp | Self::ArcLamp => face == main || face == GLOW,
             Self::Lantern => face == LANTERN_GLASS,
-            Self::Candles | Self::BirthdayCake => face == CANDLE_FLAME,
+            Self::Candles | Self::BirthdayCake | Self::RoofLounge | Self::CandleAndWine => {
+                face == CANDLE_FLAME
+            }
             Self::CandleRack => face == FLAME,
             Self::FairStall | Self::BallLane | Self::ClawCase | Self::GopherGarden => {
                 face == FAIR_BULB
@@ -173,19 +200,32 @@ impl Prop {
             | Self::StudyBooth
             | Self::NailTable
             | Self::HeatLampPass
-            | Self::PinballMachine => face == GLOW,
-            Self::PorchLanternPost | Self::GatePillar => face == LANTERN_GLASS,
+            | Self::PinballMachine
+            | Self::BackBar
+            | Self::BeerFridge
+            | Self::OneArmedBandit
+            | Self::BulbArrowSign
+            | Self::StringLightPosts
+            | Self::TaxiwaySign
+            | Self::ApronFloodlights
+            | Self::SchoolMarquee
+            | Self::EmergencySign => face == GLOW,
+            Self::PorchLanternPost | Self::GatePillar | Self::GraveLanterns => {
+                face == LANTERN_GLASS
+            }
             // Their lights have the main colour, and nothing else of them has.
             Self::NeonOpenSign | Self::PaperLanternString | Self::WireReindeer => face == main,
             Self::PartyLights | Self::DanceLights | Self::PartyStage => {
                 PARTY_LIGHTS.contains(&face)
             }
-            Self::TrafficLight => face == SIGNAL_RED,
+            Self::TrafficLight | Self::RoofAntennaMast => face == SIGNAL_RED,
             Self::WalkSignal => face == WALK_WHITE || face == SIGNAL_RED,
             Self::FlashingBeacon | Self::BallScoreboard => face == AMBER,
             Self::BubblingCauldron => face == BREW,
-            Self::StageTruss => PARTY_LIGHTS.contains(&face),
-            Self::TelevisionWall => face == SCREEN,
+            Self::StageTruss | Self::MirrorBall | Self::NeonWave => PARTY_LIGHTS.contains(&face),
+            Self::TelevisionWall | Self::TallTotemOfScreens => face == SCREEN,
+            Self::KaraokeCorner => face == SCREEN || PARTY_LIGHTS.contains(&face),
+            Self::RunwayEdgeLights => face == GLOW || face == SIGNAL_RED,
 
             Self::LavaLamp => face == LAVA,
             Self::Fireplace
@@ -193,7 +233,8 @@ impl Prop {
             | Self::FirePit
             | Self::PatioHeater
             | Self::BrickOven
-            | Self::CampfireRing => FIRE.contains(&face),
+            | Self::CampfireRing
+            | Self::FlameHeater => FIRE.contains(&face),
             _ => false,
         }
     }

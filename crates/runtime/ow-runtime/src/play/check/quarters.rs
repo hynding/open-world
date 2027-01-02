@@ -10,6 +10,7 @@
 //! puts it together again, which brings the water back.
 
 use super::equipment::from_bag;
+use super::sound::{heard_in, were_heard};
 use super::strike::resource;
 use super::together::{Table, table_on};
 use super::traversal::walk_to;
@@ -21,6 +22,7 @@ use ow_geo::{Geodetic, Quarter};
 use ow_math::hypot;
 use ow_port_physics::PhysicsPort;
 use ow_session::{KeptPlayer, PlayerActivity, SaveGame};
+use ow_sound::NoiseKind;
 
 /// The private numbers of the players' devices.
 const ADA: u64 = 31;
@@ -227,12 +229,16 @@ fn two_quarters(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<QuartersR
         || format!("Ada was paid {paid_cents} cents, and the quarters are {seen:?}"),
     )?;
 
+    let power = [NoiseKind::FuseBlows, NoiseKind::Arcs];
+    were_heard(table.server.world(), &power)?;
+
     // A crew mends the telephone.
     fail(&mut table, Supply::Phone, Cause::Storm);
     table.run(0.5);
     let down = watch(&table);
     let mast = down.faults.first().and_then(|fault| fault.at);
     let mast = mast.ok_or("the telephone did not fail")?.to_ecef();
+    were_heard(table.server.world(), &[NoiseKind::NoService])?;
     table.until("a crew kneeling at the mast", RESET_S * 2.0, |table| {
         let crews = watch(table).crews;
         let works =
@@ -316,7 +322,8 @@ fn by_wrench(physics: Box<dyn PhysicsPort>) -> Result<(), String> {
     let seen: SupplyWatch = resource(&session);
     expect(seen.faults.is_empty() && seen.by_hand == 1, || {
         format!("the valves are together ({:?}), and {seen:?}", said.panel)
-    })
+    })?;
+    heard_in(&session, &[NoiseKind::Leaks])
 }
 
 /// Runs both parts on the adapter `physics` makes and reports how they went, or says what went

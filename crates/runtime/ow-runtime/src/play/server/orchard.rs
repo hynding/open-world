@@ -12,6 +12,7 @@ use ow_character::Mode;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{TakenFrom, TakenPlace};
+use ow_sound::NoiseKind;
 
 /// How far outside the crown somebody can stand and still reach in, in metres.
 const ARM_M: f64 = 0.7;
@@ -148,6 +149,8 @@ impl PlayServer {
         if added.is_err() {
             return true;
         }
+        let at = player.place.to_ecef();
+        self.noise.make(NoiseKind::Picks, at, 0.0);
         self.takings.take(place_of(key), day);
         self.orchard.watch.picked += 1;
         context.world.insert_resource(self.orchard.watch);

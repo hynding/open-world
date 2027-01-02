@@ -80,7 +80,8 @@ struct Patch {
 /// whether it has corners; `None` for what has no shade of its own.
 fn foot_of(kind: StandIn, size: Vec3, ground_drop: f32) -> Option<((f32, f32), f32, bool)> {
     let wide = match kind {
-        StandIn::Hole | StandIn::Head | StandIn::Bird | StandIn::Dolphin => return None,
+        StandIn::Hole | StandIn::LowerSoil | StandIn::RockFloor => return None,
+        StandIn::Head | StandIn::Bird | StandIn::Dolphin => return None,
         StandIn::Plane | StandIn::Seaplane | StandIn::Helicopter => FUSELAGE_M,
         StandIn::Jet | StandIn::HeavyHelicopter => LARGE_FUSELAGE_M,
         _ => size.x,

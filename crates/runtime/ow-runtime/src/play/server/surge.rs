@@ -23,6 +23,7 @@ use ow_ocean::{
 };
 use ow_port_telemetry::Severity;
 use ow_sound::NoiseKind;
+use ow_weather::{MOST_SPOUTS, Spout, SpoutRules};
 
 /// How long a player is told about a surge, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
@@ -120,6 +121,8 @@ impl Surges {
                 surf,
                 waves_m: 0.0,
                 seconds: 0.0,
+                spouts: [None; MOST_SPOUTS],
+                spout_rules: SpoutRules::default(),
             },
             now: None,
             tsunami_due: None,
@@ -182,6 +185,9 @@ pub(super) struct Inflow {
     pub(super) waves_m: f64,
     /// The time, in seconds of play.
     pub(super) seconds: f64,
+    /// The waterspouts there are, toward which the sea runs, and how hard they pull.
+    pub(super) spouts: [Option<Spout>; MOST_SPOUTS],
+    pub(super) spout_rules: SpoutRules,
 }
 
 /// How far each way the ground is looked at to tell where the land is, in
@@ -203,6 +209,37 @@ impl Inflow {
         let Some(depth_m) = sea_depth_m(place, ground, level_m) else {
             return DVec3::ZERO;
         };
+        self.round_spouts_m_s(place) + self.along_shore_m_s(place, depth_m, ground, level_m)
+    }
+
+    /// How the water at a place runs because of the waterspouts about, in metres per second
+    /// east and south.
+    fn round_spouts_m_s(&self, place: Geodetic) -> DVec3 {
+        let here = (place.latitude_rad, place.longitude_rad);
+        let each = self.spouts.iter().flatten().map(|spout| {
+            let (east, north) = spout.water_m_s(here, self.seconds, &self.spout_rules);
+            DVec3::new(east, 0.0, -north)
+        });
+        each.fold(DVec3::ZERO, |sum, one| sum + one)
+    }
+
+    /// How strong the waterspout is whose middle a place lies in, 0 to 1, if it lies in one.
+    pub(super) fn in_spout(&self, place: Geodetic) -> Option<f64> {
+        let here = (place.latitude_rad, place.longitude_rad);
+        let mut spouts = self.spouts.iter().flatten();
+        spouts
+            .find(|spout| spout.holds(here, self.seconds))
+            .map(|spout| spout.share_at(self.seconds))
+    }
+
+    /// How the water at a place runs because of everything else.
+    fn along_shore_m_s(
+        &self,
+        place: Geodetic,
+        depth_m: f64,
+        ground: &GroundTiles,
+        level_m: f64,
+    ) -> DVec3 {
         let (drift, floods_m_s) = if self.is_open(place, ground, level_m) {
             let floods_m_s = self.stream.floods_m_s(&self.tide, depth_m);
             (self.drift(place, depth_m), floods_m_s)

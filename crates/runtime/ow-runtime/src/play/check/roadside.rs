@@ -86,6 +86,7 @@ fn start(
                     fuel: 1.0,
                     stages: [0; 3],
                     parts,
+                    dirt: 0.0,
                 },
             }),
             ..SaveGame::default()

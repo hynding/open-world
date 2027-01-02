@@ -295,6 +295,17 @@ impl Clear {
         self.is_off_roads(at, beside, roads_m) && !in_tree() && !indoors()
     }
 
+    /// Whether a place is outdoors and `trees_m` metres from every tree, be it on a road or not.
+    pub(crate) fn is_clear_of_trees_and_houses(&self, at: (f64, f64), trees_m: f64) -> bool {
+        self.squares.get(&square(at)).is_none_or(|near| {
+            let mut trees = near.trees.iter();
+            let mut houses = near.buildings.iter();
+            !trees.any(|tree| shorter_2d(tree.0 - at.0, tree.1 - at.1, trees_m))
+                && !houses
+                    .any(|number| (self.buildings.get(*number)).is_some_and(|it| it.holds(at)))
+        })
+    }
+
     /// Whether a place is further than `roads_m` metres from the edge of every road but
     /// `beside`, as [`Clear::with_room`] has it.
     pub(crate) fn is_off_roads(&self, at: (f64, f64), beside: Option<usize>, roads_m: f64) -> bool {
