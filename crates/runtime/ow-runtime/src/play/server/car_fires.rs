@@ -283,6 +283,48 @@ impl CarFires {
         self.wetted.push((place, within_m));
     }
 
+    /// The number of the case of a car in the list, begun if there is none yet.
+    fn case_of(&mut self, which: Which) -> Option<usize> {
+        let cases = &mut self.cases;
+        if let Some(index) = cases.iter().position(|case| case.of == which) {
+            return Some(index);
+        }
+        if cases.len() >= MOST {
+            return None;
+        }
+        self.numbered += 1;
+        cases.push(Case {
+            number: self.numbered,
+            of: which,
+            stage: Stage::Leaks,
+            is_open: false,
+            had_fuel: false,
+            fire: None,
+            driver: None,
+            pool: None,
+            soot: 0,
+            has_burst: false,
+            told_s: f64::NEG_INFINITY,
+        });
+        Some(cases.len() - 1)
+    }
+
+    /// Whether a car that players drive smokes or burns.
+    pub(super) fn is_alight(&self, car: NetId) -> bool {
+        self.cases.iter().any(|case| {
+            matches!(case.of, Which::Ours(_, id) if id == car) && case.burns_s().is_some()
+        })
+    }
+
+    /// Closes the hole in the tank of a car that players drive, as whoever mends it does.
+    pub(super) fn closes_tank(&mut self, car: NetId) {
+        for case in &mut self.cases {
+            if matches!(case.of, Which::Ours(_, id) if id == car) {
+                case.is_open = false;
+            }
+        }
+    }
+
     /// Puts one out, as a crew does.
     pub(super) fn put_out(&mut self, number: u32) {
         for case in self.cases.iter_mut().filter(|case| case.number == number) {
@@ -502,32 +544,6 @@ impl PlayServer {
         }
     }
 
-    /// The number of the case of a car in the list, begun if there is none yet.
-    fn case_of(&mut self, which: Which) -> Option<usize> {
-        let cases = &mut self.car_fires.cases;
-        if let Some(index) = cases.iter().position(|case| case.of == which) {
-            return Some(index);
-        }
-        if cases.len() >= MOST {
-            return None;
-        }
-        self.car_fires.numbered += 1;
-        cases.push(Case {
-            number: self.car_fires.numbered,
-            of: which,
-            stage: Stage::Leaks,
-            is_open: false,
-            had_fuel: false,
-            fire: None,
-            driver: None,
-            pool: None,
-            soot: 0,
-            has_burst: false,
-            told_s: f64::NEG_INFINITY,
-        });
-        Some(cases.len() - 1)
-    }
-
     /// Opens a car's tank, if it has one with something in it.
     fn open_tank(&mut self, which: Which, context: &mut ServerContext<'_>) {
         let has_tank = self
@@ -536,7 +552,7 @@ impl PlayServer {
         if !has_tank {
             return;
         }
-        let index = self.case_of(which);
+        let index = self.car_fires.case_of(which);
         let case = index.and_then(|index| self.car_fires.cases.get_mut(index));
         if let Some(case) = case.filter(|case| !case.is_open) {
             case.is_open = true;
@@ -554,7 +570,7 @@ impl PlayServer {
         let Some(hull) = self.hull_of(which) else {
             return false;
         };
-        let index = self.case_of(which);
+        let index = self.car_fires.case_of(which);
         let Some(case) = index
             .and_then(|index| self.car_fires.cases.get_mut(index))
             // What has burnt does not burn again.
@@ -974,5 +990,21 @@ mod tests {
         assert_eq!(charred(red, 0.0), red);
         let [r, g, b, a] = charred(red, 1.0);
         assert!(r < 0.03 && g < 0.03 && b < 0.03 && a == 1.0);
+    }
+
+    #[test]
+    fn whoever_mends_a_car_closes_its_tank_and_no_other() {
+        let mut fires = CarFires::new(CarFireRules::default());
+        let (mine, other) = (NetId(1), NetId(2));
+        for (index, car) in [mine, other].into_iter().enumerate() {
+            let at = fires.case_of(Which::Ours(index, car)).unwrap();
+            fires.cases[at].is_open = true;
+        }
+        fires.closes_tank(mine);
+        let open: Vec<bool> = fires.cases.iter().map(|case| case.is_open).collect();
+        assert_eq!(open, [false, true]);
+        assert!(!fires.is_alight(mine));
+        fires.cases[1].stage = Stage::Burns(1.0);
+        assert!(fires.is_alight(other) && !fires.is_alight(mine));
     }
 }

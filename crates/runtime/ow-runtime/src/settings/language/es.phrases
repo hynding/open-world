@@ -640,6 +640,7 @@ The car is wrecked = El auto está destrozado
 The car's tyres are flat = Las llantas del auto están desinfladas
 The car has {}% of its strength = Al auto le queda el {}% de su resistencia
 It is being mended: stand clear = Lo están reparando: apártate
+It is on fire: put it out before it is mended = Está ardiendo: apágalo antes de repararlo
 It is as good as new = Está como nuevo
 Mend it: {} = Repararlo: {}
 Missing: {} = Falta: {}

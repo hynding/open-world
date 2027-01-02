@@ -162,6 +162,27 @@ pub fn check_car_fire(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CarF
         watch.burning == 1 && health_left < 0.5 && health_left > 0.0,
         || format!("sitting in the flames left {health_left} of the health: {watch:?}"),
     )?;
+    // Nobody takes money for mending a car that still burns.
+    session.set(|input| input.use_presses += 1);
+    session.until("getting out of the flames", 2.0, |m| {
+        m.activity == PlayerActivity::OnFoot
+    })?;
+    session.set(|input| input.use_presses += 1);
+    session.run("looking the car over", 0.3)?;
+    let before = session.status();
+    session.set(|input| {
+        input.choice = 2;
+        input.choice_presses += 1;
+    });
+    session.run("asking for it to be mended", 0.3)?;
+    let after = session.status();
+    let says_so = before
+        .panel
+        .get(2)
+        .is_some_and(|line| line.contains("on fire"));
+    expect(says_so && after.money_cents == before.money_cents, || {
+        format!("a burning car was mended: {before:?} then {after:?}")
+    })?;
     frames += session.frames;
     drop(session);
 
