@@ -15,7 +15,7 @@ use ow_port_task::TaskId;
 use std::sync::Arc;
 
 /// How many trees are made in one step: a few milliseconds of a page.
-const TREES_AT_A_TIME: usize = 40;
+const TREES_AT_A_TIME: usize = 24;
 
 /// The trees of a tile as they have been made, and what they were made from.
 struct MadeTrees {

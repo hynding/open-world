@@ -975,6 +975,12 @@ pub(super) fn apart_within(from: Geodetic, to: Geodetic, within_m: f64) -> Optio
     Some(apart(from, to)).filter(|(flat_m, _)| *flat_m <= within_m)
 }
 
+/// How far the nearest of some places is from another, in metres; very far without any.
+fn nearest_m(places: &[DVec3], at: DVec3) -> f64 {
+    let away = places.iter().map(|place| (*place - at).length_squared());
+    away.fold(f64::MAX, f64::min).sqrt()
+}
+
 /// Whether two places are nearer each other over the ground than this, in metres.
 pub(super) fn is_within(from: Geodetic, to: Geodetic, within_m: f64) -> bool {
     apart_within(from, to, within_m).is_some_and(|(flat_m, _)| flat_m < within_m)
@@ -1501,13 +1507,7 @@ impl Town {
         size: Vec3,
         physics: &mut dyn PhysicsPort,
     ) {
-        let nearest = |at: DVec3| {
-            players
-                .iter()
-                .map(|player| (*player - at).length_squared())
-                .fold(f64::MAX, f64::min)
-                .sqrt()
-        };
+        let nearest = |at: DVec3| nearest_m(players, at);
         let race = self.race_morning.filter(|race| race.waves_gone > 0);
         let running = self.running;
         let tours_are_on = self.tours_are_on;
@@ -1563,7 +1563,9 @@ impl Town {
             stays
         });
         let mut parties: Vec<(u64, Party)> = Vec::new();
-        for (tile, list) in stretches.tiles_mut() {
+        // Most tiles have nobody near, and nobody comes out there.
+        for (tile, list, players) in stretches.tiles_mut_by(players, APPEAR_WITHIN_M) {
+            let nearest = |at: DVec3| nearest_m(&players, at);
             for (number, stretch) in list.iter_mut().enumerate() {
                 let short_m = stretch.short_m();
                 let on_wide_path = stretch.is_wide_path();

@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The edge of the cubes that the beginnings of lanes are sorted into, in metres.
 const CUBE_M: f64 = 25.0;
+/// Room for what measuring may be out by, in metres.
+const ROOM_M: f64 = 1.0;
 /// Journeys go to so many places at the most in each square of the map with sides of so many
 /// metres: where roads lead on out of it, and streets in it.
 const AREA_M: f64 = 2_000.0;
@@ -83,6 +85,13 @@ pub(in crate::play::server) struct Journeys {
     pub(in crate::play::server) rules: JourneyRules,
     /// Every lane there is, in order, and the number of each.
     keys: Vec<LaneKey>,
+    /// The number of the first lane of each tile: those of one tile come one after the other.
+    firsts: HashMap<TileId, u32>,
+    /// The lanes that begin in each cube. Only looked up, or gone through to forget some, so what
+    /// order it is in makes no difference.
+    begin: HashMap<[i64; 3], Vec<LaneKey>>,
+    /// How long turning round took by the rules when the ways on were found, in seconds.
+    turning_s: Option<f64>,
     /// The lanes that begin where each one ends, whichever way they lead, in order.
     after: Vec<Vec<LaneKey>>,
     /// Those of them that may be taken from it, by where it lies beside others.
@@ -102,6 +111,16 @@ pub(in crate::play::server) struct Journeys {
     since_s: f64,
 }
 
+/// The net as it was before lanes came or went.
+struct Before {
+    firsts: HashMap<TileId, u32>,
+    keys: Vec<LaneKey>,
+    after: Vec<Vec<LaneKey>>,
+    onward: Vec<Vec<Onward>>,
+    /// Whether the rules it was made by are those of now.
+    is_of_use: bool,
+}
+
 /// A driver's journey.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(in crate::play::server) struct Journey {
@@ -113,6 +132,11 @@ pub(in crate::play::server) struct Journey {
 
 fn cube(at: DVec3) -> [i64; 3] {
     [at.x, at.y, at.z].map(|along| (along / CUBE_M).floor() as i64)
+}
+
+/// Whether a place is in a box, given as two corners of it across from each other.
+fn is_in(at: DVec3, (least, most): &(DVec3, DVec3)) -> bool {
+    at == at.max(*least) && at == at.min(*most)
 }
 
 /// The cubes that anything within `reach_m` of a place is in.
@@ -150,7 +174,8 @@ fn turn_ms(way: Way, stop: Option<Stop>) -> u32 {
 
 impl Journeys {
     fn number(&self, key: LaneKey) -> Option<u32> {
-        self.keys.binary_search(&key).ok().map(|at| at as u32)
+        let number = *self.firsts.get(&key.0)? + key.1 as u32;
+        (self.keys.get(number as usize) == Some(&key)).then_some(number)
     }
 
     /// The lanes that begin where another ends, in order.
@@ -161,71 +186,25 @@ impl Journeys {
     }
 
     /// Works out the net again after lanes have come or gone. `salt` is what chance is mixed
-    /// with.
+    /// with. What leads on from a lane is looked for only where a tile came or went by its end.
     pub(super) fn learn(&mut self, lanes: &BTreeMap<TileId, Vec<Lane>>, salt: u64) {
-        let all = || {
-            lanes.iter().flat_map(|(tile, list)| {
-                let list = list.iter().enumerate();
-                list.map(move |(number, lane)| ((*tile, number), lane))
-            })
-        };
-        let known: BTreeMap<LaneKey, f64> = self
-            .keys
-            .iter()
-            .zip(&self.lines)
-            .filter(|(_, line)| **line > 0.0)
-            .map(|(key, line)| (*key, *line))
-            .collect();
-        self.keys = all().map(|(key, _)| key).collect();
-        let list: Vec<&Lane> = all().map(|(_, lane)| lane).collect();
-        // Only looked up, never gone through, so what order it is in makes no difference.
-        let mut begin: HashMap<[i64; 3], Vec<u32>> = HashMap::with_capacity(list.len());
-        let heights_m: Vec<(f64, f64)> = list
-            .iter()
-            .map(|lane| (lane.entry_height_m(), lane.exit_height_m()))
-            .collect();
-        let height_m = |number: usize| heights_m.get(number).copied().unwrap_or_default();
-        for (number, lane) in list.iter().enumerate() {
-            let (one, other) = (cube(lane.start), cube(lane.begins));
-            begin.entry(one).or_default().push(number as u32);
-            if other != one {
-                begin.entry(other).or_default().push(number as u32);
-            }
-        }
-        self.after.clear();
-        self.onward.clear();
-        let mut near: Vec<u32> = Vec::new();
-        for (number, lane) in list.iter().enumerate() {
-            let exit_m = height_m(number).1;
-            let around = cubes_by(lane.end, JOIN_WITHIN_M)
-                .chain(cubes_by(lane.ends, JOIN_RING_M))
-                .filter_map(|cube| begin.get(&cube));
-            near.clear();
-            near.extend(around.flatten().filter(|other| **other as usize != number));
-            near.sort_unstable();
-            near.dedup();
-            near.retain(|other| {
-                let entry_m = height_m(*other as usize).0;
-                (entry_m - exit_m).abs() <= LEVELS_APART_M
-                    && (list.get(*other as usize)).is_some_and(|other| lane.leads_to(other))
-            });
-            self.onward.push(self.ways_on(lane, &near, &list));
-            let keys = near
-                .iter()
-                .filter_map(|other| self.keys.get(*other as usize));
-            self.after.push(keys.copied().collect());
-        }
+        let old = self.number_anew(lanes);
+        let list: Vec<&Lane> = lanes.values().flatten().collect();
+        let came = self.sort_beginnings(lanes, &old);
+        self.find_ways(&list, &old, &came);
         // Whoever is in one of several lanes may take what those beside it lead to, a little
         // later.
         let steps: Vec<Vec<Step>> = self
             .keys
             .iter()
             .zip(&list)
-            .map(|(key, lane)| {
+            .enumerate()
+            .map(|(number, (key, lane))| {
                 let beside = (0..lane.of).filter_map(|index| {
                     let over = index.abs_diff(lane.index) as u32;
-                    let other = (key.0, (key.1 + index).checked_sub(lane.index)?);
-                    Some((over, self.onward.get(self.number(other)? as usize)?))
+                    let other = (number + index).checked_sub(lane.index)?;
+                    let is_of_tile = self.keys.get(other).is_some_and(|it| it.0 == key.0);
+                    Some((over, self.onward.get(other).filter(|_| is_of_tile)?))
                 });
                 let steps = beside.flat_map(|(over, onward)| {
                     onward.iter().map(move |step| Step {
@@ -238,9 +217,124 @@ impl Journeys {
             .collect();
         self.net = RoadNet::of(&steps);
         self.empty_ms = list.iter().map(|lane| empty_ms(lane)).collect();
-        let line = |key| known.get(key).copied().unwrap_or(0.0);
-        self.lines = self.keys.iter().map(line).collect();
         self.choose_goals(&list, salt);
+    }
+
+    /// Gives every lane its number, in the order of their keys, and keeps what was known of the
+    /// lines in them. Returns what the net was before.
+    fn number_anew(&mut self, lanes: &BTreeMap<TileId, Vec<Lane>>) -> Before {
+        let turning_s = self.rules.turning_round_s;
+        let old = Before {
+            firsts: std::mem::take(&mut self.firsts),
+            keys: std::mem::take(&mut self.keys),
+            after: std::mem::take(&mut self.after),
+            onward: std::mem::take(&mut self.onward),
+            is_of_use: self.turning_s == Some(turning_s),
+        };
+        self.turning_s = Some(turning_s);
+        let lines = std::mem::take(&mut self.lines);
+        for (tile, list) in lanes {
+            let first = self.keys.len();
+            self.firsts.insert(*tile, first as u32);
+            self.keys
+                .extend((0..list.len()).map(|number| (*tile, number)));
+            let known = (old.firsts.get(tile)).and_then(|at| lines.get(*at as usize..));
+            let known = known.unwrap_or_default().iter().take(list.len()).copied();
+            self.lines.extend(known);
+            self.lines.resize(self.keys.len(), 0.0);
+        }
+        old
+    }
+
+    /// Sorts where the lanes begin that have come, and forgets those that have gone. Returns
+    /// the tiles that have come, each as two corners across from each other of the box that
+    /// its lanes begin in, in Earth-centred metres.
+    fn sort_beginnings(
+        &mut self,
+        lanes: &BTreeMap<TileId, Vec<Lane>>,
+        old: &Before,
+    ) -> Vec<(DVec3, DVec3)> {
+        if old.firsts.keys().any(|tile| !lanes.contains_key(tile)) {
+            self.begin.retain(|_, there| {
+                there.retain(|(tile, _)| lanes.contains_key(tile));
+                !there.is_empty()
+            });
+        }
+        let mut came = Vec::new();
+        for (tile, list) in lanes {
+            if old.firsts.contains_key(tile) {
+                continue;
+            }
+            let mut within = (DVec3::ONE * f64::MAX, DVec3::ONE * f64::MIN);
+            for (number, lane) in list.iter().enumerate() {
+                let (one, other) = (cube(lane.start), cube(lane.begins));
+                self.begin.entry(one).or_default().push((*tile, number));
+                if other != one {
+                    self.begin.entry(other).or_default().push((*tile, number));
+                }
+                for at in [lane.start, lane.begins] {
+                    within = (within.0.min(at), within.1.max(at));
+                }
+            }
+            let reach = DVec3::ONE * (JOIN_WITHIN_M.max(JOIN_RING_M) + ROOM_M);
+            came.push((within.0 - reach, within.1 + reach));
+        }
+        came
+    }
+
+    /// Finds the lanes that begin where each one ends, and those of them that may be taken. What
+    /// was found before holds wherever no lane in `came` begins and none has gone.
+    fn find_ways(&mut self, list: &[&Lane], old: &Before, came: &[(DVec3, DVec3)]) {
+        // The number that each lane has now that had one before.
+        let now: Vec<Option<u32>> = old.keys.iter().map(|key| self.number(*key)).collect();
+        let now = |number: u32| now.get(number as usize).copied().flatten();
+        let mut after: Vec<Vec<LaneKey>> = Vec::with_capacity(list.len());
+        let mut onward: Vec<Vec<Onward>> = Vec::with_capacity(list.len());
+        for (lane, key) in list.iter().zip(&self.keys) {
+            let is_by_new = || {
+                let mut came = came.iter();
+                came.any(|within| is_in(lane.end, within) || is_in(lane.ends, within))
+            };
+            let known = || {
+                let before = *old.firsts.get(&key.0).filter(|_| old.is_of_use)? as usize + key.1;
+                let after = old.after.get(before)?;
+                let mut tiles = after.iter().map(|(tile, _)| tile);
+                let stands = tiles.all(|tile| self.firsts.contains_key(tile)) && !is_by_new();
+                let onward = old.onward.get(before).filter(|_| stands)?;
+                let onward = onward.iter().map(|step| {
+                    let to = now(step.to)?;
+                    Some(Onward { to, ..*step })
+                });
+                Some((after.clone(), onward.collect::<Option<Vec<Onward>>>()?))
+            };
+            let (keys, ways) = known().unwrap_or_else(|| {
+                let near = self.beginning_by(lane, *key, list);
+                let keys = near.iter().filter_map(|at| self.keys.get(*at as usize));
+                (keys.copied().collect(), self.ways_on(lane, &near, list))
+            });
+            after.push(keys);
+            onward.push(ways);
+        }
+        self.after = after;
+        self.onward = onward;
+    }
+
+    /// The numbers of the lanes that begin where another ends, in order.
+    fn beginning_by(&self, lane: &Lane, key: LaneKey, list: &[&Lane]) -> Vec<u32> {
+        let exit_m = lane.exit_height_m();
+        let around = cubes_by(lane.end, JOIN_WITHIN_M)
+            .chain(cubes_by(lane.ends, JOIN_RING_M))
+            .filter_map(|cube| self.begin.get(&cube));
+        let others = around.flatten().filter(|other| **other != key);
+        let mut near: Vec<u32> = others.filter_map(|other| self.number(*other)).collect();
+        near.sort_unstable();
+        near.dedup();
+        near.retain(|other| {
+            (list.get(*other as usize)).is_some_and(|other| {
+                (other.entry_height_m() - exit_m).abs() <= LEVELS_APART_M && lane.leads_to(other)
+            })
+        });
+        near
     }
 
     /// The lanes of `near` that a driver may take from the end of a lane: only from the one by
@@ -639,5 +733,130 @@ impl Traffic {
             (car.lane + next).checked_sub(lane.index)
         });
         (over, stays)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ow_geo::Geodetic;
+
+    /// A street on a grid of 60 m by the middle of the map: from one crossing to the next.
+    fn lane(number: usize, rng: &mut SeededRng, tile: TileId) -> Lane {
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 0.0));
+        let of_tile = f64::from(tile.x % 4) * 300.0;
+        let from = (
+            of_tile + (rng.next_f64() * 6.0).floor() * 60.0,
+            (rng.next_f64() * 6.0).floor() * 60.0,
+        );
+        let to = if rng.next_f64() < 0.5 {
+            (from.0 + 60.0, from.1)
+        } else {
+            (from.0, from.1 - 60.0)
+        };
+        let world = |(east, north): (f64, f64), by: f64| {
+            frame.to_world(DVec3::new(east + by, 0.0, by - north))
+        };
+        let (start, end) = (world(from, 1.5), world(to, 1.5));
+        let up_m = if rng.next_f64() < 0.2 { 9.0 } else { 0.0 };
+        Lane {
+            frame,
+            line: vec![from, to],
+            length_m: 60.0,
+            side_m: 1.5,
+            half_wide_m: 1.5,
+            road: number,
+            index: 0,
+            of: 1,
+            heights: vec![up_m; 2],
+            class: RoadClass::Minor,
+            forward: true,
+            start,
+            end,
+            start_direction: (end - start).normalize_or(DVec3::X),
+            end_direction: Some((end - start).normalize_or(DVec3::X)),
+            entry_height_m: up_m,
+            exit_height_m: up_m,
+            stop: None,
+            start_back_m: 0.0,
+            end_back_m: 0.0,
+            slots: Vec::new(),
+            bus_stops: Vec::new(),
+            serves: Vec::new(),
+            bins_m: Vec::new(),
+            ice_cream_m: Vec::new(),
+            school: None,
+            is_near_school: false,
+            gala: None,
+            begins: world(from, 0.0),
+            ends: world(to, 0.0),
+            ring: None,
+            pocket_ahead: None,
+            pocket_behind: None,
+            is_for_lefts: false,
+            surface: super::super::surface::Surface::default(),
+        }
+    }
+
+    #[test]
+    fn a_net_learnt_tile_by_tile_is_that_learnt_at_once() {
+        let mut rng = SeededRng::new(7);
+        let mut lanes: BTreeMap<TileId, Vec<Lane>> = BTreeMap::new();
+        let mut journeys = Journeys::default();
+        let mut joined = 0;
+        for round in 0..60 {
+            // One or two come or go, as when somebody drives through a town.
+            for _ in 0..=round % 2 {
+                let tile = TileId {
+                    level: 12,
+                    x: (rng.next_f64() * 4.0) as u32,
+                    y: (rng.next_f64() * 2.0) as u32,
+                };
+                if lanes.remove(&tile).is_none() {
+                    let list = (0..25).map(|number| lane(number, &mut rng, tile));
+                    lanes.insert(tile, list.collect());
+                }
+            }
+            if round == 40 {
+                journeys.rules.turning_round_s += 10.0;
+            }
+            journeys.learn(&lanes, 3);
+            let mut fresh = Journeys {
+                rules: journeys.rules,
+                ..Journeys::default()
+            };
+            fresh.learn(&lanes, 3);
+            assert_eq!(journeys.keys, fresh.keys);
+            assert_eq!(journeys.after, fresh.after);
+            let told = |it: &Journeys| format!("{:?} {:?}", it.onward, it.goals);
+            assert_eq!(told(&journeys), told(&fresh));
+            assert_eq!(journeys.empty_ms, fresh.empty_ms);
+            assert_eq!(journeys.due, fresh.due);
+            assert_eq!(journeys.lines.len(), journeys.keys.len());
+            let between = journeys.keys.iter().zip(&journeys.after);
+            joined += between
+                .filter(|(key, after)| after.iter().any(|other| other.0 != key.0))
+                .count();
+        }
+        assert!(joined > 100, "tiles are not joined: {joined}");
+    }
+
+    #[test]
+    fn what_is_known_of_a_line_stays_with_its_lane() {
+        let mut rng = SeededRng::new(8);
+        let tile = |x| TileId { level: 12, x, y: 0 };
+        let mut list = |of| -> Vec<Lane> { (0..5).map(|at| lane(at, &mut rng, of)).collect() };
+        let mut lanes = BTreeMap::from([(tile(1), list(tile(1)))]);
+        let mut journeys = Journeys::default();
+        journeys.learn(&lanes, 3);
+        journeys.lines[2] = 4.0;
+        lanes.insert(tile(0), list(tile(0)));
+        journeys.learn(&lanes, 3);
+        assert_eq!(journeys.number((tile(1), 2)), Some(7));
+        assert_eq!(journeys.lines[7], 4.0);
+        lanes.remove(&tile(1));
+        journeys.learn(&lanes, 3);
+        assert_eq!(journeys.number((tile(1), 2)), None);
+        assert!(journeys.lines.iter().all(|line| *line == 0.0));
     }
 }

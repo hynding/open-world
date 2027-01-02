@@ -5,9 +5,9 @@
 //! ways into a car park have one or none has: that follows from where it is. Everybody who
 //! holds the same tile works out the same arms.
 
-use crate::car_park::{Laid, clear_of, each_area, left_of, point_at};
-use crate::lights::Clear;
+use crate::car_park::{Laid, each_area, left_of, point_at};
 use crate::paint::Plan;
+use crate::street_room::StreetRoom;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, Road, RoadKind, RoadPoint};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{SeededRng, hypot};
@@ -147,10 +147,14 @@ fn plan_of_point(frame: &LocalFrame, at: GeoPoint) -> Plan {
 
 /// The arms across the ways into the car parks of a tile.
 pub fn car_park_gates(tile: &BuiltTile) -> Vec<CarParkGate> {
+    car_park_gates_in(tile, &StreetRoom::default())
+}
+
+/// The [`car_park_gates`] of a tile, with what is known of its streets.
+pub fn car_park_gates_in(tile: &BuiltTile, room: &StreetRoom) -> Vec<CarParkGate> {
     let mut found: Vec<CarParkGate> = Vec::new();
-    // Every area is told of in the same frame, so both are worked out once, and not at all
-    // where nothing asks for them: what is clear takes the whole tile.
-    let clear: OnceCell<Clear> = OnceCell::new();
+    // Every area is told of in the same frame, so they are worked out once, and not at all
+    // where nothing asks for them.
     let lines: OnceCell<Vec<Lane<'_>>> = OnceCell::new();
     each_area(tile, &mut |_, laid, frame| {
         if !laid.area.kind.has_bays() || !has_arms(laid) {
@@ -183,7 +187,7 @@ pub fn car_park_gates(tile: &BuiltTile) -> Vec<CarParkGate> {
                 if found.iter().any(is_near) {
                     continue;
                 }
-                let clear = clear.get_or_init(|| clear_of(tile, frame));
+                let clear = room.clear(tile);
                 let has_room = if is_garage {
                     clear.is_off_roads(post, Some(number), CLEAR_M.0)
                 } else {

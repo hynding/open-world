@@ -140,7 +140,7 @@ impl PlayServer {
         }
         let here = player.place.to_ecef();
         self.damage
-            .outdoors()
+            .outdoors_near(here, REACH_M)
             .filter_map(|(key, kind, foot, heading_rad)| {
                 let far_m = foot.distance(here);
                 let machine = machine_of(kind).filter(|_| far_m <= REACH_M)?;

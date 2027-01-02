@@ -16,6 +16,7 @@ use ow_port_render::{
     InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
 use ow_props::Prop;
+use std::collections::BTreeMap;
 use std::f32::consts::{PI, TAU};
 
 /// How far from the eye houses and trees are dressed, in metres.
@@ -26,6 +27,10 @@ const LOOKED_AFTER_M: f64 = 15.0;
 /// The most houses and trees that are dressed at once: the nearest.
 const MOST_HOUSES: usize = 36;
 const MOST_TREES: usize = 14;
+/// What is dressed is drawn in groups by where it stands, in cubes of this edge in metres, and
+/// one group is made in a frame: whoever goes along a street has a few houses dressed anew now
+/// and then, not all of them every few steps.
+const GROUP_M: f64 = 64.0;
 /// The share of the trees of a street with lights wound round their trunks.
 const TREE_SHARE: f64 = 0.4;
 /// The lights are on while the sun is lower than this, in radians.
@@ -205,20 +210,42 @@ impl Facade {
 /// is for each metre up.
 pub(crate) type Trunk = (Geodetic, (f64, f64));
 
+/// Houses and trees that stand near each other and what they are dressed with.
+#[derive(Debug, Default)]
+struct Group {
+    /// The houses, each with how far the ground before it is over its step, in metres.
+    houses: Vec<(Facade, f64)>,
+    trees: Vec<Trunk>,
+    /// How far from the eye the nearest of them was when it was looked, in metres.
+    away_m: f64,
+    /// Whether what is drawn is not what they are to be dressed with.
+    is_stale: bool,
+    /// What there is by day, and what shines.
+    drawn: Vec<(MeshHandle, InstanceHandle)>,
+    heard: Vec<(Prop, DVec3)>,
+}
+
+impl Group {
+    fn is_empty(&self) -> bool {
+        self.houses.is_empty() && self.trees.is_empty()
+    }
+}
+
 /// The houses and trees round the eye and what they are dressed with.
 #[derive(Debug, Default)]
 pub(crate) struct HolidayLayer {
     looked: Option<(DVec3, u8, usize)>,
-    houses: Vec<(Facade, f64)>,
-    trees: Vec<Trunk>,
+    groups: BTreeMap<[i64; 3], Group>,
     heard: Vec<(Prop, DVec3)>,
     holiday: Option<Holiday>,
     is_lit: bool,
-    is_stale: bool,
-    /// What there is by day, and what shines.
-    drawn: Vec<(MeshHandle, InstanceHandle)>,
     cloth: Option<MaterialHandle>,
     shining: Option<MaterialHandle>,
+}
+
+/// The cube that a place, in Earth-centred metres, is in.
+fn cube_of(at: DVec3) -> [i64; 3] {
+    [at.x, at.y, at.z].map(|along| (along / GROUP_M).floor() as i64)
 }
 
 /// Where things are put before a house: to the right of whoever looks out of its door, up from
@@ -594,7 +621,9 @@ impl Dressing {
 impl HolidayLayer {
     /// How many houses and trees are dressed.
     pub(crate) fn count(&self) -> usize {
-        self.houses.len() + self.trees.len()
+        let each = self.groups.values();
+        each.map(|group| group.houses.len() + group.trees.len())
+            .sum()
     }
 
     /// What stands on the lawns of the houses that are dressed and is heard, and where, in
@@ -640,7 +669,6 @@ impl HolidayLayer {
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(MOST_HOUSES);
-        let houses: Vec<(Facade, f64)> = near.into_iter().map(|(_, a, b)| (a, b)).collect();
         let mut trunks: Vec<(f64, Trunk)> = trees
             .into_iter()
             .filter(|_| holiday == Some(Holiday::December))
@@ -654,25 +682,87 @@ impl HolidayLayer {
             .collect();
         trunks.sort_by(|a, b| a.0.total_cmp(&b.0));
         trunks.truncate(MOST_TREES);
-        let trees: Vec<Trunk> = trunks.into_iter().map(|(_, tree)| tree).collect();
-        if (&houses, &trees, holiday) != (&self.houses, &self.trees, self.holiday) {
-            (self.houses, self.trees, self.holiday) = (houses, trees, holiday);
-            self.is_stale = true;
+        let mut wanted: BTreeMap<[i64; 3], Group> = BTreeMap::new();
+        let mut group_at = |at: DVec3, away_m: f64, add: &mut dyn FnMut(&mut Group)| {
+            let group = wanted.entry(cube_of(at)).or_insert_with(|| Group {
+                away_m,
+                ..Group::default()
+            });
+            group.away_m = group.away_m.min(away_m);
+            add(group);
+        };
+        for (away_m, facade, over_m) in near {
+            group_at(facade.door, away_m, &mut |group| {
+                group.houses.push((facade, over_m));
+            });
+        }
+        for (away_m, tree) in trunks {
+            group_at(tree.0.to_ecef(), away_m, &mut |group| {
+                group.trees.push(tree)
+            });
+        }
+        let is_other = holiday != self.holiday;
+        self.holiday = holiday;
+        for (cube, group) in &mut self.groups {
+            if !wanted.contains_key(cube) && !group.is_empty() {
+                group.houses.clear();
+                group.trees.clear();
+                group.is_stale = true;
+            }
+        }
+        for (cube, mut group) in wanted {
+            // In an order that does not change as the eye goes by.
+            group.houses.sort_by_key(|(facade, _)| facade.house);
+            let place = |(foot, _): &Trunk| (foot.latitude_rad, foot.longitude_rad);
+            group.trees.sort_by(|a, b| {
+                let ((a, along_a), (b, along_b)) = (place(a), place(b));
+                a.total_cmp(&b).then(along_a.total_cmp(&along_b))
+            });
+            let known = self.groups.entry(cube).or_default();
+            known.away_m = group.away_m;
+            let is_as_it_was = known.houses == group.houses && known.trees == group.trees;
+            known.is_stale |= is_other || !is_as_it_was;
+            (known.houses, known.trees) = (group.houses, group.trees);
         }
     }
 
-    /// Draws them with the sun so high, in radians, and the power on or off.
+    /// Draws them with the sun so high, in radians, and the power on or off: the nearest of the
+    /// groups that are not as they are to be, one each time.
     pub(crate) fn update(&mut self, ports: &mut ClientPorts, sun_rad: f64, power_on: bool) {
         let is_lit = sun_rad < LIT_BELOW_RAD && power_on;
-        let turns = is_lit != self.is_lit && self.count() > 0;
-        self.is_lit = is_lit;
-        if !std::mem::take(&mut self.is_stale) && !turns {
-            return;
+        if is_lit != self.is_lit {
+            self.is_lit = is_lit;
+            for group in self.groups.values_mut() {
+                group.is_stale = true;
+            }
         }
         let render = ports.render.as_mut();
-        self.clear(render);
-        let house = self.houses.first().map(|(facade, _)| facade.door);
-        let first = house.or_else(|| self.trees.first().map(|(foot, _)| foot.to_ecef()));
+        // What is to go takes no time.
+        self.groups.retain(|_, group| {
+            let is_over = group.is_empty();
+            if is_over {
+                clear(group, render);
+            }
+            !is_over
+        });
+        let stale = self.groups.iter().filter(|(_, group)| group.is_stale);
+        let nearest = stale.min_by(|(_, a), (_, b)| a.away_m.total_cmp(&b.away_m));
+        let next = nearest.map(|(cube, _)| *cube);
+        if let Some(mut group) = next.and_then(|cube| self.groups.remove(&cube)) {
+            clear(&mut group, render);
+            self.dress(&mut group, render);
+            group.is_stale = false;
+            self.groups.extend(next.map(|cube| (cube, group)));
+        }
+        let heard = self.groups.values().flat_map(|group| &group.heard);
+        self.heard.clear();
+        self.heard.extend(heard.copied());
+    }
+
+    /// Makes what a group is dressed with and has it drawn.
+    fn dress(&mut self, group: &mut Group, render: &mut dyn RenderPort) {
+        let house = group.houses.first().map(|(facade, _)| facade.door);
+        let first = house.or_else(|| group.trees.first().map(|(foot, _)| foot.to_ecef()));
         let (Some(first), Some(holiday)) = (first, self.holiday) else {
             return;
         };
@@ -680,10 +770,10 @@ impl HolidayLayer {
         let mut dressing = Dressing {
             cloth: MeshData::default(),
             shining: MeshData::default(),
-            is_lit,
+            is_lit: self.is_lit,
             heard: Vec::new(),
         };
-        for (facade, ground_m) in &self.houses {
+        for (facade, ground_m) in &group.houses {
             let (sin, cos) = facade.faces_rad.sin_cos();
             let before = Before {
                 origin: middle.to_local(facade.door).as_vec3(),
@@ -692,11 +782,11 @@ impl HolidayLayer {
             };
             dressing.house(holiday, facade, before, *ground_m as f32);
         }
-        for (foot, trunk) in &self.trees {
+        for (foot, trunk) in &group.trees {
             dressing.tree(middle.to_local(foot.to_ecef()).as_vec3(), *trunk);
         }
         let heard = dressing.heard.into_iter();
-        self.heard = heard
+        group.heard = heard
             .map(|(prop, at)| (prop, middle.to_world(at.as_dvec3())))
             .collect();
         let at = Transform::from_translation(middle.origin)
@@ -714,7 +804,7 @@ impl HolidayLayer {
             let mut desc = InstanceDesc::new(mesh, material, at);
             desc.casts_shadows = !shines;
             match render.spawn_instance(desc) {
-                Ok(instance) => self.drawn.push((mesh, instance)),
+                Ok(instance) => group.drawn.push((mesh, instance)),
                 Err(_) => {
                     let _ = render.destroy_mesh(mesh);
                 }
@@ -739,13 +829,14 @@ impl HolidayLayer {
         }
         *kept
     }
+}
 
-    fn clear(&mut self, render: &mut dyn RenderPort) {
-        self.heard.clear();
-        for (mesh, instance) in self.drawn.drain(..) {
-            let _ = render.despawn_instance(instance);
-            let _ = render.destroy_mesh(mesh);
-        }
+/// Takes away what a group is dressed with.
+fn clear(group: &mut Group, render: &mut dyn RenderPort) {
+    group.heard.clear();
+    for (mesh, instance) in group.drawn.drain(..) {
+        let _ = render.despawn_instance(instance);
+        let _ = render.destroy_mesh(mesh);
     }
 }
 
@@ -829,18 +920,52 @@ mod tests {
             let near = (facades(), trees.clone());
             layer.look(eye, (Some(holiday), 1.0), 1, near, &|_| Some(20.0));
             assert!(!layer.wants_a_look(eye, Some(holiday), 1));
-            assert!(layer.houses.len() == 12, "{}", layer.count());
-            layer.update(&mut ports, 0.8, true);
-            assert_eq!(layer.drawn.len(), 1, "nothing shines by day");
-            layer.update(&mut ports, -0.3, true);
+            assert!(layer.count() >= 12, "{}", layer.count());
+            let groups = layer.groups.len();
+            assert!((3..=6).contains(&groups), "{groups}");
+            let mut drawn = |sun_rad: f64, power_on: bool| {
+                for _ in 0..groups {
+                    layer.update(&mut ports, sun_rad, power_on);
+                }
+                let each = layer.groups.values();
+                each.map(|group| group.drawn.len()).sum::<usize>()
+            };
+            assert_eq!(drawn(0.8, true), groups, "nothing shines by day");
             let shines = usize::from(holiday != Holiday::IndependenceDay);
-            assert_eq!(layer.drawn.len(), 1 + shines, "{holiday:?} at night");
-            layer.update(&mut ports, -0.3, false);
-            assert_eq!(layer.drawn.len(), 1, "the power is out");
+            assert!(drawn(-0.3, true) > groups * shines, "{holiday:?} at night");
+            assert_eq!(drawn(-0.3, false), groups, "the power is out");
         }
         layer.look(eye, (None, 1.0), 1, (facades(), trees), &|_| Some(20.0));
         layer.update(&mut ports, 0.8, true);
-        assert!(layer.drawn.is_empty() && layer.count() == 0);
+        assert!(layer.groups.is_empty() && layer.count() == 0);
+    }
+
+    #[test]
+    fn whoever_walks_along_a_street_has_few_houses_dressed_anew() {
+        let (buildings, doors) = street();
+        let each = doors.iter().map(|door| Facade::of(door, &buildings));
+        let facades = each.collect::<Option<Vec<_>>>().unwrap();
+        let (mut ports, mut layer) = (ClientPorts::null(), HolidayLayer::default());
+        let see = |layer: &mut HolidayLayer, eye: DVec3| {
+            let near = (facades.clone(), Vec::new());
+            layer.look(eye, (Some(Holiday::December), 1.0), 1, near, &|_| {
+                Some(20.0)
+            });
+            let stale = layer.groups.values().filter(|group| group.is_stale);
+            stale.count()
+        };
+        let all = see(&mut layer, facades[5].door);
+        assert!(all > 1);
+        for left in (0..all).rev() {
+            layer.update(&mut ports, -0.3, true);
+            let stale = layer.groups.values().filter(|group| group.is_stale);
+            assert_eq!(stale.count(), left, "more than one group in a frame");
+        }
+        // Others are the nearest now, and all are still there.
+        assert_eq!(see(&mut layer, facades[7].door), 0);
+        // From here the first of them is too far off.
+        let ahead = facades[11].door + (facades[11].door - facades[10].door);
+        assert!((1..all).contains(&see(&mut layer, ahead)));
     }
 
     #[test]

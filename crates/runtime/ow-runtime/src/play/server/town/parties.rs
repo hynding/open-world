@@ -17,7 +17,7 @@ use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::hypot;
 use ow_sound::NoiseKind;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// How many times as far behind each other as beside each other people walk where there is no
 /// room beside.
@@ -340,10 +340,11 @@ impl Town {
         if follow.is_empty() {
             return BTreeMap::new();
         }
+        let followed: BTreeSet<u64> = follow.iter().map(|(_, with)| with.who).collect();
         let lead: BTreeMap<u64, &Person> = self
             .people
             .iter()
-            .filter(|person| follow.iter().any(|(_, with)| with.who == person.id))
+            .filter(|person| followed.contains(&person.id))
             .map(|person| (person.id, person))
             .collect();
         let apart_m = self.daily.together_apart_m;

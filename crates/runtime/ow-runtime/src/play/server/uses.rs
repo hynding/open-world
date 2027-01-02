@@ -134,8 +134,8 @@ impl PlayServer {
             })
             .collect();
         let here = frame.origin;
-        let indoors = self.town.goods.furniture();
-        let outdoors = self.damage.outdoors();
+        let indoors = self.town.goods.furniture_near(player.place, FOOT_WITHIN_M);
+        let outdoors = self.damage.outdoors_near(here, FOOT_WITHIN_M);
         let outdoors =
             outdoors.map(|(_, kind, foot, heading_rad)| (kind.model(), foot, heading_rad));
         let near = indoors

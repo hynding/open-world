@@ -139,17 +139,20 @@ fn drop_unused(mesh: &mut BuiltMesh, (vertex, first): (usize, usize)) {
     keep_used(&mut mesh.uvs, vertex, &number);
 }
 
-/// Keeps what is before `vertex` in a list, and after it what has got a number.
+/// Keeps what is before `vertex` in a list, and after it what has got a number. Nothing before
+/// is looked at: a mesh has all the trees of a tile in it by and by.
 fn keep_used<T>(list: &mut Vec<T>, vertex: usize, number: &[Option<u32>]) {
-    let mut place = 0;
-    list.retain(|_| {
-        let is_used = match usize::checked_sub(place, vertex) {
-            Some(after) => number.get(after).is_none_or(Option::is_some),
-            None => true,
-        };
-        place += 1;
-        is_used
-    });
+    let Some(after) = list.get_mut(vertex..) else {
+        return;
+    };
+    let mut kept = 0;
+    for place in 0..after.len() {
+        if number.get(place).is_none_or(Option::is_some) {
+            after.swap(kept, place);
+            kept += 1;
+        }
+    }
+    list.truncate(vertex + kept);
 }
 
 /// Whether a place is within an outline or nearer to it than so many metres.

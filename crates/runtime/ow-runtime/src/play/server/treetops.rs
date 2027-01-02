@@ -205,7 +205,7 @@ impl PlayServer {
         }
         let here = player.place.to_ecef();
         let away_m = |crown: &Crown| crown.foot.distance(here) - crown.radius_m;
-        (self.damage.crowns())
+        (self.damage.crowns_near(here, TOLD_WITHIN_M))
             .filter(|crown| away_m(crown) < TOLD_WITHIN_M)
             .min_by(|a, b| away_m(a).total_cmp(&away_m(b)))
             .map(|crown| crown.foot)

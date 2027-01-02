@@ -26,7 +26,7 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_traffic::{Curve, Pose, RefuelRules, RoadClass};
 use ow_vehicles::FuelRules;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Lanes that pass farther than this from the middle of a station do not lead to it, in metres.
 const LANES_WITHIN_M: f64 = 45.0;
@@ -334,8 +334,12 @@ impl Station {
             && curve.poses(LOOK_EVERY_M).all(off_roads)
     }
 
-    /// The lanes that pass near enough.
-    fn passing(&self, lanes: &BTreeMap<TileId, Vec<Lane>>) -> Vec<LaneKey> {
+    /// The lanes that pass near enough, of the tiles that are asked for.
+    fn passing(
+        &self,
+        lanes: &BTreeMap<TileId, Vec<Lane>>,
+        is_asked_for: impl Fn(&TileId) -> bool,
+    ) -> Vec<LaneKey> {
         let middle = self.frame.origin;
         let passes = |lane: &Lane| {
             if lane.start.distance(middle) > lane.length_m + LANES_WITHIN_M + FAR_LANES_M {
@@ -348,7 +352,8 @@ impl Station {
             nearest_m < LANES_WITHIN_M
                 || beside.is_some_and(|(_, right_m)| right_m.abs() < LANES_WITHIN_M)
         };
-        let all = lanes.iter().flat_map(|(tile, list)| {
+        let tiles = lanes.iter().filter(|(tile, _)| is_asked_for(tile));
+        let all = tiles.flat_map(|(tile, list)| {
             let list = list.iter().enumerate();
             list.map(move |(number, lane)| ((*tile, number), lane))
         });
@@ -360,7 +365,7 @@ impl Station {
     /// lane to one place.
     fn find_more(&mut self, lanes: &BTreeMap<TileId, Vec<Lane>>) {
         let Some(near) = &self.near else {
-            self.near = Some(self.passing(lanes));
+            self.near = Some(self.passing(lanes, |_| true));
             return;
         };
         let of = |key: LaneKey| Some((key, lanes.get(&key.0)?.get(key.1)?));
@@ -611,8 +616,9 @@ impl TrafficCar {
 
 impl Traffic {
     /// Notes the stations of the tiles that are here. Where the tiles have changed the lanes
-    /// may have too, so the ways are worked out again.
-    pub(super) fn see_stations(&mut self, ground: &GroundTiles) {
+    /// may have too, and where those that pass are others the ways are worked out again. `before`
+    /// are the tiles that were here when this was last asked.
+    pub(super) fn see_stations(&mut self, ground: &GroundTiles, before: &BTreeSet<TileId>) {
         let mut list = std::mem::take(&mut self.pumps.list);
         for (tile, worked) in ground.built_worked() {
             for court in &worked.forecourts {
@@ -624,7 +630,11 @@ impl Traffic {
                     None => Station::new(tile.id, court),
                 };
                 // Keys of lanes stay the same as long as their tile is here.
-                if station.near != Some(station.passing(&self.lanes)) {
+                let is_as_known = station.near.as_ref().is_some_and(|near| {
+                    near.iter().all(|(tile, _)| self.lanes.contains_key(tile))
+                        && (station.passing(&self.lanes, |tile| !before.contains(tile))).is_empty()
+                });
+                if !is_as_known {
                     station.forgets();
                 }
                 self.pumps.list.push(station);

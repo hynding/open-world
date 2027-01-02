@@ -98,7 +98,7 @@ impl PlayServer {
         let arches = self.damage.of_kind_near(
             FittingKind::Outdoor(OutdoorKind::CarWashArch),
             unit.place,
-            UNDER_M.0 + UNDER_M.1,
+            UNDER_M.0 + UNDER_M.1 + f64::from(FALLS_FROM_M),
         );
         arches
             .map(|arch| (arch.foot, arch.heading_rad))

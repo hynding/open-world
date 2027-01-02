@@ -181,10 +181,12 @@ impl PlayServer {
         if self.config.halls.is_empty() {
             return None;
         }
-        let players = self.watchers().into_iter();
-        players
-            .filter_map(|at| self.gala_phase_at(seconds, at))
-            .next()
+        let (skies, hours) = (self.skies(), self.local_hours(seconds));
+        let mut players = self.watchers().into_iter();
+        players.find_map(|at| {
+            let outdoors = skies.at(at).outdoor_share();
+            self.gala.rules.phase(hours, outdoors)
+        })
     }
 
     /// What goes on before a hall at a place, in Earth-centred metres, by the weather there.

@@ -4678,16 +4678,15 @@ impl PlayServer {
         let here = player.place.to_ecef();
         let (ground, sea_m) = (&self.ground, self.config.ocean.level_m());
         let reached = self.cars.iter().enumerate().filter(|(_, unit)| {
-            !unit.gone
-                && unit.driver.is_none()
-                && !player.behind_walls.has(unit.net_id)
-                && !is_sunk(ground, sea_m, unit.place)
+            !unit.gone && unit.driver.is_none() && !player.behind_walls.has(unit.net_id)
         });
         let nearest = reached
-            .map(|(index, unit)| (index, unit.away_m(here)))
-            .filter(|(_, away_m)| *away_m <= CAR_REACH_M)
+            .map(|(index, unit)| ((index, unit), unit.away_m(here)))
+            .filter(|((_, unit), away_m)| {
+                *away_m <= CAR_REACH_M && !is_sunk(ground, sea_m, unit.place)
+            })
             .min_by(|a, b| a.1.total_cmp(&b.1));
-        if let Some((index, _)) = nearest {
+        if let Some(((index, _), _)) = nearest {
             if self.car_tow_near(player).is_some() {
                 "Press E to drive, or C with E to untie the rope".to_owned()
             } else if self.can_stop_alarm(player) {

@@ -547,6 +547,11 @@ struct Lane {
     start: DVec3,
     end: DVec3,
     start_direction: DVec3,
+    /// The direction it ends in as a unit vector, as far as it has one.
+    end_direction: Option<DVec3>,
+    /// How high the road is where cars come onto the lane, and where they leave it, in metres.
+    entry_height_m: f64,
+    exit_height_m: f64,
     /// How the lane's end is run, if roads meet there.
     stop: Option<Stop>,
     /// How far in from each end of its line, in its direction of travel,
@@ -625,11 +630,11 @@ impl Lane {
     /// How high the road is where cars leave the lane, and where they come
     /// onto it, in metres.
     fn exit_height_m(&self) -> f64 {
-        self.height_m(if self.forward { self.length_m } else { 0.0 })
+        self.exit_height_m
     }
 
     fn entry_height_m(&self) -> f64 {
-        self.height_m(if self.forward { 0.0 } else { self.length_m })
+        self.entry_height_m
     }
 
     /// How far a car has come from where the lane starts, in metres.
@@ -1794,6 +1799,12 @@ impl Traffic {
                     start,
                     end,
                     start_direction: (after - start).normalize_or(DVec3::X),
+                    end_direction: place_on(&line, exit, forward, side_m).map(|(_, heading)| {
+                        let (sin, cos) = heading.sin_cos();
+                        frame.direction_to_world(DVec3::new(sin, 0.0, -cos))
+                    }),
+                    entry_height_m: height_on(&line, &heights, entry).unwrap_or(0.0),
+                    exit_height_m: height_on(&line, &heights, exit).unwrap_or(0.0),
                     stop,
                     start_back_m,
                     end_back_m: back_m(stop),
@@ -1890,7 +1901,8 @@ impl Traffic {
                 self.fills_since_roads = 0;
             }
         }
-        self.see_stations(ground);
+        let before = std::mem::take(&mut self.settled);
+        self.see_stations(ground, &before);
         self.journeys.learn(&self.lanes, self.salt);
         self.find_shut_lanes();
         self.since_filled = FILL_EVERY_TICKS;

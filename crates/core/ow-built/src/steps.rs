@@ -22,7 +22,7 @@ const LIFTED_MOST_M: f64 = 0.3;
 const OVER_GROUND_M: f64 = 0.03;
 /// The walls on both sides: how wide, how far over the edges of the treads, and how far down
 /// into the ground, in metres.
-const CHEEK_M: (f64, f64, f64) = (0.18, 0.06, 0.6);
+pub(crate) const CHEEK_M: (f64, f64, f64) = (0.18, 0.06, 0.6);
 /// The rails: how high over the edges of the treads, how thick, and how far apart their posts
 /// are, in metres.
 const RAIL_M: (f64, f64, f64) = (0.92, 0.05, 1.9);
@@ -531,64 +531,33 @@ fn add_side(
     }
 }
 
-/// Whether a place may be on a flight of steps, going by latitude and longitude alone. This is
-/// asked for everybody who walks and drives in every step of a session, and nearly always the
-/// answer is no.
-fn may_be_on(flight: &Road, at: GeoPoint) -> bool {
-    /// Less than there are metres in a degree of latitude anywhere.
-    const LEAST_METRES_A_DEGREE: f64 = 110_000.0;
-    /// Room for what the two ways of measuring differ by, in metres.
-    const ROOM_M: f64 = 1.0;
-    let reach_m = f64::from(flight.width_m) * 0.5 + CHEEK_M.0 + ROOM_M;
-    let north_deg = reach_m / LEAST_METRES_A_DEGREE;
-    let corners = || flight.points.iter().map(|corner| corner.point);
-    let is_between = |here: f64, of: fn(GeoPoint) -> f64, room: f64| {
-        corners().any(|corner| of(corner) <= here + room)
-            && corners().any(|corner| of(corner) >= here - room)
-    };
-    is_between(at.latitude_deg, |corner| corner.latitude_deg, north_deg) && {
-        let narrow = at.latitude_deg.to_radians().cos().max(0.01);
-        is_between(
-            at.longitude_deg,
-            |corner| corner.longitude_deg,
-            north_deg / narrow,
-        )
-    }
-}
-
 /// How high the tread of a flight of steps is that somebody at a place stands on, in metres
-/// above the ellipsoid, if it is no higher than `below_m`. `None` where no steps are.
-pub fn step_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64> {
-    let flights = (tile.roads.iter()).filter(|road| road.steps && may_be_on(road, at));
-    flights
-        .filter_map(|road| {
-            let first = road.points.first()?;
-            let site = Site::at(first.point, 0.0);
-            let (east, north, _) = site.local(at, 0.0);
-            let reach_m = f64::from(road.width_m) * 0.5 + CHEEK_M.0;
-            let line = plan_of(&site, road);
-            let (mut gone_m, mut nearest) = (0.0, (f64::INFINITY, 0.0));
-            for pair in line.windows(2) {
-                let [a, b] = pair else { continue };
-                let way = (b.0 - a.0, b.1 - a.1);
-                let long_m = hypot(way.0, way.1);
-                let share =
-                    ((east - a.0) * way.0 + (north - a.1) * way.1) / (long_m * long_m).max(1e-9);
-                let share = share.clamp(0.0, 1.0);
-                let off_m = hypot(a.0 + way.0 * share - east, a.1 + way.1 * share - north);
-                if off_m < nearest.0 {
-                    nearest = (off_m, gone_m + long_m * share);
-                }
-                gone_m += long_m;
-            }
-            if nearest.0 > reach_m {
-                return None;
-            }
-            let treads = treads_of(&Laid::new(road, &line));
-            let tread = treads.iter().find(|tread| nearest.1 <= tread.to_m)?;
-            (tread.top_m <= below_m).then_some(tread.top_m)
-        })
-        .max_by(f64::total_cmp)
+/// above the ellipsoid, if it is no higher than `below_m`. `None` where it has none.
+pub(crate) fn step_height_on(road: &Road, at: GeoPoint, below_m: f64) -> Option<f64> {
+    let first = road.points.first()?;
+    let site = Site::at(first.point, 0.0);
+    let (east, north, _) = site.local(at, 0.0);
+    let reach_m = f64::from(road.width_m) * 0.5 + CHEEK_M.0;
+    let line = plan_of(&site, road);
+    let (mut gone_m, mut nearest) = (0.0, (f64::INFINITY, 0.0));
+    for pair in line.windows(2) {
+        let [a, b] = pair else { continue };
+        let way = (b.0 - a.0, b.1 - a.1);
+        let long_m = hypot(way.0, way.1);
+        let share = ((east - a.0) * way.0 + (north - a.1) * way.1) / (long_m * long_m).max(1e-9);
+        let share = share.clamp(0.0, 1.0);
+        let off_m = hypot(a.0 + way.0 * share - east, a.1 + way.1 * share - north);
+        if off_m < nearest.0 {
+            nearest = (off_m, gone_m + long_m * share);
+        }
+        gone_m += long_m;
+    }
+    if nearest.0 > reach_m {
+        return None;
+    }
+    let treads = treads_of(&Laid::new(road, &line));
+    let tread = treads.iter().find(|tread| nearest.1 <= tread.to_m)?;
+    (tread.top_m <= below_m).then_some(tread.top_m)
 }
 
 #[cfg(test)]
@@ -666,11 +635,17 @@ mod tests {
         let place = |along: f64, aside: f64| {
             GeoPoint::new(-118.49 + aside / 92_400.0, 34.02 + along / 110_900.0)
         };
-        let middle_m = step_height_m(&tile, place(10.0, 0.5), 30.0).unwrap();
+        let middle_m = crate::bridge::deck_height_m(&tile, place(10.0, 0.5), 30.0).unwrap();
         assert!((22.0..22.25).contains(&middle_m), "{middle_m}");
-        assert!(step_height_m(&tile, place(19.9, 0.0), 30.0).unwrap() > 23.9);
-        assert_eq!(step_height_m(&tile, place(10.0, 2.0), 30.0), None);
-        assert_eq!(step_height_m(&tile, place(10.0, 0.0), 21.0), None);
+        assert!(crate::bridge::deck_height_m(&tile, place(19.9, 0.0), 30.0).unwrap() > 23.9);
+        assert_eq!(
+            crate::bridge::deck_height_m(&tile, place(10.0, 2.0), 30.0),
+            None
+        );
+        assert_eq!(
+            crate::bridge::deck_height_m(&tile, place(10.0, 0.0), 21.0),
+            None
+        );
     }
 
     #[test]

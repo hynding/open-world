@@ -420,9 +420,18 @@ impl Player {
 impl PlayServer {
     /// Every bus and tram there is.
     fn carriers(&self) -> impl Iterator<Item = Carrier> + '_ {
+        self.carriers_where(|_| true)
+    }
+
+    /// Those of them that are at a place asked for.
+    fn carriers_where<'a>(
+        &'a self,
+        is_asked_for: impl Fn(Geodetic) -> bool + Copy + 'a,
+    ) -> impl Iterator<Item = Carrier> + 'a {
         let fare = self.traffic.rules.bus_fare;
         let buses = self.traffic.cars.iter().filter(|car| car.ride == Ride::Bus);
         buses
+            .filter(move |car| is_asked_for(car.place))
             .map(move |car| Carrier {
                 id: car.id,
                 name: "bus",
@@ -439,6 +448,7 @@ impl PlayServer {
             .chain(self.cab_carriers())
             .chain(self.trams.carriers())
             .chain(self.railway.carriers())
+            .filter(move |carrier| is_asked_for(carrier.place))
     }
 
     /// The bus, tram or train that a player on foot is at a door of, and
@@ -455,8 +465,8 @@ impl PlayServer {
             return None;
         }
         let here = player.place.to_ecef();
-        let mut by = self.carriers().filter(|carrier| {
-            super::super::town::apart_within(carrier.place, player.place, LONGEST_M).is_some()
+        let mut by = self.carriers_where(|place| {
+            super::super::town::apart_within(place, player.place, LONGEST_M).is_some()
         });
         by.find_map(|mut carrier| {
             // Somebody may have got in a moment ago.

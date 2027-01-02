@@ -27,6 +27,7 @@ use ow_port_telemetry::{Severity, TelemetryPort};
 use ow_terrain::{Below, Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
 use ow_wire::{ByteReader, ByteWriter};
 use ow_world::TilesetIndex;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
@@ -157,6 +158,8 @@ pub(crate) struct BuiltWork {
     pub(super) chargers: Vec<StreetLight>,
     /// The room there is to park.
     pub(super) parking: Option<Arc<ParkingRoom>>,
+    /// The arms across the ways into its car parks, with the trees of the map.
+    gates: Vec<CarParkGate>,
     /// Where its buses stop.
     pub(super) bus_stops: Vec<GeoPoint>,
     /// The bins that stand at its kerbs on the day they are emptied.
@@ -189,6 +192,20 @@ pub(crate) struct BuiltWork {
     pub(super) manholes: (Vec<Manhole>, Vec<(usize, usize)>),
     /// The cranes over its building sites.
     pub(super) cranes: Vec<SiteCrane>,
+    /// Its bridges, the slabs that lead onto them and its flights of steps.
+    raised: RaisedWays,
+}
+
+impl BuiltWork {
+    /// The arms across the ways into the car parks of the tile this was worked out from. Where
+    /// trees have been planted since, they are looked for again: none stands in a tree.
+    pub(super) fn gates_of(&self, tile: &BuiltTile) -> Cow<'_, [CarParkGate]> {
+        if tile.is_growing() {
+            Cow::Owned(car_park_gates(tile))
+        } else {
+            Cow::Borrowed(&self.gates)
+        }
+    }
 }
 
 impl Collidable for BuiltTile {
@@ -217,6 +234,7 @@ impl Collidable for BuiltTile {
             work.afloat = posts_afloat(tile);
         },
         |tile, work| work.parking = Some(Arc::new(ParkingRoom::within(tile, &work.room))),
+        |tile, work| work.gates = car_park_gates_in(tile, &work.room),
         |tile, work| work.doors = house_doors(tile),
         |tile, work| work.flats = flat_doors(tile),
         |tile, work| {
@@ -239,6 +257,7 @@ impl Collidable for BuiltTile {
         |tile, work| {
             work.reaches = tile.buildings.iter().map(reach_of).collect();
             work.spans = spans_of(tile);
+            work.raised = RaisedWays::of(tile);
         },
     ];
 
@@ -912,6 +931,16 @@ impl<T: Collidable> Layer<T> {
     /// The tile holding a place, when it has arrived. `Err(true)` means it
     /// is still on its way, `Err(false)` that there is none.
     fn at(&self, latitude_rad: f64, longitude_rad: f64) -> Result<&T, bool> {
+        self.held_at(latitude_rad, longitude_rad)
+            .map(|(_, tile, _)| tile)
+    }
+
+    /// The same tile, with its address and what was worked out from it.
+    fn held_at(
+        &self,
+        latitude_rad: f64,
+        longitude_rad: f64,
+    ) -> Result<(TileId, &T, &T::Worked), bool> {
         if self.index.is_none() {
             return Err(!self.absent);
         }
@@ -919,7 +948,7 @@ impl<T: Collidable> Layer<T> {
             return Err(false);
         };
         match self.tiles.get(&id) {
-            Some((Slot::Ready { tile, .. }, _)) => Ok(tile),
+            Some((Slot::Ready { tile, worked, .. }, _)) => Ok((id, tile, worked)),
             Some((Slot::Missing(_), _)) => Err(false),
             Some((Slot::Requested, _)) | None => Err(true),
         }
@@ -1670,21 +1699,20 @@ impl GroundTiles {
         let at = GeoPoint::new(longitude_rad.to_degrees(), latitude_rad.to_degrees());
         // A deck may reach over the edge of the tile its road is in.
         let aside = WIDEST_HALF_DECK_M / EARTH_RADIUS_M;
-        let mut looked: Vec<TileId> = Vec::with_capacity(4);
+        let narrow = latitude_rad.cos().max(0.01);
+        let mut looked: [Option<TileId>; 4] = [None; 4];
         let mut highest_m = terrain_m;
-        for (north, east) in [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)] {
+        let corners = [(-1.0, -1.0), (-1.0, 1.0), (1.0, -1.0), (1.0, 1.0)];
+        for (number, (north, east)) in corners.into_iter().enumerate() {
             let latitude = latitude_rad + north * aside;
-            let longitude = longitude_rad + east * aside / latitude_rad.cos().max(0.01);
-            let Ok(tile) = self.built.at(latitude, longitude) else {
+            let longitude = longitude_rad + east * aside / narrow;
+            let Ok((id, tile, worked)) = self.built.held_at(latitude, longitude) else {
                 continue;
             };
-            if !looked.contains(&tile.id) {
-                looked.push(tile.id);
-                if let Some(deck_m) = deck_height_m(tile, at, below_m) {
-                    highest_m = highest_m.max(deck_m);
-                }
-                if let Some(step_m) = step_height_m(tile, at, below_m) {
-                    highest_m = highest_m.max(step_m);
+            if !looked.contains(&Some(id)) {
+                looked[number] = Some(id);
+                if let Some(raised_m) = worked.raised.height_m(tile, at, below_m) {
+                    highest_m = highest_m.max(raised_m);
                 }
             }
         }
@@ -1868,6 +1896,21 @@ impl GroundTiles {
             };
             let is_near = worked.spans.is_none_or(|spans| nearby.may_meet(&spans));
             is_near.then_some(tile)
+        })
+    }
+
+    /// The tiles that things within so many metres of a place may have come with, in the order
+    /// of their addresses: trees and all that stands about as well as buildings and roads.
+    pub(super) fn built_tiles_round(
+        &self,
+        at: Geodetic,
+        within_m: f64,
+    ) -> impl Iterator<Item = &BuiltTile> {
+        let near = NearTiles::new(at, within_m);
+        let held = (self.built.tiles.iter()).filter(move |(id, _)| near.has(**id));
+        held.filter_map(|(_, held)| match &held.0 {
+            Slot::Ready { tile, .. } => Some(tile),
+            _ => None,
         })
     }
 
