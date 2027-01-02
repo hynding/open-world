@@ -19,7 +19,7 @@ looks into a table each. In a browser all of it is done on the one thread of the
 
 ## Consequences
 
-- It costs a third to two thirds of what it did. Measured against how it was, the difference is 90 dB
-  or more below the music.
+- It costs a third to two thirds of what it did. Measured against how it was, the difference is about 90 dB
+  below the music.
 - A new instrument goes by strides too. A test holds that the music is the same however much of it
   is asked for at once.
