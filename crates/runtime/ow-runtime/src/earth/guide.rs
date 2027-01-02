@@ -1,12 +1,13 @@
-//! Finding a place by its name, and the way there: along the roads, or straight over the
+//! The way to a place: along the roads, or straight over the
 //! ground and the water for whoever flies or is in a boat.
 
+use crate::earth::seek::PlaceSort;
 use ow_agents::compass_words;
-use ow_built::{Label, Road, RoadKind};
+use ow_built::{Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_render::MeshData;
-use ow_routes::{RoadGraph, Travel, WayClass, search};
+use ow_routes::{RoadGraph, Travel, WayClass};
 use ow_session::{Appearance, PlayerActivity, StandIn};
 
 /// How far beyond the straight line between the two ends roads are taken
@@ -53,6 +54,8 @@ pub struct ShopSign {
     pub name: String,
     /// The top of its doorway.
     pub at: Geodetic,
+    /// What it is good for, or `None` for what is no place of a kind.
+    pub sort: Option<PlaceSort>,
 }
 
 /// What somebody goes to a place by.
@@ -173,35 +176,6 @@ fn start_later(path: &mut Vec<(f64, f64)>, road_m: &mut Vec<f64>) {
 pub fn flat_distance_m(from: Geodetic, to: Geodetic) -> f64 {
     let level = Geodetic::new(to.latitude_rad, to.longitude_rad, from.height_m);
     from.to_ecef().distance(level.to_ecef())
-}
-
-/// The place whose name best matches what was typed: the nearest of the
-/// best matches among the place names and the shops.
-pub fn find<'a>(
-    query: &str,
-    labels: impl Iterator<Item = &'a Label>,
-    signs: impl Iterator<Item = &'a ShopSign>,
-    from: Geodetic,
-) -> Option<(String, Geodetic)> {
-    let mut places: Vec<(&str, Geodetic, f64)> = labels
-        .map(|label| {
-            (
-                label.text.as_str(),
-                Geodetic::from_degrees(
-                    label.point.latitude_deg,
-                    label.point.longitude_deg,
-                    f64::from(label.height_m),
-                ),
-            )
-        })
-        .chain(signs.map(|sign| (sign.name.as_str(), sign.at)))
-        .map(|(name, at)| (name, at, flat_distance_m(from, at)))
-        .collect();
-    places.sort_by(|a, b| a.2.total_cmp(&b.2));
-    let best = search(places.iter().map(|place| place.0), query, 1);
-    best.first()
-        .and_then(|index| places.get(*index))
-        .map(|(name, at, _)| ((*name).to_owned(), *at))
 }
 
 fn class_of(kind: RoadKind) -> Option<WayClass> {
@@ -493,7 +467,7 @@ impl Guide {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_built::{GeoPoint, LabelKind, RoadPoint};
+    use ow_built::{GeoPoint, RoadPoint};
     use ow_session::Dents;
 
     fn here() -> Geodetic {
@@ -525,34 +499,6 @@ mod tests {
             kind,
             ..Road::default()
         }
-    }
-
-    #[test]
-    fn the_nearest_of_the_best_matches_is_found() {
-        let label = |text: &str, east: f64| {
-            let place = at(east, 0.0);
-            Label {
-                point: GeoPoint::new(
-                    place.longitude_rad.to_degrees(),
-                    place.latitude_rad.to_degrees(),
-                ),
-                height_m: 0.0,
-                text: text.to_owned(),
-                kind: LabelKind::Landmark,
-                rank: 2,
-            }
-        };
-        let labels = [label("Ocean Park", 900.0), label("Ocean Avenue", 200.0)];
-        let signs = [ShopSign {
-            name: "Blue Wave Cafe".to_owned(),
-            at: at(50.0, 20.0),
-        }];
-        let (name, place) = find("ocean", labels.iter(), signs.iter(), here()).unwrap();
-        assert_eq!(name, "Ocean Avenue");
-        assert!((flat_distance_m(here(), place) - 200.0).abs() < 0.5);
-        let (name, _) = find("wave", labels.iter(), signs.iter(), here()).unwrap();
-        assert_eq!(name, "Blue Wave Cafe");
-        assert!(find("zebra", labels.iter(), signs.iter(), here()).is_none());
     }
 
     #[test]

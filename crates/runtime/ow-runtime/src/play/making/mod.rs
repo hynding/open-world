@@ -82,6 +82,8 @@ pub(crate) struct Around<'a> {
     pub(crate) has_files: bool,
     /// What others share on the server.
     pub(crate) shared: &'a [SharedChallenge],
+    /// The challenges the world has of its own, in any order.
+    pub(crate) courses: &'a [Scenario],
     /// How the player's attempt at a challenge stands, if they are in one.
     pub(crate) attempt: Option<&'a AttemptStatus>,
     /// What the player goes by.
@@ -124,6 +126,9 @@ enum Page {
     /// What others share here, from a number on.
     Shared(usize),
     OneShared(u32),
+    /// Those the world has of its own, from a number on, and one of them.
+    Courses(usize),
+    Course(String),
 }
 
 /// What a line of the list does.
@@ -153,6 +158,7 @@ enum Act {
     ShareHere(String),
     ShareFile(String),
     BeginShared(u32),
+    BeginCourse(String),
     Copy(u32),
     TakeDown(u32),
     TakeFiles,
@@ -218,6 +224,30 @@ fn course_words(scenario: &Scenario) -> String {
             format!("{places}, {:.0} m, {by}", draft.length_m())
         }
         None => mission_words(scenario.steps.len(), scenario.plot.cast.len()),
+    }
+}
+
+/// The challenges the world has, each with how far off it begins in metres, the nearest first.
+fn courses_near<'a>(around: &Around<'a>) -> Vec<(&'a Scenario, f64)> {
+    let here = around.here.map(|here| at(&here.place));
+    let far_m = |course: &Scenario| {
+        let start = course.start?;
+        Some(distance_m(here?, (start.latitude_deg, start.longitude_deg)))
+    };
+    let mut near: Vec<_> = around
+        .courses
+        .iter()
+        .map(|course| (course, far_m(course).unwrap_or_default()))
+        .collect();
+    near.sort_by(|a, b| a.1.total_cmp(&b.1));
+    near
+}
+
+/// What there is to say of one of them: its length, and the time that is worth gold.
+fn course_hint(course: &Scenario) -> String {
+    match course.timing.medal_s(Medal::Gold) {
+        Some(gold_s) => format!("{}. Gold: {}", course_words(course), minutes(gold_s)),
+        None => course_words(course),
     }
 }
 
@@ -573,6 +603,12 @@ impl Workshop {
                     );
                     offer("Forget what you did".to_owned(), Act::StopFollowing);
                 } else {
+                    if !around.courses.is_empty() && !is_in_one {
+                        offer(
+                            format!("Against the clock, all over: {}", around.courses.len()),
+                            Act::Go(Page::Courses(0)),
+                        );
+                    }
                     offer("Make a challenge from here".to_owned(), Act::New);
                     offer("Make a mission from here".to_owned(), Act::NewMission);
                     offer(
@@ -693,6 +729,17 @@ impl Workshop {
                 };
                 return paged(around.shared, *from, one, Page::Shared);
             }
+            Page::Courses(from) => {
+                let one = |(course, far_m): &(&Scenario, f64)| {
+                    let words = format!("{}: {:.1} km", course.title, far_m / 1_000.0);
+                    (words, Act::Go(Page::Course(course.id.clone())))
+                };
+                return paged(&courses_near(around), *from, one, Page::Courses);
+            }
+            Page::Course(id) => offer(
+                "Go there and begin".to_owned(),
+                Act::BeginCourse(id.clone()),
+            ),
             Page::OneShared(number) => {
                 offer("Play it".to_owned(), Act::BeginShared(*number));
                 offer("Keep it with yours".to_owned(), Act::Copy(*number));
@@ -790,6 +837,16 @@ impl Workshop {
                 "Shared on this server".to_owned(),
                 "Choose one, with its best time here".to_owned(),
             ),
+            Page::Courses(_) => (
+                "Against the clock".to_owned(),
+                "The nearest first. You are taken to the start".to_owned(),
+            ),
+            Page::Course(id) => {
+                let course = around.courses.iter().find(|course| course.id == *id);
+                course.map_or((String::new(), String::new()), |course| {
+                    (course.title.clone(), course_hint(course))
+                })
+            }
             Page::OneShared(number) => {
                 let shared = around.shared.iter().find(|one| one.number == *number);
                 shared.map_or((String::new(), String::new()), |shared| {
@@ -838,7 +895,8 @@ impl Workshop {
             Page::Main | Page::Making | Page::Mission => None,
             Page::Details => Some(Page::Making),
             Page::Times => Some(Page::Details),
-            Page::Mine(_) | Page::Shared(_) => Some(Page::Main),
+            Page::Mine(_) | Page::Shared(_) | Page::Courses(_) => Some(Page::Main),
+            Page::Course(_) => Some(Page::Courses(0)),
             Page::One(_) => Some(Page::Mine(0)),
             Page::ThrowAway(id) => Some(Page::One(id.clone())),
             Page::Share(_) if self.is_making() => Some(self.home()),
@@ -1122,6 +1180,12 @@ impl Workshop {
                     .map(|text| Deed::Give(format!("{id}{FILE_ENDING}"), text))
                     .into_iter()
                     .collect();
+            }
+            Act::BeginCourse(id) => {
+                let course = around.courses.iter().find(|course| course.id == id);
+                if let Some(course) = course {
+                    return self.take_to(&course.to_text());
+                }
             }
             Act::BeginShared(number) => {
                 self.trying = None;

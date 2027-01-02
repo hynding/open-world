@@ -156,6 +156,8 @@ const LINES_FIT: usize = 10;
 /// Below how much height a window is laid out like a phone's screen, in logical
 /// pixels.
 const LOW_SCREEN_PX: f32 = 480.0;
+/// A window narrower than this, in logical pixels, has no room for a list beside the map.
+const NARROW_SCREEN_PX: f32 = 480.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// How far above the bottom of the window talk begins, in pixels: clear
 /// of the credits.
@@ -688,7 +690,7 @@ pub struct Hud {
     /// Whether there is no room for everything at once, or the bottom right
     /// corner is taken by a touch screen's buttons.
     crowded: bool,
-    /// Whether another moment than the present is drawn.
+    /// Whether another moment than the present is drawn, or the map instead of the world.
     past: bool,
     /// How much smaller than usual the interface is drawn, as a share taken off it.
     smaller: f32,
@@ -1800,8 +1802,9 @@ impl Hud {
         self.crowded = crowded;
     }
 
-    /// Says whether another moment than the present is drawn: how fast and how well the player
-    /// is now has nothing to do with it, and is left out.
+    /// Says whether another moment than the present is drawn, or the map over the whole screen:
+    /// how fast and how well the player is now has nothing to do with it, nor has the small
+    /// map, and they are left out.
     pub(crate) fn set_past(&mut self, past: bool) {
         self.past = past;
     }
@@ -1957,9 +1960,14 @@ impl Hud {
 
     /// Whether the interface has to be laid out for a phone: a touch screen's
     /// buttons are shown, or the window is too low for a list and the map one
-    /// over the other.
-    pub fn is_crowded(buttons: bool, viewport: Viewport) -> bool {
-        buttons || viewport.height_px as f32 / viewport.scale_factor.max(0.1) < LOW_SCREEN_PX
+    /// over the other, or too narrow for both side by side. Larger words need more of it:
+    /// `text_scale` is how much larger than usual they are.
+    pub fn is_crowded(buttons: bool, viewport: Viewport, text_scale: f32) -> bool {
+        let scale = viewport.scale_factor.max(0.1) * text_scale.max(0.1);
+        let logical_px = |side_px: u32| side_px as f32 / scale;
+        buttons
+            || logical_px(viewport.height_px) < LOW_SCREEN_PX
+            || logical_px(viewport.width_px) < NARROW_SCREEN_PX
     }
 
     /// Draws widgets larger, each as much farther from its anchor. Pictures
@@ -2047,6 +2055,8 @@ impl Hud {
         // The search, or the way to what was found, top middle, a line
         // down so that it clears the money however long it is.
         let finding = match typing {
+            // The list of what was found has it at its head.
+            Some(_) if !status.panel.is_empty() => String::new(),
             Some(name) => format!("Find: {name}_"),
             None => guidance.to_owned(),
         };
@@ -2951,6 +2961,13 @@ mod tests {
         let shown = texts(&hud.widgets(&shopping, Some("pie"), "Pier: 400 m"));
         assert!(shown.contains(&"1 Bottle of water: $1.83".to_owned()));
         assert!(shown.contains(&"$248.17".to_owned()));
+        // The list of what is found has the words that are typed at its head already.
+        assert!(!shown.contains(&"Find: pie_".to_owned()));
+        let strolling = PlayerStatus {
+            panel: Vec::new(),
+            ..shopping.clone()
+        };
+        let shown = texts(&hud.widgets(&strolling, Some("pie"), "Pier: 400 m"));
         assert!(shown.contains(&"Find: pie_".to_owned()));
         assert!(!shown.contains(&"Pier: 400 m".to_owned()));
         let shown = texts(&hud.widgets(&shopping, None, "Pier: 400 m"));
