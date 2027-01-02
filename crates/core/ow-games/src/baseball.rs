@@ -179,6 +179,9 @@ pub enum BaseballEvent {
         strikes: u32,
         /// Whether they hit it.
         is_foul: bool,
+        /// How long after the ball was over the plate they swung, in seconds: less than 0 if it
+        /// was before that, and nothing if they let it go by.
+        swung_off_s: Option<f64>,
     },
     /// Somebody is out.
     Out {
@@ -226,6 +229,8 @@ pub struct Baseball {
     for_s: f64,
     /// When somebody played here swings at the pitch, in seconds after it.
     swings_at_s: Option<f64>,
+    /// How far from the right moment whoever is up swung at this pitch, in seconds.
+    swung_off_s: Option<f64>,
     /// Who in the field has the ball, and for how long, in seconds.
     holder: Option<usize>,
     held_s: f64,
@@ -276,6 +281,7 @@ impl Baseball {
             phase: BaseballPhase::Ready(PITCHES_EVERY_S),
             for_s: 0.0,
             swings_at_s: None,
+            swung_off_s: None,
             holder: Some(0),
             held_s: 0.0,
             thrown_to: None,
@@ -357,8 +363,9 @@ impl Baseball {
         self.phase == BaseballPhase::Pitched && (self.for_s - self.pitch_s()).abs() < 0.06
     }
 
+    /// Whether whoever is up swung at this pitch. There is one swing to a pitch.
     fn has_swung(&self) -> bool {
-        self.players[FIELDERS + self.up].swings()
+        self.swung_off_s.is_some()
     }
 
     /// How long a pitch takes to the plate, in seconds.
@@ -498,6 +505,7 @@ impl Baseball {
         }
         self.phase = BaseballPhase::Pitched;
         self.for_s = 0.0;
+        self.swung_off_s = None;
         self.holder = None;
         let pitch_s = self.pitch_s();
         self.swings_at_s = (!batter.taken && self.rng.chance(self.rules.swings_at)).then(|| {
@@ -524,6 +532,7 @@ impl Baseball {
             self.swings_at_s = None;
             self.players[batter].swings_s = SWINGS_FOR_S;
             let off_s = self.for_s - pitch_s;
+            self.swung_off_s = Some(off_s);
             let is_near = apart(self.players[batter].at, STANDS_IN_M) < 2.2;
             if off_s.abs() < MEETS_WITHIN_S && is_near {
                 self.hit(off_s / MEETS_WITHIN_S, events);
@@ -546,6 +555,7 @@ impl Baseball {
             by,
             strikes: self.strikes,
             is_foul,
+            swung_off_s: self.swung_off_s,
         });
         if self.strikes >= 3 {
             self.out(by, false, events);
@@ -966,6 +976,32 @@ mod tests {
         }
         let told = format!("{hits} hits, {missed} missed, {runs} runs");
         assert!(hits > 10 && missed == 0 && runs > 0, "{told}");
+    }
+
+    #[test]
+    fn who_swings_as_soon_as_it_is_thrown_is_told_that_it_was_too_early() {
+        let mut game = Baseball::new(BaseballRules::default(), 0.667, 2);
+        for _ in 0..(60 * 60) {
+            let mut hands = [None; BATTERS];
+            hands[0] = Some(BatHand {
+                at: game.place_of(FIELDERS),
+                looks: (1.0, 0.0),
+                swings: game.may_swing(FIELDERS),
+            });
+            for event in game.step(DT, &hands) {
+                if let BaseballEvent::Strike {
+                    by: 0, swung_off_s, ..
+                } = event
+                {
+                    assert!(
+                        swung_off_s.is_some_and(|off_s| off_s < 0.0),
+                        "{swung_off_s:?}"
+                    );
+                    return;
+                }
+            }
+        }
+        panic!("nobody swung");
     }
 
     #[test]

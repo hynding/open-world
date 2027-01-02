@@ -10,8 +10,12 @@
 
 use super::attempt::{ARRIVES_WITHIN_S, Autopilot, towards};
 use super::{RATE_HZ, Scripted, Shared, lock};
-use crate::play::{MissionState, MissionWatch, PlayConfig, PlayServer, Recording};
+use crate::earth::flat_distance_m;
+use crate::play::{
+    AskStreets, MissionState, MissionWatch, PlayConfig, PlayServer, Recording, Streets,
+};
 use crate::{ClientPorts, ServerPorts, Simulation};
+use ow_entity::World;
 use ow_geo::Geodetic;
 use ow_math::wrap_angle;
 use ow_props::Prop;
@@ -81,6 +85,16 @@ const TURNS_BACK_RAD_S: f64 = 0.8;
 /// Over how long it judges how fast it gets on, in seconds. It goes by the places it was at: who
 /// runs in the corner of a doorway has a speed and stays where they are.
 const GETS_ON_OVER_S: f64 = 0.25;
+
+/// From how far away it drives along the streets and not straight to a place, in metres.
+const BY_STREET_FROM_M: f64 = 150.0;
+/// How near a corner it has passed it, in metres, and how far beside one that it cut.
+const CORNER_WITHIN_M: f64 = 7.0;
+const CUTS_WITHIN_M: f64 = 20.0;
+/// Corners nearer to one another than this are one, in metres.
+const CORNERS_APART_M: f64 = 9.0;
+/// After how long without a way it asks for one again, in frames.
+const ASKS_AGAIN_FRAMES: u32 = 120;
 
 /// How an attempt at an ending of a mission went.
 #[derive(Debug, Clone, PartialEq)]
@@ -155,6 +169,57 @@ impl WayRound {
     }
 }
 
+/// A drive along the streets to a place that is not straight ahead.
+#[derive(Debug, Clone, PartialEq, Default)]
+struct Drive {
+    /// Where it leads: latitude and longitude in degrees.
+    to: (f64, f64),
+    /// Whether the way there is to be asked for, and how long ago it was, in frames.
+    asks: bool,
+    asked: u32,
+    /// The corners that are still ahead, with the last one that was passed before them.
+    corners: Vec<Geodetic>,
+}
+
+impl Drive {
+    /// The corner it comes from, the one it goes to and the one after, or nothing where it is to
+    /// go straight on. Asks for the way again now and then, as more of it is known farther on.
+    fn steps(&mut self, at: Geodetic, to: (f64, f64)) -> Vec<Step> {
+        if self.to != to {
+            *self = Self {
+                to,
+                asks: true,
+                ..Self::default()
+            };
+        }
+        self.asked += 1;
+        if self.corners.len() < 2 && self.asked.is_multiple_of(ASKS_AGAIN_FRAMES) {
+            self.asks = true;
+        }
+        let away_m = |place: Geodetic| flat_distance_m(at, place);
+        while let [last, next, ..] = self.corners.as_slice() {
+            let long_m = flat_distance_m(*last, *next);
+            let is_there = away_m(*next) < CORNER_WITHIN_M;
+            // One that was cut lies behind.
+            let is_past = away_m(*last) > long_m && away_m(*next) < CUTS_WITHIN_M;
+            if !is_there && !is_past {
+                break;
+            }
+            self.corners.remove(0);
+        }
+        if self.corners.len() < 2 {
+            return Vec::new();
+        }
+        let corner = |place: &Geodetic| {
+            reach(
+                (place.latitude_deg(), place.longitude_deg()),
+                CORNER_WITHIN_M,
+            )
+        };
+        self.corners.iter().take(3).map(corner).collect()
+    }
+}
+
 /// The automatic player on its way through a mission.
 pub(super) struct MissionPilot {
     mission: Scenario,
@@ -171,6 +236,8 @@ pub(super) struct MissionPilot {
     gets_on_m_s: f64,
     /// How long the open talk has been listened to, in frames.
     heard: u32,
+    /// The way along the streets to where it drives.
+    streets: Drive,
     /// How long it has stood at what it is to take a picture of, or in the middle of a
     /// junction, in frames.
     stood: u32,
@@ -209,7 +276,27 @@ impl MissionPilot {
             was_at: None,
             gets_on_m_s: 0.0,
             heard: 0,
+            streets: Drive::default(),
             stood: 0,
+        }
+    }
+
+    /// Asks a server for the way along the streets if it wants one, and takes in what it is told.
+    pub(super) fn looks_at_map(&mut self, at: Geodetic, world: &mut World) {
+        if let Some(Streets(line)) = world.remove_resource::<Streets>() {
+            let mut corners = vec![at];
+            for place in line {
+                let last = corners.last().copied().unwrap_or(at);
+                if flat_distance_m(last, place) > CORNERS_APART_M {
+                    corners.push(place);
+                }
+            }
+            self.streets.corners = corners;
+        }
+        if std::mem::take(&mut self.streets.asks) {
+            let to = Geodetic::from_degrees(self.streets.to.0, self.streets.to.1, 0.0);
+            let from = Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0);
+            world.insert_resource(AskStreets(from, to));
         }
     }
 
@@ -600,6 +687,25 @@ impl MissionPilot {
             steps.insert(0, plain(before));
             number = 2;
         }
+        // To a place far off it drives along the streets, unless the mission says which way.
+        let far = steps.first().and_then(|step| match step.goal {
+            Goal::Reach {
+                latitude_deg,
+                longitude_deg,
+                ..
+            } => Some((latitude_deg, longitude_deg)),
+            _ => None,
+        });
+        let drives = status.activity == PlayerActivity::Driving && number == 1;
+        let is_on_it = |to: (f64, f64)| self.streets.to == to && self.streets.corners.len() > 1;
+        let goes = |to: &(f64, f64)| away_m(*to) > BY_STREET_FROM_M || is_on_it(*to);
+        if let Some(to) = far.filter(|to| drives && goes(to)) {
+            let corners = self.streets.steps(at, to);
+            if !corners.is_empty() {
+                steps = corners;
+                number = 2;
+            }
+        }
         let away = steps.first().and_then(|step| match step.goal {
             Goal::Reach {
                 latitude_deg,
@@ -608,7 +714,9 @@ impl MissionPilot {
             } => Some(away_m((latitude_deg, longitude_deg))),
             _ => None,
         });
-        steps.extend(self.place_after(self.at));
+        if steps.len() < 3 {
+            steps.extend(self.place_after(self.at));
+        }
         self.walker.scenario.steps = steps;
         let mut told = status.clone();
         told.scenario_step = (number, self.walker.scenario.steps.len() as u16);
@@ -744,6 +852,10 @@ pub fn attempt_mission(
             (&traffic, &people),
             &mut shared.input,
         );
+        drop(shared);
+        if let Some(server) = simulation.server_mut() {
+            pilot.looks_at_map(at, server.world_mut());
+        }
     }
     let recording = simulation
         .server()

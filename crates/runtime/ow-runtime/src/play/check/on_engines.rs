@@ -88,6 +88,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn a_boat_is_towed_behind_a_motorboat() {
+            let report = check_boat_tow(|| $engine).unwrap();
+            assert!(report.went_m > 25.0, "{report:?}");
+        }
+
+        #[test]
         fn a_diver_a_surfer_and_a_swinger_see_their_own_moves_at_once() {
             let report = check_body_lead(|| $engine).unwrap();
             assert!(report.swing.is_some(), "{report:?}");

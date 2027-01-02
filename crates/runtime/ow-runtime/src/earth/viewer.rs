@@ -287,6 +287,11 @@ const EAR_MOST_M_S: f64 = 150.0;
 const GUIDE_REFRESH_FRAMES: u32 = 90;
 /// How near the place a player must come to have arrived, in metres.
 const ARRIVED_WITHIN_M: f64 = 12.0;
+/// Whoever drives is led to their task where it is farther off than this, in metres.
+const LED_TO_TASK_FROM_M: f64 = 150.0;
+/// How far under the sea the ground at a task may lie for a street to lead there, in metres: to
+/// the shallows by a beach, but not out to a boat.
+const LED_TO_DEPTH_M: f64 = 4.0;
 /// The same for whoever flies over it, and for whoever comes to it in a boat.
 const FLOWN_TO_WITHIN_M: f64 = 120.0;
 const BOATED_TO_WITHIN_M: f64 = 30.0;
@@ -975,6 +980,16 @@ fn goals_on_map(snapshot: &Snapshot) -> impl Iterator<Item = MapSign> + '_ {
         at: Geodetic::from_ecef(entity.transform.translation),
         shape: MapShape::Goal,
     })
+}
+
+/// Where the one marker stands that there is. Where there are more, as with friends who have
+/// tasks of their own, nobody here knows which is whose.
+fn the_goal(snapshot: &Snapshot) -> Option<Geodetic> {
+    let mut goals = goals_on_map(snapshot);
+    let goal = goals.next()?.at;
+    // The middle of a marker is high over what it marks.
+    let goal = Geodetic::new(goal.latitude_rad, goal.longitude_rad, 0.0);
+    goals.next().is_none().then_some(goal)
 }
 
 /// A frame that takes this long, in seconds, is a slow one, and the most times as many tiles as
@@ -2295,6 +2310,36 @@ impl EarthViewer {
         {
             guide.target = *target;
         }
+        // Whoever drives is shown the streets to where their task is, unless they look for
+        // something else.
+        let asked = (by == By::Road && !status.scenario_text.is_empty())
+            .then(|| the_goal(context.snapshot))
+            .flatten()
+            .filter(|goal| {
+                let terrain = self.terrain.as_ref();
+                let ground_m = terrain
+                    .and_then(|it| it.ground_height_m(goal.latitude_rad, goal.longitude_rad));
+                ground_m.is_none_or(|ground_m| ground_m > -LED_TO_DEPTH_M)
+            });
+        match (&mut play.guide, asked) {
+            (Some(guide), Some(goal)) if guide.is_to_task() => guide.target = goal,
+            (Some(guide), None) if guide.is_to_task() => {
+                play.guide = None;
+                play.erase_guide(context.ports.render.as_mut());
+            }
+            (None, Some(goal)) if flat_distance_m(place, goal) > LED_TO_TASK_FROM_M => {
+                play.guide = Some(Guide {
+                    name: String::new(),
+                    target: goal,
+                    line: Vec::new(),
+                    length_m: 0.0,
+                    seconds: 0.0,
+                    by,
+                });
+                replan = true;
+            }
+            _ => {}
+        }
         if let Some(query) = play.controls.take_search() {
             let mut pins = self.pins.signs();
             pins.extend(friends.iter().map(|(name, at, _)| ShopSign {
@@ -2337,22 +2382,30 @@ impl EarthViewer {
                 By::Foot | By::Road => ARRIVED_WITHIN_M,
             };
             if guide.is_reached(place, within_m) {
-                play.notice = (format!("You have arrived at {}", guide.name), NOTICE_S);
-                context.ports.telemetry.log(
-                    Severity::Info,
-                    "earth_viewer",
-                    &format!("play: arrived at {}", guide.name),
-                );
+                // Of a task it is told what comes next.
+                if !guide.is_to_task() {
+                    play.notice = (format!("You have arrived at {}", guide.name), NOTICE_S);
+                    context.ports.telemetry.log(
+                        Severity::Info,
+                        "earth_viewer",
+                        &format!("play: arrived at {}", guide.name),
+                    );
+                }
                 play.guide = None;
                 play.erase_guide(context.ports.render.as_mut());
             } else if replan || play.guide_age >= GUIDE_REFRESH_FRAMES {
                 let roads = self.built.iter().flat_map(BuiltLayer::roads);
                 let fresh = plan(&guide.name, roads, place, guide.target, by);
                 if replan {
+                    let words = if fresh.is_to_task() {
+                        format!("the task, {:.0} m", fresh.length_m)
+                    } else {
+                        fresh.words()
+                    };
                     context.ports.telemetry.log(
                         Severity::Info,
                         "earth_viewer",
-                        &format!("play: the way to {}", fresh.words()),
+                        &format!("play: the way to {words}"),
                     );
                 }
                 play.guide = Some(fresh);

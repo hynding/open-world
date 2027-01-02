@@ -53,6 +53,9 @@ pub(in crate::play::server) use deeds::Hands;
 /// every player they are taken away again, in metres.
 const OUT_WITHIN_M: f64 = 150.0;
 const GONE_BEYOND_M: f64 = 220.0;
+/// How far from every player whoever offers a mission and walks about is before they are found
+/// where they belong again, in metres.
+const HOME_UNSEEN_M: f64 = 60.0;
 /// How near something that lies about is to be picked up, in metres.
 const THING_REACH_M: f64 = 2.5;
 /// How large something that lies about is shown, in metres, and its colour:
@@ -655,7 +658,12 @@ impl PlayServer {
         let all: Vec<&Player> = (all.iter())
             .filter_map(|peer| self.players.get(peer))
             .collect();
-        Some(known_by(offer, &all, asks.inventory.money_cents))
+        let mut known = known_by(offer, &all, asks.inventory.money_cents);
+        for (role, member) in offer.cast.iter().zip(&mut known.cast) {
+            member.outside =
+                role.does == Does::Follows && role.spot.is_some() && !self.town.sits_along(role.id);
+        }
+        Some(known)
     }
 
     /// Whether a player could be on the mission of a friend.
@@ -2039,6 +2047,9 @@ impl PlayServer {
             };
             let (by, giver) = (offer.by, offer.giver);
             let is_offered = is_on && self.is_here(offer);
+            // Nobody waits about for those who have all been through it.
+            let id = &offer.scenario.id;
+            let is_wanted = (self.players.values()).any(|player| !player.jobs.is_done_with(id));
             for member in 0..offer.cast.len() {
                 let offer = self.missions.offers.get(index);
                 let Some(role) = offer.and_then(|offer| offer.cast.get(member)) else {
@@ -2054,13 +2065,22 @@ impl PlayServer {
                     .fold(f64::MAX, f64::min);
                 if let Some(person) = self.town.somebody(id) {
                     let is_done_with = by.is_none() && person.has_part();
-                    if is_done_with && (away_m > GONE_BEYOND_M || !is_offered) {
+                    let waits = by.is_none() && is_wanted && Some(member) == giver;
+                    let is_lost = waits
+                        && is_offered
+                        && apart(person.place, spot.at).0 > HOME_UNSEEN_M
+                        && watchers.iter().all(|watcher| {
+                            apart(Geodetic::from_ecef(*watcher), person.place).0 > HOME_UNSEEN_M
+                        });
+                    if is_done_with && (away_m > GONE_BEYOND_M || !is_offered) || is_lost {
                         let physics = context.ports.physics.as_mut();
                         self.town.take_away(id, context.world, physics);
+                    } else if is_done_with && !is_wanted {
+                        person.is_let_go();
                     }
                     continue;
                 }
-                let may_come = by.is_some() || Some(member) == giver && is_offered;
+                let may_come = by.is_some() || Some(member) == giver && is_offered && is_wanted;
                 if !may_come {
                     continue;
                 }
@@ -2523,6 +2543,7 @@ fn known_by(offer: &Offer, players: &[&Player], money_cents: i64) -> Known {
         harmed: role.harmed,
         lost: role.lost,
         sees: role.wary.sees,
+        outside: false,
     };
     let items = offer.items.iter();
     Known {

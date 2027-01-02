@@ -529,8 +529,11 @@ pub(in crate::play::server) struct CraftUnit {
     pub(in crate::play::server) used_s: Option<f64>,
     /// What colour it was before a fire blackened it.
     pub(in crate::play::server) painted: Option<[f32; 4]>,
-    /// How deep it has gone down, in metres, if it is a burnt boat that does.
+    /// How deep it has gone down, in metres, if it is a boat that burnt
+    /// out or took in water.
     pub(in crate::play::server) sunk_m: Option<f64>,
+    /// Whether it stays at that depth, as a boat does that has taken in water.
+    pub(in crate::play::server) lies_low: bool,
     /// Where it was put out and the compass direction it faced there, in radians.
     pub(in crate::play::server) moored: (Geodetic, f64),
 }
