@@ -7,12 +7,14 @@
 
 use super::garage::seated_in;
 use super::medics::count;
+use super::sound::heard_in;
 use super::strike::resource;
 use super::town::choose;
 use super::{Coast, Session, expect};
 use crate::play::{BurnCar, CarFireWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, RideKind, StandIn};
+use ow_sound::NoiseKind;
 use ow_vehicles::Parts;
 
 /// What is held fixed in all of them.
@@ -119,6 +121,7 @@ fn boat(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
         status.activity != PlayerActivity::Boating && count(&session, StandIn::Boat) == boats,
         || format!("after a boat went down: {status:?}"),
     )?;
+    heard_in(&session, &[NoiseKind::HullSinks])?;
     Ok((sank_after_s, session.frames))
 }
 
@@ -140,6 +143,7 @@ fn helicopter(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
     expect(came_down_m > 10.0, || {
         format!("a burning helicopter went from {from_m:.0} m to {to_m:.0} m")
     })?;
+    heard_in(&session, &[NoiseKind::FireWarning, NoiseKind::Sputter])?;
     Ok((came_down_m, session.frames))
 }
 
