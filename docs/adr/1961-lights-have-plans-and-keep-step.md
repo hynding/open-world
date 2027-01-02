@@ -11,11 +11,16 @@ main street met red by chance, and those who turn left had nothing but gaps.
 ## Decision
 
 - `Signals` (`ow_traffic`) is the one place that knows how lights come round. It is a function of the
-  clock, of what the junction is like (`SignalSite`) and of the plan, and of nothing else: servers,
-  replays and neighbouring servers agree without a message.
+  clock, of what the junction is like (`SignalSite`) and of the plan: servers, replays and
+  neighbouring servers agree on the rounds without a message.
 - A round has four stages: the main street, left turns from the street across, that street, left turns
   from the main one. The stages for left turns are there only where somebody has a lane for it and
   others come the other way. After the arrow they may still turn in a gap.
+- An arrow comes only where at least two cars or one player wait for it as its stage begins
+  (`Traffic::call_arrows`, `arrow_from_cars`). Otherwise that time goes to the rest of the same
+  street, which has green earlier. Arrows in every round cost 3 to 10 % of the cars that got over the
+  junctions in all nine timings that were tried downtown. Who waits is known to the server that runs
+  the traffic there, so near a border between two servers an arrow may differ.
 - There are three plans by how many cars are out at that hour: 50 s without arrows, 65 s, and 85 s.
   A junction goes over to another plan by holding the main street's green until that street has it
   under the new one, so no light jumps.

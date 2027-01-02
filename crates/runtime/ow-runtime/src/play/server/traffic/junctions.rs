@@ -154,6 +154,9 @@ impl Stop {
         if dark.is_at(&self) && matches!(self.control, Control::Lights(_)) {
             self.control = Control::AllStop;
         }
+        if let Some(called) = dark.arrows.get(&self.junction) {
+            self.lit.site.called = *called;
+        }
         self
     }
 
@@ -169,7 +172,7 @@ impl Stop {
     }
 }
 
-/// Which traffic lights do not run the junctions they stand at.
+/// Which traffic lights do not run the junctions they stand at, and which show arrows.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub(in crate::play::server) struct Dark {
     /// Where the power is out, and every one is dark.
@@ -178,6 +181,8 @@ pub(in crate::play::server) struct Dark {
     fails: Option<(u64, SignalFaultRules)>,
     /// The junctions where somebody on foot directs the traffic, or is to.
     pub(super) directed: [Option<u64>; MOST_DIRECTED],
+    /// The junctions where enough wait for an arrow, each with from which of its two streets.
+    pub(super) arrows: BTreeMap<u64, [bool; 2]>,
 }
 
 impl Dark {
@@ -1439,6 +1444,7 @@ mod tests {
             lit: Lit {
                 site: ow_traffic::SignalSite {
                     lefts: [true, false],
+                    called: [true, false],
                     ..Default::default()
                 },
                 has_arrow: group == 0,

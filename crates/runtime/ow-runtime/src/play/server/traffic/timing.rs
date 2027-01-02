@@ -75,6 +75,20 @@ impl Stop {
         Some((group, site))
     }
 
+    /// The number of the street of the junction that this is of, if it has lights.
+    pub(super) fn street(&self) -> Option<usize> {
+        match self.control {
+            Control::Lights(group) => Some(usize::from(group)),
+            _ => None,
+        }
+    }
+
+    /// The street whose turn for an arrow it is at the junction, whether it gets one or not.
+    pub(super) fn arrow_turn(&self, now: &LightsNow) -> Option<u8> {
+        let (_, site) = self.group(&now.rules)?;
+        now.signals.arrow_turn(&now.rules, &site, now.seconds)
+    }
+
     /// What the light shows the cars that come to this stop, if there is one.
     pub(in crate::play::server) fn lamp(&self, now: &LightsNow) -> Option<Lamp> {
         let (group, site) = self.group(&now.rules)?;

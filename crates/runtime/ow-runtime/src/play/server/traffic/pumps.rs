@@ -82,9 +82,6 @@ const JOINS_GAP_S: f64 = 5.0;
 /// again they set off, in seconds.
 const GETS_OUT_S: f64 = 2.0;
 const GETS_IN_S: f64 = 1.5;
-/// How long somebody on a forecourt has stood there when others no longer wait for them to get
-/// on, in seconds.
-const HELD_UP_S: f64 = 4.0;
 /// Where a driver stands who fills up, and where the hose goes in: how far ahead of the middle
 /// of the car, as a share of half its length, and how far out from its side, in metres.
 const DRIVER_AT: (f64, f64) = (-0.25, 0.42);
@@ -669,19 +666,6 @@ impl Traffic {
             })
     }
 
-    /// Whether all others on their way at the station have stood for a while and leave a way out
-    /// free: whoever comes in may wait for the one at the pump before them, which has to go first.
-    fn are_held_up(&self, frame: &LocalFrame, own: u64, way_out: &Curve) -> bool {
-        let others = self.cars.iter().filter(|car| car.id != own);
-        others
-            .filter_map(|car| car.fills.as_ref())
-            .filter(|visit| visit.frame.origin == frame.origin && visit.stage != Stage::Comes)
-            .all(|visit| {
-                let stands = matches!(visit.stage, Stage::Stands(..));
-                (stands || visit.waited_s > HELD_UP_S) && !visit.is_in(way_out)
-            })
-    }
-
     /// Has drivers who are low make up their mind to turn off at a station ahead.
     fn look_for_pumps(&mut self) {
         let (rules, of) = (self.refuel, self.rules);
@@ -940,8 +924,7 @@ impl Traffic {
                 }
                 visit.stage = Stage::Stands(now_s, of_s);
                 let is_open = now_s >= of_s + GETS_IN_S
-                    && (self.is_open(&visit.frame, id, [&visit.way.way_out; 2], None)
-                        || self.are_held_up(&visit.frame, id, &visit.way.way_out));
+                    && self.is_open(&visit.frame, id, [&visit.way.way_out; 2], None);
                 if is_open {
                     visit.stage = Stage::Out(0.0);
                     visit.waited_s = 0.0;

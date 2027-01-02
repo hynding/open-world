@@ -85,6 +85,9 @@ pub struct SignalSite {
     /// From which of its streets cars turn left from a lane of their own, across others who come
     /// the other way.
     pub lefts: [bool; 2],
+    /// From which of them so many wait for it now that they get their arrow. The stage for those
+    /// of the other goes to the rest of their street instead.
+    pub called: [bool; 2],
     /// Whether the main street is a greater road than the one across it.
     pub is_greater: bool,
     /// How far along its main street it is, from anywhere that is the same for all of them, in
@@ -240,9 +243,30 @@ impl Signals {
         }
     }
 
-    /// The stage of a junction. One that goes over to another plan holds the main street's green
-    /// until that street has it under the new plan too, so that no light jumps.
+    /// The stage of a junction, where an arrow nobody waits for has gone to the rest of its street.
     fn stage(&self, rules: &TrafficRules, site: &SignalSite, seconds: f64) -> Stage {
+        let stage = self.planned(rules, site, seconds);
+        let is_called = site.called.get(usize::from(stage.group)) == Some(&true);
+        if !stage.is_for_lefts || is_called {
+            return stage;
+        }
+        let next = self.planned(rules, site, seconds + stage.left_s + 1e-6);
+        Stage {
+            group: stage.group,
+            is_for_lefts: false,
+            left_s: stage.left_s + next.left_s,
+        }
+    }
+
+    /// The street whose turn for an arrow it is by the plan, whether anybody waits for it or not.
+    pub fn arrow_turn(&self, rules: &TrafficRules, site: &SignalSite, seconds: f64) -> Option<u8> {
+        let stage = self.planned(rules, site, seconds);
+        stage.is_for_lefts.then_some(stage.group)
+    }
+
+    /// The stage of a junction by its plan. One that goes over to another plan holds the main street's green
+    /// until that street has it under the new plan too, so that no light jumps.
+    fn planned(&self, rules: &TrafficRules, site: &SignalSite, seconds: f64) -> Stage {
         let now = Round::of(rules, site, self.plan.unwrap_or_default());
         let Some((before, since_s)) = self.before.filter(|(_, since_s)| seconds >= *since_s) else {
             return now.at(seconds);
@@ -373,6 +397,7 @@ mod tests {
             for along_m in [0.0, 130.0, 420.0, 777.0] {
                 sites.push(SignalSite {
                     lefts,
+                    called: lefts,
                     is_greater: along_m > 200.0,
                     along_m,
                     own: along_m / 1_000.0,
@@ -409,6 +434,34 @@ mod tests {
                 assert_eq!((green[2] > 0, green[3] > 0), (has_arrow(0), has_arrow(1)));
                 assert!(!site.is_greater || green[0] > green[1]);
             }
+        }
+    }
+
+    #[test]
+    fn an_arrow_nobody_waits_for_goes_to_the_rest_of_the_street() {
+        let (rules, signals) = (TrafficRules::default(), run_by(SignalPlan::Busy));
+        for site in sites() {
+            let none = SignalSite {
+                called: [false; 2],
+                ..site
+            };
+            let mut took_over = 0;
+            for tenth in 0..3_000 {
+                let seconds = f64::from(tenth) * 0.1;
+                let (with, without) = (
+                    shown(&signals, &site, seconds),
+                    shown(&signals, &none, seconds),
+                );
+                assert_eq!(without[2..], [Lamp::Red; 2]);
+                let Some(street) = signals.arrow_turn(&rules, &site, seconds) else {
+                    assert_eq!(with[..2], without[..2], "at {seconds} s");
+                    continue;
+                };
+                // Green at once and until their own stage is over.
+                assert_eq!(without[usize::from(street)], Lamp::Green, "at {seconds} s");
+                took_over += 1;
+            }
+            assert_eq!(took_over > 0, site.lefts.contains(&true));
         }
     }
 

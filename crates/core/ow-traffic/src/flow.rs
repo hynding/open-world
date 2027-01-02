@@ -64,7 +64,7 @@ rule_struct! {
         /// The time traffic lights take to come round again when few are out, in seconds.
         light_cycle_s: 50.0,
         /// How much longer it is during the day, and how much in the rush, as a multiple.
-        lights_day_times: 1.3,
+        lights_day_times: 1.0,
         /// See [`TrafficRules::lights_day_times`].
         lights_rush_times: 1.7,
         /// How long those who turn left from a lane of their own have a green arrow during the
@@ -72,6 +72,9 @@ rule_struct! {
         arrow_day_s: 6.0,
         /// The same in the rush.
         arrow_rush_s: 9.0,
+        /// How many have to wait for that, or the light stays as it is and they turn in a gap. A
+        /// player who waits there is enough.
+        arrow_from_cars: 2.0,
         /// The share of the time for driving on that the main street of a junction has where it
         /// is a greater road than the one across, 0 to 1.
         lights_main_share: 0.56,

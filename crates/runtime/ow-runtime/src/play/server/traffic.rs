@@ -2379,12 +2379,13 @@ impl Traffic {
         }
         let on_lane = |lane: (TileId, usize)| on_lane.get(&lane).into_iter().flatten().copied();
         let backing = self.ways_in();
-        let now = self.lights_at(seconds);
         let players: Vec<(DVec3, f64)> = in_the_way
             .iter()
             .filter(|thing| thing.driven)
             .map(|thing| (thing.place.to_ecef(), thing.speed_m_s))
             .collect();
+        self.call_arrows(seconds, &players);
+        let now = self.lights_at(seconds);
         // Where each car goes next, for those near the end of a lane that
         // do not know yet.
         for index in 0..self.cars.len() {
