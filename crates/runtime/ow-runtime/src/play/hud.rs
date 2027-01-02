@@ -1099,24 +1099,36 @@ impl Hud {
         window_px: (f32, f32),
         scale: f32,
     ) {
-        for smaller in SMALLER {
+        // Last in shorter lines too, as beside a button at the edge.
+        let mut last = None;
+        for (shorter, smaller) in (SMALLER.map(|smaller| (1.0, smaller)).into_iter()).chain(
+            SMALLER
+                .map(|smaller| (smaller, smaller))
+                .into_iter()
+                .skip(1),
+        ) {
             let mut tried = widgets.clone();
-            if Self::lay_beside(&mut tried, buttons, window_px, (scale, smaller))
-                || smaller == SMALLER[SMALLER.len() - 1]
-            {
+            if Self::lay_beside(&mut tried, buttons, window_px, (scale, smaller, shorter)) {
                 *widgets = tried;
                 return;
             }
+            if shorter >= 1.0 {
+                last = Some(tried);
+            }
+        }
+        if let Some(tried) = last {
+            *widgets = tried;
         }
     }
 
     /// Lays what is in the lower middle as [`Hud::clear_buttons`] says, with its words at a
-    /// share of their size, and says whether there was room for all of it.
+    /// share of their size and in lines that may be a share as long, and says whether there was
+    /// room for all of it.
     fn lay_beside(
         widgets: &mut Vec<PlacedWidget>,
         buttons: &[[f32; 4]],
         (wide_px, high_px): (f32, f32),
-        (scale, smaller): (f32, f32),
+        (scale, smaller, shorter): (f32, f32, f32),
     ) -> bool {
         let (mut lower, others): (Vec<_>, Vec<_>) = std::mem::take(widgets)
             .into_iter()
@@ -1179,11 +1191,10 @@ impl Hud {
                 .fold(wide_px - MARGIN_PX, f32::min);
             (from_px, to_px)
         };
-        // In a narrow window the words make do with what there is beside the map, and smaller
-        // ones with less, as beside a button at the edge too.
+        // In a narrow window the words make do with what there is beside the map.
         let least_px = map
             .map_or(LEAST_BESIDE_PX, |(right_px, _)| {
-                (wide_px - right_px - BESIDE_MAP_PX - MARGIN_PX) * smaller
+                (wide_px - right_px - BESIDE_MAP_PX - MARGIN_PX) * shorter
             })
             .clamp(LEAST_ROOM_PX, LEAST_BESIDE_PX);
         let highest_px = map.map_or(high_px * 0.5, |_| HIGH_MAP_TOP_PX.min(high_px * 0.5));
@@ -1340,9 +1351,11 @@ impl Hud {
                 Some((top_px, ends_px)) => {
                     if *y > top_px - 2.0 * SPEED_OVER_MAP_PX && *y < top_px {
                         *y = ends_px + BESIDE_MAP_PX * 0.5;
-                        // There it ends before the buttons of the lower right.
+                        // There it ends before the buttons of the lower right, and a smaller
+                        // line meets fewer.
+                        let low_px = line_px * LEAST_BESIDE_BUTTONS * LEAST_BESIDE_BUTTONS;
                         let before_px = (buttons.iter())
-                            .filter(|[_, top, _, bottom]| *top < *y + line_px && *bottom > *y)
+                            .filter(|[_, top, _, bottom]| *top < *y + low_px && *bottom > *y)
                             .map(|[left, ..]| left - BESIDE_MAP_PX - *x)
                             .fold(long_px, f32::min);
                         *size_px *= (before_px / long_px.max(1.0)).clamp(LEAST_SHRUNK, 1.0);
