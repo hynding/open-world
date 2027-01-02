@@ -10,7 +10,7 @@ use ow_port_render::MeshData;
 
 /// What the seats and the lining of cars are covered with, as linear red, green and blue.
 /// Nothing within has the coat of the paint outside, so none is opaque to it.
-const COVERS: [[f32; 4]; 4] = [
+pub(super) const COVERS: [[f32; 4]; 4] = [
     [0.035, 0.035, 0.038, 0.0],
     [0.085, 0.08, 0.078, 0.0],
     [0.2, 0.15, 0.1, 0.0],
@@ -18,8 +18,8 @@ const COVERS: [[f32; 4]; 4] = [
 ];
 /// The deck under the windows and the dashboard, the lining of the roof, and the wheel.
 const DECK: [f32; 4] = [0.016, 0.016, 0.018, 0.0];
-const DASHBOARD: [f32; 4] = [0.03, 0.03, 0.033, 0.0];
-const LINING: [f32; 4] = [0.28, 0.27, 0.25, 0.0];
+pub(super) const DASHBOARD: [f32; 4] = [0.03, 0.03, 0.033, 0.0];
+pub(super) const LINING: [f32; 4] = [0.28, 0.27, 0.25, 0.0];
 const WHEEL: [f32; 4] = [0.018, 0.018, 0.02, 0.0];
 
 /// How far behind the front of the roof the backs of the front seats are, and how far behind
@@ -29,8 +29,8 @@ const BENCH_BEHIND_M: f32 = 0.95;
 /// How far from the middle the two front seats are, as a share of half the width.
 const SEAT_OUT: f32 = 0.43;
 /// How wide and thick the back of a seat is, and the rest for a head on it, in metres.
-const SEAT_M: (f32, f32) = (0.46, 0.13);
-const REST_M: Vec3 = Vec3::new(0.25, 0.16, 0.09);
+pub(super) const SEAT_M: (f32, f32) = (0.46, 0.13);
+pub(super) const REST_M: Vec3 = Vec3::new(0.25, 0.16, 0.09);
 /// The edge of something padded, seen from behind: how far right and up each corner is, as shares
 /// of half its width and height; and how far its edges turn in, in metres.
 const PADDED: [(f32, f32); 6] = [
@@ -97,7 +97,7 @@ impl Inside {
 
 /// Adds something padded about a middle, so wide, high and thick: narrower at its top, and with
 /// its edges turned in all round.
-fn push_padded(mesh: &mut MeshData, middle: Vec3, size: Vec3, color: [f32; 4]) {
+pub(super) fn push_padded(mesh: &mut MeshData, middle: Vec3, size: Vec3, color: [f32; 4]) {
     let half = size * 0.5;
     // Round the edge from the lower right, and the same a little in, on the front and the back.
     let ring = |share: f32, z: f32| {
@@ -233,15 +233,7 @@ pub(crate) fn push_inside(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f
         DASHBOARD,
     );
     let middle = Vec3::new(x, top + 0.07, inside.z(seats) - WHEEL_BEFORE_M);
-    let (lean_sin, lean_cos) = WHEEL_LEANS_RAD.sin_cos();
-    let on_rim = |number: u32| {
-        let turn = number as f32 / WHEEL_SIDES as f32 * std::f32::consts::TAU;
-        let (across, up) = (turn.cos() * WHEEL_M, turn.sin() * WHEEL_M);
-        middle + Vec3::new(across, up * lean_cos, -up * lean_sin)
-    };
-    for number in 0..WHEEL_SIDES {
-        push_line(mesh, RIM_M, (on_rim(number), on_rim(number + 1)), WHEEL);
-    }
+    push_steering(mesh, middle, WHEEL_M);
     // The mirror on the windscreen.
     push_box(
         mesh,
@@ -249,6 +241,19 @@ pub(crate) fn push_inside(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f
         Vec3::new(0.22, 0.06, 0.03),
         WHEEL,
     );
+}
+
+/// Adds a wheel to steer by about its middle, so many metres from there to its rim.
+pub(super) fn push_steering(mesh: &mut MeshData, middle: Vec3, radius: f32) {
+    let (lean_sin, lean_cos) = WHEEL_LEANS_RAD.sin_cos();
+    let on_rim = |number: u32| {
+        let turn = number as f32 / WHEEL_SIDES as f32 * std::f32::consts::TAU;
+        let (across, up) = (turn.cos() * radius, turn.sin() * radius);
+        middle + Vec3::new(across, up * lean_cos, -up * lean_sin)
+    };
+    for number in 0..WHEEL_SIDES {
+        push_line(mesh, RIM_M, (on_rim(number), on_rim(number + 1)), WHEEL);
+    }
 }
 
 /// Where somebody [`DRIVER_M`] tall who sits with their hands before them is in a car so many
