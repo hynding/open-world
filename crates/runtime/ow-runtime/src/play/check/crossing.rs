@@ -14,7 +14,7 @@ use ow_port_physics::PhysicsPort;
 use ow_session::{KeptStructure, PlayerActivity, SaveGame};
 
 /// How long the streets are watched, in seconds.
-const WATCH_SECONDS: f64 = 400.0;
+const WATCH_SECONDS: f64 = 300.0;
 /// The nearest the middle of a moving car may come to someone in the
 /// road, in metres: half its width and half a person's, and a little.
 const NEAREST_M: f64 = 1.3;

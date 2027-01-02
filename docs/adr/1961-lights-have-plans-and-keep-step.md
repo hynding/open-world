@@ -21,7 +21,10 @@ main street met red by chance, and those who turn left had nothing but gaps.
   street, which has green earlier. Arrows in every round cost 3 to 10 % of the cars that got over the
   junctions in all nine timings that were tried downtown. Who waits is known to the server that runs
   the traffic there, so near a border between two servers an arrow may differ.
-- There are three plans by how many cars are out at that hour: 50 s without arrows, 65 s, and 85 s.
+- There are three plans by how many cars are out at that hour: 50 s without arrows, 55 s with
+  them and 65 s with longer ones. Longer rounds did not carry more: at twice the usual traffic 65 s
+  let 3 % fewer over than 50 s, and at three times 65 and 85 s were no better than 50 s within the
+  error. Shorter ones would leave people too little time to walk where both streets have an arrow.
   A junction goes over to another plan by holding the main street's green until that street has it
   under the new one, so no light jumps.
 - In step: half a round later for every stretch that is driven in half a round, by how far along the

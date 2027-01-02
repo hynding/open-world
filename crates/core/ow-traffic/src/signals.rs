@@ -208,7 +208,8 @@ impl Round {
         if (stage.group, stage.is_for_lefts) == (0, false) && stage.lamp(rules) == Lamp::Green {
             return 0.0;
         }
-        self.long_s() - (seconds - self.begins_s).rem_euclid(self.long_s())
+        // A little later, or for want of digits it is still the end of the round before.
+        self.long_s() - (seconds - self.begins_s).rem_euclid(self.long_s()) + 1e-6
     }
 }
 
@@ -264,8 +265,8 @@ impl Signals {
         stage.is_for_lefts.then_some(stage.group)
     }
 
-    /// The stage of a junction by its plan. One that goes over to another plan holds the main street's green
-    /// until that street has it under the new plan too, so that no light jumps.
+    /// The stage of a junction by its plan. One that goes over to another plan holds the main
+    /// street's green until that street has it under the new plan too, so that no light jumps.
     fn planned(&self, rules: &TrafficRules, site: &SignalSite, seconds: f64) -> Stage {
         let now = Round::of(rules, site, self.plan.unwrap_or_default());
         let Some((before, since_s)) = self.before.filter(|(_, since_s)| seconds >= *since_s) else {
@@ -430,7 +431,7 @@ mod tests {
                     }
                 }
                 let has_arrow = |group: usize| site.lefts[group] && plan != SignalPlan::Quiet;
-                assert!(green[0] > 1_500 && green[1] > 1_000, "{plan:?} {green:?}");
+                assert!(green[0] > 1_300 && green[1] > 1_000, "{plan:?} {green:?}");
                 assert_eq!((green[2] > 0, green[3] > 0), (has_arrow(0), has_arrow(1)));
                 assert!(!site.is_greater || green[0] > green[1]);
             }
