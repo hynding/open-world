@@ -2,30 +2,34 @@
 
 use crate::models::{
     airfield, apron_things, at_the_curb, attire, autumn_scares, back_of_shop, backyard, ball_games,
-    balls, bank_and_desk, bar_doors, bar_rooms, bar_shelves, beach_service, beauty_rooms,
-    building_site, burial_ground, burrows, bushes, camera_things, car_lots, ceiling_lamps,
-    ceiling_things, child_rooms, children, church_rooms, civic, class_rooms, clinic_rooms,
-    clothes_islands, crew_rooms, crops, decor, deliveries, desk_things, desk_tops, dockside,
-    dog_park, down_the_drain, dress, driveway, dwelling, eating_places, evening_things, exercise,
-    farm_market, farm_things, feast, field_sports, filling_station, film_sets, finer_islands,
-    fixtures, flat_halls, flower_beds, food, food_carts, food_islands, for_small_ones, fountains,
-    freeway_side, front_yard, gadgets, game_rooms, garage_hooks, garage_walls, gates, gear,
-    guest_pieces, hall_giants, hall_more, hall_pieces, hall_seats, hall_shows, hall_work, harbor,
-    hedges, home, home_pieces, home_rooms, hospital_door, hotel_rooms, house, house_corners,
-    house_machines, house_parts, kerb, kitchens_for_many, laid_tables, larder, large_yard,
-    leaves_and_spikes, left_lying, leisure, library_rooms, living, loading, lounging, machines,
-    monuments, more_seats, museum_rooms, music, old_times, on_the_bar, other_islands, outdoors,
-    pantry, park_games, park_houses, parkland, party_things, pastimes, patio, pavement, pier,
-    pilots_signs, play, play_ground, pool_side, porch, public, quayside, roadworks, roof_and_front,
-    roof_life, roof_lights, roof_machines, rooms, rooms_bath, rooms_play, rooms_show, rooms_work,
-    rubbish, sand, sand_play, school_yard, sculptures, services, serving, shed, shelf, shelf_food,
-    shelf_goods, shiphouse, shop_doors, shop_food, shop_walls, shore_finds, sidewalk, signals,
-    signs_rules, signs_warn, signs_ways, site_kit, skate_park, small_goods, smallcraft,
-    special_shops, sport_islands, stable_things, stage_things, statues_beasts, statues_people,
+    balls, bank_and_desk, bar_doors, bar_rooms, bar_shelves, beach_more, beach_service,
+    beauty_rooms, before_house, builders_yard, building_site, burial_ground, burrows, bushes,
+    camera_things, canyon_finds, car_lots, ceiling_lamps, ceiling_things, child_rooms, children,
+    church_rooms, city_gates, civic, class_rooms, clinic_rooms, clothes_islands, court_things,
+    crew_rooms, crops, decor, deliveries, desk_things, desk_tops, dockside, dog_park,
+    down_the_drain, dress, driveway, dwelling, eating_places, evening_things, exercise, fair_rides,
+    farm_market, farm_things, feast, field_sports, filling_station, film_sets, film_town,
+    film_work, finer_islands, fixtures, flat_halls, flower_beds, food, food_carts, food_islands,
+    for_small_ones, fountains, freeway_side, front_yard, gadgets, game_rooms, garage_hooks,
+    garage_walls, gates, gear, golf_things, great_signs, grown_rows, guest_pieces, hall_giants,
+    hall_more, hall_pieces, hall_seats, hall_shows, hall_work, harbor, hedges, hill_plants,
+    hill_walks, hill_watch, hilltops, home, home_pieces, home_rooms, hospital_door, hotel_rooms,
+    house, house_corners, house_machines, house_parts, kerb, kitchens_for_many, laid_tables,
+    larder, large_yard, leaves_and_spikes, left_lying, leisure, library_rooms, living, loading,
+    lounging, machines, monuments, more_seats, museum_rooms, music, old_times, on_the_bar,
+    other_islands, outdoors, pantry, park_games, park_houses, parkland, party_things, pastimes,
+    patio, pavement, pier, pilots_signs, play, play_ground, play_pieces, pool_side, porch,
+    port_yard, public, quayside, rail_yard, roadworks, roof_and_front, roof_life, roof_lights,
+    roof_machines, rooms, rooms_bath, rooms_play, rooms_show, rooms_work, rubbish, sand, sand_play,
+    school_yard, sculptures, services, serving, shed, shelf, shelf_food, shelf_goods, shiphouse,
+    shop_doors, shop_food, shop_walls, shore_finds, sidewalk, signals, signs_rules, signs_warn,
+    signs_ways, site_kit, skate_park, slope_roads, small_goods, smallcraft, special_shops,
+    sport_islands, stable_things, stage_things, statues_beasts, statues_people, still_garden,
     strand, street, street_lives, street_posts, street_pots, street_seats, street_set, substation,
     sweets_and_drinks, table_tops, tools, trade, trade_carts, trail_things, training_rooms,
     utility_rooms, walls_and_gates, wear, wild_ground, wild_homes, wilds, winter_holidays,
-    workshop, workshop_kit, worktop, world_feasts, world_food, yard, yard_islands, young_trees,
+    works_yard, workshop, workshop_kit, worktop, world_feasts, world_food, yard, yard_animals,
+    yard_islands, yard_play, yard_pretty, yard_rest, yard_water, yard_work, young_trees,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -4296,6 +4300,481 @@ props! {
     PaintingByTheWindow "painting-by-the-window" (1.1, 1.61, 0.599) home_pieces::painting_by_the_window;
     /// Bottles and glasses held on a wall.
     WineAndGlassesOnAWall "wine-and-glasses-on-a-wall" (0.9, 0.7, 0.314) home_pieces::wine_and_glasses_on_a_wall;
+    // The tenth library.
+    /// A wall of wire cages full of rock.
+    CagesOfRock "cages-of-rock" (3.08, 1.62, 0.798) slope_roads::cages_of_rock;
+    /// A wall of crossed beams that holds a slope.
+    TimberCribWall "timber-crib-wall" (3.0, 1.84, 1.15) slope_roads::timber_crib_wall;
+    /// A net of steel that catches falling rocks.
+    RockFallNet "rock-fall-net" (4.62, 2.61, 1.42) slope_roads::rock_fall_net;
+    /// Three white posts at the edge of a road.
+    WhiteRoadPosts "white-road-posts" (2.85, 0.95, 0.254) slope_roads::white_road_posts;
+    /// A sign that warns of falling rocks.
+    FallingRocksSign "falling-rocks-sign" (1.06, 2.88, 0.18) slope_roads::falling_rocks_sign;
+    /// Sandbags that lead rain past a house.
+    SandbagChannel "sandbag-channel" (1.84, 0.53, 3.62) slope_roads::sandbag_channel;
+    /// A slope under a blue sheet and sandbags.
+    CoveredSlope "covered-slope" (3.27, 1.41, 3.0) slope_roads::covered_slope;
+    /// A ribbed pipe that brings water down.
+    PipeDownASlope "pipe-down-a-slope" (1.21, 2.2, 3.94) slope_roads::pipe_down_a_slope;
+    /// Steps cut into a slope, held by logs.
+    UphillStepsOfLogs "uphill-steps-of-logs" (1.78, 2.14, 2.72) slope_roads::uphill_steps_of_logs;
+    /// A large green tank of water on a hill.
+    TankOnAHill "tank-on-a-hill" (6.2, 4.3, 6.31) hill_watch::tank_on_a_hill;
+    /// A high hut to watch for fires from.
+    FireLookout "fire-lookout" (4.6, 9.03, 4.6) hill_watch::fire_lookout;
+    /// A siren that warns a whole canyon.
+    SirenOnAPole "siren-on-a-pole" (1.37, 6.91, 1.29) hill_watch::siren_on_a_pole;
+    /// A sign that shows the way out in a fire.
+    WayOutInAFireSign "way-out-in-a-fire-sign" (0.96, 2.5, 0.092) hill_watch::way_out_in_a_fire_sign;
+    /// A red box with spades and beaters.
+    BoxOfFireTools "box-of-fire-tools" (1.54, 2.06, 0.586) hill_watch::box_of_fire_tools;
+    /// An open tank that helicopters fill up from.
+    TankForHelicopters "tank-for-helicopters" (6.99, 1.36, 5.31) hill_watch::tank_for_helicopters;
+    /// Dry bushes cut and heaped up.
+    HeapOfCutBrush "heap-of-cut-brush" (2.07, 0.961, 2.15) hill_watch::heap_of_cut_brush;
+    /// A machine that turns branches into chips.
+    WoodChipper "wood-chipper" (1.5, 2.61, 3.91) hill_watch::wood_chipper;
+    /// A tall mast with aerials and a red lamp.
+    RadioMast "radio-mast" (1.62, 11.6, 1.6) hilltops::radio_mast;
+    /// A small hut with dishes and a fence.
+    HutForAMast "hut-for-a-mast" (3.2, 3.56, 2.6) hilltops::hut_for_a_mast;
+    /// Instruments that measure the weather.
+    WeatherStation "weather-station" (1.35, 3.05, 1.34) hilltops::weather_station;
+    /// A nodding pump over an oil well.
+    OilPump "oil-pump" (1.98, 3.99, 6.17) hilltops::oil_pump;
+    /// Valves on top of an oil well.
+    WellHead "well-head" (1.48, 1.96, 1.3) hilltops::well_head;
+    /// A large solar panel that turns to the sun.
+    SunFollowingPanels "sun-following-panels" (3.96, 3.44, 1.98) hilltops::sun_following_panels;
+    /// A wind turbine for one house.
+    SmallWindTurbine "small-wind-turbine" (2.63, 7.28, 2.05) hilltops::small_wind_turbine;
+    /// A heap of stones with a mark of the height.
+    StoneOfTheSummit "stone-of-the-summit" (1.48, 1.59, 1.59) hilltops::stone_of_the_summit;
+    /// A small round house to watch the stars from.
+    DomeForStars "dome-for-stars" (4.0, 4.2, 4.2) hilltops::dome_for_stars;
+    /// A flat rock with holes worn by grinding acorns.
+    StoneWithGrindingHoles "stone-with-grinding-holes" (2.82, 0.761, 2.57) canyon_finds::stone_with_grinding_holes;
+    /// A trickle of water that falls over rocks.
+    WaterOverRocks "water-over-rocks" (3.62, 2.67, 3.61) canyon_finds::water_over_rocks;
+    /// A sign that says to look out for snakes.
+    SnakeWarningSign "snake-warning-sign" (0.56, 1.61, 0.122) canyon_finds::snake_warning_sign;
+    /// A sign that says what to do about big cats.
+    BigCatSign "big-cat-sign" (1.15, 1.93, 0.3) canyon_finds::big_cat_sign;
+    /// A hole in a bank where coyotes live.
+    CoyoteDen "coyote-den" (2.46, 1.06, 3.02) canyon_finds::coyote_den;
+    /// A bleached skull with antlers on a stone.
+    BleachedSkull "bleached-skull" (0.919, 1.23, 0.708) canyon_finds::bleached_skull;
+    /// A black tree that a fire left.
+    BurntTree "burnt-tree" (1.88, 3.9, 2.18) canyon_finds::burnt_tree;
+    /// A bent tree with a swing on a rope.
+    RopeSwingTree "rope-swing-tree" (4.29, 4.42, 1.81) canyon_finds::rope_swing_tree;
+    /// A fallen oak that one can walk over a stream on.
+    FallenOakOverAStream "fallen-oak-over-a-stream" (5.26, 1.64, 2.97) canyon_finds::fallen_oak_over_a_stream;
+    /// Tall yellow mustard in flower.
+    WildMustard "wild-mustard" (1.58, 1.49, 1.7) hill_plants::wild_mustard;
+    /// Blue lupins in a patch.
+    BlueLupins "blue-lupins" (1.39, 0.814, 1.38) hill_plants::blue_lupins;
+    /// A bush of orange monkey flowers.
+    StickyMonkeyFlowers "sticky-monkey-flowers" (1.12, 0.783, 1.07) hill_plants::sticky_monkey_flowers;
+    /// A toyon bush heavy with red berries.
+    ToyonWithBerries "toyon-with-berries" (1.77, 2.12, 1.7) hill_plants::toyon_with_berries;
+    /// Buckwheat with round heads of dry flowers.
+    WildBuckwheat "wild-buckwheat" (1.23, 0.743, 1.25) hill_plants::wild_buckwheat;
+    /// A grey green bush of the dry hills.
+    CoyoteBrush "coyote-brush" (1.8, 1.28, 1.61) hill_plants::coyote_brush;
+    /// Tall golden grass of summer.
+    TallDryGrass "tall-dry-grass" (1.59, 1.17, 1.63) hill_plants::tall_dry_grass;
+    /// A vine with spiny fruit that climbs a dead bush.
+    WildCucumberVine "wild-cucumber-vine" (1.54, 1.2, 1.7) hill_plants::wild_cucumber_vine;
+    /// A young oak in a guard tube.
+    OakSeedlingInATube "oak-seedling-in-a-tube" (0.8, 1.23, 0.8) hill_plants::oak_seedling_in_a_tube;
+    /// A narrow bridge of logs with a rail.
+    BridgeOfLogs "bridge-of-logs" (1.4, 1.5, 4.2) hill_walks::bridge_of_logs;
+    /// A box on a post with a book to sign.
+    BoxWithAVisitorsBook "box-with-a-visitors-book" (0.56, 1.63, 0.403) hill_walks::box_with_a_visitors_book;
+    /// A large pair of glasses to look at the view with.
+    LookerForACoin "looker-for-a-coin" (0.6, 1.61, 0.648) hill_walks::looker_for_a_coin;
+    /// Steps of rough stone up a bank.
+    StepsOfRoughStone "steps-of-rough-stone" (2.17, 1.35, 2.13) hill_walks::steps_of_rough_stone;
+    /// A great boulder with chalk marks and a mat.
+    BoulderWithChalkMarks "boulder-with-chalk-marks" (3.3, 2.42, 3.37) hill_walks::boulder_with_chalk_marks;
+    /// A ramp of boards for mountain bikes.
+    JumpForMountainBikes "jump-for-mountain-bikes" (1.71, 0.925, 4.51) hill_walks::jump_for_mountain_bikes;
+    /// A steel gate across a fire road.
+    CanyonGate "canyon-gate" (4.28, 1.35, 0.27) hill_walks::canyon_gate;
+    /// Flat stones to rest on round a cold fire.
+    RestingStones "resting-stones" (2.96, 0.489, 2.9) hill_walks::resting_stones;
+    /// A bronze model of the hills on a stone.
+    MapCastInBronze "map-cast-in-bronze" (1.21, 0.995, 0.917) hill_walks::map_cast_in_bronze;
+    /// A low fountain of tiles in the form of a star.
+    TiledStarFountain "tiled-star-fountain" (2.2, 1.35, 2.2) court_things::tiled_star_fountain;
+    /// A bench of plaster and painted tiles.
+    TiledBench "tiled-bench" (2.06, 1.45, 0.72) court_things::tiled_bench;
+    /// A great clay jar with a plant that hangs over.
+    GreatOilJar "great-oil-jar" (1.4, 1.43, 1.32) court_things::great_oil_jar;
+    /// Pots of flowers on three steps.
+    FlowerPotsOnStairs "flower-pots-on-stairs" (1.6, 1.2, 1.03) court_things::flower_pots_on_stairs;
+    /// A tree of iron with candles in glasses.
+    IronCandleTree "iron-candle-tree" (0.976, 1.58, 0.978) court_things::iron_candle_tree;
+    /// An arch of plaster under bougainvillea.
+    ArchOfPaperFlowers "arch-of-paper-flowers" (2.44, 3.27, 0.85) court_things::arch_of_paper_flowers;
+    /// An old well with a wheel and a bucket.
+    WellWithAWheel "well-with-a-wheel" (1.56, 2.53, 1.56) court_things::well_with_a_wheel;
+    /// A long table laid under a roof of vines.
+    LongTableUnderVines "long-table-under-vines" (3.57, 2.76, 2.87) court_things::long_table_under_vines;
+    /// A lemon tree in a large blue pot.
+    LemonInABluePot "lemon-in-a-blue-pot" (1.12, 2.17, 1.13) court_things::lemon_in_a_blue_pot;
+    /// A large corner sofa with a low table.
+    CornerSofaOutdoors "corner-sofa-outdoors" (2.52, 0.83, 2.1) yard_rest::corner_sofa_outdoors;
+    /// A low table with a fire in its middle.
+    TableWithAFlame "table-with-a-flame" (1.5, 0.82, 0.95) yard_rest::table_with_a_flame;
+    /// A bench that goes right round a tree.
+    BenchRoundATree "bench-round-a-tree" (2.88, 4.32, 2.8) yard_rest::bench_round_a_tree;
+    /// Two rocking chairs and a small table.
+    PairOfRockers "pair-of-rockers" (2.01, 1.24, 1.05) yard_rest::pair_of_rockers;
+    /// A chair of cloth that hangs on a frame.
+    HangingChairOnAFrame "hanging-chair-on-a-frame" (1.48, 2.12, 1.56) yard_rest::hanging_chair_on_a_frame;
+    /// A wide bed that hangs from a wooden frame.
+    BedThatSwings "bed-that-swings" (2.6, 2.36, 1.34) yard_rest::bed_that_swings;
+    /// A small iron table with two folding chairs.
+    CafePair "cafe-pair" (1.86, 0.988, 0.64) yard_rest::cafe_pair;
+    /// A round seat of stone round a fire bowl.
+    SunkenSeats "sunken-seats" (4.16, 0.8, 3.73) yard_rest::sunken_seats;
+    /// A wide net to lie on over a wooden frame.
+    LoungeNetInAFrame "lounge-net-in-a-frame" (2.36, 0.54, 2.26) yard_rest::lounge_net_in_a_frame;
+    /// A wall of slate that water runs down.
+    WallOfRunningWater "wall-of-running-water" (1.5, 2.09, 0.7) yard_water::wall_of_running_water;
+    /// Water that wells out of stacked slate.
+    FountainOfStackedSlate "fountain-of-stacked-slate" (1.5, 1.29, 1.47) yard_water::fountain_of_stacked_slate;
+    /// A round tub of cold water with steps.
+    SmallColdPool "small-cold-pool" (1.8, 1.47, 2.25) yard_water::small_cold_pool;
+    /// A slide of air and water for a yard.
+    WaterSlideOfAir "water-slide-of-air" (2.35, 3.13, 3.63) yard_water::water_slide_of_air;
+    /// Rings that spray water on a soft floor.
+    GroundThatSprays "ground-that-sprays" (3.0, 1.52, 3.0) yard_water::ground_that_sprays;
+    /// A bamboo that fills with water and tips over.
+    BambooThatTips "bamboo-that-tips" (1.36, 1.16, 1.7) yard_water::bamboo_that_tips;
+    /// A small pond with lilies and a stone frog.
+    PondWithFrogs "pond-with-frogs" (2.74, 1.02, 2.02) yard_water::pond_with_frogs;
+    /// A roller with the cover of a pool.
+    RollerForAPoolCover "roller-for-a-pool-cover" (3.17, 0.837, 0.86) yard_water::roller_for_a_pool_cover;
+    /// The rails one climbs out of a pool by.
+    LadderAndRailOfAPool "ladder-and-rail-of-a-pool" (1.84, 0.916, 0.911) yard_water::ladder_and_rail_of_a_pool;
+    /// A barrow full of soil with a spade in it.
+    BarrowOfSoil "barrow-of-soil" (0.72, 1.46, 1.97) yard_work::barrow_of_soil;
+    /// A drum on a frame that turns compost.
+    BarrelThatTurnsCompost "barrel-that-turns-compost" (1.1, 1.25, 0.797) yard_work::barrel_that_turns_compost;
+    /// Clay pots stacked and tipped over.
+    HeapOfClayPots "heap-of-clay-pots" (0.96, 0.64, 0.755) yard_work::heap_of_clay_pots;
+    /// A small mower that mows by itself, in its dock.
+    MowerThatMowsAlone "mower-that-mows-alone" (0.62, 0.38, 1.06) yard_work::mower_that_mows_alone;
+    /// A heap of leaves with a rake in it.
+    RakeInTheLeaves "rake-in-the-leaves" (1.9, 1.36, 1.81) yard_work::rake_in_the_leaves;
+    /// A garden hose left in rings on the grass.
+    HoseInAHeap "hose-in-a-heap" (1.36, 0.1, 1.22) yard_work::hose_in_a_heap;
+    /// Berry bushes under a net on hoops.
+    BerriesUnderANet "berries-under-a-net" (1.41, 1.16, 2.0) yard_work::berries_under_a_net;
+    /// A sieve on legs over a heap of fine soil.
+    SieveAndScreenedSoil "sieve-and-screened-soil" (1.2, 1.03, 1.37) yard_work::sieve_and_screened_soil;
+    /// A block with an axe in it and split wood.
+    BlockAndAxe "block-and-axe" (1.41, 0.992, 1.17) yard_work::block_and_axe;
+    /// A small wooden castle for children.
+    CastleOfBoards "castle-of-boards" (2.58, 2.8, 2.59) yard_play::castle_of_boards;
+    /// A wire between two posts with a seat to ride on.
+    WireToRideOn "wire-to-ride-on" (1.49, 2.72, 6.33) yard_play::wire_to_ride_on;
+    /// A strap between two posts to balance on.
+    StrapToWalkOn "strap-to-walk-on" (1.0, 1.5, 4.72) yard_play::strap_to_walk_on;
+    /// A small kitchen for mud pies.
+    KitchenForMud "kitchen-for-mud" (1.25, 1.2, 0.531) yard_play::kitchen_for_mud;
+    /// A small green with a hole and a flag.
+    GreenToPuttOn "green-to-putt-on" (2.46, 1.32, 3.35) yard_play::green_to_putt_on;
+    /// A table with water, wheels and cups.
+    TableForWaterPlay "table-for-water-play" (1.1, 1.25, 0.72) yard_play::table_for_water_play;
+    /// Two small goals with a ball between them.
+    RowOfLittleGoals "row-of-little-goals" (1.25, 0.829, 4.05) yard_play::row_of_little_goals;
+    /// Poles under climbing beans with a way in.
+    TentOfBeans "tent-of-beans" (2.06, 2.22, 1.85) yard_play::tent_of_beans;
+    /// A playhouse with a porch and window boxes.
+    PlayhouseWithAPorch "playhouse-with-a-porch" (2.02, 1.96, 2.15) yard_play::playhouse_with_a_porch;
+    /// Chimes that hang from a tall iron hook.
+    ChimesOnAHook "chimes-on-a-hook" (0.508, 1.96, 0.16) yard_pretty::chimes_on_a_hook;
+    /// A ball of blue glass on a pillar.
+    BallOfBlueGlass "ball-of-blue-glass" (0.735, 1.14, 0.468) yard_pretty::ball_of_blue_glass;
+    /// Bright pinwheels that turn in the wind.
+    RowOfPinwheels "row-of-pinwheels" (1.5, 0.973, 0.231) yard_pretty::row_of_pinwheels;
+    /// A bear cut out of a trunk with a saw.
+    BearCutWithASaw "bear-cut-with-a-saw" (0.678, 1.3, 0.675) yard_pretty::bear_cut_with_a_saw;
+    /// A tall rooster made of scrap metal.
+    RoosterOfScrap "rooster-of-scrap" (0.4, 1.32, 1.24) yard_pretty::rooster_of_scrap;
+    /// An old wagon wheel among flowers.
+    WheelOfAnOldWagon "wheel-of-an-old-wagon" (1.52, 1.19, 0.431) yard_pretty::wheel_of_an_old_wagon;
+    /// An old rowing boat planted with flowers.
+    BoatFullOfFlowers "boat-full-of-flowers" (1.53, 0.859, 2.62) yard_pretty::boat_full_of_flowers;
+    /// An old bath on feet planted with flowers.
+    BathFullOfFlowers "bath-full-of-flowers" (0.78, 0.961, 1.5) yard_pretty::bath_full_of_flowers;
+    /// An old painted bicycle with baskets of flowers.
+    BicycleWithFlowers "bicycle-with-flowers" (0.533, 1.16, 1.79) yard_pretty::bicycle_with_flowers;
+    /// A tall red gate of two posts and two beams.
+    RedWoodenGate "red-wooden-gate" (4.03, 3.35, 0.48) still_garden::red_wooden_gate;
+    /// A red bridge bent like a bow.
+    BridgeLikeABow "bridge-like-a-bow" (1.34, 1.51, 3.46) still_garden::bridge_like_a_bow;
+    /// Gravel raked in lines round three stones.
+    GardenOfRakedGravel "garden-of-raked-gravel" (3.3, 0.716, 2.4) still_garden::garden_of_raked_gravel;
+    /// A small stone tower with five roofs.
+    TowerOfStoneRoofs "tower-of-stone-roofs" (1.07, 2.4, 0.938) still_garden::tower_of_stone_roofs;
+    /// A large calm face cut in stone.
+    CalmStoneFace "calm-stone-face" (0.993, 1.67, 0.78) still_garden::calm_stone_face;
+    /// Three round cushions of moss and ferns.
+    BallsOfMoss "balls-of-moss" (1.42, 0.468, 0.86) still_garden::balls_of_moss;
+    /// A small open house for tea.
+    TeaHouse "tea-house" (4.64, 3.05, 4.64) still_garden::tea_house;
+    /// A round stone table with drum stools.
+    SeatByAStoneTable "seat-by-a-stone-table" (2.24, 0.763, 2.24) still_garden::seat_by_a_stone_table;
+    /// A young willow with boughs to the ground.
+    CurtainOfWillow "curtain-of-willow" (3.28, 3.36, 3.02) still_garden::curtain_of_willow;
+    /// A bed of gravel with cactus of three kinds.
+    BedOfCactusAndGravel "bed-of-cactus-and-gravel" (2.4, 1.47, 1.6) before_house::bed_of_cactus_and_gravel;
+    /// A boulder with soft grasses round it.
+    BoulderAndGrasses "boulder-and-grasses" (2.23, 0.95, 1.68) before_house::boulder_and_grasses;
+    /// A sign on the grass that says to vote.
+    SignThatSaysVote "sign-that-says-vote" (0.62, 0.9, 0.021) before_house::sign_that_says_vote;
+    /// A sign that is proud of a graduate.
+    SignForAGraduate "sign-for-a-graduate" (0.997, 1.69, 0.213) before_house::sign_for_a_graduate;
+    /// A small sign that says the house has an alarm.
+    SignOfAnAlarmFirm "sign-of-an-alarm-firm" (0.448, 0.78, 0.244) before_house::sign_of_an_alarm_firm;
+    /// Roses inside a low white fence.
+    RosesInALittleFence "roses-in-a-little-fence" (1.25, 0.799, 1.26) before_house::roses_in_a_little_fence;
+    /// Stones that children painted, in a row.
+    PaintedStonesInARow "painted-stones-in-a-row" (1.38, 0.14, 0.198) before_house::painted_stones_in_a_row;
+    /// A plaster goose in a coat and bonnet.
+    GooseInABonnet "goose-in-a-bonnet" (0.46, 0.779, 0.6) before_house::goose_in_a_bonnet;
+    /// Three round planters, one on another.
+    PlanterInThreeRounds "planter-in-three-rounds" (1.48, 1.08, 1.47) before_house::planter_in_three_rounds;
+    /// A small pen with a shed and two goats.
+    PenWithGoats "pen-with-goats" (3.29, 1.15, 2.49) yard_animals::pen_with_goats;
+    /// A low run with a hut and a tortoise.
+    RunForATortoise "run-for-a-tortoise" (1.96, 0.55, 1.46) yard_animals::run_for_a_tortoise;
+    /// A tall cage in a garden full of small birds.
+    HouseOfBirds "house-of-birds" (1.9, 2.72, 1.9) yard_animals::house_of_birds;
+    /// A small open stable with a pony.
+    StallForAPony "stall-for-a-pony" (2.6, 2.2, 2.3) yard_animals::stall_for_a_pony;
+    /// A run of wire with shelves for cats.
+    CatsInARun "cats-in-a-run" (1.67, 1.86, 1.07) yard_animals::cats_in_a_run;
+    /// A pond with a duck house on a raft.
+    HutOnADuckPond "hut-on-a-duck-pond" (3.55, 0.972, 2.87) yard_animals::hut_on_a_duck_pond;
+    /// Trays one on another where worms make soil.
+    BoxOfWorms "box-of-worms" (0.765, 0.885, 0.68) yard_animals::box_of_worms;
+    /// A small cart that a large dog pulls.
+    HitchedDogCart "hitched-dog-cart" (0.82, 0.825, 2.12) yard_animals::hitched_dog_cart;
+    /// A doughnut as large as a car on a pole.
+    GiantDoughnut "giant-doughnut" (3.3, 5.33, 1.09) great_signs::giant_doughnut;
+    /// A hot dog as long as a car on two legs.
+    GiantHotDog "giant-hot-dog" (4.96, 3.44, 1.21) great_signs::giant_hot_dog;
+    /// An ice cream taller than a door.
+    GiantIceCream "giant-ice-cream" (1.56, 3.75, 1.56) great_signs::giant_ice_cream;
+    /// A sign of a bowling alley with a great pin.
+    ArrowAndBowlingPin "arrow-and-bowling-pin" (2.9, 5.63, 0.68) great_signs::arrow_and_bowling_pin;
+    /// A tall sign of an old motel.
+    MotelSign "motel-sign" (2.5, 7.0, 0.6) great_signs::motel_sign;
+    /// A diner's sign with a boomerang and a star.
+    SpaceAgeDinerSign "space-age-diner-sign" (3.6, 6.63, 1.21) great_signs::space_age_diner_sign;
+    /// A cowboy boot as tall as a room.
+    GiantBoot "giant-boot" (1.5, 3.0, 2.8) great_signs::giant_boot;
+    /// A sign with a star for a car wash.
+    CarWashStarSign "car-wash-star-sign" (3.05, 6.8, 0.44) great_signs::car_wash_star_sign;
+    /// A painted surfer as tall as a house.
+    GiantSurfer "giant-surfer" (2.69, 4.76, 3.3) great_signs::giant_surfer;
+    /// A pink star set in dark stone in the pavement.
+    StarInThePavement "star-in-the-pavement" (1.0, 0.045, 1.0) film_town::star_in_the_pavement;
+    /// A slab with the hands and shoes of a star.
+    HandsInCement "hands-in-cement" (1.1, 0.062, 1.1) film_town::hands_in_cement;
+    /// A great reel of film in bronze.
+    ReelOfFilmInBronze "reel-of-film-in-bronze" (2.97, 2.47, 0.9) film_town::reel_of_film_in_bronze;
+    /// A gilded figure on a black stone.
+    GoldenWinner "golden-winner" (1.11, 3.92, 1.0) film_town::golden_winner;
+    /// A small round box where film tickets are sold.
+    BoxForTickets "box-for-tickets" (2.08, 2.8, 2.09) film_town::box_for_tickets;
+    /// Three lit frames with bills of films.
+    BillsOfComingFilms "bills-of-coming-films" (3.2, 2.3, 0.177) film_town::bills_of_coming_films;
+    /// A great lamp on a cart that sweeps the sky.
+    LampThatSweepsTheSky "lamp-that-sweeps-the-sky" (1.87, 2.56, 3.11) film_work::lamp_that_sweeps_the_sky;
+    /// A yellow sign that shows a film crew the way.
+    SignForAFilmCrew "sign-for-a-film-crew" (0.62, 1.51, 0.45) film_work::sign_for_a_film_crew;
+    /// A water tower over a film studio.
+    TowerOfWaterForAStudio "tower-of-water-for-a-studio" (3.2, 8.82, 3.17) film_work::tower_of_water_for_a_studio;
+    /// Three canvas chairs for a crew.
+    RowOfCanvasChairs "row-of-canvas-chairs" (2.35, 1.25, 0.715) film_work::row_of_canvas_chairs;
+    /// A painted gate with curved roofs and dragons.
+    GateOfDragons "gate-of-dragons" (6.4, 5.09, 1.8) city_gates::gate_of_dragons;
+    /// Red lanterns on lines from a pole.
+    PoleOfRedLanterns "pole-of-red-lanterns" (2.53, 4.12, 2.53) city_gates::pole_of_red_lanterns;
+    /// A noodle stand with a cloth over its counter.
+    ShopFrontWithCurtains "shop-front-with-curtains" (2.8, 2.5, 2.01) city_gates::shop_front_with_curtains;
+    /// An old mission bell on a bent iron post.
+    BellOnABentPost "bell-on-a-bent-post" (1.16, 3.55, 0.6) city_gates::bell_on_a_bent_post;
+    /// A piece of wall painted with birds and suns.
+    WallOfPaintedBirds "wall-of-painted-birds" (3.6, 2.44, 0.246) city_gates::wall_of_painted_birds;
+    /// A stall hung with paper stars and animals.
+    StallOfPaperStars "stall-of-paper-stars" (2.7, 2.45, 1.69) city_gates::stall_of_paper_stars;
+    /// A stone lion that guards a door, on a drum.
+    LionOnADrum "lion-on-a-drum" (0.8, 1.68, 1.14) city_gates::lion_on_a_drum;
+    /// A green stand with papers in many tongues.
+    NewsstandOfTheWorld "newsstand-of-the-world" (3.2, 2.65, 1.51) city_gates::newsstand_of_the_world;
+    /// A round picture of a sun in small stones.
+    PavingWithASun "paving-with-a-sun" (3.0, 0.078, 2.98) city_gates::paving_with_a_sun;
+    /// A buffer where the track ends.
+    EndOfTheLine "end-of-the-line" (2.3, 1.32, 3.49) rail_yard::end_of_the_line;
+    /// A signal with a red and a green lamp over a track.
+    SignalOfARailway "signal-of-a-railway" (1.12, 5.02, 1.07) rail_yard::signal_of_a_railway;
+    /// A lever that moves the rails of a switch.
+    LeverOfASwitch "lever-of-a-switch" (1.75, 1.64, 0.26) rail_yard::lever_of_a_switch;
+    /// A small cart on rails that two people pump.
+    CartWithAPumpHandle "cart-with-a-pump-handle" (2.3, 1.76, 3.0) rail_yard::cart_with_a_pump_handle;
+    /// Old sleepers stacked crosswise.
+    SleepersInAStack "sleepers-in-a-stack" (2.45, 0.95, 2.3) rail_yard::sleepers_in_a_stack;
+    /// Rusty rails stacked on beams.
+    RailsInAStack "rails-in-a-stack" (1.7, 0.66, 4.6) rail_yard::rails_in_a_stack;
+    /// Spare wheels of wagons on a piece of track.
+    WheelsOfAWagon "wheels-of-a-wagon" (2.3, 1.22, 3.4) rail_yard::wheels_of_a_wagon;
+    /// A railway wagon for goods, left on a siding.
+    WagonForGoods "wagon-for-goods" (2.89, 3.87, 9.1) rail_yard::wagon_for_goods;
+    /// A small hut by the track with a stove pipe.
+    HutOfASignalman "hut-of-a-signalman" (3.0, 3.28, 3.0) rail_yard::hut_of_a_signalman;
+    /// A great round tank with stairs round it.
+    RoundTankWithStairs "round-tank-with-stairs" (6.67, 4.45, 7.44) works_yard::round_tank_with_stairs;
+    /// Two tall silos with a ladder and a bridge.
+    TwoTallSilos "two-tall-silos" (4.74, 8.12, 2.44) works_yard::two_tall_silos;
+    /// Pipes of many colours on a tall rack.
+    RackOfPipes "rack-of-pipes" (2.04, 3.74, 5.4) works_yard::rack_of_pipes;
+    /// A tall round chimney of brick.
+    ChimneyOfBrick "chimney-of-brick" (1.9, 8.6, 1.92) works_yard::chimney_of_brick;
+    /// A belt that pours gravel on a heap.
+    BeltAndHeap "belt-and-heap" (3.8, 2.67, 7.05) works_yard::belt_and_heap;
+    /// Rusty scrap in a great heap.
+    HeapOfScrap "heap-of-scrap" (4.41, 2.35, 4.25) works_yard::heap_of_scrap;
+    /// Old cars pressed flat and stacked.
+    CarsPressedFlat "cars-pressed-flat" (2.3, 1.73, 4.48) works_yard::cars_pressed_flat;
+    /// Heavy rolls of sheet steel on beams.
+    RollsOfSteel "rolls-of-steel" (1.21, 2.25, 3.48) works_yard::rolls_of_steel;
+    /// Two white tanks in cages on pallets.
+    CubesOfLiquid "cubes-of-liquid" (2.3, 1.2, 1.13) works_yard::cubes_of_liquid;
+    /// Three sea containers, one on another.
+    TowerOfContainers "tower-of-containers" (2.51, 7.76, 6.11) port_yard::tower_of_containers;
+    /// A sea container on a trailer without its truck.
+    ContainerOnWheels "container-on-wheels" (2.45, 3.74, 6.7) port_yard::container_on_wheels;
+    /// A heavy truck with an arm for containers.
+    TruckThatLiftsContainers "truck-that-lifts-containers" (5.6, 4.91, 6.95) port_yard::truck_that_lifts_containers;
+    /// A tall funnel that fills trucks with grain.
+    HopperForGrain "hopper-for-grain" (3.1, 5.55, 3.12) port_yard::hopper_for_grain;
+    /// Planks in bundles with straps.
+    BundlesOfPlanks "bundles-of-planks" (2.37, 1.61, 3.6) port_yard::bundles_of_planks;
+    /// The steel frame that cranes lift containers with.
+    SpreaderInItsStand "spreader-in-its-stand" (2.5, 2.19, 5.9) port_yard::spreader_in_its_stand;
+    /// Ropes of ships as thick as arms, in coils.
+    RopesAsThickAsArms "ropes-as-thick-as-arms" (2.24, 0.493, 1.68) port_yard::ropes_as_thick_as_arms;
+    /// A tall mast with a ring of lamps.
+    LampMastOfAPort "lamp-mast-of-a-port" (2.09, 9.66, 2.09) port_yard::lamp_mast_of_a_port;
+    /// A hut of a container with a window and a stair.
+    MooringHandsHut "mooring-hands-hut" (4.2, 3.05, 2.98) port_yard::mooring_hands_hut;
+    /// A pump on a trailer that pushes concrete up.
+    PumpForConcrete "pump-for-concrete" (2.51, 1.44, 4.41) builders_yard::pump_for_concrete;
+    /// Yellow boards held up to pour a wall.
+    ShuttersForConcrete "shutters-for-concrete" (3.1, 2.7, 1.95) builders_yard::shutters_for_concrete;
+    /// A tall cage of steel bars for a pillar.
+    CageOfSteelBars "cage-of-steel-bars" (1.0, 3.43, 1.0) builders_yard::cage_of_steel_bars;
+    /// A wall of bricks that is half built, with a line.
+    WallHalfBuilt "wall-half-built" (2.96, 1.1, 1.0) builders_yard::wall_half_built;
+    /// Steel walls that keep a trench open.
+    BoxThatHoldsATrench "box-that-holds-a-trench" (2.8, 2.6, 3.0) builders_yard::box_that_holds_a_trench;
+    /// An instrument on three legs that measures land.
+    GlassThatMeasures "glass-that-measures" (1.17, 1.71, 0.795) builders_yard::glass_that_measures;
+    /// A welding set with two bottles on a cart.
+    WelderAndBottles "welder-and-bottles" (1.25, 1.41, 1.08) builders_yard::welder_and_bottles;
+    /// New doors and windows that lean on a frame.
+    DoorsAndWindowsWaiting "doors-and-windows-waiting" (2.3, 2.07, 1.2) builders_yard::doors_and_windows_waiting;
+    /// Planks over a ditch with rails on both sides.
+    BridgeOfPlanks "bridge-of-planks" (1.9, 1.2, 2.8) builders_yard::bridge_of_planks;
+    /// Young trees in pots, in two rows.
+    PottedTreesInRows "potted-trees-in-rows" (1.75, 1.76, 3.1) grown_rows::potted_trees_in_rows;
+    /// A long tunnel of clear film over young plants.
+    TunnelOfFilm "tunnel-of-film" (3.06, 2.13, 5.57) grown_rows::tunnel_of_film;
+    /// A roof of dark cloth over rows of plants.
+    HouseOfShadeCloth "house-of-shade-cloth" (3.89, 2.44, 4.0) grown_rows::house_of_shade_cloth;
+    /// Long tables of trays with seedlings.
+    TablesOfSeedlings "tables-of-seedlings" (2.6, 0.93, 2.9) grown_rows::tables_of_seedlings;
+    /// Wooden crates full of oranges under a ladder.
+    CratesOfOranges "crates-of-oranges" (1.53, 2.01, 1.56) grown_rows::crates_of_oranges;
+    /// A great reel of hose that waters fields.
+    ReelOfWaterHose "reel-of-water-hose" (1.85, 2.59, 5.13) grown_rows::reel_of_water_hose;
+    /// Three bays of blocks with bark, sand and stone.
+    BaysOfMulch "bays-of-mulch" (5.47, 1.3, 2.71) grown_rows::bays_of_mulch;
+    /// A tall cart with shelves of flowers.
+    CartWithPlants "cart-with-plants" (1.26, 1.93, 0.792) grown_rows::cart_with_plants;
+    /// A wide round swing of net for lying in.
+    BasketSwing "basket-swing" (3.6, 2.48, 1.99) play_pieces::basket_swing;
+    /// A wooden ship to climb, with a mast and a slide.
+    ShipToClimb "ship-to-climb" (5.23, 3.7, 1.69) play_pieces::ship_to_climb;
+    /// Coloured pipes that sound when they are struck.
+    PipesThatSing "pipes-that-sing" (2.26, 1.9, 0.196) play_pieces::pipes_that_sing;
+    /// Two horns that carry a whisper across a lawn.
+    TubeToTalkThrough "tube-to-talk-through" (2.76, 1.31, 0.568) play_pieces::tube_to_talk_through;
+    /// A hand pump with a run of water to play in.
+    PumpAndWaterRun "pump-and-water-run" (4.17, 1.12, 1.36) play_pieces::pump_and_water_run;
+    /// A stone tortoise as large as a table.
+    TortoiseToClimb "tortoise-to-climb" (1.44, 0.72, 1.79) play_pieces::tortoise_to_climb;
+    /// Spring mushrooms to hop across.
+    MushroomsToHopOn "mushrooms-to-hop-on" (2.76, 0.73, 0.946) play_pieces::mushrooms_to_hop_on;
+    /// A rocket of bars to climb up inside.
+    RocketToClimb "rocket-to-climb" (2.8, 4.51, 2.8) play_pieces::rocket_to_climb;
+    /// Three bright sails that shade a play yard.
+    SailsOverTheSand "sails-over-the-sand" (3.94, 3.3, 3.54) play_pieces::sails_over_the_sand;
+    /// A tower with a bell to ring with a mallet.
+    RingTheBellTower "ring-the-bell-tower" (1.57, 5.35, 1.05) fair_rides::ring_the_bell_tower;
+    /// Great cups that spin on a round floor.
+    CupsThatSpin "cups-that-spin" (4.8, 1.1, 4.8) fair_rides::cups_that_spin;
+    /// A small carousel with horses on bars.
+    SmallCarousel "small-carousel" (4.89, 4.5, 4.9) fair_rides::small_carousel;
+    /// A swing boat with seats at both ends.
+    BoatThatSwingsHigh "boat-that-swings-high" (4.96, 4.12, 2.7) fair_rides::boat_that_swings_high;
+    /// A crooked mirror in a bright frame.
+    MirrorThatBendsYou "mirror-that-bends-you" (1.7, 2.53, 1.0) fair_rides::mirror_that_bends_you;
+    /// A small hut that sells tickets for the fair.
+    HutWithStripedRoof "hut-with-striped-roof" (2.35, 3.6, 2.16) fair_rides::hut_with_striped_roof;
+    /// A round trough of yellow ducks to hook.
+    DucksToHook "ducks-to-hook" (2.6, 3.0, 2.6) fair_rides::ducks_to_hook;
+    /// A tower with a slide that winds round it.
+    SlideRoundATower "slide-round-a-tower" (3.06, 6.7, 2.95) fair_rides::slide_round_a_tower;
+    /// A round tent with stars and a glass ball.
+    TentOfAFortuneTeller "tent-of-a-fortune-teller" (2.84, 3.38, 2.92) fair_rides::tent_of_a_fortune_teller;
+    /// A mermaid built of sand with shells.
+    MermaidOfSand "mermaid-of-sand" (2.2, 0.502, 3.07) beach_more::mermaid_of_sand;
+    /// A red beach quad with a board on a rack.
+    QuadOfTheLifeguards "quad-of-the-lifeguards" (1.39, 2.1, 1.99) beach_more::quad_of_the_lifeguards;
+    /// The boards and the sign of a surf school.
+    BoardsAndAChalkSign "boards-and-a-chalk-sign" (2.7, 2.32, 1.34) beach_more::boards_and_a_chalk_sign;
+    /// A metal detector, a small spade and a find.
+    FinderOfLostCoins "finder-of-lost-coins" (0.98, 0.864, 1.27) beach_more::finder_of_lost_coins;
+    /// A hut that someone built of driftwood.
+    HutOfDriftwood "hut-of-driftwood" (2.37, 2.22, 2.42) beach_more::hut_of_driftwood;
+    /// A water bike on a trailer for the sand.
+    WaterBikeOnItsTrailer "water-bike-on-its-trailer" (1.37, 1.2, 2.96) beach_more::water_bike_on_its_trailer;
+    /// A curved kite on the sand with its board.
+    KiteAndItsBoard "kite-and-its-board" (3.37, 1.43, 2.02) beach_more::kite_and_its_board;
+    /// Washed up kelp with bulbs and a crate.
+    HeapOfSeaweed "heap-of-seaweed" (1.8, 0.418, 1.8) beach_more::heap_of_seaweed;
+    /// A tee with a map of the hole and a ball washer.
+    FirstTee "first-tee" (2.75, 1.45, 2.0) golf_things::first_tee;
+    /// A sand bunker with its rake.
+    SandAndARake "sand-and-a-rake" (3.8, 0.315, 3.74) golf_things::sand_and_a_rake;
+    /// Two mats with baskets of balls to practise on.
+    MatsToPractiseOn "mats-to-practise-on" (3.4, 1.05, 1.65) golf_things::mats_to_practise_on;
+    /// A net to drive golf balls into.
+    NetToDriveInto "net-to-drive-into" (2.87, 2.57, 3.03) golf_things::net_to_drive_into;
+    /// A golf bag that stands on two legs.
+    BagOnItsLegs "bag-on-its-legs" (0.558, 1.35, 0.866) golf_things::bag_on_its_legs;
+    /// A hole of small golf with a windmill.
+    SmallWindmillHole "small-windmill-hole" (1.5, 2.04, 4.0) golf_things::small_windmill_hole;
 }
 
 impl Prop {

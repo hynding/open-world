@@ -13,7 +13,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 28;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 54;
 /// The bit of a building's style, as written, that says that its courts follow.
 const WITH_COURTS: u8 = 128;
 /// The bit that says that what it stands on does, after them.
