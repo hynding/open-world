@@ -10,13 +10,17 @@ use ow_destruction::{CarFireRules, Flaming};
 use ow_entity::World;
 use ow_flight::{HelicopterMake, PlaneMake};
 use ow_geo::Geodetic;
-use ow_math::{DVec3, Transform};
+use ow_math::{DVec3, Quat, Transform};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId};
 use ow_sound::NoiseKind;
 
 /// How deep the middle of a boat is when nothing of it is to be seen any more, in metres.
 const GONE_DEPTH_M: f64 = 2.2;
+/// How deep one lies that has taken in water, in metres, and how far over, to the stern and to
+/// one side, in radians.
+const LIES_LOW_M: f64 = 0.55;
+const LIES_LOW_RAD: (f32, f32) = (0.1, 0.2);
 /// How far under the sea something that is no boat has to be for the sea to put it out, in
 /// metres.
 const PUT_OUT_DEPTH_M: f64 = 0.4;
@@ -163,6 +167,13 @@ impl PlayServer {
         }
     }
 
+    /// Has one that was put out as a boat which took in water lie low.
+    pub(in crate::play::server) fn swamp_craft(&mut self, index: usize) {
+        if let Some(unit) = self.crafts.get_mut(index) {
+            (unit.sunk_m, unit.lies_low) = (Some(LIES_LOW_M), true);
+        }
+    }
+
     /// Lets boats that are burnt out go down, and puts another where each was moored.
     pub(super) fn sink_burnt_boats(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let sinks_s = self.car_fires.rules.sinks_s.max(0.1);
@@ -171,7 +182,9 @@ impl PlayServer {
             let Some(deep_m) = &mut unit.sunk_m else {
                 continue;
             };
-            *deep_m += GONE_DEPTH_M * dt / sinks_s;
+            if !unit.lies_low {
+                *deep_m += GONE_DEPTH_M * dt / sinks_s;
+            }
             if *deep_m >= GONE_DEPTH_M {
                 gone = Some(index);
             } else if let Some(shown) = context.world.get_mut::<Transform>(unit.entity) {
@@ -179,6 +192,12 @@ impl PlayServer {
                 let up = ow_geo::LocalFrame::at(unit.place).up;
                 let under: DVec3 = up * *deep_m;
                 shown.translation -= under;
+                if unit.lies_low {
+                    // The water in it has run to one side and to the stern.
+                    shown.rotation = shown.rotation
+                        * Quat::from_rotation_x(LIES_LOW_RAD.0)
+                        * Quat::from_rotation_z(LIES_LOW_RAD.1);
+                }
             }
         }
         let Some(index) = gone else {

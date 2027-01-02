@@ -36,6 +36,7 @@ mod bells;
 mod bench;
 mod berths;
 mod blast;
+mod boat_tow;
 mod boots;
 mod breach;
 mod bridges;
@@ -157,6 +158,7 @@ mod trams;
 mod turns;
 mod watching;
 pub(crate) use stage::is_marker;
+pub(crate) use streets::{AskStreets, Streets};
 pub(crate) use traffic::{road_marks, round_of_tile};
 mod carpentry;
 mod detector;
@@ -173,6 +175,7 @@ mod sandcastle;
 mod set_down;
 mod sport;
 mod stations;
+mod streets;
 mod telescopes;
 mod trail;
 mod underfoot;
@@ -1615,6 +1618,8 @@ pub struct PlayServer {
     buckets: bucket::Buckets,
     /// What hangs on lines under helicopters.
     slings: sling::Slings,
+    /// The boats that are towed behind others.
+    boat_tows: Vec<boat_tow::BoatTow>,
     machines: machines::Machines,
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
@@ -2384,6 +2389,7 @@ impl PlayServer {
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             buckets: bucket::Buckets::new(bucket_rules),
             slings: sling::Slings::new(sling_rules),
+            boat_tows: Vec::new(),
             machines: machines::Machines::default(),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
@@ -4676,6 +4682,10 @@ impl PlayServer {
         if let Some(prompt) = aid.filter(|_| plays.is_none()) {
             return prompt;
         }
+        // The use key leaves a game before it takes a bicycle that lies beside the field.
+        if plays.is_some() && player.riding.is_none() {
+            return plays.unwrap_or_default();
+        }
         if let Some(prompt) = self.along_prompt(peer, player) {
             return prompt;
         }
@@ -4867,6 +4877,7 @@ impl PlayServer {
                 player.place = unit.place;
                 player.world_known = true;
                 speed = f64::from(unit.car.speed_m_s.abs());
+                player.character.exert(dt, false, &self.character_rules);
             } else if player.is_carried() {
                 // Carried by the wheel or the bus already.
                 player.world_known = true;
@@ -5853,6 +5864,8 @@ impl ServerModule for PlayServer {
             self.step_washing(dt, context);
             self.step_skateboards(context);
             self.ram_piles(dt, context);
+            self.step_boat_tows(dt, context);
+            self.tell_streets(context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
             self.step_along(&inputs, context);

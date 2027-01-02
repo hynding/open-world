@@ -6,6 +6,10 @@ use std::f64::consts::SQRT_2;
 
 /// Points nearer than this are one junction, in metres.
 const JOIN_WITHIN_M: f64 = 1.5;
+/// How far from a place a way to it may end where the road beside it joins nothing, in metres.
+const JOINS_WITHIN_M: f64 = 80.0;
+/// How much nearer roads that end before a place have to lead to it to be a way, in metres.
+const LEADS_NEARER_M: f64 = 200.0;
 /// The size of the squares used to find lines and junctions near a point,
 /// in metres.
 const CELL_M: f64 = 40.0;
@@ -356,12 +360,19 @@ impl RoadGraph {
 
     /// The junction or bend nearest a point that `travel` can leave by. Where the height of the
     /// point is known, one that is as high goes before one over or under it.
-    fn nearest(&self, point: (f64, f64), height_m: Option<f64>, travel: Travel) -> Option<u32> {
+    /// With a list that says so of each, only one of those that are `among` them.
+    fn nearest(
+        &self,
+        (point, height_m): ((f64, f64), Option<f64>),
+        travel: Travel,
+        among: Option<&[bool]>,
+    ) -> Option<u32> {
         let home = cell(point);
         let usable = |node: u32| {
-            self.links[node as usize]
-                .iter()
-                .any(|link| link.class.seconds(1.0, travel).is_some())
+            among.is_none_or(|among| among[node as usize])
+                && self.links[node as usize]
+                    .iter()
+                    .any(|link| link.class.seconds(1.0, travel).is_some())
         };
         // Look in widening rings of squares; once something is found, one
         // more ring makes sure nothing nearer was just over an edge.
@@ -418,20 +429,79 @@ impl RoadGraph {
         (to, to_m): ((f64, f64), Option<f64>),
         travel: Travel,
     ) -> Option<Route> {
+        self.leads((from, from_m), (to, to_m), travel, JOINS_WITHIN_M)
+    }
+
+    /// The same, or where the roads known end before they come to `to`, the way along them to
+    /// where they are nearest it, if that is a good deal nearer.
+    pub fn route_towards(
+        &mut self,
+        from: ((f64, f64), Option<f64>),
+        to: ((f64, f64), Option<f64>),
+        travel: Travel,
+    ) -> Option<Route> {
+        let ends_within_m = distance(from.0, to.0) - LEADS_NEARER_M;
+        self.leads(from, to, travel, ends_within_m.max(JOINS_WITHIN_M))
+    }
+
+    /// The quickest way between two places that ends no farther from `to` than `ends_within_m`.
+    fn leads(
+        &mut self,
+        (from, from_m): ((f64, f64), Option<f64>),
+        (to, to_m): ((f64, f64), Option<f64>),
+        travel: Travel,
+        ends_within_m: f64,
+    ) -> Option<Route> {
         if !self.built {
             self.build();
         }
-        let start = self.nearest(from, from_m, travel)?;
-        let goal = self.nearest(to, to_m, travel)?;
+        let start = self.nearest((from, from_m), travel, None)?;
+        let goal = self.nearest((to, to_m), travel, None)?;
         // Where the ways known stop short, one-way roads may lead nowhere:
         // a way against one is better than none.
         let with_the_traffic = travel == Travel::Drive;
-        self.quickest(start, goal, travel, with_the_traffic)
-            .or_else(|| {
-                with_the_traffic
-                    .then(|| self.quickest(start, goal, travel, false))
-                    .flatten()
-            })
+        let way = |start, goal| {
+            self.quickest(start, goal, travel, with_the_traffic)
+                .or_else(|| {
+                    with_the_traffic
+                        .then(|| self.quickest(start, goal, travel, false))
+                        .flatten()
+                })
+        };
+        way(start, goal).or_else(|| {
+            // One end is at a piece of road that joins nothing, such as the far side of a car
+            // park. It is left for the nearest that the other end can be reached from.
+            let (here, there) = (self.joined_to(start, travel), self.joined_to(goal, travel));
+            let count = |joined: &[bool]| joined.iter().filter(|it| **it).count();
+            let other = |at: (f64, f64), height_m, among: &[bool], within_m: f64| {
+                self.nearest((at, height_m), travel, Some(among))
+                    .filter(|node| distance(self.nodes[*node as usize], at) <= within_m)
+            };
+            let from_there = || way(other(from, from_m, &there, JOINS_WITHIN_M)?, goal);
+            let to_here = || way(start, other(to, to_m, &here, ends_within_m)?);
+            if count(&here) < count(&there) {
+                from_there().or_else(to_here)
+            } else {
+                to_here()
+            }
+        })
+    }
+
+    /// Which junctions and bends are joined to one by ways that `travel` can take, whichever
+    /// way the traffic goes on them.
+    fn joined_to(&self, node: u32, travel: Travel) -> Vec<bool> {
+        let mut joined = vec![false; self.nodes.len()];
+        joined[node as usize] = true;
+        let mut open = vec![node];
+        while let Some(node) = open.pop() {
+            for link in &self.links[node as usize] {
+                if link.class.seconds(1.0, travel).is_some() && !joined[link.to as usize] {
+                    joined[link.to as usize] = true;
+                    open.push(link.to);
+                }
+            }
+        }
+        joined
     }
 
     /// The quickest way from one junction to another, keeping to the way
@@ -561,6 +631,23 @@ mod tests {
                 .windows(2)
                 .all(|pair| distance(pair[0], pair[1]) <= 141.5)
         );
+    }
+
+    #[test]
+    fn a_piece_of_road_that_joins_nothing_is_left_for_the_next() {
+        let mut graph = town();
+        graph.add_way(&[(40.0, 30.0), (60.0, 30.0)], WayClass::street(5.0));
+        let (car_park, corner) = ((50.0, 32.0), (300.0, 200.0));
+        let route = graph.route(car_park, corner, Travel::Drive).unwrap();
+        assert_eq!(route.points.last(), Some(&corner));
+        let back = graph.route(corner, car_park, Travel::Drive).unwrap();
+        assert_eq!(back.points.last(), route.points.first());
+        // Towards what lies beyond the roads that are known they are kept to as far as they go.
+        graph.add_way(&[(690.0, 400.0), (710.0, 400.0)], WayClass::street(8.0));
+        let (from, to) = (((0.0, 0.0), None), ((700.0, 400.0), None));
+        assert_eq!(graph.route(from.0, to.0, Travel::Drive), None);
+        let towards = graph.route_towards(from, to, Travel::Drive).unwrap();
+        assert_eq!(towards.points.last(), Some(&(400.0, 400.0)));
     }
 
     #[test]

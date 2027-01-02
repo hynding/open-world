@@ -365,9 +365,9 @@ impl Inventory {
             .map_or(0.0, |worn| worn.guards.clamp(0.0, 1.0))
     }
 
-    /// Pays `price_cents` out of the money held.
+    /// Pays `price_cents` out of the money held. What costs nothing is for those in debt too.
     pub fn pay(&mut self, price_cents: i64) -> Result<(), InventoryError> {
-        if price_cents > self.money_cents {
+        if price_cents > self.money_cents.max(0) {
             return Err(InventoryError::CannotAfford {
                 price_cents,
                 money_cents: self.money_cents,
@@ -515,6 +515,9 @@ mod tests {
             })
         );
         assert_eq!(bag.money_cents, 50);
+        // Who owes money can still have what is free.
+        bag.money_cents = -100;
+        assert!(bag.pay(0).is_ok() && bag.pay(1).is_err());
     }
 
     #[test]

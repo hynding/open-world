@@ -1011,6 +1011,8 @@ impl MissionDraft {
                 longitude_deg: at.longitude_deg,
                 heading_deg: at.heading_deg,
                 deck_m: at.height_m,
+                lies_low: false,
+                is_towed: false,
             });
         });
         self.changed();

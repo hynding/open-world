@@ -10,6 +10,7 @@
 use super::volley::{HOURS, Lie, RAINED_OFF_MM_H, TOLD_FOR_S, dressed};
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
+use ow_agents::compass_words;
 use ow_built::{GameCourt, PavedKind, game_courts};
 use ow_character::Mode;
 use ow_entity::{Entity, World};
@@ -99,6 +100,7 @@ const KITS: [[[f32; 4]; 2]; 3] = [
     [[0.9, 0.72, 0.05, 1.0], [0.05, 0.3, 0.16, 1.0]],
     [[0.88, 0.88, 0.86, 1.0], [0.55, 0.1, 0.32, 1.0]],
 ];
+const KIT_NAMES: [[&str; 2]; 3] = [["red", "blue"], ["yellow", "green"], ["white", "purple"]];
 const KEEPERS: [[f32; 4]; 2] = [[0.9, 0.38, 0.04, 1.0], [0.2, 0.7, 0.25, 1.0]];
 const RACKETS: [[f32; 4]; 3] = [
     [0.03, 0.03, 0.04, 1.0],
@@ -867,6 +869,12 @@ fn football_prompt(game: &Football, seat: usize) -> &'static str {
     }
 }
 
+/// How far it is from a place to another, in metres, and the compass word for the way there.
+fn way_to(from: Geodetic, to: DVec3) -> (f64, &'static str) {
+    let way = LocalFrame::at(from).to_local(to);
+    (way.x.hypot(way.z), compass_words(way.x.atan2(-way.z)))
+}
+
 /// What a base is called, 1 to 3, or the plate.
 fn base_name(base: u8) -> &'static str {
     match base {
@@ -903,12 +911,14 @@ fn news_of_baseball(events: &[BaseballEvent], game: &Baseball, watch: &mut Sport
                 by,
                 strikes,
                 is_foul,
+                swung_off_s,
             } => {
                 news.calls.push((CATCHER, NoiseKind::UmpireCalls));
-                let words = if is_foul {
-                    format!("Outside the lines: strike {strikes}.")
-                } else {
-                    format!("That is strike {strikes}.")
+                let words = match swung_off_s {
+                    _ if is_foul => format!("Outside the lines: strike {strikes}."),
+                    Some(off_s) if off_s < 0.0 => format!("Too early: strike {strikes}."),
+                    Some(_) => format!("Too late: strike {strikes}."),
+                    None => format!("That is strike {strikes}."),
                 };
                 news.told.push((FIELDERS + by, words));
             }
@@ -945,22 +955,31 @@ fn news_of_baseball(events: &[BaseballEvent], game: &Baseball, watch: &mut Sport
     news
 }
 
-/// What somebody who bats is to do next.
-fn batting_prompt(game: &Baseball, seat: usize) -> String {
+/// What somebody who bats is to do next. `off` says how far a place on the field is from them,
+/// and which way.
+fn batting_prompt(
+    game: &Baseball,
+    seat: usize,
+    off: impl Fn((f64, f64)) -> (f64, &'static str),
+) -> String {
     let batter = seat.saturating_sub(FIELDERS) % BATTERS;
     match game.batting()[batter] {
         Batting::Waits => "Wait for your turn to bat. E leaves the game".to_owned(),
         Batting::Up => {
             let (at, to) = (game.players()[seat % BALL_PLAYERS].at, game.place_of(seat));
             if (at.0 - to.0).hypot(at.1 - to.1) > AT_THE_PLATE_M {
-                "You are up: go to the plate".to_owned()
+                let (away_m, way) = off(to);
+                format!("You are up: go to the plate, {away_m:.0} m to the {way}")
             } else if matches!(game.phase(), BaseballPhase::Pitched) {
                 "Q swings as it comes over the plate".to_owned()
             } else {
                 "Q swings. Watch the pitcher".to_owned()
             }
         }
-        Batting::Runs(base) => format!("Run to {}!", base_name(base)),
+        Batting::Runs(base) => {
+            let (away_m, way) = off(game.base_at(base));
+            format!("Run to {}, {away_m:.0} m to the {way}!", base_name(base))
+        }
         Batting::On(_) => "Stay on the base until the next hit".to_owned(),
     }
 }
@@ -969,8 +988,10 @@ impl PlayServer {
     /// What a player in a game is told.
     pub(super) fn sport_prompt(&self, peer: PeerId) -> Option<String> {
         let (index, seat) = self.sports.of(peer)?;
-        let game = &self.sports.playing.get(index)?.game;
-        Some(match game {
+        let one = self.sports.playing.get(index)?;
+        let here = self.players.get(&peer)?.place;
+        let off = |at: (f64, f64)| way_to(here, one.lie.place(at.0, at.1, 0.0));
+        Some(match &one.game {
             Match::Tennis(tennis) => {
                 let other = (seat + 1) % RALLIERS;
                 let doing = match tennis.phase() {
@@ -1007,20 +1028,31 @@ impl PlayServer {
                 let side = side_of(seat);
                 let goals = soccer.goals();
                 let (own, other) = (goals[side], goals[1 - side]);
+                // A ball far off on a large field is hard to see, and both goals look the same.
+                let ball = (soccer.ball().at.0, soccer.ball().at.1);
                 let doing = match (soccer.holder(), soccer.phase()) {
-                    (Some(by), _) if by == seat => "Q kicks, harder with Space",
-                    (Some(by), _) if side_of(by) == side => "Your side has the ball",
-                    (None, SoccerPhase::Still { side: whose }) if whose == side => {
-                        "Your ball: run up to it"
+                    (Some(by), _) if by == seat => {
+                        let (goal_m, to) = off(soccer.aims_at(seat));
+                        format!(
+                            "Q kicks, harder with Space. Their goal is {goal_m:.0} m to the {to}"
+                        )
                     }
-                    (None, SoccerPhase::Still { .. }) => "E leaves the game",
-                    _ => "Run up to the ball to take it",
+                    (Some(by), _) if side_of(by) == side => "Your side has the ball".to_owned(),
+                    (None, SoccerPhase::Still { side: whose }) if whose == side => {
+                        let (ball_m, to) = off(ball);
+                        format!("Your ball: run up to it, {ball_m:.0} m to the {to}")
+                    }
+                    (None, SoccerPhase::Still { .. }) => "E leaves the game".to_owned(),
+                    _ => {
+                        let (ball_m, to) = off(ball);
+                        format!("Run up to the ball to take it, {ball_m:.0} m to the {to}")
+                    }
                 };
                 format!("You {own}, them {other}. {doing}")
             }
             Match::Baseball(baseball) => {
                 let (outs, runs) = baseball.counts();
-                let doing = batting_prompt(baseball, seat);
+                let doing = batting_prompt(baseball, seat, off);
                 format!("Runs {runs}, outs {outs}. {doing}")
             }
             Match::Football(football) => {
@@ -1107,12 +1139,26 @@ impl PlayServer {
             let (entity, _) = spawn_replicated(context.world, transform, Appearance::Hidden);
             one.lent.push((peer, net_id, entity));
         }
+        let told = match &one.game {
+            Match::Soccer(soccer) => {
+                let goal = soccer.aims_at(seat);
+                let (_, to) = way_to(place, one.lie.place(goal.0, goal.1, 0.0));
+                let kit = KIT_NAMES[one.shirts as usize % KIT_NAMES.len()][side_of(seat)];
+                Some(format!(
+                    "You play with those in {kit}. Their goal is to the {to}."
+                ))
+            }
+            _ => None,
+        };
         let name = one.game.name();
         context.ports.telemetry.log(
             Severity::Info,
             "play",
             &format!("a player joined a game of {name}"),
         );
+        if let Some(words) = told {
+            self.tell_player(peer, &words, context);
+        }
         true
     }
 
