@@ -39,6 +39,7 @@ use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit, plumes_over};
 use crate::earth::flora::{KnownFineness, Land};
+use crate::earth::flyway::FlywayLayer;
 use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::garlands::GarlandLights;
@@ -46,6 +47,7 @@ use crate::earth::glow::GlowLayer;
 use crate::earth::grills;
 use crate::earth::grunion::GrunionLayer;
 use crate::earth::guide::{By, ShopSign};
+use crate::earth::hailstones::Hailstones;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
@@ -78,6 +80,7 @@ use crate::earth::run_layer::RunLayer;
 use crate::earth::runoff::{self, RunoffLayer};
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
+use crate::earth::shoals::ShoalLayer;
 use crate::earth::signals::SignalLayer;
 use crate::earth::skins::SkinLayer;
 use crate::earth::skirting::SkirtingLayer;
@@ -96,6 +99,7 @@ use crate::earth::swimmers::{Swimmers, Water};
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::tide_pools::TidePoolLife;
+use crate::earth::towers::Towers;
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
@@ -522,6 +526,9 @@ pub struct EarthViewer {
     clouds: CloudLayer,
     globe_clouds: GlobeClouds,
     rain: RainLayer,
+    /// The hail that falls, and that lies on the ground.
+    hail: RainLayer,
+    hailstones: Hailstones,
     wakes: WakeLayer,
     spouts: SpoutLayer,
     dust: DustLayer,
@@ -539,6 +546,11 @@ pub struct EarthViewer {
     seabed: SeabedLife,
     eelgrass: EelgrassLayer,
     bay: BayLife,
+    /// The birds that fly home of an evening, and the compass direction to the land.
+    flyway: FlywayLayer,
+    inland_rad: f64,
+    /// The shoals of fish at the top of the sea.
+    shoals: ShoalLayer,
     bathers: Bathers,
     swimmers: Swimmers,
     kites: KiteLayer,
@@ -546,6 +558,8 @@ pub struct EarthViewer {
     rainbow: Rainbow,
     low_deck: LowDeck,
     curtains: Curtains,
+    /// The heaped clouds in the distance.
+    towers: Towers,
     wisps: Wisps,
     bolts: Bolts,
     airliners: AirlinerLayer,
@@ -1058,6 +1072,8 @@ impl EarthViewer {
             clouds: CloudLayer::new(),
             globe_clouds: GlobeClouds::default(),
             rain: RainLayer::new(),
+            hail: RainLayer::of_hail(),
+            hailstones: Hailstones::default(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
@@ -1073,10 +1089,15 @@ impl EarthViewer {
             seabed: SeabedLife::default(),
             eelgrass: EelgrassLayer::new(config.eelgrass.clone()),
             bay: BayLife::default(),
+            flyway: FlywayLayer::default(),
+            // Weather comes off the sea.
+            inland_rad: config.climate.fronts_from_rad + std::f64::consts::PI,
+            shoals: ShoalLayer::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
             low_deck: LowDeck::off(config.climate.coast.clone()),
             curtains: Curtains::off(config.climate.coast.clone()),
+            towers: Towers::off(config.climate.coast.clone()),
             wisps: Wisps::default(),
             bolts: Bolts::default(),
             airliners: AirlinerLayer::default(),
@@ -1167,6 +1188,11 @@ impl EarthViewer {
     /// What the layer of wild plants holds.
     pub fn flora_stats(&self) -> FloraStats {
         self.flora.stats()
+    }
+
+    /// How many shoals of fish are at the top of the sea near by.
+    pub fn shoals(&self) -> usize {
+        self.shoals.count()
     }
 
     /// What is drawn of the sky and what stands in it.
@@ -2915,7 +2941,21 @@ impl EarthViewer {
         self.look_for_perchers(eye, seconds);
         self.perchers.update(context.ports, &day, seconds, &figures);
         self.pigeons.update(context.ports, &day, seconds, figures);
+        let place = Geodetic::from_ecef(eye);
+        let local_hours =
+            self.sky.time().unix_seconds / 3_600.0 + place.longitude_rad.to_degrees() / 15.0;
+        let is_evening = local_hours.rem_euclid(24.0) > 12.0;
+        let terrain = self.terrain.as_ref();
+        let ground_m =
+            terrain.and_then(|t| t.ground_height_m(place.latitude_rad, place.longitude_rad));
+        let over = (
+            ground_m.unwrap_or(self.sea_level_m).max(self.sea_level_m),
+            self.inland_rad,
+        );
+        self.flyway
+            .update(context.ports, eye, seconds, (&day, is_evening), over);
         let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("wildlife.flying_home", self.flyway.count() as f64);
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
         telemetry.gauge("wildlife.perchers", self.perchers.count() as f64);
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
@@ -4497,12 +4537,40 @@ impl ClientModule for EarthViewer {
         );
         self.curtains
             .update(context.ports, eye, world_s, weather, &light);
+        let (toward, flash) = (self.sky.toward(), self.bolts.flash());
+        self.towers.update(
+            context.ports,
+            eye,
+            world_s,
+            weather,
+            (&light, toward, flash),
+        );
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("sky.towers", self.towers.count() as f64);
+        telemetry.gauge("sky.tower_m", self.towers.tallest_m());
         let cloud = weather.map(|weather| weather.cloud_cover);
         let time = self.sky.time();
         self.wisps
             .update(context.ports, &mut self.inbox, eye, time, cloud, &light);
         let falling = weather.filter(|_| !self.in_tunnel(eye));
         self.rain.update(context.ports, eye, elapsed, falling);
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let hail = falling.map_or(0.0, |weather| weather.hail(seconds));
+        self.hail
+            .update_hail(context.ports, eye, elapsed, (hail, falling));
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let lies_m = |latitude, longitude| {
+            let ground_m = terrain?.ground_height_m(latitude, longitude)?;
+            let at = Geodetic::new(latitude, longitude, ground_m).to_ecef();
+            Some(ground_m + built.map_or(0.0, |built| built.laid_at_m(at)))
+        };
+        // Under a roof there is none on the floor.
+        let on_ground = if self.indoors(eye) { 0.0 } else { hail };
+        self.hailstones
+            .update(context.ports, eye, seconds, on_ground, &lies_m);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("sky.hail", hail);
+        telemetry.gauge("sky.hailstones", self.hailstones.count() as f64);
         self.rainbow.update(context.ports, eye, &light, weather);
         context
             .ports

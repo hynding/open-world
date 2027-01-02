@@ -1,6 +1,7 @@
 //! A flock or a pod moving together.
 
 use crate::Species;
+use crate::errand::Errand;
 use crate::species::Leaps;
 use ow_math::{DVec3, SeededRng};
 
@@ -65,6 +66,15 @@ const GRAVITY_M_S2: f64 = 9.81;
 /// it must be for that, in metres.
 const PLUNGES_EVERY_S: f64 = 28.0;
 const PLUNGES_FROM_M: f64 = 5.0;
+/// The same for any bird over a shoal of fish, and for a gull, which drops from lower.
+const SHOAL_EVERY_S: f64 = 7.0;
+const GULL_DIPS_FROM_M: f64 = 2.5;
+/// How much harder the birds over a shoal keep to it than to their ground, and the height they
+/// keep over it, in metres.
+const SHOAL_GATHERS: f64 = 4.0;
+const SHOAL_BAND_M: (f64, f64) = (3.0, 11.0);
+/// How many times as often dolphins leap beside a bow or at a shoal.
+const PLAYS: f64 = 5.0;
 /// How long a bird sits on the water after a plunge, in seconds, and how fast it goes on over
 /// the water as it falls and when it goes up again, as shares of its cruising speed.
 const SITS_S: (f64, f64) = (3.0, 7.0);
@@ -126,6 +136,8 @@ pub struct Animal {
     /// flies at and for how much longer it does, in seconds.
     pub(crate) stared_s: f64,
     pub(crate) drives: Option<(DVec3, f64)>,
+    /// Whether it stands on the ground, for a bird.
+    pub(crate) settled: bool,
 }
 
 impl Animal {
@@ -269,6 +281,8 @@ pub struct Group {
     until_wander_s: f64,
     /// Where it is off to beyond its own ground and for how much longer, in seconds.
     pub(crate) strays: Option<(DVec3, f64)>,
+    /// What it is about.
+    pub(crate) errand: Errand,
     pub(crate) rng: SeededRng,
 }
 
@@ -311,6 +325,7 @@ impl Group {
                     spent_s: 0.0,
                     stared_s: 0.0,
                     drives: None,
+                    settled: false,
                 }
             })
             .collect();
@@ -321,6 +336,7 @@ impl Group {
             bound_for: DVec3::ZERO,
             until_wander_s: 0.0,
             strays: None,
+            errand: Errand::Roams,
             rng,
         }
     }
@@ -337,11 +353,17 @@ impl Group {
         let Some(animal) = self.animals.get_mut(which) else {
             return false;
         };
-        let is_ready = self.species == Species::Pelican
-            && animal.fishing.is_none()
+        let (from_m, every_s) = match (self.species, &self.errand) {
+            (Species::Pelican, Errand::Feeds(_)) => (PLUNGES_FROM_M * 0.7, SHOAL_EVERY_S),
+            (Species::Pelican, _) => (PLUNGES_FROM_M, PLUNGES_EVERY_S),
+            (Species::Gull, Errand::Feeds(_)) => (GULL_DIPS_FROM_M, SHOAL_EVERY_S),
+            _ => return false,
+        };
+        let is_ready = animal.fishing.is_none()
+            && !animal.settled
             && animal.fright_s <= 0.0
-            && animal.position.y > PLUNGES_FROM_M;
-        if !is_ready || !self.rng.chance(dt / PLUNGES_EVERY_S) {
+            && animal.position.y > from_m;
+        if !is_ready || !self.rng.chance(dt / every_s) {
             return false;
         }
         animal.facing_rad = animal.heading_rad();
@@ -383,8 +405,22 @@ impl Group {
         let dt = dt.clamp(0.0, 0.25);
         let species = self.species;
         let cruise = species.cruise_m_s();
-        let (low, high) = species.height_band_m();
+        let (mut low, mut high) = species.height_band_m();
         let span = species.size_m().0;
+        self.stirs(dt);
+        let errand = self.errand.clone();
+        let mut gathers = GATHER_PER_S;
+        let plays = match errand {
+            Errand::Feeds(_) => {
+                if species.flies() {
+                    (low, high) = SHOAL_BAND_M;
+                }
+                gathers *= SHOAL_GATHERS;
+                PLAYS
+            }
+            Errand::Along(..) => PLAYS,
+            _ => 1.0,
+        };
 
         // The gathering point wanders over the group's range.
         self.until_wander_s -= dt;
@@ -412,6 +448,13 @@ impl Group {
         } else {
             to_go.normalize_or(DVec3::ZERO) * pace
         };
+        match &errand {
+            Errand::Goes(toward) => self.heads_off(*toward),
+            Errand::Feeds(at) | Errand::Along(at, _) | Errand::Circles(at) => {
+                self.centre = flat(*at);
+            }
+            Errand::Roams | Errand::Rests(_) => {}
+        }
 
         if species.walks() {
             self.step_on_foot(dt);
@@ -421,6 +464,16 @@ impl Group {
         let before = self.animals.clone();
         for (index, animal) in self.animals.iter_mut().enumerate() {
             if animal.fishes_on(dt, cruise) {
+                continue;
+            }
+            if let Errand::Rests(rest) = &errand
+                && animal.rests_on(dt, index, rest, cruise, &mut self.rng)
+            {
+                continue;
+            }
+            if animal.settled {
+                // It gets up in its own time.
+                animal.velocity = DVec3::ZERO;
                 continue;
             }
             let mut steer = DVec3::ZERO;
@@ -452,7 +505,7 @@ impl Group {
             // Pelicans fly in a line, each behind the next that is on the wing.
             let next = before[..index].iter().rev();
             let next = next
-                .filter(|_| species == Species::Pelican)
+                .filter(|_| species == Species::Pelican && !matches!(errand, Errand::Feeds(_)))
                 .find(|next| next.fishing.is_none());
             if let Some(next) = next {
                 let ahead = flat(next.velocity).normalize_or(DVec3::X);
@@ -462,7 +515,7 @@ impl Group {
                 steer = (place - animal.position) * LINE_PER_S
                     + (next.velocity - animal.velocity) * LINE_ALIGN_PER_S;
             } else {
-                steer += flat(self.centre - animal.position) * GATHER_PER_S;
+                steer += flat(self.centre - animal.position) * gathers;
             }
             if let Some((at, _)) = animal.drives.filter(|_| animal.fright_s <= 0.0) {
                 steer = (at - animal.position).normalize_or(DVec3::X) * (cruise * DRIVES_TURN);
@@ -495,6 +548,7 @@ impl Group {
             if steer.length() > most {
                 steer = steer.normalize_or(DVec3::ZERO) * most;
             }
+            let was_going = animal.velocity;
             let mut velocity = animal.velocity + steer * dt;
             // An animal neither stalls nor sprints: its speed stays near
             // its cruising speed.
@@ -506,6 +560,19 @@ impl Group {
                 DVec3::new(0.0, 0.0, -cruise)
             };
             animal.velocity = velocity;
+            match &errand {
+                Errand::Along(bow, goes) if animal.fright_s <= 0.0 => {
+                    animal.velocity = was_going;
+                    animal.rides_along(dt, index, (*bow, *goes));
+                    velocity = animal.velocity;
+                }
+                Errand::Circles(at) if animal.fright_s <= 0.0 => {
+                    animal.velocity = was_going;
+                    animal.goes_round(dt, index, *at, species);
+                    velocity = animal.velocity;
+                }
+                _ => {}
+            }
             let carried = if species.swims() {
                 DVec3::ZERO
             } else {
@@ -518,7 +585,8 @@ impl Group {
                 let how = species.leaps();
                 if let (Some(leap), Some(how)) = (animal.leap, how) {
                     let level = flat(animal.velocity).normalize_or(DVec3::X);
-                    animal.position += level * ((how.along_m_s - cruise) * dt);
+                    let goes_m_s = flat(velocity).length().max(cruise);
+                    animal.position += level * ((how.along_m_s - goes_m_s).max(0.0) * dt);
                     animal.velocity.y = 0.0;
                     animal.leaps_on(dt, leap, &how);
                     continue;
@@ -532,9 +600,9 @@ impl Group {
                     animal.leapt = how.filter(|_| animal.fright_s <= 0.0).is_some_and(|how| {
                         let from_m = was_m.min(high);
                         let rises_m = how.peak_m - from_m;
+                        let often = (how.chance * plays).min(how.again);
                         let is_leap =
-                            self.rng
-                                .chance(if animal.leapt { how.again } else { how.chance });
+                            (self.rng).chance(if animal.leapt { how.again } else { often });
                         animal.leap = is_leap.then_some(Leap {
                             been_s: 0.0,
                             takes_s: 2.0 * (2.0 * rises_m / GRAVITY_M_S2).sqrt(),
@@ -554,7 +622,9 @@ impl Group {
                 animal.velocity.y = 0.0;
                 if dt > 0.0 {
                     let climbs = (animal.position.y - was_m) / dt;
-                    animal.tilt_rad = climbs.atan2(cruise).clamp(-STEEPEST_RAD, STEEPEST_RAD);
+                    animal.tilt_rad = climbs
+                        .atan2(flat(velocity).length().max(cruise))
+                        .clamp(-STEEPEST_RAD, STEEPEST_RAD);
                 }
             }
         }

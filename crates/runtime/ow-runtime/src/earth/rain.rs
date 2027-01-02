@@ -4,7 +4,7 @@
 //! around the camera and fall and drift together with the wind; one that
 //! leaves at the bottom comes in again at the top, so there is no end to
 //! the rain wherever the camera goes. Heavier rain has more blocks in the
-//! same air.
+//! same air. Hail falls in the same way, faster, as white lumps.
 
 use crate::ClientPorts;
 use ow_geo::LocalFrame;
@@ -39,9 +39,21 @@ const AROUND: (i32, i32) = (1, 2);
 /// before that is moved, in metres.
 const REANCHOR_M: f64 = 2_000.0;
 
+/// How many lumps of hail a block holds, how large one is, in metres, drawn larger than it is
+/// for the same reason as a streak, and its colour.
+const LUMPS: u32 = 300;
+const LUMP_M: (f32, f32) = (0.016, 0.032);
+const LUMP_COLOR: [f32; 4] = [0.93, 0.95, 0.97, 1.0];
+/// How fast hail falls, in metres per second, and how hard it hails for each set of blocks, 0
+/// to 1.
+const HAIL_FALL_M_S: f64 = 14.0;
+const HAIL_SETS_FROM: [f64; 3] = [0.05, 0.4, 0.8];
+
 /// The rain around the camera.
 #[derive(Debug, Default)]
 pub struct RainLayer {
+    /// Whether it is hail that falls.
+    is_hail: bool,
     /// The blocks of each set, once made.
     sets: Vec<Vec<InstanceHandle>>,
     /// How many sets are shown.
@@ -59,6 +71,44 @@ fn sets_for(rain_mm_h: f64) -> usize {
         .iter()
         .filter(|from| rain_mm_h >= **from)
         .count()
+}
+
+/// One block of hail, its middle at the origin: each lump an edgy ball of eight sides.
+fn block_of_hail(seed: u64) -> MeshData {
+    let mut rng = SeededRng::new(seed);
+    let mut mesh = MeshData::default();
+    let (across, tall) = (BLOCK_M.0 as f32, BLOCK_M.1 as f32);
+    for _ in 0..LUMPS {
+        let mut place = |long: f32| (rng.next_f64() as f32 - 0.5) * long;
+        let at = [place(across), place(tall), place(across)];
+        let size_m = LUMP_M.0 + (LUMP_M.1 - LUMP_M.0) * rng.next_f64() as f32;
+        push_lump(&mut mesh, at, size_m);
+    }
+    mesh
+}
+
+/// Adds a lump of ice at a place, so large from its middle out, in metres.
+pub(super) fn push_lump(mesh: &mut MeshData, [x, y, z]: [f32; 3], size_m: f32) {
+    let first = mesh.positions.len() as u32;
+    for (right, up, back) in [
+        (0.0, 1.0, 0.0),
+        (1.0, 0.0, 0.0),
+        (0.0, 0.0, 1.0),
+        (-1.0, 0.0, 0.0),
+        (0.0, 0.0, -1.0),
+        (0.0, -1.0, 0.0),
+    ] {
+        let out = |way: f32| way * size_m;
+        mesh.positions
+            .push([x + out(right), y + out(up), z + out(back)]);
+        // Lighter than its own shape would be: light goes through it.
+        mesh.normals.push([0.0, 1.0, 0.0]);
+    }
+    for side in 0..4 {
+        let (here, next) = (first + 1 + side, first + 1 + (side + 1) % 4);
+        mesh.indices.extend([first, next, here]);
+        mesh.indices.extend([first + 5, here, next]);
+    }
 }
 
 /// One block of streaks, its middle at the origin.
@@ -92,6 +142,26 @@ impl RainLayer {
         Self::default()
     }
 
+    /// No hail yet.
+    pub fn of_hail() -> Self {
+        Self {
+            is_hail: true,
+            ..Self::default()
+        }
+    }
+
+    /// Shows hail that falls so hard, 0 to 1, as [`Self::update`] shows rain.
+    pub fn update_hail(
+        &mut self,
+        ports: &mut ClientPorts,
+        eye: DVec3,
+        elapsed_seconds: f64,
+        (hail, weather): (f64, Option<&Weather>),
+    ) {
+        let wanted = HAIL_SETS_FROM.iter().filter(|from| hail >= **from).count();
+        self.show(ports, eye, elapsed_seconds, wanted, weather);
+    }
+
     /// Shows the rain of a weather around an eye at `eye`, in Earth-centred
     /// metres, `elapsed_seconds` after the last time. No weather is no rain.
     pub fn update(
@@ -101,10 +171,22 @@ impl RainLayer {
         elapsed_seconds: f64,
         weather: Option<&Weather>,
     ) {
+        let wanted = weather.map_or(0, |weather| sets_for(weather.rain_mm_h));
+        self.show(ports, eye, elapsed_seconds, wanted, weather);
+    }
+
+    /// Shows so many sets of blocks.
+    fn show(
+        &mut self,
+        ports: &mut ClientPorts,
+        eye: DVec3,
+        elapsed_seconds: f64,
+        wanted: usize,
+        weather: Option<&Weather>,
+    ) {
         if self.failed {
             return;
         }
-        let wanted = weather.map_or(0, |weather| sets_for(weather.rain_mm_h));
         if wanted == 0 && self.shown == 0 {
             return;
         }
@@ -126,12 +208,18 @@ impl RainLayer {
         weather: Option<&Weather>,
     ) -> Result<(), RenderError> {
         while self.sets.len() < wanted {
-            let mesh = render.create_mesh(block(self.sets.len() as u64 + 1))?;
+            let seed = self.sets.len() as u64 + 1;
+            let (mesh, base_color) = if self.is_hail {
+                (block_of_hail(seed), LUMP_COLOR)
+            } else {
+                (block(seed), STREAK_COLOR)
+            };
+            let mesh = render.create_mesh(mesh)?;
             let material = render.create_material(MaterialDesc {
-                base_color: STREAK_COLOR,
+                base_color,
                 roughness: 1.0,
                 double_sided: true,
-                alpha_blend: true,
+                alpha_blend: !self.is_hail,
                 ..MaterialDesc::default()
             })?;
             let mut blocks = Vec::new();
@@ -163,7 +251,12 @@ impl RainLayer {
         };
         self.frame = Some(frame);
         let size = DVec3::new(BLOCK_M.0, BLOCK_M.1, BLOCK_M.0);
-        let velocity = DVec3::new(east_m_s, -FALL_M_S, -north_m_s);
+        let fall_m_s = if self.is_hail {
+            HAIL_FALL_M_S
+        } else {
+            FALL_M_S
+        };
+        let velocity = DVec3::new(east_m_s, -fall_m_s, -north_m_s);
         let moved = self.moved_m + velocity * elapsed_seconds.clamp(0.0, 1.0);
         self.moved_m = DVec3::new(
             moved.x.rem_euclid(size.x),
@@ -171,8 +264,8 @@ impl RainLayer {
             moved.z.rem_euclid(size.z),
         );
         // Streaks lie along the way the drops go.
-        let lean = DQuat::from_rotation_x(-(north_m_s / FALL_M_S).atan())
-            * DQuat::from_rotation_z(-(east_m_s / FALL_M_S).atan());
+        let lean = DQuat::from_rotation_x(-(north_m_s / fall_m_s).atan())
+            * DQuat::from_rotation_z(-(east_m_s / fall_m_s).atan());
         let turned = (frame.orientation() * lean).as_quat();
         let at = frame.to_local(eye);
         let nearest = |eye: f64, moved: f64, size: f64| ((eye - moved) / size).round();
@@ -248,6 +341,20 @@ mod tests {
             assert!((0.0..BLOCK_M.1).contains(&rain.moved_m.y));
         }
         assert!(!rain.failed);
+    }
+
+    #[test]
+    fn hail_falls_with_rain_and_without_it_goes() {
+        let mut ports = ClientPorts::null();
+        let mut hail = RainLayer::of_hail();
+        let eye = Geodetic::from_degrees(34.0, -118.5, 30.0).to_ecef();
+        for (much, sets) in [(0.0, 0), (0.2, 1), (1.0, 3), (0.0, 0)] {
+            hail.update_hail(&mut ports, eye, 0.1, (much, Some(&raining(12.0))));
+            assert_eq!(hail.shown, sets);
+        }
+        let mesh = block_of_hail(1);
+        assert!(mesh.validate().is_ok());
+        assert_eq!(mesh.triangle_count(), LUMPS as usize * 8);
     }
 
     #[test]

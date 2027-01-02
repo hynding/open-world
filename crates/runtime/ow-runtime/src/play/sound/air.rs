@@ -143,6 +143,8 @@ const MARVELS_ONE_IN: u64 = 7;
 /// willow do, in decibels.
 const CRACKLES_AFTER_S: f64 = 0.7;
 const WILLOW_DB: f32 = -7.0;
+/// Less hail than this is not heard, 0 to 1.
+const HAIL_FROM: f64 = 0.04;
 /// So many people near by are a crowd.
 const CROWD_FROM: usize = 4;
 /// The most fires that are heard one by one.
@@ -379,6 +381,16 @@ fn weather(scene: &SoundScene<'_>, mixer: &mut Mixer) {
                 -14.0 - UNDER_STOREY_DB * storeys as f32
             };
             around("roof", Recipe::RainOnRoof, more_db + roof_db);
+        }
+        let hail = weather.hail(scene.seconds);
+        if hail > HAIL_FROM {
+            let hail_db = times_db(hail);
+            around("hail", Recipe::Hail, hail_db + inside_db);
+            // It drums on whatever roof there is over one.
+            if matches!(shut, Shut::Vehicle | Shut::House) {
+                let under_db = if shut == Shut::Vehicle { 7.0 } else { -6.0 };
+                around("hail on the roof", Recipe::RainOnRoof, hail_db + under_db);
+            }
         }
         // Along the kerb of every street it runs to the drains.
         let in_street = shut == Shut::Out && scene.around.underfoot == Underfoot::Paving;

@@ -40,7 +40,7 @@ const VARIES: f32 = 0.12;
 const SALT: u64 = 0x7065_7263_6865;
 
 /// What one of a sort looks like, and how large it is against a pigeon.
-fn looks(sort: Percher) -> (Coat, f32) {
+pub(super) fn looks(sort: Percher) -> (Coat, f32) {
     match sort {
         Percher::Gull => (
             Coat {
