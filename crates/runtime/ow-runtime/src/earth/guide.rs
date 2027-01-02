@@ -8,7 +8,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_render::MeshData;
 use ow_routes::{RoadGraph, Travel, WayClass, search};
-use ow_session::PlayerActivity;
+use ow_session::{Appearance, PlayerActivity, StandIn};
 
 /// How far beyond the straight line between the two ends roads are taken
 /// into the search for a way, in metres.
@@ -102,6 +102,26 @@ impl By {
             activity if activity.in_vehicle() => Self::Road,
             _ => Self::Foot,
         }
+    }
+
+    /// The same for somebody who may ride along with a friend: then it is what `followed` looks
+    /// like that says how they go, which is what the camera follows.
+    pub fn with(activity: PlayerActivity, followed: &Appearance, speed_m_s: f64) -> Self {
+        let Appearance::Figure { kind, .. } = followed else {
+            return Self::of(activity, speed_m_s);
+        };
+        let steers = match kind {
+            _ if activity != PlayerActivity::Passenger => activity,
+            StandIn::Plane | StandIn::Seaplane | StandIn::Jet => PlayerActivity::Flying,
+            StandIn::Helicopter
+            | StandIn::HelicopterRunning
+            | StandIn::HeavyHelicopter
+            | StandIn::HeavyHelicopterRunning => PlayerActivity::Helicopter,
+            StandIn::Boat | StandIn::JetSki => PlayerActivity::Boating,
+            StandIn::Submersible => PlayerActivity::Submerged,
+            _ => activity,
+        };
+        Self::of(steers, speed_m_s)
     }
 }
 
@@ -490,6 +510,7 @@ impl Guide {
 mod tests {
     use super::*;
     use ow_built::{GeoPoint, LabelKind, RoadPoint};
+    use ow_session::Dents;
 
     fn here() -> Geodetic {
         Geodetic::from_degrees(34.01, -118.49, 0.0)
@@ -636,6 +657,24 @@ mod tests {
         assert!(boated.ribbon(1.0, &level).is_none());
         assert_eq!(By::of(PlayerActivity::Driving, 20.0), By::Road);
         assert_eq!(By::of(PlayerActivity::OnFoot, 1.0), By::Foot);
+    }
+
+    #[test]
+    fn who_rides_along_goes_as_their_friend_does() {
+        let looks = |kind| Appearance::Figure {
+            kind,
+            size: ow_math::Vec3::ONE,
+            ground_drop: 0.0,
+            color: [1.0; 4],
+            dents: Dents::default(),
+        };
+        let along = |kind| By::with(PlayerActivity::Passenger, &looks(kind), 0.0);
+        assert!(matches!(along(StandIn::HelicopterRunning), By::Air(_)));
+        assert!(matches!(along(StandIn::Jet), By::Air(_)));
+        assert!(matches!(along(StandIn::Boat), By::Water(_)));
+        assert_eq!(along(StandIn::Car), By::Road);
+        let stands = By::with(PlayerActivity::OnFoot, &looks(StandIn::Boat), 0.0);
+        assert_eq!(stands, By::Foot);
     }
 
     #[test]

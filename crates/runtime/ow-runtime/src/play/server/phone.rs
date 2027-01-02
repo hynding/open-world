@@ -698,6 +698,7 @@ impl PlayServer {
                 )
             })
             .zip(Some(friend_is.phone.owner.clone()));
+        let room = self.room_near(place, ROOM_M);
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -708,7 +709,12 @@ impl PlayServer {
             is_with(player, &name, context);
             return;
         }
-        player.place = place;
+        // Where the friend stood may be taken by now, as by the helicopter they sit in, which
+        // would be thrown over by whoever stood up inside it. The ground is mostly there.
+        player.place = match room {
+            Room::At(room) if apart(room, place).0 < SET_DOWN_WITHIN_M => room,
+            _ => place,
+        };
         player.phone.cab = Some(Cab::There {
             to: To::Friend(friend),
             cents: 0,

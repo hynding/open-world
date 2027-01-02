@@ -3180,6 +3180,7 @@ impl PlayServer {
         self.forget(peer);
         self.leave_props(peer);
         self.leaves_goods(&mut player, context.world);
+        self.leaves_unpaid(&mut player);
         let place = was_at.map_or_else(|| self.kept_place(&player), |(place, _)| place);
         if let Some((_, facing_rad)) = was_at {
             player.character.facing_rad = facing_rad;

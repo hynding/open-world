@@ -1745,13 +1745,14 @@ impl Hud {
             let Some((width_px, line_px)) = text_of(placed, Anchor::TopCenter) else {
                 continue;
             };
-            // Where what is at the right begins, on the line at `y`.
+            // Where what is at the right begins, on the line at `y`: the edge of the window where
+            // nothing is.
             let ends_px = |y: f32| {
                 right
                     .iter()
                     .filter(|[_, top_px, bottom_px]| y < *bottom_px && y + line_px > *top_px)
                     .map(|[left_px, ..]| left_px - BESIDE_MAP_PX)
-                    .fold(f32::INFINITY, f32::min)
+                    .fold(wide_px - MARGIN_PX, f32::min)
             };
             let y = placed.offset_px[1];
             let mut width_px = width_px;
@@ -3509,6 +3510,45 @@ mod tests {
         };
         assert!(left_px(560.0) >= MARGIN_PX);
         assert_eq!(left_px(1_280.0), 640.0);
+    }
+
+    #[test]
+    fn what_a_player_is_told_stays_in_a_tiny_window_under_a_long_task() {
+        let text = |anchor: Anchor, offset_px: [f32; 2], words: &str| PlacedWidget {
+            anchor,
+            offset_px,
+            widget: Widget::Text {
+                text: words.to_owned(),
+                size_px: 15.0,
+                color: WHITE,
+            },
+        };
+        let mut task = Vec::new();
+        for line in 0..5 {
+            let down_px = 10.0 + 20.0 * line as f32;
+            let words = "look for a boat that lies";
+            task.push(text(Anchor::TopLeft, [10.0, down_px], words));
+        }
+        for wide_px in [360.0, 420.0, 480.0, 560.0] {
+            let mut widgets = task.clone();
+            for down_px in [10.0, 38.0] {
+                let words = "12:36  partly cloudy, 23 C";
+                widgets.push(text(Anchor::TopRight, [-10.0, down_px], words));
+            }
+            let words = "Nothing called \"airport\" is near here";
+            widgets.push(Hud::told(words.to_owned()));
+            Hud::clear_task(&mut widgets, wide_px);
+            let told = widgets.last().unwrap();
+            let Widget::Text { text, size_px, .. } = &told.widget else {
+                panic!("{told:?}");
+            };
+            let from_px = wide_px * 0.5 + told.offset_px[0];
+            let ends_px = from_px + block_width_px(text, *size_px);
+            assert!(
+                from_px >= 0.0 && ends_px <= wide_px,
+                "{wide_px}: {told:?} from {from_px} to {ends_px}"
+            );
+        }
     }
 
     #[test]
