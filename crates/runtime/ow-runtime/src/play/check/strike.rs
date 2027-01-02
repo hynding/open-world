@@ -91,7 +91,7 @@ pub(super) fn nearest(session: &Session, from: &Moment, places: &[Geodetic]) -> 
 
 /// Goes at whoever is nearest and strikes at them for `seconds`, or until
 /// `done`. Returns whether it was done.
-fn strike_until(
+pub(super) fn strike_until(
     session: &mut Session,
     seconds: f64,
     done: impl Fn(&StrikeWatch) -> bool,

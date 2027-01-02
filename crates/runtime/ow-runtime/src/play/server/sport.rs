@@ -1,10 +1,10 @@
-//! The tennis courts, the baskets, the soccer fields and the diamonds of the map, the people who play there and the players who
-//! join in.
+//! The tennis courts, the baskets, the fields and the diamonds of the map, the people who play
+//! there and the players who join in.
 //!
 //! Where they are comes from the built tiles, which also draw them and make their nets solid.
-//! The games themselves are `ow_games::Tennis`, `ow_games::Basketball`, `ow_games::Soccer`
-//! and `ow_games::Baseball`,
-//! which know only their own court. This module finds the courts near players, lets some of them be in use by
+//! The games themselves are `ow_games::Tennis`, `ow_games::Basketball`, `ow_games::Soccer`,
+//! `ow_games::Football`, `ow_games::Baseball` and, where a diamond has no room for bases,
+//! `ow_games::Catch`, which know only their own court. This module finds the courts near players, lets some of them be in use by
 //! day and while it is dry, shows who plays and passes on what a player asks of the ball.
 
 use super::volley::{HOURS, Lie, RAINED_OFF_MM_H, TOLD_FOR_S, dressed};
@@ -15,9 +15,11 @@ use ow_character::Mode;
 use ow_entity::{Entity, World};
 use ow_games::{
     BALL_PLAYERS, BATTERS, Baseball, BaseballEvent, BaseballPhase, BaseballRules, Basketball,
-    BasketballRules, BatHand, Batting, FIELDERS, HoopEvent, HoopHand, HoopPhase, KICKERS, RALLIERS,
-    SHOOTERS, Soccer, SoccerEvent, SoccerHand, SoccerPhase, SoccerRules, Stroke, Tennis,
-    TennisEvent, TennisFault, TennisPhase, TennisRules, VolleyballRules, side_of,
+    BasketballRules, BatHand, Batting, CATCHERS, Catch, CatchEvent, CatchHand, CatchRules,
+    FIELDERS, Football, FootballEvent, FootballHand, FootballPhase, FootballRules, GRIDDERS,
+    HoopEvent, HoopHand, HoopPhase, KICKERS, RALLIERS, SHOOTERS, SQUAD, Soccer, SoccerEvent,
+    SoccerHand, SoccerPhase, SoccerRules, Stopped, Stroke, Tennis, TennisEvent, TennisFault,
+    TennisPhase, TennisRules, VolleyballRules, side_of, squad_of,
 };
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DQuat, DVec3, SeededRng, Transform, Vec3};
@@ -37,6 +39,8 @@ const MOST_GAMES: usize = 3;
 const TILES_A_TICK: usize = 1;
 /// Someone who has joined and strays this many times the distance they may join from has left.
 const STRAYS_BEYOND: f64 = 1.5;
+/// How much farther off somebody may be who throws a ball to others, for it may fall, in metres.
+const FETCHES_WITHIN_M: f64 = 8.0;
 /// How much of the way a player looks to one side their stroke is sent, and how deep.
 const LOOK_AIMS: f64 = 1.6;
 const AIMED_BACK: f64 = 0.35;
@@ -68,6 +72,15 @@ const SOCCER_BALL_COLOR: [f32; 4] = [0.9, 0.9, 0.88, 1.0];
 /// The same for baseball: more than it is, so that it can be followed.
 const BASEBALL_M: f32 = 0.12;
 const BASEBALL_COLOR: [f32; 4] = [0.93, 0.92, 0.88, 1.0];
+/// The same for the ball of American football, and its size in metres.
+const GRIDIRON_BALL_COLOR: [f32; 4] = [0.3, 0.12, 0.05, 1.0];
+const GRIDIRON_BALL_M: f32 = 0.34;
+/// What the leather of the gloves looks like with which a baseball is caught.
+const GLOVES: [[f32; 4]; 3] = [
+    [0.3, 0.14, 0.05, 1.0],
+    [0.08, 0.05, 0.04, 1.0],
+    [0.45, 0.26, 0.11, 1.0],
+];
 const BAT_COLOR: [f32; 4] = [0.5, 0.3, 0.12, 1.0];
 const BASKETBALL_COLOR: [f32; 4] = [0.72, 0.24, 0.05, 1.0];
 /// What people wear, one after the other.
@@ -125,6 +138,19 @@ pub struct SportWatch {
     pub runs: (u32, u32),
     /// How many are out there since the session began.
     pub outs: u32,
+    /// How many football fields have people on them now.
+    pub football_in_use: usize,
+    /// How many times the ball was thrown or handed on there and caught, and how many of those
+    /// a player caught.
+    pub passes: (u32, u32),
+    /// How many tries there were, and how many times the ball was carried over the last line.
+    pub tries: u32,
+    /// See `tries`.
+    pub touchdowns: u32,
+    /// How many rings of people who throw a ball to one another there are now.
+    pub catch_in_use: usize,
+    /// How many times a ball was caught there, and how many of those a player caught.
+    pub caught: (u32, u32),
     /// Whether a player who has joined may strike or shoot now.
     pub may_play: bool,
     /// Where a player who has joined should be for the ball, in Earth-centred metres.
@@ -139,6 +165,8 @@ enum Match {
     Hoops(Basketball),
     Soccer(Soccer),
     Baseball(Baseball),
+    Football(Box<Football>),
+    Catch(Catch),
 }
 
 /// Someone who plays, as they are drawn.
@@ -157,6 +185,8 @@ impl Match {
             Self::Hoops(_) => SHOOTERS,
             Self::Soccer(_) => KICKERS,
             Self::Baseball(_) => BALL_PLAYERS,
+            Self::Football(_) => GRIDDERS,
+            Self::Catch(_) => CATCHERS,
         }
     }
 
@@ -202,6 +232,26 @@ impl Match {
                     acts: player.swings(),
                 })
                 .collect(),
+            Self::Football(game) => game
+                .players()
+                .iter()
+                .map(|player| Seen {
+                    at: player.at,
+                    facing: player.facing,
+                    up_m: 0.0,
+                    acts: player.reaches(),
+                })
+                .collect(),
+            Self::Catch(game) => game
+                .players()
+                .iter()
+                .map(|player| Seen {
+                    at: player.at,
+                    facing: player.facing,
+                    up_m: 0.0,
+                    acts: player.reaches(),
+                })
+                .collect(),
         }
     }
 
@@ -211,6 +261,8 @@ impl Match {
             Self::Hoops(game) => game.ball().at,
             Self::Soccer(game) => game.ball().at,
             Self::Baseball(game) => game.ball().at,
+            Self::Football(game) => game.ball().at,
+            Self::Catch(game) => game.ball().at,
         }
     }
 
@@ -221,6 +273,8 @@ impl Match {
             Self::Hoops(game) => game.waits_at(seat),
             Self::Soccer(game) => game.place_of(seat),
             Self::Baseball(game) => game.place_of(seat),
+            Self::Football(game) => game.place_of(seat),
+            Self::Catch(game) => game.place_of(seat),
         }
     }
 
@@ -240,6 +294,8 @@ impl Match {
             Self::Hoops(game) => game.turn() == seat && game.phase() == HoopPhase::Held,
             Self::Soccer(game) => game.holder() == Some(seat),
             Self::Baseball(game) => game.may_swing(seat) && game.is_over_the_plate(),
+            Self::Football(game) => game.may_throw(seat),
+            Self::Catch(game) => game.holder() == Some(seat),
         }
     }
 
@@ -260,6 +316,26 @@ impl Match {
             Self::Soccer(game) if game.holder() == Some(seat) => game.aims_at(seat),
             Self::Soccer(game) => (game.ball().at.0, game.ball().at.1),
             Self::Baseball(game) => game.place_of(seat),
+            Self::Football(game) => {
+                let ball = game.ball().at;
+                match (game.phase(), game.holder(), game.comes_to()) {
+                    (FootballPhase::LinesUp(_), ..) => game.place_of(seat),
+                    (_, Some(by), _) if by == seat => game.aims_at(seat),
+                    (_, _, Some((at, _))) => at,
+                    _ if game.attempt().0 != squad_of(seat) => (ball.0, ball.1),
+                    // Free for a pass, between the others and the last line.
+                    _ => {
+                        let (line, across) = game.place_of(seat);
+                        let (long, _) = game.half_m();
+                        let ahead = if squad_of(seat) == 0 { 1.0 } else { -1.0 };
+                        ((line + ahead * 14.0).clamp(-long, long), across)
+                    }
+                }
+            }
+            Self::Catch(game) if game.meant_for() == Some(seat) => {
+                (game.ball().at.0, game.ball().at.1)
+            }
+            Self::Catch(game) => game.place_of(seat),
         }
     }
 
@@ -268,6 +344,8 @@ impl Match {
         match self {
             Self::Soccer(game) => game.players()[seat % KICKERS].at,
             Self::Baseball(game) => game.players()[seat % BALL_PLAYERS].at,
+            Self::Football(game) => game.players()[seat % GRIDDERS].at,
+            Self::Catch(game) => game.players()[seat % CATCHERS].at,
             Self::Tennis(_) | Self::Hoops(_) => self.be_at(seat),
         }
     }
@@ -287,6 +365,11 @@ impl Match {
                 let away_m = (at.0 - second.0 * 0.5).hypot(at.1);
                 (away_m - game.base_m() * INFIELD, 0.0)
             }
+            Self::Football(game) => {
+                let half = game.half_m();
+                (at.0.abs() - half.0, at.1.abs() - half.1)
+            }
+            Self::Catch(game) => (at.0.hypot(at.1) - game.ring_m(), 0.0),
             _ => return middle.distance(here),
         };
         let up_m = (here - lie.place(at.0, at.1, 0.0)).length();
@@ -303,6 +386,8 @@ impl Match {
             Self::Hoops(_) => "basketball",
             Self::Soccer(_) => "soccer",
             Self::Baseball(_) => "baseball",
+            Self::Football(_) => "football",
+            Self::Catch(_) => "catch",
         }
     }
 }
@@ -339,7 +424,7 @@ impl Playing {
         match self.game {
             Match::Tennis(_) => self.lie.middle,
             Match::Hoops(_) => self.lie.place(HOOP_AHEAD_M, 0.0, 0.0),
-            Match::Soccer(_) => self.lie.middle,
+            Match::Soccer(_) | Match::Football(_) | Match::Catch(_) => self.lie.middle,
             Match::Baseball(ref game) => self.lie.place(game.base_at(2).0 * 0.5, 0.0, 0.0),
         }
     }
@@ -350,6 +435,8 @@ impl Playing {
             Match::Hoops(_) => sports.basketball.join_m,
             Match::Soccer(_) => sports.soccer.join_m,
             Match::Baseball(_) => sports.baseball.join_m,
+            Match::Football(_) => sports.football.join_m,
+            Match::Catch(_) => sports.catch.join_m,
         }
     }
 
@@ -361,6 +448,9 @@ impl Playing {
             } else {
                 KITS[self.shirts as usize % KITS.len()][side]
             };
+        }
+        if matches!(self.game, Match::Football(_)) {
+            return KITS[self.shirts as usize % KITS.len()][squad_of(seat)];
         }
         if matches!(self.game, Match::Baseball(_)) {
             let bats = usize::from(seat >= FIELDERS);
@@ -386,6 +476,8 @@ pub(super) struct Sports {
     pub(super) basketball: BasketballRules,
     pub(super) soccer: SoccerRules,
     pub(super) baseball: BaseballRules,
+    pub(super) football: FootballRules,
+    pub(super) catch: CatchRules,
     /// Whether people play volleyball, and the share of the map's courts that are in use.
     volleyball: (f64, f64),
     seed: u64,
@@ -401,6 +493,7 @@ impl Sports {
     pub(super) fn new(
         tennis: TennisRules,
         (basketball, soccer, baseball): (BasketballRules, SoccerRules, BaseballRules),
+        (football, catch): (FootballRules, CatchRules),
         volleyball: VolleyballRules,
         seed: u64,
     ) -> Self {
@@ -409,6 +502,8 @@ impl Sports {
             basketball,
             soccer,
             baseball,
+            football,
+            catch,
             volleyball: (volleyball.enabled, volleyball.in_use_share),
             seed: seed ^ SPORT_SALT,
             known: BTreeMap::new(),
@@ -437,10 +532,14 @@ impl Sports {
     }
 
     /// Whether people play there at all, and the share of its courts that are in use.
-    fn rules_of(&self, kind: PavedKind) -> (f64, f64) {
-        match kind {
+    fn rules_of(&self, court: &GameCourt) -> (f64, f64) {
+        match court.kind {
             PavedKind::Tennis => (self.tennis.enabled, self.tennis.in_use_share),
             PavedKind::Soccer => (self.soccer.enabled, self.soccer.in_use_share),
+            PavedKind::Football => (self.football.enabled, self.football.in_use_share),
+            PavedKind::Baseball if court.ring_m.is_some() => {
+                (self.catch.enabled, self.catch.in_use_share)
+            }
             PavedKind::Baseball => (self.baseball.enabled, self.baseball.in_use_share),
             PavedKind::Volleyball => (self.volleyball.0, self.volleyball.1),
             _ => (self.basketball.enabled, self.basketball.in_use_share),
@@ -629,6 +728,145 @@ fn news_of_soccer(events: &[SoccerEvent], game: &Soccer, watch: &mut SportWatch)
     news
 }
 
+fn news_of_football(events: &[FootballEvent], game: &Football, watch: &mut SportWatch) -> News {
+    let mut news = News::default();
+    let players = game.players();
+    let all = |words: &dyn Fn(usize) -> Option<&'static str>, news: &mut News| {
+        for seat in 0..GRIDDERS {
+            if let Some(words) = words(seat) {
+                news.told.push((seat, words.to_owned()));
+            }
+        }
+    };
+    for event in events {
+        match *event {
+            FootballEvent::Begun => {
+                watch.tries += 1;
+                news.heard(NoiseKind::Whistle);
+            }
+            FootballEvent::Thrown { .. } => news.heard(NoiseKind::Ball),
+            FootballEvent::Caught { by } | FootballEvent::Intercepted { by } => {
+                watch.passes.0 += 1;
+                watch.passes.1 += u32::from(players[by].taken);
+                news.heard(NoiseKind::GlovesHold);
+                news.told.push((by, "You have the ball: run!".to_owned()));
+            }
+            FootballEvent::Stopped { how, .. } => {
+                let words = match how {
+                    Stopped::Touched => "Touched: the ball is down there.",
+                    Stopped::Out => "Over the line: the ball is down there.",
+                    Stopped::Dropped => "Nobody caught it.",
+                };
+                all(&|_| Some(words), &mut news);
+            }
+            FootballEvent::FirstTry => all(
+                &|seat| {
+                    let is_ours = squad_of(seat) == game.attempt().0;
+                    is_ours.then_some("Far enough: you have new tries.")
+                },
+                &mut news,
+            ),
+            FootballEvent::Over { to } => all(
+                &|seat| {
+                    Some(if squad_of(seat) == to {
+                        "Your side has the ball now."
+                    } else {
+                        "The others have the ball now."
+                    })
+                },
+                &mut news,
+            ),
+            FootballEvent::Touchdown { to, by, .. } => {
+                watch.touchdowns += 1;
+                news.heard(NoiseKind::Cheer);
+                all(
+                    &|seat| {
+                        Some(match squad_of(seat) == to {
+                            true if seat == by => "Touchdown! You carried it over.",
+                            true => "Touchdown for your side!",
+                            false => "Touchdown for the others.",
+                        })
+                    },
+                    &mut news,
+                );
+            }
+            FootballEvent::Safety { to, .. } => all(
+                &|seat| {
+                    Some(if squad_of(seat) == to {
+                        "Stopped behind their own line: two points for you."
+                    } else {
+                        "Stopped behind your own line: two points for them."
+                    })
+                },
+                &mut news,
+            ),
+            FootballEvent::Won { side, points } => {
+                for seat in 0..GRIDDERS {
+                    let own = squad_of(seat);
+                    let (ours, theirs) = (points[own], points[1 - own]);
+                    let words = if own == side {
+                        format!("Your side won {ours} to {theirs}.")
+                    } else {
+                        format!("The others won {theirs} to {ours}.")
+                    };
+                    news.told.push((seat, words));
+                }
+            }
+        }
+    }
+    news
+}
+
+fn news_of_catch(events: &[CatchEvent], game: &Catch, watch: &mut SportWatch) -> News {
+    let mut news = News::default();
+    for event in events {
+        match *event {
+            CatchEvent::Thrown { .. } => {}
+            CatchEvent::Caught { by, in_a_row } => {
+                watch.caught.0 += 1;
+                watch.caught.1 += u32::from(game.players()[by].taken);
+                news.heard(NoiseKind::MittPops);
+                // Every tenth is worth a word.
+                if in_a_row % 10 == 0 {
+                    for seat in 0..CATCHERS {
+                        let words = format!("That is {in_a_row} in a row!");
+                        news.told.push((seat, words));
+                    }
+                }
+            }
+            CatchEvent::Fell { by, in_a_row } => {
+                let words = if in_a_row > 1 {
+                    format!("It fell after {in_a_row}. Fetch it.")
+                } else {
+                    "It fell. Fetch it.".to_owned()
+                };
+                news.told.push((by, words));
+            }
+        }
+    }
+    news
+}
+
+/// What somebody on a football field is to do next.
+fn football_prompt(game: &Football, seat: usize) -> &'static str {
+    let (offense, _) = game.attempt();
+    let side = squad_of(seat);
+    match (game.phase(), game.holder()) {
+        (FootballPhase::LinesUp(_), _) if offense == side => "Your ball: line up with the others",
+        (FootballPhase::LinesUp(_), _) => "Their ball: line up before them",
+        (_, Some(by)) if by == seat && game.may_throw(seat) => {
+            "Q throws to whoever you look at, or run"
+        }
+        (_, Some(by)) if by == seat => "Run for the last line",
+        (_, Some(by)) if squad_of(by) != side => "Touch whoever has the ball",
+        (_, Some(_)) => "Run free of the others for a pass",
+        (_, None) => match game.comes_to() {
+            Some((_, to)) if to == seat => "It comes to you: run to where it falls",
+            _ => "The ball is in the air",
+        },
+    }
+}
+
 /// What a base is called, 1 to 3, or the plate.
 fn base_name(base: u8) -> &'static str {
     match base {
@@ -785,6 +1023,23 @@ impl PlayServer {
                 let doing = batting_prompt(baseball, seat);
                 format!("Runs {runs}, outs {outs}. {doing}")
             }
+            Match::Football(football) => {
+                let side = squad_of(seat);
+                let points = football.points();
+                let (own, other) = (points[side], points[1 - side]);
+                let doing = football_prompt(football, seat);
+                format!("You {own}, them {other}. {doing}")
+            }
+            Match::Catch(catch) => {
+                let row = catch.in_a_row();
+                let doing = match (catch.holder(), catch.meant_for()) {
+                    (Some(by), _) if by == seat => "Q throws it to whoever you look at",
+                    (_, Some(to)) if to == seat && catch.has_fallen() => "Fetch the ball",
+                    (_, Some(to)) if to == seat => "It comes to you",
+                    _ => "E leaves the game",
+                };
+                format!("In a row: {row}. {doing}")
+            }
         })
     }
 
@@ -838,9 +1093,12 @@ impl PlayServer {
             return false;
         };
         one.taken[seat] = Some(peer);
-        if matches!(one.game, Match::Tennis(_)) {
+        if matches!(one.game, Match::Tennis(_) | Match::Catch(_)) {
             let transform = Self::person_transform(place, 0.0);
-            let racket = racket_of(net_id, RACKETS[seat % RACKETS.len()]);
+            let racket = match one.game {
+                Match::Catch(_) => glove_of(net_id, GLOVES[seat % GLOVES.len()]),
+                _ => racket_of(net_id, RACKETS[seat % RACKETS.len()]),
+            };
             let (entity, _) = spawn_replicated(context.world, transform, racket);
             one.lent.push((peer, net_id, entity));
         }
@@ -882,6 +1140,8 @@ impl PlayServer {
             in_use: (0, 0),
             soccer_in_use: 0,
             baseball_in_use: 0,
+            football_in_use: 0,
+            catch_in_use: 0,
             joined: 0,
             may_play: false,
             be_at: None,
@@ -927,7 +1187,7 @@ impl PlayServer {
         };
         let mut playing = std::mem::take(&mut self.sports.playing);
         playing.retain(|one| {
-            let (enabled, _) = self.sports.rules_of(one.court.kind);
+            let (enabled, _) = self.sports.rules_of(&one.court);
             let stays = is_open(one.middle())
                 && enabled >= 0.5
                 && nearest_m(one.middle()) < OUT_WITHIN_M * 1.5;
@@ -968,7 +1228,7 @@ impl PlayServer {
             }
         }
         let Some((_, court)) = next else { return };
-        let (enabled, share) = self.sports.rules_of(court.kind);
+        let (enabled, share) = self.sports.rules_of(&court);
         // Another few courts are in use every three hours.
         let watch = (hour / 3.0).floor() as u64;
         let mut chance = SeededRng::new(self.sports.seed ^ number_of(&court) ^ (watch << 7));
@@ -1011,6 +1271,16 @@ impl PlayServer {
             let (long_m, wide_m) = game.half_m();
             let reach_m = (long_m * FIELD_ROUND, wide_m * FIELD_ROUND);
             return self.lie_at(at, court.heading_rad, reach_m);
+        }
+        if court.kind == PavedKind::Football {
+            let game = Football::new(self.sports.football, court.scale, 0);
+            let (long_m, wide_m) = game.half_m();
+            let reach_m = (long_m * FIELD_ROUND, wide_m * FIELD_ROUND);
+            return self.lie_at(at, court.heading_rad, reach_m);
+        }
+        if let Some(room_m) = court.ring_m {
+            let reach_m = Catch::new(self.sports.catch, room_m, 0).ring_m() * FIELD_ROUND;
+            return self.lie_at(at, court.heading_rad, (reach_m, reach_m));
         }
         if court.kind == PavedKind::Baseball {
             let game = Baseball::new(self.sports.baseball, court.scale, 0);
@@ -1065,6 +1335,20 @@ impl PlayServer {
                 SOCCER_BALL_M,
                 (Prop::SoccerBall, SOCCER_BALL_COLOR),
             )
+        } else if court.kind == PavedKind::Football {
+            let game = Football::new(self.sports.football, court.scale, seed);
+            (
+                Match::Football(Box::new(game)),
+                GRIDIRON_BALL_M,
+                (Prop::GridironBall, GRIDIRON_BALL_COLOR),
+            )
+        } else if let Some(room_m) = court.ring_m {
+            let game = Catch::new(self.sports.catch, room_m, seed);
+            (
+                Match::Catch(game),
+                BASEBALL_M,
+                (Prop::TennisBall, BASEBALL_COLOR),
+            )
         } else if court.kind == PavedKind::Baseball {
             let game = Baseball::new(self.sports.baseball, court.scale, seed);
             // There is no model of one: a tennis ball has the same size and seam.
@@ -1082,9 +1366,15 @@ impl PlayServer {
                 (Prop::Basketball, BASKETBALL_COLOR),
             )
         };
+        let size = if ball == Prop::GridironBall {
+            // The only one that is longer than it is wide.
+            ball.size_m() * (across_m / ball.size_m().x)
+        } else {
+            Vec3::ONE * across_m
+        };
         let ball = Appearance::Primitive {
             shape: PrimitiveShape::Prop(ball),
-            size: Vec3::ONE * across_m,
+            size,
             color,
         };
         let person = self.person_appearance();
@@ -1110,6 +1400,10 @@ impl PlayServer {
                 let racket = racket_of(net_id, RACKETS[(seat + 1) % RACKETS.len()]);
                 one.rackets.push(spawn_replicated(world, start, racket).0);
             }
+            if matches!(one.game, Match::Catch(_)) {
+                let glove = glove_of(net_id, GLOVES[(seat + 1) % GLOVES.len()]);
+                one.rackets.push(spawn_replicated(world, start, glove).0);
+            }
             if matches!(one.game, Match::Baseball(_)) && seat >= FIELDERS {
                 let (bat, _) = spawn_replicated(world, start, Appearance::Hidden);
                 one.bats.push((net_id, bat));
@@ -1124,7 +1418,12 @@ impl PlayServer {
         let Some(one) = self.sports.playing.get(index) else {
             return Vec::new();
         };
-        let stray_m = one.join_m(&self.sports) * STRAYS_BEYOND;
+        // Somebody who fetches a ball that fell has not left.
+        let fetches_m = match one.game {
+            Match::Catch(_) => FETCHES_WITHIN_M,
+            _ => 0.0,
+        };
+        let stray_m = one.join_m(&self.sports) * STRAYS_BEYOND + fetches_m;
         let (lie, middle, game) = (one.lie, one.middle(), &one.game);
         let players = &self.players;
         let hands: Vec<Option<(Hold, bool)>> = one
@@ -1227,11 +1526,40 @@ impl PlayServer {
                 let events = game.step(dt, &bats);
                 news_of_baseball(&events, game, watch)
             }
+            Match::Football(game) => {
+                watch.football_in_use += 1;
+                let throws: [Option<FootballHand>; GRIDDERS] = std::array::from_fn(|seat| {
+                    let (hold, asked) = hand(seat)?;
+                    Some(FootballHand {
+                        at: hold.at,
+                        looks: hold.looks,
+                        throws: asked,
+                    })
+                });
+                let events = game.step(dt, &throws);
+                news_of_football(&events, game, watch)
+            }
+            Match::Catch(game) => {
+                watch.catch_in_use += 1;
+                let throws: [Option<CatchHand>; CATCHERS] = std::array::from_fn(|seat| {
+                    let (hold, asked) = hand(seat)?;
+                    Some(CatchHand {
+                        at: hold.at,
+                        looks: hold.looks,
+                        throws: asked,
+                    })
+                });
+                let events = game.step(dt, &throws);
+                news_of_catch(&events, game, watch)
+            }
         };
         let (x, y, z) = one.game.ball_at();
         let ground = &self.ground;
         // A field is too large to be as flat as a court: whoever is on it stands on the grass.
-        let is_field = matches!(one.game, Match::Soccer(_) | Match::Baseball(_));
+        let is_field = matches!(
+            one.game,
+            Match::Soccer(_) | Match::Baseball(_) | Match::Football(_) | Match::Catch(_)
+        );
         let stands = |at: DVec3, up_m: f64| {
             let place = Geodetic::from_ecef(at);
             let height_m = is_field
@@ -1276,6 +1604,12 @@ impl PlayServer {
                 Match::Hoops(game) => game.ring(),
                 Match::Soccer(game) => game.aims_at(seat),
                 Match::Baseball(game) => game.base_at(2),
+                // Whoever runs beside them for a pass.
+                Match::Football(game) if game.may_throw(seat) => {
+                    game.players()[squad_of(seat) * SQUAD + 2].at
+                }
+                Match::Football(game) => game.aims_at(seat),
+                Match::Catch(game) => game.place_of((seat + 2) % CATCHERS),
             };
             watch.aim_at = Some(one.lie.place(aim.0, aim.1, 0.0));
         }
@@ -1312,6 +1646,17 @@ fn racket_of(by: NetId, color: [f32; 4]) -> Appearance {
         at: CarriedAt::Hand,
         shape: PrimitiveShape::Racket,
         size: Vec3::from_array(RACKET_M),
+        color,
+        lights_m: 0.0,
+    }
+}
+
+fn glove_of(by: NetId, color: [f32; 4]) -> Appearance {
+    Appearance::Carried {
+        by,
+        at: CarriedAt::Hand,
+        shape: PrimitiveShape::Prop(Prop::BaseballGlove),
+        size: Prop::BaseballGlove.size_m(),
         color,
         lights_m: 0.0,
     }

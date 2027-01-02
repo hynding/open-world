@@ -45,6 +45,8 @@ pub(super) enum Kind {
     Guard,
     /// Two with a rope at the top of a cliff.
     Ropes,
+    /// A fire engine with its ladder.
+    Ladder,
 }
 
 /// A line that hangs from a helicopter.
@@ -69,8 +71,10 @@ pub(super) struct Crew {
     pub(super) helmsman: Option<Entity>,
     /// Where it set out, and goes back to.
     pub(super) from: Geodetic,
-    /// Where they let the rope down from, if they do.
+    /// Where they let the rope down from, or where the tip of their ladder comes to.
     pub(super) edge: Option<Geodetic>,
+    /// The fire engine they came in, with its ladder.
+    pub(super) engine: Option<super::ladder::Engine>,
 }
 
 impl Line {
@@ -257,10 +261,11 @@ impl PlayServer {
             }
             Kind::Guard => self.dressed(GUARD_COLOR),
             Kind::Ropes => self.dressed(WINCHMAN_COLOR),
+            Kind::Ladder => self.dressed(super::super::brigade::CREW_COLOR),
         };
         let at = Self::person_transform(place, heading_rad);
         let (entity, _) = spawn_replicated(context.world, at, look);
-        let helmsman = matches!(kind, Kind::Boat | Kind::Ropes).then(|| {
+        let helmsman = matches!(kind, Kind::Boat | Kind::Ropes | Kind::Ladder).then(|| {
             let mut look = self.dressed(WINCHMAN_COLOR);
             if let Appearance::Figure { kind: posed, .. } = &mut look
                 && kind == Kind::Boat
@@ -280,6 +285,7 @@ impl PlayServer {
             helmsman,
             from: place,
             edge: None,
+            engine: None,
         }
     }
 
@@ -319,6 +325,9 @@ impl PlayServer {
                 let beside = super::spots::aside(crew.place, cos * 0.9 - sin, -sin * 0.9 - cos);
                 *transform = Self::person_transform(beside, crew.heading_rad);
             }
+            return;
+        }
+        if crew.kind == Kind::Ladder {
             return;
         }
         if let Some(helmsman) = crew.helmsman
@@ -365,6 +374,7 @@ mod tests {
             helmsman: None,
             from: at,
             edge: None,
+            engine: None,
         }
     }
 

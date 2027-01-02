@@ -465,7 +465,8 @@ impl PlayServer {
 
     /// Whether a player can take a cup of water at a table.
     fn is_at_cups(&self, player: &Player) -> bool {
-        let mut tables = self.fun_runs.sites.values().filter_map(|site| site.table);
+        let by_arches = self.fun_runs.sites.values().filter_map(|site| site.table);
+        let mut tables = by_arches.chain(self.street_race.tables());
         player.driving.is_none()
             && Self::has_hands_free(player)
             && tables.any(|table| is_in_reach(player, table, TABLE_REACH_M))

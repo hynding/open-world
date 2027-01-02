@@ -88,6 +88,7 @@ mod puddles;
 mod rain;
 mod rainbow;
 mod ribbons;
+mod rides;
 mod rim;
 mod rips;
 mod roam;
@@ -155,6 +156,7 @@ pub use labels::{MAX_LABELS, place_labels, place_names, place_signs, project, vi
 pub use landmarks::{LandmarkLayer, Moment};
 pub use pins::{Pinned, Pins};
 pub use rain::RainLayer;
+pub use rides::{Lines, Ride, Takes};
 pub use sky::SkyLayer;
 #[cfg(test)]
 pub(crate) use survey::survey_lines;

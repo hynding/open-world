@@ -13,11 +13,14 @@
 
 pub(super) mod crew;
 mod friend;
+mod heights;
 mod helper;
+mod ladder;
 mod ropes;
 pub(super) mod spots;
 
 use self::crew::{Crew, HELD_UP_M, Kind, bearing_rad, raised};
+use self::heights::HighPlace;
 use self::spots::{Shore, aside, direction_words};
 use super::hurt::{Refuge, nearest};
 use super::noise::winches_sound;
@@ -69,6 +72,8 @@ const TO_HOSPITAL_S: f64 = 5.0;
 const WAITS_BESIDE_S: f64 = 25.0;
 /// Whoever is stuck on a cliff calls for help once in so many ticks.
 const CALLS_EVERY_TICKS: u64 = 260;
+/// For how many ticks somebody high up holds their arms out to wave, and lets them down.
+const WAVES_TICKS: u64 = 45;
 const LEAVES_ALONE_S: f64 = 240.0;
 /// The share of their health below which a lifeguard comes unasked.
 const WEAK_SHARE: f64 = 0.4;
@@ -119,6 +124,10 @@ pub enum GetStuck {
     OnACliff,
     /// Far out in the water.
     AtSea,
+    /// On the roof of a building.
+    OnARoof,
+    /// At a window high up in one.
+    AtAWindow,
 }
 
 /// What has come of whoever was stuck, kept as a resource of the server's world for checks
@@ -129,8 +138,8 @@ pub struct FarRescueWatch {
     pub stuck: u32,
     /// How many crews set out.
     pub sent: u32,
-    /// By which means the last did: 1 for a helicopter, 2 for a boat, 3 for a lifeguard and
-    /// 4 for a crew with ropes.
+    /// By which means the last did: 1 for a helicopter, 2 for a boat, 3 for a lifeguard,
+    /// 4 for a crew with ropes and 5 for a fire engine with its ladder.
     pub last_kind: u32,
     /// How many of those who were stuck a crew brought to safety.
     pub by_crew: u32,
@@ -164,11 +173,20 @@ pub(super) enum Plight {
     OutOfAPlane,
     /// They have lost their way and hurt a foot.
     Lost,
+    /// The door of a roof has fallen shut behind them.
+    OnARoof,
+    /// The door of their room is jammed, and they lean out of its window.
+    AtAWindow,
 }
 
 impl Plight {
     fn is_sea(self) -> bool {
         matches!(self, Self::Adrift | Self::OutOfAPlane)
+    }
+
+    /// Whether they are up on a building, where nobody gets to them over the ground.
+    fn is_high(self) -> bool {
+        matches!(self, Self::OnARoof | Self::AtAWindow)
     }
 
     /// What players around are told, up to how far off it is.
@@ -178,6 +196,8 @@ impl Plight {
             Self::Adrift => "Someone is being carried out to sea",
             Self::OutOfAPlane => "The pilot is in the water",
             Self::Lost => "The lost hiker has called for a crew",
+            Self::OnARoof => "Someone is locked out on a roof",
+            Self::AtAWindow => "Someone cannot get out of their room and calls from the window",
         }
     }
 }
@@ -232,6 +252,8 @@ struct Call {
     /// How long that has gone on, in seconds.
     for_s: f64,
     crew: Option<Crew>,
+    /// Where a ladder comes to, for whoever is high up on a building.
+    high: Option<HighPlace>,
     /// Where they are brought, once that is known.
     to: Option<Geodetic>,
 }
@@ -280,6 +302,11 @@ impl Call {
     /// Whether a crew has whoever it came for on its line, aboard or in tow.
     fn has_them(&self) -> bool {
         matches!(self.stage, Stage::LineUp | Stage::Carried | Stage::PutDown)
+    }
+
+    /// Whether whoever it is about leans out of a window.
+    fn is_at_window(&self) -> bool {
+        matches!(&self.who, Who::Stranded(someone) if someone.plight == Plight::AtAWindow)
     }
 
     fn goes_on_to(&mut self, stage: Stage) {
@@ -345,9 +372,20 @@ impl PlayServer {
             let every_s = dt * EVERY_TICKS as f64;
             let slips = rng.chance(rules.chance(rules.cliff_calls_an_hour, every_s));
             let drifts = rng.chance(rules.chance(rules.adrift_calls_an_hour, every_s));
+            let shut_out = rng.chance(rules.chance(rules.roof_calls_an_hour, every_s));
+            let shut_in = rng.chance(rules.chance(rules.window_calls_an_hour, every_s));
             let near: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
             if let Some(near) = near.get(rng.index(near.len().max(1))).copied() {
-                if asked == Some(GetStuck::OnACliff) || (asked.is_none() && slips) {
+                let high = match asked {
+                    Some(GetStuck::OnARoof) => Some(Plight::OnARoof),
+                    Some(GetStuck::AtAWindow) => Some(Plight::AtAWindow),
+                    None if shut_out => Some(Plight::OnARoof),
+                    None if shut_in => Some(Plight::AtAWindow),
+                    _ => None,
+                };
+                if let Some(plight) = high {
+                    self.gets_stuck_high(near, plight, &mut rng, context);
+                } else if asked == Some(GetStuck::OnACliff) || (asked.is_none() && slips) {
                     if let Some(at) = self.cliff_near(near, &mut rng) {
                         self.gets_stuck(None, near, at, Plight::OnACliff, context);
                     }
@@ -380,6 +418,28 @@ impl PlayServer {
             self.far.left_alone.push((peer, seconds + LEAVES_ALONE_S));
             self.call_crew(peer, false, context);
             self.tell_player(peer, "A lifeguard has seen you and is on the way.", context);
+        }
+    }
+
+    /// Has somebody be stuck on a roof or at a window near a player, if there is one that a
+    /// ladder gets to.
+    fn gets_stuck_high(
+        &mut self,
+        near: Geodetic,
+        plight: Plight,
+        rng: &mut SeededRng,
+        context: &mut ServerContext<'_>,
+    ) {
+        let at_window = plight == Plight::AtAWindow;
+        let Some(high) = self.high_near(near, at_window, rng, context) else {
+            return;
+        };
+        self.gets_stuck(None, near, high.feet, plight, context);
+        if let Some(call) = self.far.calls.last_mut() {
+            call.high = Some(high);
+            if let Who::Stranded(someone) = &mut call.who {
+                someone.heading_rad = high.outward_rad;
+            }
         }
     }
 
@@ -423,6 +483,7 @@ impl PlayServer {
             stage: Stage::Rung,
             for_s: 0.0,
             crew: None,
+            high: None,
             to: None,
         });
         let what = plight.words();
@@ -435,7 +496,12 @@ impl PlayServer {
             "play",
             &format!(
                 "someone is stuck {} {:.0} m from a player, at {:.6}, {:.6}",
-                if is_sea { "out at sea" } else { "on a cliff" },
+                match plight {
+                    Plight::OnARoof => "on a roof",
+                    Plight::AtAWindow => "at a window",
+                    _ if is_sea => "out at sea",
+                    _ => "on a cliff",
+                },
                 apart(near, at).0,
                 at.latitude_deg(),
                 at.longitude_deg()
@@ -458,8 +524,8 @@ impl PlayServer {
         east.atan2(north)
     }
 
-    /// Where a player needs to be fetched from who is not hurt: the sea, true, or a cliff,
-    /// false. Nothing where they can walk away.
+    /// Where a player needs to be fetched from who is not hurt: the sea, true, or a cliff or a
+    /// roof, false. Nothing where they can walk away.
     fn needs_fetching(&self, player: &Player) -> Option<bool> {
         if self.far.rules.enabled < 0.5
             || !player.world_known
@@ -476,7 +542,7 @@ impl PlayServer {
                 .basin_at(player.place.latitude_rad, player.place.longitude_rad);
             return is_sea.is_none().then_some(true);
         }
-        self.is_on_cliff(player.place).then_some(false)
+        (self.is_on_cliff(player.place) || self.is_on_high_roof(player)).then_some(false)
     }
 
     /// The seventh line of the phone: a way out for whoever is stuck, or a crew for whoever
@@ -535,6 +601,7 @@ impl PlayServer {
         let is_sea = self
             .sea_over_m(at)
             .is_some_and(|deep_m| deep_m > self.character_rules.stand_depth_m);
+        let high = self.ladder_to(at, context);
         self.far.calls.push(Call {
             who: Who::Player(peer),
             is_sea,
@@ -549,6 +616,7 @@ impl PlayServer {
             stage: Stage::Rung,
             for_s: 0.0,
             crew: None,
+            high,
             to: None,
         });
         context.ports.telemetry.log(
@@ -645,7 +713,9 @@ impl PlayServer {
         if call.is_sea {
             player.character.mode == Mode::OnFoot
         } else {
+            // Off a roof is out of it, and across it is not.
             apart(player.place, call.at).0 > AWAY_FROM_IT_M
+                || (call.high.is_some() && !heights::is_level_with(player.place, call.at))
         }
     }
 
@@ -752,6 +822,7 @@ impl PlayServer {
                 crew.goes(to, height_m, rules.boat_m_s, dt)
             }
             (Kind::Ropes, _) => return self.ropes_go_on(call, crew, at, dt, context),
+            (Kind::Ladder, _) => return self.ladder_goes_on(call, crew, at, dt, context),
             (Kind::Guard, stage) => {
                 let to = match stage {
                     Stage::Carried => call.to.unwrap_or(crew.from),
@@ -856,7 +927,7 @@ impl PlayServer {
                 }
             }
             // They have gone on already.
-            (Stage::Coming, Kind::Ropes) => {}
+            (Stage::Coming, Kind::Ropes | Kind::Ladder) => {}
             (Stage::Carried, kind) => {
                 let is_hurt = matches!(&call.who, Who::Player(peer) if self.is_hurt(*peer));
                 let is_long = call.for_s > COMES_WITHIN_S || call.to.is_none();
@@ -866,7 +937,7 @@ impl PlayServer {
                     return None;
                 }
                 match kind {
-                    Kind::Ropes => {}
+                    Kind::Ropes | Kind::Ladder => {}
                     Kind::Helicopter => {
                         let to = call.to.unwrap_or(at);
                         self.carry(&mut call, raised(crew.place, -1.0), dt);
@@ -1027,6 +1098,16 @@ impl PlayServer {
                 self.boat_comes_from(at, from_rad)
             })
             .flatten();
+        if let Some(high) = call.high {
+            let crew = self.send_ladder(high, context)?;
+            let station = self.traffic.station_for(at);
+            let words = station.map_or_else(
+                || "A fire engine with a ladder is on its way.".to_owned(),
+                |(name, _)| format!("A fire engine with a ladder is on its way from {name}."),
+            );
+            self.has_set_out(call, &crew, (at, &words), context);
+            return Some(crew);
+        }
         let ropes = (!call.is_sea).then(|| self.ropes_for(call, at)).flatten();
         let (kind, from, station) = if let Some((_, from)) = ropes {
             (Kind::Ropes, from, None)
@@ -1053,26 +1134,40 @@ impl PlayServer {
         }
         let mut crew = self.crew_appears(kind, from, bearing_rad(from, at), context);
         crew.edge = ropes.map(|(edge, _)| edge);
-        call.goes_on_to(Stage::Coming);
-        self.far.watch.sent += 1;
-        self.far.watch.last_kind = match kind {
-            Kind::Helicopter => 1,
-            Kind::Boat => 2,
-            Kind::Guard => 3,
-            Kind::Ropes => 4,
-        };
         let what = match kind {
             Kind::Helicopter => "A rescue helicopter is on its way",
             Kind::Boat => "A rescue boat is on its way",
             Kind::Guard => "A lifeguard is on the way",
             Kind::Ropes => "A rope crew is on its way",
+            Kind::Ladder => "A fire engine is on its way",
         };
         let words = station.map_or_else(
             || format!("{what}."),
             |station| format!("{what} from {}.", station.name),
         );
+        self.has_set_out(call, &crew, (at, &words), context);
+        Some(crew)
+    }
+
+    /// Notes that a crew has set out to a place, and tells whoever is around.
+    fn has_set_out(
+        &mut self,
+        call: &mut Call,
+        crew: &Crew,
+        (at, words): (Geodetic, &str),
+        context: &mut ServerContext<'_>,
+    ) {
+        call.goes_on_to(Stage::Coming);
+        self.far.watch.sent += 1;
+        self.far.watch.last_kind = match crew.kind {
+            Kind::Helicopter => 1,
+            Kind::Boat => 2,
+            Kind::Guard => 3,
+            Kind::Ropes => 4,
+            Kind::Ladder => 5,
+        };
         if call.asked {
-            self.tell_around(at, context, |_| words.clone());
+            self.tell_around(at, context, |_| words.to_owned());
         }
         context.ports.telemetry.log(
             Severity::Info,
@@ -1080,10 +1175,9 @@ impl PlayServer {
             &format!(
                 "{} {:.0} m away",
                 words.trim_end_matches('.'),
-                apart(from, at).0
+                apart(crew.place, at).0
             ),
         );
-        Some(crew)
     }
 
     /// Has a crew take hold of whoever they came for.
@@ -1147,8 +1241,12 @@ impl PlayServer {
                     facing_rad + std::f64::consts::PI,
                 )),
             ),
-            _ => (
-                Some(StandIn::Person),
+            (kind, _) => (
+                Some(if kind == Kind::Ladder {
+                    StandIn::OnLadder
+                } else {
+                    StandIn::Person
+                }),
                 Some(Self::person_transform(player.place, facing_rad)),
             ),
         };
@@ -1186,6 +1284,7 @@ impl PlayServer {
         if has_them {
             match crew.map(|crew| crew.kind) {
                 Some(Kind::Helicopter) if stage == Stage::Carried => kind = None,
+                Some(Kind::Ladder) => kind = Some(StandIn::OnLadder),
                 Some(Kind::Boat) => {
                     kind = Some(StandIn::Sitting);
                     at = crew.and_then(|crew| crew.seated(context.world));
@@ -1194,6 +1293,15 @@ impl PlayServer {
             }
         } else if let Some(hold) = &someone.held {
             (kind, at) = self.shown_with(hold, someone, context);
+        } else if someone.plight.is_high() {
+            // They wave with both arms.
+            let beat = (context.clock.tick().0 + someone.id % CALLS_EVERY_TICKS) / WAVES_TICKS;
+            let waves = crew_is_far && beat.is_multiple_of(2);
+            kind = Some(if waves {
+                StandIn::Directing
+            } else {
+                StandIn::Person
+            });
         } else {
             let swims = self.stands_or_swims(&mut someone.place, context);
             kind = Some(if swims {
@@ -1204,7 +1312,8 @@ impl PlayServer {
                 StandIn::Climbing
             });
         }
-        let calls = matches!(kind, Some(StandIn::Climbing | StandIn::Sitting));
+        let calls =
+            matches!(kind, Some(StandIn::Climbing | StandIn::Sitting)) || someone.plight.is_high();
         if calls && !has_them && someone.held.is_none() && crew_is_far {
             let turn = context.clock.tick().0 + someone.id % CALLS_EVERY_TICKS;
             if turn.is_multiple_of(CALLS_EVERY_TICKS) {
@@ -1324,6 +1433,11 @@ impl PlayServer {
     fn step_leaving(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.far.rules;
         for mut crew in std::mem::take(&mut self.far.leaving) {
+            if crew.kind == Kind::Ladder {
+                let crew = self.ladder_goes_home(crew, dt, context);
+                self.far.leaving.extend(crew);
+                continue;
+            }
             let to = crew.from;
             let (left_m, gone_m) = match crew.kind {
                 Kind::Helicopter => {
@@ -1337,6 +1451,7 @@ impl PlayServer {
                     (left_m, GONE_AFTER_M)
                 }
                 Kind::Ropes => self.ropes_go_home(&mut crew, dt, context),
+                Kind::Ladder => (0.0, 0.0),
                 Kind::Guard => {
                     let speed_m_s = self.guard_speed_m_s(crew.place, false).min(2.6);
                     let left_m = crew.walks(to, speed_m_s, dt);
@@ -1444,6 +1559,15 @@ impl PlayServer {
                 (Stage::Coming, Kind::Guard) => format!("The lifeguard is {away_m:.0} m away"),
                 (Stage::Coming, Kind::Ropes) => {
                     format!("The rope crew is {away_m:.0} m away, over you. Stay where you are")
+                }
+                (Stage::Coming, Kind::Ladder) => {
+                    format!("The fire engine is {away_m:.0} m away. Stay where you are")
+                }
+                (Stage::LineDown, Kind::Ladder) => {
+                    "Stay where you are. They bring the ladder up to you".to_owned()
+                }
+                (Stage::LineUp, Kind::Ladder) => {
+                    "Hold on. You are on the way down the ladder".to_owned()
                 }
                 (Stage::LineDown, Kind::Ropes) => {
                     "Stay where you are. One of them climbs down to you".to_owned()
