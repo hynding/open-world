@@ -189,7 +189,7 @@ impl PlayServer {
                 let at = unit.place.to_ecef();
                 self.noise.make(NoiseKind::Splash, at, 0.0);
             }
-            let driver = unit.driver;
+            let id = unit.net_id;
             let Some(unit) = self.cars.get_mut(index) else {
                 continue;
             };
@@ -212,8 +212,11 @@ impl PlayServer {
                 "The car left the car wash before it was clean."
             };
             context.ports.telemetry.log(Severity::Info, "play", words);
-            if let Some(player) = driver.and_then(|peer| self.players.get_mut(&peer)) {
-                player.said = Some((words.to_owned(), until_s));
+            for player in self.players.values_mut() {
+                let is_along = player.along.is_some_and(|along| along.vehicle == id);
+                if player.driving == Some(index) || is_along {
+                    player.said = Some((words.to_owned(), until_s));
+                }
             }
         }
         if context.clock.tick().0.is_multiple_of(LOOK_EVERY_TICKS) {
