@@ -13,7 +13,7 @@ use crate::play::{CompanyWatch, ConflictWatch, LawWatch, StrikeWatch};
 use ow_math::wrap_angle;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_PI_2, PI};
 
 /// How far the player walks with someone along, in metres.
 const WALKS_M: f64 = 30.0;
@@ -25,6 +25,12 @@ const KEEPS_WITHIN_M: f64 = 5.0;
 const CHASE_SECONDS: f64 = 90.0;
 /// How near someone the player pushes them, in metres.
 const PUSH_FROM_M: f64 = 1.0;
+/// Slower than this the player stands against something, in metres a second.
+const STANDS_M_S: f64 = 0.3;
+/// How long they stand against it before they step aside, in seconds.
+const STANDS_FOR_S: f64 = 1.0;
+/// How long they back off and then step aside, in seconds.
+const ASIDE_FOR_S: f64 = 0.8;
 
 /// What the check of company measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -49,6 +55,7 @@ fn along_m(session: &Session, at: &Moment) -> Option<f64> {
 /// Goes up to whoever is nearest and talks to them. Returns where the player
 /// stands.
 pub(super) fn talk_to_someone(session: &mut Session) -> Result<Moment, String> {
+    let (mut stood_s, mut asides, mut last) = (0.0, 0_u32, None);
     for _ in 0..(CHASE_SECONDS * super::RATE_HZ) as u32 {
         let Some(at) = session.step()? else {
             continue;
@@ -61,8 +68,29 @@ pub(super) fn talk_to_someone(session: &mut Session) -> Result<Moment, String> {
             });
             return session.run("stopping someone", 0.3);
         }
+        stood_s = if at.speed_m_s < STANDS_M_S {
+            stood_s + 1.0 / super::RATE_HZ
+        } else {
+            0.0
+        };
         let standing = resource::<ConflictWatch>(session).standing;
         if let Some((east, north)) = nearest(session, &at, &standing) {
+            last = Some((at, east, north));
+            if stood_s > STANDS_FOR_S {
+                // Against a wall, or in under a helicopter: back out of it,
+                // and round it by either side in turn.
+                let towards_rad = east.atan2(north);
+                let side = if asides % 2 == 0 { 1.0 } else { -1.0 };
+                session.set(|input| input.heading_rad = (towards_rad + PI) as f32);
+                session.run("backing off", ASIDE_FOR_S)?;
+                session.set(|input| {
+                    input.heading_rad = (towards_rad + side * FRAC_PI_2) as f32;
+                });
+                session.run("stepping aside", ASIDE_FOR_S * f64::from(1 + asides / 2))?;
+                asides += 1;
+                stood_s = 0.0;
+                continue;
+            }
             session.set(|input| {
                 input.heading_rad = east.atan2(north) as f32;
                 input.forward = 1.0;
@@ -70,7 +98,11 @@ pub(super) fn talk_to_someone(session: &mut Session) -> Result<Moment, String> {
             });
         }
     }
-    Err("nobody could be talked to".to_owned())
+    Err(format!(
+        "nobody could be talked to; the player and the way to the nearest: {last:?}, \
+         told {:?}, stepped aside {asides} times",
+        session.status().prompt
+    ))
 }
 
 /// Goes up to whoever is nearest and pushes them over.
