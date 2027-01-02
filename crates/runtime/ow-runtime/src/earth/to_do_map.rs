@@ -77,6 +77,10 @@ pub(super) fn signs(
         }
         marks.push([x, y]);
         widgets.push(words_at(sign.to_owned(), [x, y], MARK_PX, color));
+        // A way may lead on without saying where to.
+        if words.is_empty() {
+            continue;
+        }
         let mut words = words.to_owned();
         turn(&mut words);
         named.push((words, [x, y - (MARK_PX + WORDS_PX) / 2.0 - 3.0], color));

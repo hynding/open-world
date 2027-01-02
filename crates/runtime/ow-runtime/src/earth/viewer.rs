@@ -3967,7 +3967,9 @@ impl EarthViewer {
         let here = self.play.as_ref().and_then(|play| play.followed);
         let guide = self.play.as_ref().and_then(|play| play.guide.as_ref());
         let signs = self.built.iter().flat_map(BuiltLayer::signs);
-        let led_to = guide.map(|guide| guide.name.clone());
+        let led_to = guide
+            .map(|guide| guide.name.clone())
+            .filter(|name| !name.is_empty());
         self.welcome
             .todo(context, &self.config.newcomers, here, signs, led_to)
     }
