@@ -540,6 +540,8 @@ impl PlayServer {
         let case = index.and_then(|index| self.car_fires.cases.get_mut(index));
         if let Some(case) = case.filter(|case| !case.is_open) {
             case.is_open = true;
+            // Word of the blow itself is read first.
+            case.told_s = context.clock.simulated_seconds() - TOLD_EVERY_S + TOLD_FOR_S;
             context
                 .ports
                 .telemetry
