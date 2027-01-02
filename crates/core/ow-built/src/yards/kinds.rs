@@ -107,6 +107,20 @@ pub(super) const BEHIND: &[Likely] = &[
     (OutdoorKind::ElectricMeters, Stands::AtWall, 0.3),
     (OutdoorKind::DogAFrame, Stands::AnyWay, 0.06),
     (OutdoorKind::DogTunnel, Stands::AnyWay, 0.08),
+    (OutdoorKind::OutdoorDaybed, Stands::AnyWay, 0.6),
+    (OutdoorKind::PoolNetOnHooks, Stands::AtWall, 0.4),
+    (OutdoorKind::SideTableWithDrinks, Stands::AnyWay, 0.5),
+    (OutdoorKind::InflatableFlamingo, Stands::AnyWay, 0.3),
+    (OutdoorKind::RingAndNoodles, Stands::AnyWay, 0.3),
+    (OutdoorKind::RolledPoolTowels, Stands::AtWall, 0.3),
+    (OutdoorKind::StringLightPosts, Stands::Facing, 0.5),
+    (OutdoorKind::RoofYogaDeck, Stands::AnyWay, 0.3),
+    (OutdoorKind::LadderAndPaintByWall, Stands::AtWall, 0.4),
+    (OutdoorKind::PigeonLoft, Stands::Facing, 0.15),
+    (OutdoorKind::RoofLounge, Stands::AnyWay, 0.5),
+    (OutdoorKind::RoofBarHut, Stands::Facing, 0.25),
+    (OutdoorKind::RoofGardenBeds, Stands::AnyWay, 0.6),
+    (OutdoorKind::BarrelTable, Stands::AnyWay, 0.3),
 ];
 
 /// The same of what may be before one.
@@ -163,6 +177,12 @@ pub(super) const BEFORE: &[Likely] = &[
     (OutdoorKind::MovingContainer, Stands::Facing, 0.12),
     (OutdoorKind::FallenPalmFronds, Stands::AnyWay, 0.35),
     (OutdoorKind::MovingBoxes, Stands::AtWall, 0.12),
+    (OutdoorKind::YardSaleTable, Stands::Free, 0.2),
+    (OutdoorKind::LadderAndPaintByWall, Stands::AtWall, 0.2),
+    (OutdoorKind::ShopBenchAndPots, Stands::AtWall, 0.5),
+    (OutdoorKind::BikeLockedToPost, Stands::AnyWay, 0.3),
+    (OutdoorKind::YardSaleSign, Stands::Free, 0.15),
+    (OutdoorKind::BarrelPlanterPair, Stands::Free, 0.5),
 ];
 
 /// What is behind shops, restaurants and blocks of flats, and how often against the others.
@@ -185,6 +205,23 @@ pub(super) const BACK_OF_SHOP: &[Likely] = &[
     (OutdoorKind::WheeledBins, Stands::AtWall, 1.0),
     (OutdoorKind::CoolingUnit, Stands::AtWall, 0.6),
     (OutdoorKind::BrokenChair, Stands::AtWall, 0.3),
+    (OutdoorKind::CrateOfEmpties, Stands::AtWall, 1.0),
+    (OutdoorKind::StackOfPallets, Stands::AtWall, 1.0),
+    (OutdoorKind::PalletOfBoxes, Stands::AtWall, 0.7),
+    (OutdoorKind::PalletOfDrinks, Stands::AtWall, 0.5),
+    (OutdoorKind::PalletJack, Stands::AtWall, 0.5),
+    (OutdoorKind::LoadedHandTruck, Stands::AtWall, 0.5),
+    (OutdoorKind::StackOfVegetableCrates, Stands::AtWall, 0.5),
+    (OutdoorKind::RackOfWarmBread, Stands::AtWall, 0.3),
+    (OutdoorKind::WrappedPallet, Stands::AtWall, 0.5),
+    (OutdoorKind::GasBottleTrolley, Stands::AtWall, 0.5),
+    (OutdoorKind::LinenCage, Stands::AtWall, 0.5),
+    (OutdoorKind::WaterJugRack, Stands::AtWall, 0.4),
+    (OutdoorKind::StackOfSacks, Stands::AtWall, 0.3),
+    (OutdoorKind::RollerConveyor, Stands::AtWall, 0.3),
+    (OutdoorKind::ParcelHeap, Stands::AtWall, 0.3),
+    (OutdoorKind::LoadingRamp, Stands::AtWall, 0.3),
+    (OutdoorKind::FishOnIce, Stands::AtWall, 0.1),
 ];
 
 /// The same of blocks of flats.
@@ -200,4 +237,10 @@ pub(super) const BACK_OF_FLATS: &[Likely] = &[
     (OutdoorKind::RolledCarpet, Stands::AtWall, 0.3),
     (OutdoorKind::CoolingUnit, Stands::AtWall, 0.6),
     (OutdoorKind::TippedBin, Stands::AtWall, 0.2),
+    (OutdoorKind::PileOfMoveOutStuff, Stands::AtWall, 0.8),
+    (OutdoorKind::ParcelHeap, Stands::AtWall, 0.3),
+    (OutdoorKind::LadderAndPaintByWall, Stands::AtWall, 0.4),
+    (OutdoorKind::LinenCage, Stands::AtWall, 0.2),
+    (OutdoorKind::BikeLockedToPost, Stands::AtWall, 0.5),
+    (OutdoorKind::FallenScooters, Stands::AtWall, 0.3),
 ];

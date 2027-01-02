@@ -260,7 +260,9 @@ impl Kind {
     fn named(word: &str) -> Option<Self> {
         let word = match word {
             "people" => "person",
-            "car" | "cars" => "vehicle",
+            "car" | "cars" | "bike" | "bikes" | "boat" | "boats" | "plane" | "planes"
+            | "aeroplane" | "aeroplanes" | "helicopter" | "helicopters" => "vehicle",
+            "house" | "houses" => "building",
             word => word.strip_suffix('s').unwrap_or(word),
         };
         let all = Self::ALL.iter();

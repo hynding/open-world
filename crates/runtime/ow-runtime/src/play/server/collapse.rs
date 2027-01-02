@@ -16,8 +16,8 @@ use super::damage::struck;
 use super::struck::Oncoming;
 use crate::ServerContext;
 use ow_built::{
-    Building, GeoPoint, Roof, WALL_SECTIONS, Wings, clear_of, footprint_m2, has_wings_down,
-    is_large, sections_in_bays, wings_of,
+    Building, FALLEN, GeoPoint, Roof, WALL_SECTIONS, Wings, clear_of, footprint_m2, has_wings_down,
+    is_down_at, is_large, is_on_roof_of, sections_in_bays, wings_of,
 };
 use ow_destruction::{
     Condition, Material, ObjectKey, ObjectKind, StructureRules, blast_kpa, overborne,
@@ -461,6 +461,7 @@ impl PlayServer {
         self.damage.book.set(key.0, object, condition);
         self.collapses.watch.wings += 1;
         self.collapses.is_new = true;
+        self.empty_roof(key, building, condition.lost_walls, context);
         let coming = Coming {
             middle: wings.middle(wing),
             floor_m2: wings.floor_m2(wing),
@@ -511,6 +512,7 @@ impl PlayServer {
         self.collapses.straining.remove(&key);
         self.collapses.watch.fallen += 1;
         self.collapses.is_new = true;
+        self.empty_roof(key, building, 1 << FALLEN, context);
 
         let corners = building.footprint.len().max(1) as f64;
         let (east, north) = building.footprint.iter().fold((0.0, 0.0), |sum, corner| {
@@ -532,6 +534,32 @@ impl PlayServer {
              session, and {ran} people ran",
             building.height_m, self.collapses.watch.fallen
         )
+    }
+
+    /// Has what stood on the roof of a building come down with it, where that is gone with the
+    /// walls that `lost_walls` names.
+    fn empty_roof(
+        &mut self,
+        key: BuildingKey,
+        building: &Building,
+        lost_walls: u64,
+        context: &mut ServerContext<'_>,
+    ) {
+        let mut down: Vec<ObjectKey> = Vec::new();
+        for (tile, worked) in self.ground.built_worked() {
+            if tile.id != key.0 {
+                continue;
+            }
+            let on_it = worked.posts.iter().filter(|(object, (point, _), ..)| {
+                object.kind == ObjectKind::Prop
+                    && is_on_roof_of(key.1, object.index)
+                    && is_down_at(building, lost_walls, *point, 0.0)
+            });
+            down.extend(on_it.map(|(object, ..)| *object));
+        }
+        for object in down {
+            self.damage.let_fall(key.0, object, context);
+        }
     }
 
     /// What a building, or a wing of it, does to what is by it as it comes down. Returns how

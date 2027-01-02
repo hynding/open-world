@@ -10,6 +10,7 @@
 //! fronts, whose rain is seen from afar ([`Horizon`]), and [`LowCloud`] off the sea reaches only so far and so high. Nothing here reads a system
 //! clock or a system random source.
 
+mod air;
 mod calendar;
 mod climate;
 mod coast;
@@ -20,10 +21,12 @@ mod lightning;
 mod low_cloud;
 mod model;
 mod relief;
+mod spout;
 mod state;
 mod warning;
 mod whirl;
 
+pub use air::{AirGrade, AirRules};
 pub use calendar::{CivilDate, civil_date, days_in_month};
 pub use climate::{Climate, Month};
 pub use coast::Coast;
@@ -34,6 +37,7 @@ pub use lightning::{Strike, strikes, strikes_where};
 pub use low_cloud::LowCloud;
 pub use model::{DayWeather, Site, WeatherModel, WeatherRules};
 pub use relief::LandWind;
+pub use spout::{MOST_SPOUTS, Spout, SpoutRules, Swirl, spouts_air_m_s};
 pub use state::Weather;
 pub use warning::{Danger, Warning, WarningRules};
 pub use whirl::{Whirl, whirl_in, whirls_near};

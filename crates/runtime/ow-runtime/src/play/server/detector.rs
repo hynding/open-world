@@ -8,7 +8,7 @@ use super::PlayServer;
 use super::dig::Lost;
 use crate::ServerContext;
 use ow_character::Mode;
-use ow_destruction::{Buried, BuriedRules, buried_near};
+use ow_destruction::{Buried, BuriedRules, buried_near, hole_holds_l};
 use ow_geo::{Geodetic, LocalFrame, WGS84_A_M};
 use ow_inventory::{Effect, GearKind};
 use ow_math::{DVec3, wrap_angle};
@@ -146,6 +146,8 @@ impl PlayServer {
                 };
                 (thing.there_above < share).then_some((far_m, thing, at))
             })
+            // What lies under the rock nobody comes at.
+            .filter(|(_, thing, at)| hole_holds_l(self.ground_below(*at).soil_m()) > thing.deep_l)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, thing, at)| (thing, at))
     }

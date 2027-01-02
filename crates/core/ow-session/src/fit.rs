@@ -14,6 +14,8 @@ pub struct CarFit {
     pub stages: [u8; 3],
     /// Which of its parts hang loose or are gone.
     pub parts: Parts,
+    /// How dirty it is, 0 to 1.
+    pub dirt: f32,
 }
 
 impl Default for CarFit {
@@ -23,13 +25,14 @@ impl Default for CarFit {
             fuel: 1.0,
             stages: [0; 3],
             parts: Parts::WHOLE,
+            dirt: 0.0,
         }
     }
 }
 
 impl CarFit {
-    /// Writes the tank and the stages. The parts are written apart, by [`write_parts`],
-    /// where a save has room for them.
+    /// Writes the tank and the stages. The parts and the dirt are written apart, by
+    /// [`write_parts`] and [`write_dirt`], where a save has room for them.
     pub(crate) fn write(&self, to: &mut ByteWriter) {
         to.f32(self.fuel);
         for stage in self.stages {
@@ -43,12 +46,24 @@ impl CarFit {
             fuel: from.f32()?,
             stages: [0; 3],
             parts: Parts::WHOLE,
+            dirt: 0.0,
         };
         for stage in &mut fit.stages {
             *stage = from.u8()?;
         }
         Ok((0.0..=1.0).contains(&fit.fuel).then_some(fit))
     }
+}
+
+/// Writes how dirty a vehicle is.
+pub(crate) fn write_dirt(to: &mut ByteWriter, dirt: f32) {
+    to.f32(dirt);
+}
+
+/// Reads it back. `None` inside when it is not a share.
+pub(crate) fn read_dirt(from: &mut ByteReader<'_>) -> Result<Option<f32>, WireError> {
+    let dirt = from.f32()?;
+    Ok((0.0..=1.0).contains(&dirt).then_some(dirt))
 }
 
 /// Writes which parts of a vehicle hang loose or are gone.

@@ -6,6 +6,7 @@
 //! once it has lain its time and nobody is near.
 
 use super::PlayServer;
+use super::dig::below::{BankOf, GIVES_MOST};
 use super::struck::Oncoming;
 use super::town::is_clear_footway;
 use crate::play::GroundTiles;
@@ -72,9 +73,6 @@ const MUD_DEEP_M: f32 = 0.3;
 const MUD_UNDER_M: f64 = 0.04;
 /// How often it is drawn anew as it runs, in ticks.
 const MUD_EVERY_TICKS: u64 = 15;
-const MUD: [f32; 4] = [0.14, 0.085, 0.045, 1.0];
-const EARTH: [f32; 4] = [0.21, 0.13, 0.075, 1.0];
-const STONE: [f32; 4] = [0.36, 0.3, 0.23, 1.0];
 /// Mixed into the session's number for its slides.
 const SLIDE_SALT: u64 = 0x736c_6964_6573;
 
@@ -110,6 +108,8 @@ struct Bank {
     down_rad: f64,
     /// How steep it is, in metres of rise for each metre.
     steep: f64,
+    /// What it is made of.
+    of: BankOf,
 }
 
 struct Stone {
@@ -134,6 +134,7 @@ struct Slide {
     /// How much it had rained in three days when it came down, in millimetres.
     rain_mm: f64,
     mud: Option<Mud>,
+    mud_color: [f32; 4],
 }
 
 /// Mud that has run out from under a bank.
@@ -279,11 +280,12 @@ impl PlayServer {
             let rain_mm = self.rain_of_three_days_mm(seconds);
             self.slides.watch.rain_mm = rain_mm;
             let hours = dt * CHANCE_EVERY_TICKS as f64 / 3600.0;
-            let chance = self.slides.rules.slides_an_hour(rain_mm) * hours;
+            // Every bank is taken to give way as easily as the easiest, and most then do not.
+            let chance = self.slides.rules.slides_an_hour(rain_mm) * GIVES_MOST * hours;
             is_due |= self.slides.rng.chance(chance) && !self.scenario_brings_its_own();
         }
         if is_due && self.slides.lying.len() < MOST {
-            self.bring_a_bank_down(seconds, context);
+            self.bring_a_bank_down(asked, seconds, context);
         }
         self.move_slides(seconds, context);
         if context.clock.tick().0.is_multiple_of(MUD_EVERY_TICKS) {
@@ -397,6 +399,7 @@ impl PlayServer {
         let edge = ground(half_m)?;
         // The road lies at its foot, and nobody has built there.
         let is_level = (edge.height_m - Geodetic::from_ecef(road).height_m).abs() < 2.0;
+        let of = BankOf::of(&self.ground_below(ground(half_m + BREAKS_OUT_M.0)?));
         let is_free = [BREAKS_OUT_M.0, BREAKS_OUT_M.1].into_iter().all(|away_m| {
             ground(half_m + away_m).is_some_and(|at| is_clear_footway(&self.town, &self.ground, at))
         });
@@ -404,18 +407,24 @@ impl PlayServer {
             edge,
             down_rad: up_rad + std::f64::consts::PI,
             steep,
+            of,
         })
     }
 
-    /// Brings one of the banks near the players down, if there is one.
-    fn bring_a_bank_down(&mut self, seconds: f64, context: &mut ServerContext<'_>) {
+    /// Brings one of the banks near the players down, if there is one. One of firm rock mostly
+    /// holds, unless one is asked for; the softer then come first.
+    fn bring_a_bank_down(&mut self, is_asked: bool, seconds: f64, context: &mut ServerContext<'_>) {
         let banks = self.steep_banks();
-        let Some(bank) = banks
-            .get(self.slides.rng.index(banks.len().max(1)))
-            .copied()
-        else {
+        let all: f64 = banks.iter().map(|bank| bank.of.gives).sum();
+        let most = if is_asked { all } else { banks.len() as f64 };
+        let mut left = self.slides.rng.next_f64() * most;
+        let Some(bank) = banks.into_iter().find(|bank| {
+            left -= bank.of.gives;
+            left <= 0.0
+        }) else {
             return;
         };
+        let [earth, mud, stone] = bank.of.colors;
         let seed = self.slides.rng.next_u64();
         let frame = LocalFrame::at(bank.edge);
         let turn = DQuat::from_rotation_y(-bank.down_rad);
@@ -431,13 +440,13 @@ impl PlayServer {
         let heap = Appearance::Figure {
             kind: StandIn::Heap,
             size: Vec3::new(ALONG_M as f32, HEAP_HIGH_M, HEAP_DEEP_M),
-            color: EARTH,
+            color: earth,
             ground_drop: 0.0,
             dents: ow_session::Dents::NONE,
         };
         let (heap, _) = spawn_replicated(context.world, sunk(&lies, &frame, 0.0), heap);
         let mut rng = SeededRng::new(seed);
-        let sizes = self.slides.rules.stones_of(rng.next_u64());
+        let sizes = self.slides.rules.stones_of(rng.next_u64(), bank.of.stones);
         let mut stones = Vec::new();
         let is_solid = context.ports.physics.capabilities().collisions;
         for (number, size) in sizes.into_iter().enumerate() {
@@ -461,7 +470,7 @@ impl PlayServer {
             let look = Appearance::Figure {
                 kind: StandIn::Stone,
                 size,
-                color: STONE,
+                color: stone,
                 ground_drop: size.y * 0.5,
                 dents: ow_session::Dents::NONE,
             };
@@ -510,6 +519,7 @@ impl PlayServer {
             stones,
             rain_mm: self.rain_of_three_days_mm(seconds),
             mud: None,
+            mud_color: mud,
         });
     }
 
@@ -538,7 +548,7 @@ impl PlayServer {
             let look = Appearance::Figure {
                 kind: StandIn::Mud,
                 size,
-                color: MUD,
+                color: slide.mud_color,
                 ground_drop: 0.0,
                 dents: ow_session::Dents::NONE,
             };

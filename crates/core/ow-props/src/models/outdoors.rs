@@ -26,6 +26,45 @@ pub(crate) fn swing_seat(it: &mut Solid, color: Color) {
     }
 }
 
+/// The stand of a diving board with the back half of the board on it. Its roller, where the front
+/// half goes on, is 0.8 m before its middle.
+pub(crate) fn diving_stand(it: &mut Solid, color: Color) {
+    for x in [-0.26, 0.26] {
+        let feet = [(0.0, -0.8), (0.48, -0.8), (0.52, -0.7), (0.52, 0.66)];
+        let mut frame: Vec<Vec3> = feet.iter().map(|(up, along)| at(x, *up, *along)).collect();
+        frame.extend([at(x, 0.48, 0.76), at(x, 0.0, 0.76)]);
+        it.pipe(&frame, 0.028, 7, STEEL);
+        let rail = [
+            (0.0, 0.82),
+            (1.1, 0.8),
+            (1.2, 0.7),
+            (1.2, -0.45),
+            (1.1, -0.55),
+        ];
+        let mut hand: Vec<Vec3> = (rail.iter())
+            .map(|(up, along)| at(x * 1.15, *up, *along))
+            .collect();
+        hand.push(at(x * 1.15, 0.0, -0.56));
+        it.pipe(&hand, 0.02, 7, STEEL);
+    }
+    it.bevelled(at(0.0, 0.575, 0.0), at(0.46, 0.05, 1.6), 0.015, color);
+    it.block(at(0.0, 0.602, 0.0), at(0.4, 0.006, 1.5), shade(color, 0.45));
+    it.turned(
+        (at(-0.26, 0.525, -0.8), Vec3::X),
+        &[(0.0, 0.03), (0.52, 0.03)],
+        10,
+        RUBBER,
+    );
+    it.bevelled(at(0.0, 0.26, 0.94), at(0.52, 0.04, 0.22), 0.01, STEEL);
+}
+
+/// The front half of a diving board, whose back end lies on the roller.
+pub(crate) fn diving_plank(it: &mut Solid, color: Color) {
+    it.bevelled(at(0.0, 0.025, 0.0), at(0.46, 0.05, 1.7), 0.015, color);
+    it.block(at(0.0, 0.052, 0.0), at(0.4, 0.006, 1.6), shade(color, 0.45));
+    it.block(at(0.0, 0.053, -0.79), at(0.42, 0.006, 0.05), RUBBER);
+}
+
 /// The plank of a seesaw with a seat and a handle at each end.
 pub(crate) fn seesaw_plank(it: &mut Solid, color: Color) {
     it.bevelled(at(0.0, 0.04, 0.0), at(0.16, 0.08, 3.5), 0.015, color);

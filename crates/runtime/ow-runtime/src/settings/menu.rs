@@ -54,6 +54,8 @@ enum Page {
     Controls,
     /// What is done for the player.
     Help,
+    /// What is done for whoever drives or flies.
+    Travel,
     /// What a world of the player's own is like.
     World,
     /// What becomes of them in it.
@@ -483,7 +485,7 @@ impl Menu {
                 Some(Page::Controls)
             }
             Page::Sticks | Page::Buttons(_) => Some(Page::Gamepad),
-            Page::World => Some(Page::Help),
+            Page::World | Page::Travel => Some(Page::Help),
             Page::Fate => Some(Page::World),
             _ => Some(Page::Main),
         }
@@ -697,10 +699,7 @@ impl Menu {
                 "Settings: help",
                 "Choose a line again for its next value",
                 vec![
-                    format!(
-                        "Cars keep their lane and brake in time: {}",
-                        on(settings.drive_help)
-                    ),
+                    "Driving and flying".to_owned(),
                     format!("Walls are climbed without jumping: {}", on(settings.climbs)),
                     format!("Throws go to who is close by: {}", on(settings.aim_help)),
                     format!("Race against: {}", settings.race.words()),
@@ -709,6 +708,21 @@ impl Menu {
                     "Friends".to_owned(),
                     "Physics of a world of your own".to_owned(),
                     format!("Hints for what is new to you: {}", on(settings.hints)),
+                ],
+            ),
+            Page::Travel => (
+                "Settings: driving and flying",
+                "Choose a line again for its next value",
+                vec![
+                    format!(
+                        "Cars keep their lane and brake in time: {}",
+                        on(settings.drive_help)
+                    ),
+                    format!(
+                        "Keys turn the wheel little by little: {}",
+                        on(settings.keys_ease)
+                    ),
+                    format!("Aeroplanes are held steady: {}", on(settings.fly_help)),
                 ],
             ),
             Page::World => (
@@ -1246,7 +1260,10 @@ impl Menu {
             (Page::Rigs, 1) => self.learner = Some(Learner::new(Learns::Wheel)),
             (Page::Rigs, 2) => self.learner = Some(Learner::new(Learns::Stick)),
             (Page::Rigs, 3) => settings.rigs = Rigs::default(),
-            (Page::Help, 1) => settings.drive_help = !settings.drive_help,
+            (Page::Help, 1) => self.page = Page::Travel,
+            (Page::Travel, 1) => settings.drive_help = !settings.drive_help,
+            (Page::Travel, 2) => settings.keys_ease = !settings.keys_ease,
+            (Page::Travel, 3) => settings.fly_help = !settings.fly_help,
             (Page::Help, 2) => settings.climbs = !settings.climbs,
             (Page::Help, 3) => settings.aim_help = !settings.aim_help,
             (Page::Help, 4) => settings.race = settings.race.next(),

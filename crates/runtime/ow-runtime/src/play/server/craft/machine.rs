@@ -45,6 +45,8 @@ pub(in crate::play::server) struct Worked {
     pub(in crate::play::server) curls: bool,
     /// How much earth is in it, in litres.
     pub(in crate::play::server) bucket_l: f64,
+    /// The colour of that earth, as linear red, green, blue and alpha.
+    pub(in crate::play::server) bucket_color: [f32; 4],
 }
 
 impl Worked {
@@ -58,6 +60,7 @@ impl Worked {
             machine: Machine::at_rest(kind, heading_rad, jib_m),
             curls: false,
             bucket_l: 0.0,
+            bucket_color: [0.0; 4],
         }
     }
 

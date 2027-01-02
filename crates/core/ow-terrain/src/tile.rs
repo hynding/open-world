@@ -1,18 +1,21 @@
 //! The terrain tile and its file format.
 
 use crate::basin::{Basin, Footing, Fountain, Site, fountain_beside, from_line_m};
+use crate::below::{Below, Formation, Lie, formation_in};
 use crate::bore::{Bore, InBore};
 use crate::rock::{Cave, CaveNear, Crag, TidePool};
 use crate::stream::{Stream, StreamAt, StreamRuns};
-use ow_geo::TileId;
+use ow_geo::{TileId, WGS84_A_M};
 use ow_math::DVec3;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
-/// The version of the terrain tile file format this crate writes. A tile without caves and
-/// crags is written as version 4, one without tunnels too as version 3, one without creeks too as version 2, and one without
+/// The version of the terrain tile file format this crate writes. A tile of which nothing is known
+/// below the surface is written as version 5, one without caves and crags too as version 4, one without tunnels too as version 3, one without creeks too as version 2, and one without
 /// pools and ponds either as version 1. They are the same but for what they leave out, and are read as well.
-pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 5;
+pub const TERRAIN_TILE_FORMAT_VERSION: u32 = 6;
+/// The version without what lies below the surface.
+const WITHOUT_FORMATIONS: u32 = 5;
 /// The version without caves and crags.
 const WITHOUT_ROCKS: u32 = 4;
 /// The version without tunnels.
@@ -29,6 +32,13 @@ const MAX_STREAMS: u64 = 4096;
 const MAX_BORES: u64 = 256;
 /// The most caves, and the most crags, a tile may have.
 const MAX_ROCKS: u64 = 1024;
+
+/// The most places along a side of a tile of which it may be known what lies below.
+const MAX_FORMATIONS: usize = 256;
+/// How far round a place the surface is looked at to tell how steep it is there, and how far to
+/// tell whether it lies in a hollow, in metres.
+const SLOPE_M: f64 = 6.0;
+const HOLLOW_M: f64 = 24.0;
 
 /// The four bytes every terrain tile file starts with.
 const MAGIC: [u8; 4] = *b"OWTT";
@@ -68,6 +78,8 @@ pub enum TerrainTileError {
     BadBore,
     /// A cave or a crag makes no sense.
     BadRock,
+    /// What lies below the surface is not given for a square of places, or is unknown.
+    BadFormations,
     /// The bytes are not a terrain tile file.
     Wire(WireError),
 }
@@ -94,6 +106,7 @@ impl fmt::Display for TerrainTileError {
             Self::BadStream => write!(f, "a creek has too few or too many points"),
             Self::BadBore => write!(f, "a tunnel makes no sense"),
             Self::BadRock => write!(f, "a cave or a crag makes no sense"),
+            Self::BadFormations => write!(f, "what lies below the surface makes no sense"),
             Self::Wire(error) => write!(f, "not a terrain tile: {error}"),
         }
     }
@@ -124,6 +137,8 @@ pub struct TerrainTile {
     bores: Vec<Bore>,
     caves: Vec<Cave>,
     crags: Vec<Crag>,
+    /// What was mapped at the middles of equal squares, row by row from the south-west.
+    formations: Vec<Formation>,
 }
 
 impl TerrainTile {
@@ -166,6 +181,7 @@ impl TerrainTile {
             bores: Vec::new(),
             caves: Vec::new(),
             crags: Vec::new(),
+            formations: Vec::new(),
         })
     }
 
@@ -212,6 +228,52 @@ impl TerrainTile {
             crags,
             ..self
         }
+    }
+
+    /// The same tile with what a geologic map has in it, at the middles of equal squares in rows
+    /// from south to north, each from west to east. There are as many rows as columns.
+    pub fn with_formations(self, formations: Vec<Formation>) -> Result<Self, TerrainTileError> {
+        let side = formations.len().isqrt();
+        if side * side != formations.len() || side > MAX_FORMATIONS {
+            return Err(TerrainTileError::BadFormations);
+        }
+        Ok(Self { formations, ..self })
+    }
+
+    /// What a geologic map has in the tile, as for [`TerrainTile::with_formations`], or nothing
+    /// if none was read.
+    pub fn formations(&self) -> &[Formation] {
+        &self.formations
+    }
+
+    /// What lies below a point inside the tile, given as for [`TerrainTile::sample_height_m`],
+    /// if a geologic map has something there.
+    pub fn below_at(&self, u: f64, v: f64) -> Option<Below> {
+        let bounds = self.id.bounds();
+        let (latitude_rad, longitude_rad) = (
+            bounds.south_rad + bounds.height_rad() * v,
+            bounds.west_rad + bounds.width_rad() * u,
+        );
+        let (formation, varies) =
+            formation_in(&self.formations, &bounds, (latitude_rad, longitude_rad))?;
+        let (high_m, wide_m) = (
+            bounds.height_rad() * WGS84_A_M,
+            bounds.width_rad() * WGS84_A_M * latitude_rad.cos().max(0.01),
+        );
+        let at = |east_m: f64, north_m: f64| {
+            self.sample_height_m(u + east_m / wide_m, v + north_m / high_m)
+        };
+        let rises = ow_math::hypot(
+            at(SLOPE_M, 0.0) - at(-SLOPE_M, 0.0),
+            at(0.0, SLOPE_M) - at(0.0, -SLOPE_M),
+        ) / (2.0 * SLOPE_M);
+        let round_m =
+            (at(HOLLOW_M, 0.0) + at(-HOLLOW_M, 0.0) + at(0.0, HOLLOW_M) + at(0.0, -HOLLOW_M)) / 4.0;
+        let lie = Lie {
+            rises,
+            hollow_m: round_m - at(0.0, 0.0),
+        };
+        Some(Below::new(formation, lie, varies))
     }
 
     /// The caves and arches of rock in the tile.
@@ -491,8 +553,10 @@ impl TerrainTile {
         for byte in MAGIC {
             w.u8(byte);
         }
-        let version = if !(self.caves.is_empty() && self.crags.is_empty()) {
+        let version = if !self.formations.is_empty() {
             TERRAIN_TILE_FORMAT_VERSION
+        } else if !(self.caves.is_empty() && self.crags.is_empty()) {
+            WITHOUT_FORMATIONS
         } else if !self.bores.is_empty() {
             WITHOUT_ROCKS
         } else if !self.streams.is_empty() {
@@ -534,7 +598,7 @@ impl TerrainTile {
                 bore.write(&mut w);
             }
         }
-        if version >= TERRAIN_TILE_FORMAT_VERSION {
+        if version >= WITHOUT_FORMATIONS {
             w.varint(self.caves.len() as u64);
             for cave in &self.caves {
                 cave.write(&mut w);
@@ -542,6 +606,14 @@ impl TerrainTile {
             w.varint(self.crags.len() as u64);
             for crag in &self.crags {
                 crag.write(&mut w);
+            }
+        }
+        if version >= TERRAIN_TILE_FORMAT_VERSION {
+            // Neighbours are mostly alike, so each run of them is written once.
+            w.varint(self.formations.len().isqrt() as u64);
+            for run in self.formations.chunk_by(|a, b| a == b) {
+                w.u8(run.first().copied().unwrap_or_default().number());
+                w.varint(run.len() as u64);
             }
         }
         w.into_bytes()
@@ -556,8 +628,10 @@ impl TerrainTile {
             }
         }
         let version = r.varint()?;
-        if !(u64::from(WITHOUT_BASINS)..=u64::from(TERRAIN_TILE_FORMAT_VERSION)).contains(&version)
-        {
+        let is_older = (WITHOUT_BASINS..=WITHOUT_FORMATIONS)
+            .map(u64::from)
+            .any(|older| older == version);
+        if !is_older && version != u64::from(TERRAIN_TILE_FORMAT_VERSION) {
             return Err(
                 WireError::UnsupportedVersion(version.min(u64::from(u32::MAX)) as u32).into(),
             );
@@ -616,7 +690,7 @@ impl TerrainTile {
             }
         }
         let (mut caves, mut crags) = (Vec::new(), Vec::new());
-        if version >= u64::from(TERRAIN_TILE_FORMAT_VERSION) {
+        if version >= u64::from(WITHOUT_FORMATIONS) {
             let count = r.varint()?;
             if count > MAX_ROCKS {
                 return Err(TerrainTileError::BadRock);
@@ -632,11 +706,28 @@ impl TerrainTile {
                 crags.push(Crag::read(&mut r)?);
             }
         }
-        Ok(Self::new(id, samples, heights_m, imagery)?
+        let mut formations = Vec::new();
+        if version >= u64::from(TERRAIN_TILE_FORMAT_VERSION) {
+            let side = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
+            if side > MAX_FORMATIONS {
+                return Err(TerrainTileError::BadFormations);
+            }
+            let count = side * side;
+            while formations.len() < count {
+                let of = Formation::from_number(r.u8()?).ok_or(TerrainTileError::BadFormations)?;
+                let run = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
+                if run == 0 || run > count - formations.len() {
+                    return Err(TerrainTileError::BadFormations);
+                }
+                formations.resize(formations.len() + run, of);
+            }
+        }
+        Self::new(id, samples, heights_m, imagery)?
             .with_basins(basins)
             .with_streams(streams)
             .with_bores(bores)
-            .with_rocks(caves, crags))
+            .with_rocks(caves, crags)
+            .with_formations(formations)
     }
 }
 
@@ -703,6 +794,39 @@ mod tests {
             bytes.len() < 67 * 67 * 3,
             "delta coding keeps tiles small: {}",
             bytes.len()
+        );
+    }
+
+    #[test]
+    fn what_lies_below_survives_encoding_and_is_found_again() {
+        let id = TileId::new(15, 11_199, 22_578).unwrap();
+        let mut formations = vec![Formation::Terrace; 64];
+        for square in formations.iter_mut().skip(32) {
+            *square = Formation::Slate;
+        }
+        formations[0] = Formation::Unmapped;
+        let plain = hill(id, 33);
+        let tile = plain.clone().with_formations(formations).unwrap();
+        let bytes = tile.encode();
+        assert!(bytes.len() < plain.encode().len() + 16);
+        let back = TerrainTile::decode(&bytes).unwrap();
+        assert_eq!(back.formations(), tile.formations());
+        assert_eq!(back.encode(), bytes);
+        for cut in 0..bytes.len() {
+            assert!(TerrainTile::decode(&bytes[..cut]).is_err(), "cut at {cut}");
+        }
+        assert_eq!(tile.below_at(0.05, 0.05), None);
+        assert_eq!(
+            tile.below_at(0.6, 0.2).unwrap().formation,
+            Formation::Terrace
+        );
+        let below = tile.below_at(0.6, 0.8).unwrap();
+        assert_eq!(below.formation, Formation::Slate);
+        assert!(below.rock.is_some());
+        assert_eq!(plain.below_at(0.6, 0.8), None);
+        assert_eq!(
+            plain.with_formations(vec![Formation::Sand; 5]),
+            Err(TerrainTileError::BadFormations)
         );
     }
 

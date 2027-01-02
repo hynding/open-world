@@ -42,6 +42,8 @@ const NEWS_FOR_S: f64 = 8.0;
 const CLOSING_DOWN: &str = "We are closing down for good. Everything has to go!";
 const JUST_OPENED: &str = "We have only just opened. Have a look round!";
 const SALES: &str = "The sales are on. Have a look!";
+/// The same of a bar.
+const HAPPY_HOUR: &str = "It is happy hour. Have a look!";
 
 /// What there is of shops and houses that change and of things that run short, for checks and
 /// tools.
@@ -253,9 +255,13 @@ impl Town {
         };
         let mut shortages = self.turnover.shortages.iter();
         let short = shortages.find(|it| it.short >= NOTICED_FROM && sells(it.good));
-        short
-            .map(Shortage::words)
-            .or_else(|| (unit.shop.all_off > 0.0).then_some(SALES))
+        short.map(Shortage::words).or_else(|| {
+            let words = match unit.shop.kind {
+                ShopKind::Bar => HAPPY_HOUR,
+                _ => SALES,
+            };
+            (unit.shop.all_off > 0.0).then_some(words)
+        })
     }
 
     /// What people have to say about shops and what is in them, the most noticeable first:
@@ -585,6 +591,7 @@ pub(super) fn everything_said_of_shops() -> Vec<String> {
         CLOSING_DOWN,
         JUST_OPENED,
         SALES,
+        HAPPY_HOUR,
         "Cup of coffee: $4.10, scarce",
     ]
     .map(str::to_owned)

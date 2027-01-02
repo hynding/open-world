@@ -142,7 +142,7 @@ pub fn check_detector(
     }
     let said = session.status().prompt;
     expect(
-        said.contains("in the sand") && session.status().money_cents >= had_cents,
+        said.contains("in the earth") && session.status().money_cents >= had_cents,
         || format!("the player is not told what it is: {said:?}"),
     )?;
     let still = resource::<DetectorWatch>(&session).tells_of;

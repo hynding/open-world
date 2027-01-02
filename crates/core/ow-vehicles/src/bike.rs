@@ -7,6 +7,9 @@ use ow_rules::rule_struct;
 
 /// How quickly the bike leans into or out of a turn, per second.
 const LEAN_PER_S: f64 = 4.0;
+/// Between these speeds what turns a bike goes over from its bars to its lean, in metres per
+/// second.
+const TURNS_BY_LEAN_M_S: (f64, f64) = (5.0, 9.0);
 /// Below this speed the brakes hold the bike still, in metres per second.
 const HOLD_SPEED_M_S: f64 = 0.2;
 /// How fast a rider with the feet on the ground pushes a bike back that stands, in metres per
@@ -598,12 +601,18 @@ impl Bike {
             }
             self.speed_m_s = (self.speed_m_s + acceleration * dt).max(0.0);
 
-            let turn =
+            let asked =
                 steer * rules.tightest_turn_per_m(self.speed_m_s, gravity) * self.flight.steers();
-            self.heading_rad = ow_math::wrap_angle(self.heading_rad + turn * self.speed_m_s * dt);
             // A bike leans until gravity balances the turn.
-            let balanced = (self.speed_m_s * self.speed_m_s * turn / gravity).atan();
+            let square = self.speed_m_s * self.speed_m_s;
+            let balanced = (square * asked / gravity).atan();
             self.lean_rad += (balanced - self.lean_rad) * (LEAN_PER_S * dt).min(1.0);
+            // Slow, it goes where the bars point; fast, it turns only as far as it leans.
+            let (from, to) = TURNS_BY_LEAN_M_S;
+            let by_lean = ((self.speed_m_s - from) / (to - from)).clamp(0.0, 1.0);
+            let leant = gravity * self.lean_rad.tan() / square.max(from * from);
+            let turn = asked + (leant - asked) * by_lean;
+            self.heading_rad = ow_math::wrap_angle(self.heading_rad + turn * self.speed_m_s * dt);
 
             let velocity = self.velocity();
             east += velocity.x * dt;
@@ -647,6 +656,24 @@ mod tests {
         steer: 0.0,
         back: 0.0,
     };
+
+    #[test]
+    fn a_fast_bike_leans_before_it_turns_and_a_slow_one_turns_at_once() {
+        let turned_rad = |speed_m_s| {
+            let mut bike = Bike::new(0.0);
+            bike.speed_m_s = speed_m_s;
+            let right = BikeControls { steer: 1.0, ..GO };
+            ride(&mut bike, 0.2, right, 0.0);
+            let first = bike.heading_rad;
+            ride(&mut bike, 1.0, right, 0.0);
+            let before = bike.heading_rad;
+            ride(&mut bike, 0.2, right, 0.0);
+            first / (bike.heading_rad - before)
+        };
+        let (slow, fast) = (turned_rad(2.0), turned_rad(15.0));
+        assert!(slow > 0.6, "{slow}");
+        assert!((0.02..0.5).contains(&fast), "{fast}");
+    }
 
     #[test]
     fn whoever_stands_before_a_wall_pushes_the_bike_back_and_round() {

@@ -495,11 +495,26 @@ pub enum StandIn {
     HeavyHelicopterPart,
     /// Somebody who directs traffic, with their arms out to both sides.
     Directing,
+    /// A balloon that lifts what it hangs on, as wide, high and deep as its size. The origin is
+    /// its neck, where its line begins, and it stands up from there along +Y.
+    LiftBalloon,
+    /// A thruster clamped onto something, as wide, high and long as its size. It pushes towards
+    /// -Z, its nozzle looks towards +Z, and the origin is the middle of its clamp.
+    GasThruster,
+    /// The gas that a thruster blows out, which begins at the origin and goes along +Z as far
+    /// as its size is long.
+    GasPlume,
+    /// Another soil that shows lower down in a hole somebody has dug, drawn over a
+    /// [`StandIn::Hole`]: as wide as the hole, as high as its rim, and as far across itself as
+    /// its size is deep. The origin is that of the hole.
+    LowerSoil,
+    /// Rock that shows at the bottom of such a hole, given in the same way.
+    RockFloor,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 168] = [
+    pub const ALL: [Self; 173] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -668,6 +683,11 @@ impl StandIn {
         Self::HeavyHelicopterRunning,
         Self::HeavyHelicopterPart,
         Self::Directing,
+        Self::LiftBalloon,
+        Self::GasThruster,
+        Self::GasPlume,
+        Self::LowerSoil,
+        Self::RockFloor,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

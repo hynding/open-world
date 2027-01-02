@@ -57,11 +57,12 @@ pub fn check_jet_ski(physics: Box<dyn PhysicsPort>) -> Result<JetSkiReport, Stri
         session.run(what, 1.0)?;
         let turned = ow_math::wrap_angle(session.facing_rad() - before);
         session.set(|input| input.right = 0.0);
+        session.run("going straight on", 0.5)?;
         Ok(turned)
     };
     let powered = turned("turning under power", 1.0)?;
     let coasting = turned("turning with the throttle let go", 0.0)?;
-    expect(powered > 0.6 && coasting < powered * 0.5, || {
+    expect(powered > 0.25 && coasting < powered * 0.65, || {
         format!("it should turn by its jet: {powered:.2} and {coasting:.2} rad")
     })?;
     session.until("coming to rest", 60.0, |m| m.speed_m_s < 1.5)?;

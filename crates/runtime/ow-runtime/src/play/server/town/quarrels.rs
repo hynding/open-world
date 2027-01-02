@@ -16,6 +16,8 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_sound::NoiseKind;
 
+/// How near somebody has to stand to be startled by a push, in metres.
+const GASPS_WITHIN_M: f64 = 14.0;
 /// How near the two a player steps in between them, in metres.
 const STEPS_IN_M: f64 = 2.6;
 /// What a player there is told. While somebody shouts it stands behind what they say, if it is what
@@ -188,7 +190,7 @@ impl PlayServer {
             row.for_s += dt;
             if row.for_s >= row.quarrel.for_s {
                 let is_push = row.quarrel.ends_in_push && self.pushes(one, other);
-                self.shout(one, Quarrel::last_line(is_push), seconds);
+                self.shout(one, Quarrel::last_line(is_push), NoiseKind::Shout, seconds);
                 self.town.part(row.who);
                 self.town.quarrels.watch.pushed += u32::from(is_push);
                 let how = if is_push { "with a push" } else { "in words" };
@@ -200,7 +202,8 @@ impl PlayServer {
             if row.for_s >= 0.0 && row.lines < due {
                 let (line, is_first) = row.quarrel.line(row.lines);
                 row.lines += 1;
-                self.shout(if is_first { one } else { other }, line, seconds);
+                let who = if is_first { one } else { other };
+                self.shout(who, line, NoiseKind::Argues, seconds);
             }
             going.push(row);
         }
@@ -229,19 +232,34 @@ impl PlayServer {
             .is_some_and(|person| person.is_pushed_over(way.x.atan2(-way.z), &rules));
         if goes_over {
             self.noise.make(NoiseKind::Oof, to.to_ecef(), 0.0);
+            self.gasps_at(to, [one, other]);
         }
         goes_over
     }
 
-    /// Has somebody say something for all near them to hear.
-    fn shout(&mut self, who: u64, line: &str, seconds: f64) {
+    /// Has whoever of the others stands nearest to where somebody was knocked down catch their
+    /// breath, if anybody is near enough to see it.
+    fn gasps_at(&mut self, at: Geodetic, but: [u64; 2]) {
+        let people = self.town.people.iter();
+        let others = people.filter(|person| !but.contains(&person.id));
+        let nearest = others
+            .map(|person| (apart(person.place, at).0, person.place))
+            .filter(|(away_m, _)| *away_m < GASPS_WITHIN_M)
+            .min_by(|a, b| a.0.total_cmp(&b.0));
+        if let Some((_, from)) = nearest {
+            self.noise.make(NoiseKind::Gasp, from.to_ecef(), 0.0);
+        }
+    }
+
+    /// Has somebody say something for all near them to hear, in the voice of `kind`.
+    fn shout(&mut self, who: u64, line: &str, kind: NoiseKind, seconds: f64) {
         let mut people = self.town.people.iter();
         let Some(person) = people.find(|person| person.id == who) else {
             return;
         };
         let said = format!("{}: {line}", given(&person.identity));
         let at = person.place;
-        self.noise.make(NoiseKind::Shout, at.to_ecef(), 0.0);
+        self.noise.make(kind, at.to_ecef(), 0.0);
         for player in self.players.values_mut() {
             let (away_m, _) = apart(player.place, at);
             // What is said to the player themselves comes first.

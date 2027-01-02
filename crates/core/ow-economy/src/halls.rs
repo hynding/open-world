@@ -23,7 +23,15 @@ rule_struct! {
         gym_price: 12.0,
         /// What a candle costs in a church, in dollars.
         candle_price: 1.0,
-        /// What a salon takes, in dollars.
+        /// What a salon takes for a cut of hair or beard, in dollars.
         salon_price: 28.0,
+        /// What it takes for dyeing hair, in dollars.
+        dye_price: 55.0,
+        /// What a clothes shop takes for a top, in dollars.
+        top_price: 26.0,
+        /// What it takes for trousers, a skirt or a dress, in dollars.
+        bottom_price: 34.0,
+        /// What it takes for a pair of shoes, in dollars.
+        shoes_price: 48.0,
     }
 }

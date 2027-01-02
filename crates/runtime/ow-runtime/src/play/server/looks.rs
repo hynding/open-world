@@ -63,6 +63,8 @@ impl PlayServer {
                 guise
             };
             player.guise = guise;
+            // What they bought is theirs now, and what they had on to try is off.
+            player.fitting = None;
             match guise {
                 Some(guise) => {
                     let _ = context.world.insert(player.entity, guise);

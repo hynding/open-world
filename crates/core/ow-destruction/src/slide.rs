@@ -2,7 +2,7 @@
 //! stones that come with it.
 //!
 //! The numbers are of the right size for the cut banks of a wet winter on a
-//! crumbling coast, not a hazard model: nothing is known of the rock.
+//! crumbling coast, not a hazard model. What the bank is made of is for the caller to weigh.
 
 use ow_math::{SeededRng, Vec3};
 use ow_rules::rule_struct;
@@ -69,11 +69,13 @@ impl SlideRules {
     }
 
     /// The sizes of the stones of one slide, in metres, the same for the same
-    /// `seed`.
-    pub fn stones_of(&self, seed: u64) -> Vec<Vec3> {
+    /// `seed`. Of the stones that the rules say there are `many` times as many, and they are
+    /// `large` times as large: a bank of earth brings few small ones and one of hard rock
+    /// large ones.
+    pub fn stones_of(&self, seed: u64, (many, large): (f64, f64)) -> Vec<Vec3> {
         let mut rng = SeededRng::new(seed);
-        let most_m = self.stone_most_m.max(0.2);
-        (0..self.stones.clamp(0.0, 40.0) as usize)
+        let most_m = (self.stone_most_m * large).max(0.2);
+        (0..(self.stones * many).clamp(0.0, 40.0) as usize)
             .map(|_| {
                 // Small ones are the commoner.
                 let share = rng.next_f64();
@@ -118,10 +120,16 @@ mod tests {
     #[test]
     fn stones_are_of_many_sizes_and_the_same_for_the_same_seed() {
         let rules = SlideRules::default();
-        let stones = rules.stones_of(5);
+        let stones = rules.stones_of(5, (1.0, 1.0));
         assert_eq!(stones.len(), 9);
-        assert_eq!(stones, rules.stones_of(5));
-        assert_ne!(stones, rules.stones_of(6));
+        assert_eq!(stones, rules.stones_of(5, (1.0, 1.0)));
+        assert_ne!(stones, rules.stones_of(6, (1.0, 1.0)));
+        let few = rules.stones_of(5, (0.5, 0.5));
+        assert_eq!(few.len(), 4);
+        assert!(
+            few.iter()
+                .all(|size| size.x.max(size.y).max(size.z) <= 0.75)
+        );
         assert!(
             stones
                 .iter()

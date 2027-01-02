@@ -335,6 +335,7 @@ impl Surroundings {
         trees.truncate(MOST_TREES);
         let mut around = Around {
             whirls: Vec::new(),
+            waterspouts: Vec::new(),
             frame,
             ear: (0.0, 0.0, place.height_m + EAR_ABOVE_M),
             blocks,

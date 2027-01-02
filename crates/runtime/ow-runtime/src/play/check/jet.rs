@@ -102,14 +102,19 @@ fn turn_to(session: &mut Session, wanted_rad: impl Fn(&Moment) -> f64) -> Result
             input.right = if is_round {
                 0.0
             } else {
-                (off * 2.0).clamp(-1.0, 1.0) as f32
+                // The stick says how far over, and a little way turns a jet slowly.
+                (off * 5.0).clamp(-1.0, 1.0) as f32
             };
         });
         if is_round {
             return Ok(());
         }
     }
-    Err("it does not come round".to_owned())
+    Err(format!(
+        "it does not come round: {:?}, facing {:.2}",
+        session.run("turning back", 0.1)?,
+        session.facing_rad()
+    ))
 }
 
 /// Gets into the jet and takes off with the flaps down.

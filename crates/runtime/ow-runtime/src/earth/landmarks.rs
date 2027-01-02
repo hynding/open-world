@@ -1564,20 +1564,21 @@ mod tests {
         };
         let (day, night) = (sky(20_000.0), sky(1.0));
         let mut lamps = StreetLamps::default();
-        assert_eq!(lamps.eye_opens(Overhead::Sky, &day, 0.1), 0.0);
-        let first = lamps.eye_opens(Overhead::Room, &day, 0.1);
-        let later = lamps.eye_opens(Overhead::Room, &day, 5.0);
+        assert_eq!(lamps.eye_opens(Overhead::Sky, (&day, 1.0), 0.1), 0.0);
+        let first = lamps.eye_opens(Overhead::Room, (&day, 1.0), 0.1);
+        let later = lamps.eye_opens(Overhead::Room, (&day, 1.0), 5.0);
         assert!(0.0 < first && first < 1.0 && later > 2.0, "{first} {later}");
-        assert!(lamps.eye_opens(Overhead::Room, &night, 60.0) < 0.01);
+        assert!(lamps.eye_opens(Overhead::Room, (&night, 1.0), 60.0) < 0.01);
         // In the shade of a building it opens less, and under cloud, which casts
         // no shadows, not at all.
-        let shade = lamps.eye_opens(Overhead::Shade, &day, 60.0);
+        let shade = lamps.eye_opens(Overhead::Shade, (&day, 1.0), 60.0);
         assert!(0.8 < shade && shade < later, "{shade}");
         let dull = ow_sky::SkyLight {
             sun_lux: 0.0,
             ..day
         };
-        assert!(lamps.eye_opens(Overhead::Shade, &dull, 60.0) < 0.01);
+        assert!(lamps.eye_opens(Overhead::Shade, (&dull, 1.0), 60.0) < 0.01);
+        assert!(lamps.eye_opens(Overhead::Shade, (&day, 0.0), 60.0) < 0.01);
     }
 
     #[test]

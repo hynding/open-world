@@ -14,6 +14,7 @@ use ow_session::{
 use ow_sound::{Noise, Recipe};
 use std::collections::BTreeSet;
 
+mod evenings;
 mod music;
 mod places;
 mod stunts;
@@ -298,6 +299,17 @@ fn a_dust_devil_is_heard_while_it_is_near() {
     listener.around.whirls.clear();
     listener.run(0.5);
     assert!(!listener.goes_on(Recipe::Grit) && !listener.goes_on(Recipe::Gale));
+}
+
+#[test]
+fn a_waterspout_is_heard_while_it_is_about() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    listener.around.waterspouts = vec![aside(120.0)];
+    listener.run(0.5);
+    assert!(listener.goes_on(Recipe::GreatFall) && listener.goes_on(Recipe::Gale));
+    listener.around.waterspouts.clear();
+    listener.run(0.5);
+    assert!(!listener.goes_on(Recipe::GreatFall) && !listener.goes_on(Recipe::Gale));
 }
 
 #[test]

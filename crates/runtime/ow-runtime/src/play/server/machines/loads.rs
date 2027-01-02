@@ -436,6 +436,10 @@ impl PlayServer {
             },
         });
         self.took_up(lying.mass_kg, lying.middle, context);
+        if hand.machine.kind.is_crane() {
+            // Whoever works it warns those below.
+            self.noise.make(NoiseKind::CraneHorn, from, 0.0);
+        }
         Some(())
     }
 

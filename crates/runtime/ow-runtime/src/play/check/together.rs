@@ -288,6 +288,28 @@ impl Table {
     }
 }
 
+/// Has the player in a seat press the use control.
+pub(super) fn press(table: &mut Table, seat: usize) {
+    lock(&table.seats[seat].shared).input.use_presses += 1;
+}
+
+/// Has the player in a seat walk straight to a place, in metres east and north of the start.
+pub(super) fn walks(table: &mut Table, seat: usize, to: (f64, f64)) -> Result<(), String> {
+    table.until("walking there", 40.0, |table| {
+        let Some(at) = table.seats[seat].own(&table.frame) else {
+            return false;
+        };
+        let (east, north) = (to.0 - at.0, to.1 - at.1);
+        let far_m = east.hypot(north);
+        let mut shared = lock(&table.seats[seat].shared);
+        shared.input.heading_rad = east.atan2(north) as f32;
+        shared.input.forward = if far_m < 0.3 { 0.0 } else { 0.6 };
+        far_m < 0.3
+    })?;
+    table.run(0.8);
+    Ok(())
+}
+
 pub(super) fn table(
     physics: Box<dyn PhysicsPort>,
     adjust: impl FnOnce(&mut PlayConfig),

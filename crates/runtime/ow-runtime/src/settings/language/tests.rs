@@ -784,6 +784,43 @@ fn lines_axes_and_the_dogs_ball_are_told() {
 }
 
 #[test]
+fn balloons_thrusters_and_waterspouts_are_told() {
+    for (text, said) in [
+        (
+            "Line launcher. R hooks a line where you look. Q with C: balloons and thrusters",
+            "Lanzacabos. R engancha un cabo donde miras. Q con C: globos y propulsores",
+        ),
+        (
+            "Line launcher: 2 balloons out. R hangs one. Press Q to fill them. C with Q for more",
+            "Lanzacabos: 2 globos puestos. R cuelga uno. Pulsa Q para inflarlos. C con Q para más",
+        ),
+        (
+            "3 balloons, 1 thruster out",
+            "3 globos y 1 propulsor puestos",
+        ),
+        (
+            "3 Balloon strength: 2 of 5",
+            "3 Fuerza de los globos: 2 de 5",
+        ),
+        (
+            "Your thrusters fire in 3 seconds.",
+            "Tus propulsores se encienden en 3 segundos.",
+        ),
+        (
+            "Weather warning: a waterspout over the sea, 2.1 km to the south-west",
+            "Aviso del tiempo: una tromba marina, a 2.1 km al suroeste",
+        ),
+        (
+            "The waterspout is close. Get away from it, and off the water",
+            "La tromba marina está cerca. Aléjate de ella y sal del agua",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+        assert_ne!(Language::Arabic.line(text), text);
+    }
+}
+
+#[test]
 fn pets_are_told_of() {
     for (text, said) in [
         ("Press E to see to Miso", "Pulsa E para atender a Miso"),
@@ -1114,6 +1151,9 @@ fn a_pilot_is_told_what_to_do_in_every_book() {
             "Press F for more flaps, to land slower",
             "Let go of A and D to level the wings",
             "You sink too fast to land. Hold Space to lift the nose",
+            "You fly too slowly. Hold W for more power",
+            "Union Station in 300 m. Hold S to stop there. Limit 80 km/h",
+            "Hold S to take the power off and set it down",
             "Press F to let the water bucket down",
             "Hold W and C to lift the front wheel",
             "Missing: right wing tip. It may not fly",

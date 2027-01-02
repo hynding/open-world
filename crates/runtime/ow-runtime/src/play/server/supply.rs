@@ -12,6 +12,7 @@ mod crew;
 
 use super::damage::{StandingKey, Top};
 use super::far_rescue::spots::direction_words;
+use super::noise::is_said_anew;
 use super::town::festive::way_to;
 use super::{PlayServer, Player};
 use crate::ServerContext;
@@ -34,9 +35,11 @@ const LOOK_EVERY_TICKS: u64 = 12;
 /// How often a storm and old age are given a chance, in ticks.
 const CHANCE_EVERY_TICKS: u64 = 60;
 /// How near to a fault a player has to stand to mend it, in metres.
-const REACH_M: f64 = 2.8;
+const REACH_M: f64 = 3.5;
 /// How near somebody stands who has just put a thing together that was down, in metres.
 const PUT_TOGETHER_WITHIN_M: f64 = 4.0;
+/// How near somebody is led the rest of the way to what is broken, in metres.
+const LED_TO_WITHIN_M: f64 = 25.0;
 /// How long a player is told something, in seconds.
 const TOLD_FOR_S: f64 = 7.0;
 /// In what steps they are told how far away something is, in metres.
@@ -45,6 +48,8 @@ const TOLD_IN_STEPS_OF_M: f64 = 10.0;
 const KNOWN_WITHIN_M: f64 = 900.0;
 /// How far from where lightning strikes what it puts out may be, in metres.
 const STRIKES_WITHIN_M: f64 = 1_200.0;
+/// How often what has failed sparks, in ticks: every four seconds.
+const SPARKS_EVERY_TICKS: u64 = 240;
 const SUPPLY_SALT: u64 = 0x0073_7570_706c_7965;
 
 /// A fault that a tool or a check asks for where the first player is, put in the server's
@@ -104,6 +109,13 @@ struct Job {
     told: BTreeSet<PeerId>,
     /// How long ago it failed, in seconds.
     since_s: f64,
+}
+
+impl Job {
+    /// Whether somebody is at it now.
+    fn is_worked_at(&self) -> bool {
+        self.by_hand.is_some() || self.crew.as_ref().is_some_and(Crew::is_at_work)
+    }
 }
 
 /// A thing that brings something to a quarter.
@@ -340,6 +352,7 @@ impl PlayServer {
         if fault.supply == Supply::Power {
             self.power.count_cut();
         }
+        self.is_heard_to_fail(&fault, at);
         context.ports.telemetry.log(
             Severity::Info,
             "play",
@@ -353,6 +366,49 @@ impl PlayServer {
             ),
         );
         true
+    }
+
+    /// What is heard the moment a supply goes: a fuse where the power failed, and the phone of
+    /// each player whose masts have gone. Water is heard as long as it runs out.
+    fn is_heard_to_fail(&mut self, fault: &Fault, at: Geodetic) {
+        match fault.supply {
+            Supply::Power if fault.at.is_some() => {
+                self.noise.make(NoiseKind::FuseBlows, at.to_ecef(), 0.0);
+            }
+            Supply::Phone => {
+                for player in self.players.values() {
+                    if Quarter::at(player.place) == fault.quarter {
+                        let at = player.place.to_ecef();
+                        self.noise.make(NoiseKind::NoService, at, 0.0);
+                    }
+                }
+            }
+            Supply::Power | Supply::Water => {}
+        }
+    }
+
+    /// What is heard of what has failed until somebody is at work on it: sparks now and then
+    /// where the power went, and water that runs out of its pipe.
+    fn sound_faults(&mut self, ticks: u64) {
+        if !is_said_anew(ticks) {
+            return;
+        }
+        let sparks = ticks.is_multiple_of(SPARKS_EVERY_TICKS);
+        for fault in self.supplies.utilities.faults() {
+            let Some(at) = fault.at else {
+                continue;
+            };
+            let job = self.supplies.jobs.get(&which(fault));
+            if job.is_some_and(Job::is_worked_at) {
+                // They have shut it off first.
+                continue;
+            }
+            match fault.supply {
+                Supply::Power if sparks => self.noise.make(NoiseKind::Arcs, at.to_ecef(), 0.0),
+                Supply::Water => self.noise.make(NoiseKind::Leaks, at.to_ecef(), 0.0),
+                _ => {}
+            }
+        }
     }
 
     /// Has something fail in the quarter of a place on the next tick. Returns whether it will.
@@ -578,6 +634,7 @@ impl PlayServer {
             job.since_s += dt;
         }
         self.step_by_hand(dt, context);
+        self.sound_faults(ticks);
         self.tell_who_is_without(context);
         self.send_supply_news(context);
         let watch = &mut self.supplies.watch;
@@ -760,8 +817,26 @@ impl PlayServer {
             None if self.has_wrench(player) => {
                 format!("Press E to mend {what}: {}", cause_words(fault.cause))
             }
-            None => format!("You need a wrench to mend {what}"),
+            None => {
+                format!("You need a wrench to mend {what}. A hardware shop sells one")
+            }
         })
+    }
+
+    /// The way to what is broken near by, for whoever has nothing else to be told.
+    pub(super) fn supply_way(&self, player: &Player) -> Option<String> {
+        if self.supplies.all_is_well() || !Self::has_hands_free(player) {
+            return None;
+        }
+        let faults = self.supplies.utilities.faults();
+        let (away_m, fault) = faults
+            .filter_map(|fault| Some((super::town::apart(player.place, fault.at?).0, fault)))
+            .filter(|(away_m, _)| *away_m < LED_TO_WITHIN_M)
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let (_, way) = way_words(fault, player.place)?;
+        // Close by, every metre counts.
+        let told_m = away_m.ceil();
+        Some(format!("It is to be mended {told_m:.0} m to the {way}"))
     }
 
     /// Where what a player could mend is, for the mark on it.

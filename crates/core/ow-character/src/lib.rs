@@ -18,6 +18,7 @@ mod cover;
 mod handling;
 mod hang;
 mod ladder;
+mod lifter;
 mod line;
 mod motor;
 mod rest;
@@ -30,6 +31,10 @@ pub use camera::{CameraKind, CameraRig, RigView};
 pub use cover::{LEANS_OUT_M, LooksOut};
 pub use handling::HandlingRules;
 pub use ladder::Ladder;
+pub use lifter::{
+    Balloon, Burn, Fires, Hauled, LIFTER_STEPS, LifterRules, Thruster, next_step, strength_of,
+    turns_share,
+};
 pub use line::{HOLDS_FAST_KG, Line, LineRules};
 pub use motor::{
     Blocked, Character, Gait, Ground, Intent, Mode, StepReport, Surroundings, heading_vector,
