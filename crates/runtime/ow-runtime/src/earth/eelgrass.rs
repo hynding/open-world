@@ -3,7 +3,7 @@
 //! same places, and like the kelp it is there only for who looks.
 
 use crate::ClientPorts;
-use crate::earth::kelp::{Drawn, GroundM, erase, push_piece, show};
+use crate::earth::kelp::{Drawn, GroundM, erase, is_kelp_at, push_piece, show};
 use crate::earth::seabed::{Home, Squares, homes};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Vec3, hypot};
@@ -73,7 +73,7 @@ pub(crate) struct EelgrassLayer {
 }
 
 /// How thick it stands at a place, 0 to 1: patches with bare sand between, and thinner toward
-/// the edge of a bed.
+/// the edge of a bed. Where kelp grows there is rock, and no sand for it to root in.
 fn thick(beds: &[EelgrassBed], at: Geodetic) -> f64 {
     let frame = LocalFrame::at(Geodetic {
         height_m: 0.0,
@@ -86,7 +86,7 @@ fn thick(beds: &[EelgrassBed], at: Geodetic) -> f64 {
         ((1.0 - share) * 3.0).clamp(0.0, 1.0)
     });
     let bed = inside.fold(0.0, f64::max);
-    if bed <= 0.0 {
+    if bed <= 0.0 || is_kelp_at(at.latitude_rad, at.longitude_rad) {
         return 0.0;
     }
     let north = at.latitude_rad * ow_geo::MEAN_RADIUS_M / PATCH_M;

@@ -705,3 +705,6 @@ core crate, and any exception to the engineering standards.
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
 | [1720](1720-experiments-are-described-in-a-text-file.md) | An experiment on the town is a text file, and its results are tables |
 | [1721](1721-what-an-experiment-changes-in-the-town.md) | What an experiment changes in the town is a rule or a happening |
+| [1870](1870-a-part-of-a-bridge-falls-as-a-change-to-the-map.md) | A part of a bridge falls as a change to the map |
+| [1871](1871-the-larger-streets-have-sewers.md) | Under the larger streets lie sewers, and under the others storm drains |
+| [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |

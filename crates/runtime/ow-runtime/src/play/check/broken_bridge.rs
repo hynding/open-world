@@ -127,6 +127,18 @@ fn ride_down(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
     Ok((down_m, session.frames))
 }
 
+/// Whoever goes on with a save finds the part lying where it fell, and no new fall is told.
+fn is_down_again(physics: Box<dyn PhysicsPort>, save: ow_session::SaveGame) -> Result<(), String> {
+    let mut session = Session::start(physics, coast()?, |config| config.load = Some(save))?;
+    session.run("going on with a save", 4.0)?;
+    let watch = watch_of(&session);
+    let (pieces, told) = shown(&session);
+    expect(
+        watch.down.len() == 1 && watch.fallen == 0 && pieces >= 1 && told == 1,
+        || format!("after a save: {watch:?}, {pieces} pieces, {told} parts"),
+    )
+}
+
 /// How many cars there are by the middle of the bridge, at the height of its road or anywhere
 /// under it.
 fn at_the_middle(session: &Session, within_m: f64) -> (u32, u32) {
@@ -198,6 +210,7 @@ pub fn check_broken_bridge(
     expect(save.bridges.len() == 1, || {
         format!("a save keeps {} parts", save.bridges.len())
     })?;
+    is_down_again(physics(), save)?;
     session.run("the last ones going", 20.0)?;
     for _ in 0..(WATCH_SECONDS * 4.0) as u32 {
         session.run("driving round the gap", 0.25)?;

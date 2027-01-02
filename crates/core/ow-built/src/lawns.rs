@@ -2,7 +2,7 @@
 
 use crate::car_park::{dot, each_area, point_at};
 use crate::grounds::{places_on, seed_of};
-use crate::paint::Footing;
+use crate::paint::{Footing, Plan};
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot};
@@ -25,6 +25,9 @@ pub struct Lawn {
     /// The compass direction they face, in radians.
     pub heading_rad: f64,
 }
+
+/// A line between two places, and how far to each side of it something reaches, in metres.
+type Line = (Plan, Plan, f64);
 
 /// How far a place is from a line between two others, in metres.
 fn off_line(at: (f64, f64), a: (f64, f64), b: (f64, f64)) -> f64 {
@@ -52,7 +55,7 @@ pub fn lawns(tile: &BuiltTile) -> Vec<Lawn> {
     let trees = tile.trees.iter().map(|tree| (local(tree.point), 0.5));
     let things = (tile.standing.iter()).map(|thing| (local(thing.point), 1.0));
     let stands: Vec<((f64, f64), f64)> = trees.chain(things).collect();
-    let mut lines: Vec<((f64, f64), (f64, f64), f64)> = Vec::new();
+    let mut lines: Vec<Line> = Vec::new();
     for road in tile.roads.iter().filter(|road| road.kind != RoadKind::Rail) {
         for ends in road.points.windows(2) {
             let half_m = f64::from(road.width_m) * 0.5;

@@ -104,7 +104,7 @@ impl ExerciseRules {
     /// do not meet.
     pub fn come(&self, number: u64, meeting: Meeting, day: u64) -> usize {
         let salt = match meeting {
-            Meeting::Yoga => 0x0079_6f67_61,
+            Meeting::Yoga => 0x0079_6f67,
             Meeting::Fitness => 0x0066_6974,
         };
         let mut rng = SeededRng::new(number ^ salt).fork(day);
