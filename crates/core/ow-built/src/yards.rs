@@ -6,7 +6,7 @@
 //! ground is behind a house.
 
 use crate::entrance::{DoorIn, Streets, Wall, corners_of, doors_of};
-use crate::lights::{Clear, to_stretch_m};
+use crate::lights::{Clear, within_of_stretch};
 use crate::mesh::Site;
 use crate::outdoors::OutdoorKind;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
@@ -174,7 +174,7 @@ impl Yards<'_> {
                 let [a, b] = pair else { return true };
                 footing
                     .places(0.0)
-                    .all(|at| to_stretch_m(at, *a, *b).0 > half_m + FROM_PATHS_M)
+                    .all(|at| !within_of_stretch(at, *a, *b, half_m + FROM_PATHS_M))
             })
     }
 
@@ -187,7 +187,7 @@ impl Yards<'_> {
             let [a, b] = pair else { return true };
             footing
                 .places(0.0)
-                .all(|at| to_stretch_m(at, *a, *b).0 > FROM_FENCES_M)
+                .all(|at| !within_of_stretch(at, *a, *b, FROM_FENCES_M))
         })
     }
 }
