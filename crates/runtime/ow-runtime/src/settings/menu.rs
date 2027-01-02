@@ -1726,8 +1726,13 @@ mod tests {
         // Whoever plays in a page closes the page.
         let mut menu = open(DoorStands::Shut, true);
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let nothing = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit7]);
-        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 9));
+        let nothing = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit8]);
+        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 10));
+        // There the page has room for the way to the credits.
+        press(&mut menu, &mut settings, &[Key::Digit7]);
+        assert!(menu.shows_credits());
+        press(&mut menu, &mut settings, &[Key::Digit0]);
+        assert_eq!(menu.lines(&settings).len(), 10);
         // Opened by themselves the settings close at once.
         let closed = press(&mut Menu::new(), &mut settings, &[Key::Escape]);
         assert_eq!(closed, Pressed::Closed);
