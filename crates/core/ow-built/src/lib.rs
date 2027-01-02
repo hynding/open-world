@@ -152,7 +152,7 @@ pub use entrance::{
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{
-    BARE_WALL_UV, FACADE_CELLS, FacadePictures, PICTURE_CELLS, RELIEF_M, WALL_STANDS,
+    BARE_WALL_UV, CLEAR, FACADE_CELLS, FacadePictures, PICTURE_CELLS, RELIEF_M, WALL_STANDS,
     facade_pictures,
 };
 pub use fittings::{
@@ -211,8 +211,8 @@ pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use own_walls::bells;
 pub use pads::PAD_RADIUS_M;
 pub use paint::{
-    BOARD_M, BOARDED_DECK, PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside, is_street_on_foot,
-    laid_over_m, streets_mesh,
+    ASPHALT_TO_U, BOARD_M, BOARDED_DECK, PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside,
+    is_street_on_foot, laid_over_m, streets_mesh,
 };
 pub use parking::{
     PARKED_CAR_M, ParkingPlace, ParkingRoom, loading_places_near, parked_out_m, parking_places,
