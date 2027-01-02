@@ -1345,6 +1345,11 @@ impl PlayServer {
     /// Gets a rider out of a vehicle, if it is going slowly enough, or out
     /// of an aeroplane in the air whatever it is doing.
     fn leave_craft(&mut self, peer: PeerId, index: usize) {
+        self.come_off_craft(peer, index, false);
+    }
+
+    /// Takes a rider off what they ride: by their own will, or thrown.
+    fn come_off_craft(&mut self, peer: PeerId, index: usize, is_thrown: bool) {
         let Some(unit) = self.crafts.get_mut(index) else {
             if let Some(player) = self.players.get_mut(&peer) {
                 player.riding = None;
@@ -1355,6 +1360,8 @@ impl PlayServer {
             return;
         };
         let velocity = unit.craft.velocity();
+        // Nobody steps off what goes fast, but they can be thrown off it.
+        let is_too_fast = !is_thrown && velocity.length() > DISMOUNT_SPEED_M_S;
         let heading_rad = unit.craft.heading_rad();
         let stands_m = unit.craft.stands_m(&self.gear);
         let on_floats = unit.craft.is_of_water();
@@ -1381,7 +1388,7 @@ impl PlayServer {
         match &mut unit.craft {
             Craft::Plane { on_ground, .. } | Craft::Helicopter { on_ground, .. } => {
                 if *on_ground {
-                    if velocity.length() > DISMOUNT_SPEED_M_S {
+                    if is_too_fast {
                         return;
                     }
                     // Out of the left-hand door, onto the ground.
@@ -1418,7 +1425,7 @@ impl PlayServer {
             }
             Craft::Sub(sub) => {
                 // The hatch opens only at the surface.
-                if velocity.length() > DISMOUNT_SPEED_M_S || !sub.surfaced {
+                if is_too_fast || !sub.surfaced {
                     return;
                 }
                 // Into the water beside it.
@@ -1430,7 +1437,7 @@ impl PlayServer {
             }
             // Up from the helm, onto the deck.
             Craft::Boat(_) if unit.solid.is_some() => {
-                if velocity.length() > DISMOUNT_SPEED_M_S {
+                if is_too_fast {
                     return;
                 }
                 let stands = beside_the_helm(&self.gear).as_dvec3();
@@ -1441,7 +1448,7 @@ impl PlayServer {
             }
             // Beside the seat, or where they stood at its controls.
             Craft::Machine(worked) => {
-                if velocity.length() > DISMOUNT_SPEED_M_S {
+                if is_too_fast {
                     return;
                 }
                 let place = beside_machine(unit.place, &worked.machine);
@@ -1462,7 +1469,7 @@ impl PlayServer {
             | Craft::Skateboard(_)
             | Craft::Skates(_)
             | Craft::Horse { .. } => {
-                if velocity.length() > DISMOUNT_SPEED_M_S {
+                if is_too_fast {
                     return;
                 }
                 let aside = heading_vector(facing + std::f64::consts::FRAC_PI_2) * -1.2;
@@ -1474,9 +1481,17 @@ impl PlayServer {
         // The character works out for itself whether it is standing,
         // falling or afloat.
         player.character.mode = Mode::Falling;
+        if is_thrown && player.air.is_none() {
+            player.character.velocity = velocity;
+        }
         player.world_known = true;
         player.riding = None;
         unit.rider = None;
+    }
+
+    /// Throws a rider off what they ride, however fast it goes.
+    pub(super) fn thrown_off_craft(&mut self, peer: PeerId, index: usize) {
+        self.come_off_craft(peer, index, true);
     }
 
     /// Has whoever is on a board that goes step off it, however fast it is.
