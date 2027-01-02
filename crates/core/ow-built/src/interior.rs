@@ -174,8 +174,8 @@ impl Story {
             Self::Upper => &MORE_ABOVE,
         };
         let rarer: &'static [Piece] = match self {
-            Self::All | Self::Ground => &RARER_BELOW,
-            Self::Upper => &RARER_ABOVE,
+            Self::All | Self::Ground => RARER_BELOW,
+            Self::Upper => RARER_ABOVE,
         };
         let mut rng = SeededRng::new(seed);
         let (from, rarer_from) = (rng.index(more.len()), rng.index(rarer.len()));
