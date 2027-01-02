@@ -207,6 +207,14 @@ fn site_rng(cell: Cell, day: u64) -> SeededRng {
     SeededRng::new(day ^ (cell.0 as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)).fork(cell.1 as u64)
 }
 
+impl Held {
+    /// Lets go of what was kept of a player who has left.
+    pub(in crate::play::server) fn forget(&mut self, peer: PeerId) {
+        self.carried.remove(&peer);
+        self.wished.retain(|(of, ..)| *of != peer);
+    }
+}
+
 impl PlayServer {
     /// A level place on dry sand near the spot of a cell, with the way to the sea. `None` while
     /// the ground there has not arrived.
