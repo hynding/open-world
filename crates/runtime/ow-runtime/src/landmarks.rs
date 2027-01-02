@@ -154,6 +154,25 @@ pub(crate) fn make_room(tile: &mut BuiltTile, cleared: &[Cleared]) {
     }
 }
 
+/// A landmark in place of a block larger than this, in square metres, is open to the sky within,
+/// as a stadium is.
+const OPEN_FROM_M2: f64 = 40_000.0;
+
+/// Where nothing wild grows, since a landmark stands there that is open above: the middle of
+/// each, and how far round it in metres. Within any other what grows is under its floors.
+pub(crate) fn bare_within(landmarks: &[PlacedLandmark]) -> Vec<(Geodetic, f64)> {
+    let largest_m2 = |landmark: &PlacedLandmark| {
+        let blocks = landmark.cleared.iter().map(|block| block.most_m2);
+        blocks.fold(0.0, f64::max)
+    };
+    landmarks
+        .iter()
+        .map(|landmark| (landmark.foot, largest_m2(landmark)))
+        .filter(|(_, block_m2)| *block_m2 > OPEN_FROM_M2)
+        .map(|(foot, block_m2)| (foot, block_m2.sqrt() * 0.5))
+        .collect()
+}
+
 /// The blocks of the map that wheels and landmarks stand in place of.
 pub(crate) fn cleared_by(wheels: &[PlacedWheel], landmarks: &[PlacedLandmark]) -> Vec<Cleared> {
     wheels
@@ -337,6 +356,30 @@ mod tests {
             connection: Connection::Fixed,
             pieces: vec![Piece::block(Vec3::Y, Vec3::ONE, [1.0; 4])],
         }
+    }
+
+    #[test]
+    fn nothing_wild_grows_within_a_stadium() {
+        let foot = Geodetic::from_degrees(34.0, -118.5, 20.0);
+        let placed = |most_m2: f64| PlacedLandmark {
+            name: String::new(),
+            foot,
+            facing_rad: 0.0,
+            model: Arc::new(LandmarkModel {
+                assembly: Assembly::new(vec![part(None, Vec3::ZERO)]).unwrap(),
+                rides: Vec::new(),
+                rooms: Vec::new(),
+                flags: Vec::new(),
+                made_of: None,
+                unseen: BTreeSet::new(),
+                games: Vec::new(),
+            }),
+            cleared: vec![Cleared::at(foot, 90.0), Cleared::at(foot, most_m2)],
+        };
+        assert_eq!(
+            bare_within(&[placed(900.0), placed(62_500.0)]),
+            [(foot, 125.0)]
+        );
     }
 
     #[test]

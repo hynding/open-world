@@ -1763,7 +1763,13 @@ mod tests {
             ..whereabouts(true, DoorStands::Shut, false)
         });
         // To the last page of it.
-        let keys = [Key::Digit9, Key::Digit1, Key::Digit9, Key::Digit9];
+        let keys = [
+            Key::Digit9,
+            Key::Digit1,
+            Key::Digit7,
+            Key::Digit8,
+            Key::Digit6,
+        ];
         press(&mut menu, &mut settings, &keys);
         assert_eq!(menu.lines(&settings)[5], "4 Character: none");
         press(&mut menu, &mut settings, &[Key::Digit4]);

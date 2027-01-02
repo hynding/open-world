@@ -284,7 +284,8 @@ impl PlayServer {
             .filter(|id| !self.thicket.cells.contains_key(id))
             .copied()
             .collect();
-        let raked = self.courts.raked();
+        let mut raked = self.courts.raked();
+        raked.extend(crate::landmarks::bare_within(&self.config.landmarks));
         let mut made = 0;
         for id in missing {
             if made >= CELLS_PER_LOOK {
