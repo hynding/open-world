@@ -9,7 +9,7 @@ use crate::car_mesh::push_face;
 use crate::play::sound::is_heard;
 use crate::primitives::{push_box, shade};
 use ow_agents::{Holiday, HolidayRules};
-use ow_built::{Building, GeoPoint, HouseDoor};
+use ow_built::{Building, GeoPoint, HouseDoor, LampFront};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_render::{
@@ -129,6 +129,10 @@ pub(crate) struct Facade {
     left_m: f32,
     right_m: f32,
     high_m: f32,
+    /// How light the wall is, from 0 to 1.
+    light: f32,
+    /// How far to the right of the door a lantern hangs, in metres, if there is one.
+    lantern_m: Option<f32>,
 }
 
 impl Facade {
@@ -169,6 +173,8 @@ impl Facade {
             door.step_m,
         );
         let top_m = f64::from(building.base_m) + f64::from(building.height_m);
+        let [red, green, blue, _] = crate::earth::drives::linear(building.wall_color);
+        let wall_light = 0.3 * red + 0.6 * green + 0.1 * blue;
         Some(Self {
             house: building.number(),
             door: step.to_ecef(),
@@ -176,6 +182,21 @@ impl Facade {
             left_m: left as f32,
             right_m: right as f32,
             high_m: (top_m - door.step_m) as f32,
+            light: wall_light,
+            lantern_m: door.lantern_m.map(|aside_m| aside_m as f32),
+        })
+    }
+
+    /// The same for the lantern beside its door, if it has one.
+    pub(crate) fn lamp_front(&self) -> Option<LampFront> {
+        Some(LampFront {
+            house: self.house,
+            door: self.door,
+            faces_rad: self.faces_rad,
+            wall_m: (f64::from(self.right_m), f64::from(self.left_m)),
+            high_m: f64::from(self.high_m),
+            light: self.light,
+            lantern_m: f64::from(self.lantern_m?),
         })
     }
 }
@@ -770,6 +791,7 @@ mod tests {
                     outward_rad: 0.0,
                     floor_m2: 72.0,
                     rises_m: 0.0,
+                    lantern_m: Some(0.77),
                 };
                 (building, door)
             })

@@ -72,6 +72,10 @@ const LIES_STILL_S: f64 = 1.2;
 /// How long nobody of the side whose ball it is may leave it, before anybody can take it, in
 /// seconds.
 const ANYBODYS_AFTER_S: f64 = 12.0;
+/// How far somebody runs with the ball between two touches of it, in metres.
+const TOUCHES_EVERY_M: f64 = 2.3;
+/// Whoever is at least so far off calls out as a pass comes to them, in metres.
+const CALLS_FROM_M: f64 = 9.0;
 /// How far from a goal the ball is put for a goal kick, in metres on a full field.
 const GOAL_KICK_M: f64 = 5.5;
 
@@ -166,6 +170,20 @@ pub enum SoccerEvent {
     Kicked {
         /// Who.
         by: usize,
+        /// How fast it goes off, in metres per second.
+        m_s: f64,
+    },
+    /// Somebody stopped it, or pushed it on as they ran with it.
+    Touched,
+    /// It came down on the grass.
+    Bounced {
+        /// How fast it came down, in metres per second.
+        m_s: f64,
+    },
+    /// Somebody far off wants it from one of their own side.
+    Wanted {
+        /// Who.
+        by: usize,
     },
     /// A keeper held it.
     Held {
@@ -213,6 +231,8 @@ pub struct Soccer {
     /// How long the ball has lain still, and how long it has to, in seconds.
     still_s: (f64, f64),
     holder: Option<usize>,
+    /// Where whoever has the ball last touched it, in metres.
+    touched_at: (f64, f64),
     held_s: f64,
     thinks_in_s: f64,
     last: usize,
@@ -268,6 +288,7 @@ impl Soccer {
             phase: SoccerPhase::Still { side: 0 },
             still_s: (0.0, LIES_STILL_S),
             holder: None,
+            touched_at: (0.0, 0.0),
             held_s: 0.0,
             thinks_in_s: 0.0,
             last: 0,
@@ -352,16 +373,17 @@ impl Soccer {
         }
         self.everybody_goes(dt);
         match self.phase {
-            SoccerPhase::Still { side } => self.waits_for(side, dt),
+            SoccerPhase::Still { side } => self.waits_for(side, dt, &mut events),
             SoccerPhase::Play => {
                 if let Some(by) = self.holder {
                     self.held_s += dt;
                     self.hold(by, hands[by], dt, &mut events);
-                    self.tackle(dt);
+                    self.runs_with_it(&mut events);
+                    self.tackle(dt, &mut events);
                 } else {
-                    self.fly(dt);
+                    self.fly(dt, &mut events);
                     self.keep(&mut events);
-                    self.take();
+                    self.take(&mut events);
                 }
                 self.over_a_line(&mut events);
             }
@@ -478,7 +500,7 @@ impl Soccer {
     }
 
     /// The ball lies still until one of a side is at it.
-    fn waits_for(&mut self, side: usize, dt: f64) {
+    fn waits_for(&mut self, side: usize, dt: f64, events: &mut Vec<SoccerEvent>) {
         self.still_s.0 += dt;
         if self.still_s.0 < self.still_s.1 {
             return;
@@ -491,11 +513,13 @@ impl Soccer {
         if let Some(by) = by {
             self.phase = SoccerPhase::Play;
             self.gets(by);
+            events.push(SoccerEvent::Touched);
         }
     }
 
     fn gets(&mut self, by: usize) {
         self.holder = Some(by);
+        self.touched_at = self.players[by].at;
         self.held_s = 0.0;
         self.thinks_in_s = THINKS_EVERY_S;
         self.last = by;
@@ -513,7 +537,7 @@ impl Soccer {
         self.players[by].lets_go_s = LETS_GO_S;
         self.last = by;
         self.is_tried = false;
-        events.push(SoccerEvent::Kicked { by });
+        events.push(SoccerEvent::Kicked { by, m_s });
     }
 
     /// Whoever has the ball runs with it, passes or shoots.
@@ -581,6 +605,17 @@ impl Soccer {
         }
     }
 
+    /// Whoever runs with the ball pushes it on with every other step.
+    fn runs_with_it(&mut self, events: &mut Vec<SoccerEvent>) {
+        let Some(by) = self.holder else { return };
+        let player = self.players[by];
+        let in_hands = Self::is_keeper(by) && !player.taken;
+        if !in_hands && apart(player.at, self.touched_at) >= TOUCHES_EVERY_M {
+            self.touched_at = player.at;
+            events.push(SoccerEvent::Touched);
+        }
+    }
+
     /// The ball runs ahead of who has it.
     fn carry(&mut self, by: usize) {
         let player = self.players[by];
@@ -623,6 +658,10 @@ impl Soccer {
     fn pass(&mut self, by: usize, to: usize, lifts: f64, events: &mut Vec<SoccerEvent>) {
         let goes_to = self.players[to];
         let (toward, long) = way(self.players[by].at, goes_to.at);
+        // Whoever is played for from outside speaks for themselves.
+        if long >= CALLS_FROM_M && !goes_to.taken {
+            events.push(SoccerEvent::Wanted { by: to });
+        }
         let miss = self.rng.range(-0.11, 0.11);
         let toward = (toward.0 - toward.1 * miss, toward.1 + toward.0 * miss);
         let (a_metre, least, most) = PASS_M_S;
@@ -632,7 +671,7 @@ impl Soccer {
     }
 
     /// Those of the other side who are at the ball may take it.
-    fn tackle(&mut self, dt: f64) {
+    fn tackle(&mut self, dt: f64, events: &mut Vec<SoccerEvent>) {
         let Some(by) = self.holder else { return };
         if Self::is_keeper(by) && !self.players[by].taken {
             return;
@@ -647,13 +686,14 @@ impl Soccer {
             {
                 self.players[by].lets_go_s = LETS_GO_S * 1.5;
                 self.gets(number);
+                events.push(SoccerEvent::Touched);
                 return;
             }
         }
     }
 
     /// Whoever is at a ball that nobody has takes it.
-    fn take(&mut self) {
+    fn take(&mut self, events: &mut Vec<SoccerEvent>) {
         if self.holder.is_some() || self.ball.at.2 > TAKES_UNDER_M {
             return;
         }
@@ -668,11 +708,12 @@ impl Soccer {
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((_, by)) = by {
             self.gets(by);
+            events.push(SoccerEvent::Touched);
         }
     }
 
     /// Moves a ball that nobody has.
-    fn fly(&mut self, dt: f64) {
+    fn fly(&mut self, dt: f64, events: &mut Vec<SoccerEvent>) {
         let (vx, vy, vz) = self.ball.velocity;
         let at = &mut self.ball.at;
         *at = (
@@ -688,6 +729,7 @@ impl Soccer {
         if vz < -1.0 {
             let (up, on) = BOUNCE_KEEPS;
             self.ball.velocity = (vx * on, vy * on, -vz * up);
+            events.push(SoccerEvent::Bounced { m_s: -vz });
             return;
         }
         let m_s = vx.hypot(vy);
@@ -801,12 +843,22 @@ mod tests {
         for (scale, seed) in [(1.0, 3), (0.5, 4), (0.3, 5)] {
             let mut game = Soccer::new(SoccerRules::default(), scale, seed);
             let (mut kicks, mut held, mut out, mut won) = (0, 0, 0, 0);
+            let (mut touches, mut bounces, mut calls) = (0, 0, 0);
             let mut scored = [0; 2];
             let mut still_s = 0.0_f64;
             for _ in 0..(60 * 60 * 60) {
                 for event in game.step(DT, &[None; KICKERS]) {
                     match event {
-                        SoccerEvent::Kicked { .. } => kicks += 1,
+                        SoccerEvent::Kicked { m_s, .. } => {
+                            assert!((1.0..40.0).contains(&m_s), "{m_s}");
+                            kicks += 1;
+                        }
+                        SoccerEvent::Touched => touches += 1,
+                        SoccerEvent::Bounced { m_s } => {
+                            assert!((1.0..20.0).contains(&m_s), "{m_s}");
+                            bounces += 1;
+                        }
+                        SoccerEvent::Wanted { .. } => calls += 1,
                         SoccerEvent::Held { .. } => held += 1,
                         SoccerEvent::Out { .. } => out += 1,
                         SoccerEvent::Goal { to, .. } => scored[to] += 1,
@@ -828,6 +880,9 @@ mod tests {
             }
             let told = format!("{scale}: {kicks} kicks, {held} held, {out} out, {scored:?}, {won}");
             assert!(kicks > 200 && held > 3 && out > 3, "{told}");
+            assert!(touches > kicks && bounces > 5, "{touches}, {bounces}");
+            // On a small field nobody is far off.
+            assert!(calls < kicks && (calls > 10 || scale < 1.0), "{calls}");
             assert!(scored[0] > 1 && scored[1] > 1, "{told}");
             assert!(scored[0] + scored[1] < 200, "{told}");
         }
@@ -860,7 +915,7 @@ mod tests {
             });
             for event in game.step(DT, &hands) {
                 match event {
-                    SoccerEvent::Kicked { by: 5 } => kicked += 1,
+                    SoccerEvent::Kicked { by: 5, .. } => kicked += 1,
                     SoccerEvent::Goal { to: 0, by: 5, .. } => scored += 1,
                     _ => {}
                 }

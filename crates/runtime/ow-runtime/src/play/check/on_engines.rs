@@ -854,6 +854,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn whoever_turns_left_has_a_lane_and_an_arrow_for_it() {
+            let report = check_left_lanes(|| $engine).unwrap();
+            println!("{report:?}");
+        }
+
+        #[test]
         fn a_lift_goes_to_the_roof_of_a_tower_and_back() {
             let report = check_lift(|| $engine).unwrap();
             assert!(report.stood, "{report:?}");
@@ -1491,6 +1497,12 @@ macro_rules! play_checks {
         fn a_swimmer_sees_their_own_stroke_at_once() {
             let report = check_swim_lead(|| $engine).unwrap();
             assert!(report.swum_m > 0.0, "{report:?}");
+        }
+
+        #[test]
+        fn whoever_lies_in_a_street_has_tape_put_round_them() {
+            let lengths = check_tape($engine).unwrap();
+            println!("{lengths} lengths of tape");
         }
 
         #[test]

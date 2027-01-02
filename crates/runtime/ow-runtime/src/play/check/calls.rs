@@ -8,6 +8,7 @@
 //! a second session, where the bag was given back whole, other words lead to another end; there
 //! both missions are those of a mod.
 
+use super::sound::heard_in;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
@@ -180,11 +181,13 @@ pub fn check_calls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CallsRe
         "she rings before they have met".to_owned()
     })?;
     let rang_after_s = is_rung(&mut session, "It was empty")?;
-    let buzzes = |session: &Session| {
+    let rings = |session: &Session| {
         let noises = lock(&session.shared).noises.clone();
-        noises.iter().any(|noise| noise.kind == NoiseKind::Buzz)
+        noises
+            .iter()
+            .any(|noise| noise.kind == NoiseKind::PhoneRings)
     };
-    expect(buzzes(&session), || "the phone makes no sound".to_owned())?;
+    expect(rings(&session), || "the phone makes no sound".to_owned())?;
     // Nobody answers, and she tries again.
     told(&mut session, "You missed a call from Ada Fennimore.", 10.0)?;
     told(&mut session, "Ada Fennimore is calling", 15.0)?;
@@ -232,6 +235,16 @@ pub fn check_calls(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CallsRe
     expect(
         save.missions.done.len() == 2 && bag.is_some_and(|it| it.notes == ["lied"]),
         || format!("the save says {:?}", save.missions),
+    )?;
+    // She writes as well, which is not how it rings.
+    heard_in(
+        &session,
+        &[
+            NoiseKind::PhoneTalk,
+            NoiseKind::PhoneAsks,
+            NoiseKind::CallEnds,
+            NoiseKind::Buzz,
+        ],
     )?;
     let frames = session.frames;
 

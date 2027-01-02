@@ -8,7 +8,7 @@
 
 use super::halls::{at_the_desk, spot};
 use super::sharing::{ADA, Two};
-use super::sound::heard_in;
+use super::sound::{heard_in, one_heard_in, were_heard};
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, Session, expect};
@@ -250,7 +250,10 @@ fn shops(physics: Box<dyn PhysicsPort>) -> Result<(GoodsWatch, i64, u32), String
     expect(watch.stolen >= 1 && law.warnings + law.searches > 0, || {
         format!("nobody minds a thief: told {told:?}, {watch:?}, {law:?}")
     })?;
-    heard_in(&session, &[NoiseKind::BoxUp, NoiseKind::Yelp])?;
+    // By what it is made of, each thing is heard as it is taken.
+    let taken = [NoiseKind::GlassUp, NoiseKind::PacketUp, NoiseKind::BoxUp];
+    one_heard_in(&session, &taken)?;
+    heard_in(&session, &[NoiseKind::TillRings, NoiseKind::HeyThere])?;
     Ok((watch, paid_cents, session.frames))
 }
 
@@ -335,6 +338,7 @@ fn wrecks_a_hall(physics: Box<dyn PhysicsPort>) -> Result<(GoodsWatch, UseWatch,
                 expect(after.furniture.len() < before.furniture.len(), || {
                     format!("what was knocked over still stands: {after:?}")
                 })?;
+                heard_in(&session, &[NoiseKind::GoesOver])?;
                 return Ok((after, used, session.frames));
             }
         }
@@ -380,6 +384,7 @@ fn out_of_doors(physics: &impl Fn() -> Box<dyn PhysicsPort>) -> Result<u32, Stri
     expect(used.last == Some(Use::Ring), || {
         format!("the bell is not rung: {used:?}")
     })?;
+    were_heard(world, &[NoiseKind::RopeBell])?;
 
     two.walk(ADA, CHAIR_AT_M, 1.0)?;
     let mut blows = 0;

@@ -25,19 +25,12 @@ const ASKS: f64 = 0.3;
 const BETWEEN_THEM_DB: f32 = -3.0;
 /// Whoever is nearer than this to where something was said said it, in metres.
 const SAID_BY_WITHIN_M: f64 = 2.5;
-/// How high the voices of people are, of those the sound was made for: low ones and high
-/// ones.
-const LOW: (f64, f64) = (0.7, 0.9);
-const HIGH: (f64, f64) = (1.12, 1.38);
-/// Mixed into who somebody is to say what their voice is like, and into whose turn it is.
-const VOICE_SALT: u64 = 0x766f_6963;
+/// Mixed into whose turn it is.
 const TURN_SALT: u64 = 0x7475_726e;
 
 /// How high somebody's voice is: the same whenever they speak, and for everyone near.
 pub(super) fn voice_of(id: NetId) -> f32 {
-    let mut rng = SeededRng::new(VOICE_SALT).fork(id.0);
-    let (least, most) = if rng.next_f64() < 0.5 { LOW } else { HIGH };
-    rng.range(least, most) as f32
+    ow_sound::voice_of(id.0)
 }
 
 /// How high the voice of whoever is at a place is.

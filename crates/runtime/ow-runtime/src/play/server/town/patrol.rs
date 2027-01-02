@@ -25,6 +25,9 @@ const MINDS_AGAIN_AFTER_S: f64 = 20.0;
 /// How long a player is told why they are to stop, in seconds.
 const TOLD_FOR_S: f64 = 8.0;
 
+/// Of those who saw it, how many are asked whether they can turn to a player.
+const ASKED_MOST: usize = 4;
+
 /// How a player at the wheel drives.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(super) struct Driven {
@@ -88,21 +91,24 @@ impl PlayServer {
             };
             if let Some(offence) = offence
                 && now >= how.again_s
-                && let Some(by) = self.patrol_that_sees(unit.place, context)
             {
-                (how.fast_s, how.again_s) = (0.0, now + MINDS_AGAIN_AFTER_S);
-                seen.push((*peer, offence, by, (speed_m_s, most_m_s)));
+                let by = self.patrols_that_see(unit.place, context);
+                if !by.is_empty() {
+                    (how.fast_s, how.again_s) = (0.0, now + MINDS_AGAIN_AFTER_S);
+                    seen.push((*peer, offence, by, (speed_m_s, most_m_s)));
+                }
             }
             driven.insert(*peer, how);
         }
         self.town.driven = driven;
         for (peer, offence, by, speeds) in seen {
-            self.is_seen_driving(peer, offence, by, speeds, context);
+            self.is_seen_driving(peer, offence, &by, speeds, context);
         }
     }
 
-    /// The number of the nearest police car on patrol that sees a car at `place`.
-    fn patrol_that_sees(&self, place: Geodetic, context: &ServerContext<'_>) -> Option<u64> {
+    /// The numbers of the police cars on patrol that see a car at `place`, the nearest first, and
+    /// no more than could be asked to come.
+    fn patrols_that_see(&self, place: Geodetic, context: &ServerContext<'_>) -> Vec<u64> {
         let within_m = self.town.law.patrol_sees_m;
         let mut near: Vec<(f64, u64, Geodetic)> = self
             .traffic
@@ -112,20 +118,22 @@ impl PlayServer {
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.into_iter()
-            .find(|(_, _, at)| {
+            .filter(|(_, _, at)| {
                 let eyes = Geodetic::new(at.latitude_rad, at.longitude_rad, at.height_m + EYES_M);
                 self.is_in_line(eyes, place, SEEN_IN_CAR_M, context.ports.physics.as_ref())
             })
             .map(|(_, number, _)| number)
+            .take(ASKED_MOST)
+            .collect()
     }
 
-    /// The police car of a number saw a player drive as they may not, at so many metres per
-    /// second where so many are the most that is let be, and comes after them.
+    /// The police cars of these numbers saw a player drive as they may not, at so many metres per
+    /// second where so many are the most that is let be, and one of them comes after them.
     fn is_seen_driving(
         &mut self,
         peer: PeerId,
         offence: Offence,
-        by: u64,
+        by: &[u64],
         (speed_m_s, most_m_s): (f64, f64),
         context: &mut ServerContext<'_>,
     ) {
@@ -161,10 +169,11 @@ impl PlayServer {
             ),
         );
         if is_sought && !was_sought {
-            // Whoever saw it comes after them, and nobody else is sent.
+            // The nearest of those who saw it and can turn to them comes, and nobody else is sent.
             self.town.law_watch.searches += 1;
             self.town.last_seen.insert(peer, place);
-            if self.traffic.redirect(by, place) {
+            let mut by = by.iter().copied();
+            if let Some(by) = by.find(|by| self.traffic.redirect(*by, place)) {
                 self.patrol_follows(peer, by);
             } else {
                 self.send_officer(peer, true, context);

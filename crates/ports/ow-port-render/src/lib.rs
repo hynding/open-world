@@ -23,7 +23,7 @@ pub use scene::{
 };
 pub use surface::{
     BlockFormat, Bluffs, Finish, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData,
-    Relief, Ripple, Shallows, Slabs, Swell, TextureData, TextureFormat, validate_look,
+    Relief, Ripple, Rooms, Shallows, Slabs, Swell, TextureData, TextureFormat, validate_look,
 };
 
 use ow_math::{DVec3, Transform};

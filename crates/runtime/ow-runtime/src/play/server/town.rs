@@ -2684,7 +2684,8 @@ impl PlayServer {
         let mut talking = self.talked_to();
         // Whoever is with them waits.
         talking.extend(self.town.with_any_of(&talking));
-        let (rules, dark) = self.traffic.lights_rules();
+        let seconds = context.clock.simulated_seconds();
+        let (lights, dark) = self.traffic.lights_now(seconds);
         let mut cars = self.traffic.cars();
         cars.extend(
             self.cars
@@ -2708,9 +2709,8 @@ impl PlayServer {
             &in_the_way,
             &talking,
             &Streets {
-                rules,
+                lights,
                 dark,
-                seconds: context.clock.simulated_seconds(),
                 cars: &cars,
                 turns: &far,
             },

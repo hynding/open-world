@@ -2037,10 +2037,12 @@ impl EarthViewer {
                     let place = Geodetic::from_ecef(entity.transform.translation);
                     let faces = entity.transform.rotation.rotate(-Vec3::Z).as_dvec3();
                     let faces = LocalFrame::at(place).direction_to_local(faces);
+                    let shows = shown_by(color);
                     Some(Signal {
                         place,
                         faces_rad: faces.x.atan2(-faces.z),
-                        lamp: shown_by(color).lamp?,
+                        lamp: shows.lamp?,
+                        arrow: shows.arrow,
                     })
                 })
                 .collect();
@@ -2058,6 +2060,7 @@ impl EarthViewer {
                     place,
                     faces_rad,
                     lamp: Lamp::Red,
+                    arrow: None,
                 })
                 .collect();
             play.drive_help

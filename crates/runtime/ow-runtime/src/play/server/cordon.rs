@@ -237,7 +237,12 @@ impl PlayServer {
             one.told_s
                 .retain(|_, told_s| now_s - *told_s < rules.told_every_s);
             let within_m = one.radius_m - 1.0;
+            let helps = self.medics.helps_at(one.place);
             for (peer, player) in &mut self.players {
+                // Not to whoever lies there or gives first aid.
+                if helps.contains(peer) {
+                    continue;
+                }
                 let (off_m, up_m) = apart(one.place, player.place);
                 let is_within = off_m < within_m && up_m.abs() < 4.0 && player.world_known;
                 if is_within

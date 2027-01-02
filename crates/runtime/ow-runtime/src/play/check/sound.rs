@@ -111,7 +111,13 @@ pub(super) fn were_heard(
     expect(missed.is_empty(), || format!("nobody heard {missed:?}"))
 }
 
-/// The same of a session with one player.
+/// Says what is amiss unless one of these was heard in a session with one player.
+pub(super) fn one_heard_in(session: &Session, kinds: &[ow_sound::NoiseKind]) -> Result<(), String> {
+    let heard = kinds.iter().any(|kind| said(session, *kind) > 0);
+    expect(heard, || format!("nobody heard any of {kinds:?}"))
+}
+
+/// Says what is amiss unless each of these was heard in a session with one player.
 pub(super) fn heard_in(session: &Session, kinds: &[ow_sound::NoiseKind]) -> Result<(), String> {
     let server = session.simulation.server().ok_or("there is no server")?;
     were_heard(server.world(), kinds)

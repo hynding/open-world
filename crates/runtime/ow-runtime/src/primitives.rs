@@ -10,7 +10,8 @@ use crate::body::{
 };
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{
-    Rounds, dirt_in, push_car, push_car_of, push_inside, push_open_hood, push_police_car, soil,
+    CAB_GLASS, Rounds, dirt_in, has_cab, open_windows, push_cab, push_car, push_car_of,
+    push_inside, push_open_hood, push_pane, push_police_car, soil,
 };
 use crate::chess_mesh::push_chess_table;
 use crate::cleaners_mesh::{push_platform, push_ropes};
@@ -517,7 +518,7 @@ fn push_pool(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
 }
 
 fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
-    const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
+    const TINT: [f32; 4] = [0.04, 0.05, 0.06, 1.0];
     const TRIM: [f32; 4] = [0.82, 0.84, 0.84, 1.0];
     const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
     const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
@@ -559,7 +560,7 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
         w,
         tint,
         thick * 0.5,
-        GLASS,
+        TINT,
     );
     part(0.0, window_y, screen_z, 0.05, roof_low - sill, thick, DARK);
     for side in [-1.0, 1.0] {
@@ -606,10 +607,14 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
             );
         }
     }
+    let mut doors = Vec::new();
     for z in BUS_DOORS.0 {
         let door_h = roof_low - foot - 0.1;
         let y = foot + door_h * 0.5;
-        part(w * 0.5, y, l * z, 0.05, door_h, BUS_DOORS.1, GLASS);
+        doors.push((
+            Vec3::new(w * 0.5, y, l * z),
+            Vec3::new(0.05, door_h, BUS_DOORS.1),
+        ));
     }
     for side in [-1.0, 1.0] {
         let lamp_y = foot + h * 0.12;
@@ -631,6 +636,9 @@ fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
             0.05,
             TAIL,
         );
+    }
+    for door in doors {
+        push_pane(mesh, door, Vec3::X, CAB_GLASS);
     }
     for side in [-1.0, 1.0] {
         for end in [-0.27, 0.27] {
@@ -707,7 +715,6 @@ pub(crate) fn ambulance_lights(size: Vec3, ground_drop: f32) -> ([Vec3; 2], Vec3
 /// An ambulance: a cab like a van's and a square box behind it with a stripe
 /// round it, a star on its sides and a bar of lights over the cab.
 fn push_ambulance(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
-    const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
     const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
     const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
     const STRIPE: [f32; 4] = [0.75, 0.09, 0.05, 1.0];
@@ -741,35 +748,7 @@ fn push_ambulance(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) 
     );
     part(0.0, foot + h * 0.4, l * 0.17, w, h * 0.8, l * 0.62, color);
     part(0.0, foot - h * 0.01, 0.0, w * 0.8, h * 0.06, l * 0.96, DARK);
-    // The screen, the side windows and those of the back doors.
-    part(
-        0.0,
-        foot + h * 0.45,
-        -l * 0.331,
-        cab_w * 0.9,
-        h * 0.24,
-        0.04,
-        GLASS,
-    );
     for side in [-1.0, 1.0] {
-        part(
-            side * cab_w * 0.5,
-            foot + h * 0.45,
-            -l * 0.235,
-            0.04,
-            h * 0.2,
-            l * 0.12,
-            GLASS,
-        );
-        part(
-            side * w * 0.22,
-            foot + h * 0.55,
-            l * 0.48,
-            w * 0.26,
-            h * 0.2,
-            0.04,
-            GLASS,
-        );
         // The stripe round the box and along the cab.
         part(
             side * w * 0.5,
@@ -841,6 +820,25 @@ fn push_ambulance(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) 
     for (at, color) in halves.into_iter().zip(LIGHTS) {
         part(at.x, at.y, at.z, half.x, half.y, half.z, color);
     }
+    // The screen, the side windows and those of the back doors.
+    let up = foot + h * 0.45;
+    let screen = (
+        Vec3::new(0.0, up, -l * 0.331),
+        Vec3::new(cab_w * 0.9, h * 0.24, 0.04),
+    );
+    push_pane(mesh, screen, Vec3::Z * -1.0, CAB_GLASS);
+    for side in [-1.0_f32, 1.0] {
+        let door = (
+            Vec3::new(side * cab_w * 0.5, up, -l * 0.235),
+            Vec3::new(0.04, h * 0.2, l * 0.12),
+        );
+        push_pane(mesh, door, Vec3::X * side, CAB_GLASS);
+        let back = (
+            Vec3::new(side * w * 0.22, foot + h * 0.55, l * 0.48),
+            Vec3::new(w * 0.26, h * 0.2, 0.04),
+        );
+        push_pane(mesh, back, Vec3::Z, CAB_GLASS);
+    }
     for side in [-1.0, 1.0] {
         for end in [-0.34, 0.27] {
             push_wheel(
@@ -850,6 +848,63 @@ fn push_ambulance(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) 
                 0.26,
                 DARK,
             );
+        }
+    }
+}
+
+/// Adds the panes between the posts of a bus or of half a tram, which from farther off are only
+/// open: so many on each side between two heights and two ends, and those at its ends.
+fn push_side_panes(
+    mesh: &mut MeshData,
+    wide: f32,
+    (low, high): (f32, f32),
+    (front, back): (f32, f32),
+    many: u8,
+) {
+    let long = (back - front) / f32::from(many);
+    for side in [-1.0_f32, 1.0] {
+        for number in 0..many {
+            let middle = Vec3::new(
+                side * (wide * 0.5 - BUS_PANEL_M * 0.6),
+                (low + high) * 0.5,
+                front + long * (f32::from(number) + 0.5),
+            );
+            let size = Vec3::new(0.0, high - low, long - 0.12);
+            push_pane(mesh, (middle, size), Vec3::X * side, CAB_GLASS);
+        }
+    }
+}
+
+/// What a vehicle that can be looked into has more from close by: its windows are seen
+/// through, and there is somebody's place behind them.
+fn open_up(mesh: &mut MeshData, kind: StandIn, size: Vec3, floor: f32, color: [f32; 4]) {
+    let (w, h, l) = (size.x, size.y, size.z);
+    let level = |share: f32| floor + h * share;
+    match kind {
+        StandIn::Bus => {
+            let (sill, lintel) = (level(BUS_LEVELS.1), level(BUS_LEVELS.2));
+            let half = (l - 0.12) * 0.5;
+            push_side_panes(mesh, w, (sill, lintel), (-half, half), 6);
+            for side in [-1.0_f32, 1.0] {
+                let middle = Vec3::new(
+                    0.0,
+                    (sill + lintel) * 0.5,
+                    side * (l * 0.5 - BUS_PANEL_M * 0.6),
+                );
+                let pane = (middle, Vec3::new(w - 0.1, lintel - sill, 0.0));
+                push_pane(mesh, pane, Vec3::Z * side, CAB_GLASS);
+            }
+        }
+        StandIn::Tram => {
+            let (sill, lintel) = (level(TRAM_LEVELS.2), level(TRAM_LEVELS.3));
+            let (long, middle) = (l - TRAM_NOSE_M, TRAM_NOSE_M * 0.5);
+            let half = (long - 0.12) * 0.5;
+            let ends = (middle - half, middle + half);
+            push_side_panes(mesh, w, (sill, lintel), ends, 7);
+        }
+        _ => {
+            push_cab(mesh, kind, size, floor, color);
+            open_windows(mesh);
         }
     }
 }
@@ -966,7 +1021,6 @@ const TRAM_NOSE_M: f32 = 0.6;
 /// sides, a sloping screen at the driver's end and an open one at the other,
 /// with seats inside, wheels below and what feeds it on the roof.
 fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
-    const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
     const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
     const STRIPE: [f32; 4] = [0.75, 0.55, 0.04, 1.0];
     const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
@@ -987,6 +1041,7 @@ fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
     let front = -l * 0.5;
     // The cabin begins behind the nose.
     let (long, middle) = (l - TRAM_NOSE_M, TRAM_NOSE_M * 0.5);
+    let mut panes: Vec<(Vec3, Vec3, Vec3)> = Vec::new();
     let mut part = |x: f32, y: f32, z: f32, wide: f32, high: f32, deep: f32, color: [f32; 4]| {
         push_box(mesh, Vec3::new(x, y, z), Vec3::new(wide, high, deep), color);
     };
@@ -996,7 +1051,7 @@ fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
     };
     band(0.0, foot - 0.1, foot, 0.0, w, l, DARK);
     band(0.0, lintel, roof, middle, w, long, color);
-    for side in [-1.0, 1.0] {
+    for side in [-1.0_f32, 1.0] {
         let x = side * (w - thick) * 0.5;
         band(x, skirt, sill, middle, thick, long, color);
         let stripe_x = side * (w * 0.5 - 0.01);
@@ -1018,7 +1073,9 @@ fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
             for leaf in [-0.25, 0.25] {
                 let z = l * door + leaf * TRAM_DOORS.1;
                 let wide = TRAM_DOORS.1 * 0.48;
-                band(door_x, foot, lintel - 0.05, z, 0.04, wide, GLASS);
+                let size = Vec3::new(0.04, lintel - 0.05 - foot, wide);
+                let middle = Vec3::new(door_x, foot + size.y * 0.5, z);
+                panes.push((middle, size, Vec3::X * side));
             }
         }
         // Lamps: white over red, as either end may lead.
@@ -1052,15 +1109,9 @@ fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
         TRAM_NOSE_M - 0.08,
         color,
     );
-    band(
-        0.0,
-        sill - 0.1,
-        lintel,
-        front + TRAM_NOSE_M * 0.75,
-        w * 0.86,
-        0.06,
-        GLASS,
-    );
+    let screen = Vec3::new(w * 0.86, lintel - sill + 0.1, 0.06);
+    let middle = Vec3::new(0.0, sill - 0.1 + screen.y * 0.5, front + TRAM_NOSE_M * 0.75);
+    panes.push((middle, screen, Vec3::Z * -1.0));
     band(
         0.0,
         lintel,
@@ -1119,6 +1170,9 @@ fn push_tram(mesh: &mut MeshData, size: Vec3, rail: f32, color: [f32; 4]) {
                 band(x, cushion, cushion + back_h, back_z, seat_w, 0.07, CLOTH);
             }
         }
+    }
+    for (middle, size, toward) in panes {
+        push_pane(mesh, (middle, size), toward, CAB_GLASS);
     }
     let radius = h * 0.1;
     for bogie in [-0.32, 0.32] {
@@ -1315,6 +1369,9 @@ pub(crate) fn figure_mesh_of(
             soil(&mut mesh, (size, floor), paint, dirt);
             if fineness == Fineness::Whole {
                 push_inside(&mut mesh, size, floor, paint);
+                if has_cab(kind, size) {
+                    open_up(&mut mesh, kind, size, floor, paint);
+                }
             }
             knock_in(&mut mesh, size, floor, dents);
         }
@@ -1692,6 +1749,9 @@ pub(crate) fn figure_mesh_of(
                 );
             }
         }
+    }
+    if fineness == Fineness::Whole && kind != StandIn::Car && has_cab(kind, size) {
+        open_up(&mut mesh, kind, size, floor, color);
     }
     // A picture's places are for all of a mesh or for none of it.
     if !mesh.uvs.is_empty() {
