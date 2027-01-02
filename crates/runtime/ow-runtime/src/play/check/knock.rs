@@ -160,6 +160,9 @@ pub fn check_knock(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KnockRe
     // enough to see.
     let mut session = Session::start(physics(), Coast::with_town()?, |config| {
         let _ = config.rules.set("conflict.flee_within_m", SEEN_WITHIN_M);
+        // No other car is there that could be first to run into somebody, or be pushed into them.
+        let _ = config.rules.set("traffic.density", 0.0);
+        let _ = config.rules.set("traffic.parked_share", 0.0);
     })?;
     session.run("the town waking", 3.0)?;
     let money = session.status().money_cents;
@@ -256,6 +259,7 @@ pub fn check_knock(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<KnockRe
     // With conflict switched off the same driving knocks nobody down.
     let mut calm = Session::start(physics(), Coast::with_town()?, |config| {
         let _ = config.rules.set("conflict.enabled", 0.0);
+        let _ = config.rules.set("traffic.density", 0.0);
     })?;
     calm.run("the town waking", 3.0)?;
     let calm_money = calm.status().money_cents;

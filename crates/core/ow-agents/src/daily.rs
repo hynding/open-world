@@ -104,6 +104,17 @@ impl DailyRules {
         })
     }
 
+    /// What whoever has the number `who` does in the shop of a number that they are on their way
+    /// to. Whoever goes there for something buys it.
+    pub fn goes_to_shop(&self, who: u64, shop: u64) -> ShopVisit {
+        let mut rng = SeededRng::new(who ^ SHOP_SALT).fork(!shop);
+        let least_s = self.shops_least_s.max(0.0);
+        ShopVisit {
+            for_s: rng.range(least_s, self.shops_most_s.max(least_s + 1.0)),
+            buys: true,
+        }
+    }
+
     /// Whether whoever has the number `who` lives in the house of a number and goes in when
     /// they come by at an hour of the day.
     pub fn comes_home(&self, who: u64, house: u64, hour: f64) -> bool {
@@ -172,10 +183,51 @@ pub enum Seen {
     Film,
     /// Two people who shout at each other.
     Quarrel,
+    /// A car ran into something.
+    Crash,
+    /// Something blew up.
+    Blast,
+    /// A building or a bridge came down.
+    Collapse,
+    /// A tree fell.
+    TreeDown,
+    /// Hail fell on them.
+    Hail,
+    /// Somebody scored, or won something.
+    Goal,
+    /// Somebody was helped up, or brought to safety.
+    Rescue,
+    /// Somebody took what was not theirs.
+    Theft,
+    /// Somebody gave them something, or helped them.
+    Gift,
+}
+
+impl Seen {
+    /// Every kind there is.
+    pub const ALL: [Self; 17] = [
+        Self::Harm,
+        Self::Fire,
+        Self::Water,
+        Self::Hurt,
+        Self::Helpers,
+        Self::Music,
+        Self::Film,
+        Self::Quarrel,
+        Self::Crash,
+        Self::Blast,
+        Self::Collapse,
+        Self::TreeDown,
+        Self::Hail,
+        Self::Goal,
+        Self::Rescue,
+        Self::Theft,
+        Self::Gift,
+    ];
 }
 
 /// Where an occupation has somebody go to work, as words that follow "on my way to".
-pub(crate) fn workplace(occupation: Occupation) -> &'static str {
+pub(crate) fn workplace_words(occupation: Occupation) -> &'static str {
     match occupation {
         Occupation::ShopStaff => "the shop",
         Occupation::Student => "class",

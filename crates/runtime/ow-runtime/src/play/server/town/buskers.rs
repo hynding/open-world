@@ -834,7 +834,7 @@ impl Town {
                         let Some((away_m, up_m)) = apart_within(here, stage.at, within_m) else {
                             return false;
                         };
-                        person.heard != Some(stage.id)
+                        !person.heard.has(stage.id)
                             && away_m < within_m
                             && up_m.abs() < REACH_HEIGHT_M
                             && (stage.kind != StageKind::IceCream || stage.is_before(here))
@@ -842,7 +842,7 @@ impl Town {
                     let Some(stage) = near else {
                         continue;
                     };
-                    person.heard = Some(stage.id);
+                    person.heard.note(stage.id);
                     let mut films = false;
                     let stops = match stage.kind {
                         StageKind::Sight(_) => {

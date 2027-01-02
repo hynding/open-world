@@ -19,6 +19,11 @@ const PLACES_EAST_M: [f64; 2] = [-75.0, 75.0];
 const DRIVES_M_S: f64 = 7.0;
 /// How long a way may take, in seconds.
 const WAY_S: f64 = 90.0;
+/// A car slower than this, in metres per second, for so long stands against something, and backs
+/// off for so long, in seconds.
+const STANDS_M_S: f64 = 0.3;
+const STANDS_FOR_S: f64 = 2.0;
+const BACKS_FOR_S: f64 = 1.5;
 
 /// What the check of driving people measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,6 +45,7 @@ pub(super) fn drive_to(
     mut heading_rad: f64,
 ) -> Result<(), String> {
     let to_east_m = session.frame.to_local(place.to_ecef()).x;
+    let mut stood_s = 0.0;
     for _ in 0..(WAY_S * super::RATE_HZ) as u32 {
         let Some(at) = session.step()? else {
             continue;
@@ -57,6 +63,19 @@ pub(super) fn drive_to(
             .filter(|_| at.speed_m_s > 0.5)
             .unwrap_or(heading_rad);
         let off = wrap_angle(wanted - heading_rad);
+        stood_s = if at.speed_m_s < STANDS_M_S {
+            stood_s + 1.0 / super::RATE_HZ
+        } else {
+            0.0
+        };
+        if stood_s > STANDS_FOR_S {
+            // Against a post or a tree: back from it, and past it the next time.
+            session.set(|input| (input.forward, input.right) = (-0.6, -off.signum() as f32));
+            session.run("backing off", BACKS_FOR_S)?;
+            stood_s = 0.0;
+            heading_rad = session.facing_rad();
+            continue;
+        }
         session.set(|input| {
             input.right = (off * 2.0).clamp(-1.0, 1.0) as f32;
             input.forward = if at.speed_m_s < DRIVES_M_S { 0.5 } else { 0.0 };

@@ -878,6 +878,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn people_turn_to_what_happens_talk_and_know_the_player_again() {
+            let report = check_living(|| $engine).unwrap();
+            println!("{report:?}");
+        }
+
+        #[test]
         fn what_is_not_theirs_is_taken_back_from_bag_and_boot() {
             use check_look_through;
             let report = check_look_through($engine).unwrap();

@@ -7,6 +7,7 @@ mod dress;
 mod exercise;
 mod figure;
 mod form;
+mod gestures;
 mod hand;
 mod head;
 mod looks;

@@ -1,8 +1,9 @@
 //! What people say. These are the scripted lines; a dialogue adapter may
 //! offer better ones and falls back to these.
 
-use crate::daily::workplace;
-use crate::{Activity, Identity, Occupation, Seen};
+use crate::daily::workplace_words;
+use crate::mood::mood_line;
+use crate::{Activity, Deed, Identity, Mood, Occupation, Recall, Seen};
 
 /// What a line is about.
 #[derive(Debug, Clone, PartialEq)]
@@ -16,8 +17,24 @@ pub enum Topic<'a> {
     /// What someone who wants nothing to do with a player says to anything
     /// they ask.
     Refusal,
+    /// The first thing said to somebody who walks up, as the day goes: what hour it is, whether
+    /// it rains, and how they feel.
+    GreetingNow {
+        /// The hour of the day.
+        hour: f64,
+        /// Whether it is wet out.
+        is_wet: bool,
+        /// How they feel.
+        mood: Mood,
+        /// A number that has them say it in another way.
+        turn: u64,
+    },
+    /// The first thing said to somebody they have met before.
+    GreetingAgain(Recall),
     /// An answer to "how are you?".
     HowAreYou,
+    /// The same of somebody who feels one way or another.
+    Feeling(Mood),
     /// What they are out for, or what has just happened near them: what somebody adds to
     /// how they are.
     MyDay {
@@ -93,7 +110,7 @@ pub(crate) fn distance_words(distance_m: f64) -> String {
 }
 
 /// What somebody says of what they saw, or were told of.
-fn news_line(news: Seen, is_told: bool) -> &'static str {
+pub(crate) fn news_line(news: Seen, is_told: bool) -> &'static str {
     match (news, is_told) {
         (Seen::Harm, false) => "Somebody was attacked right in front of me!",
         (Seen::Harm, true) => "I hear somebody was attacked near here. Be careful.",
@@ -111,6 +128,24 @@ fn news_line(news: Seen, is_told: bool) -> &'static str {
         (Seen::Quarrel, true) => "I hear two people had a fight in the street.",
         (Seen::Film, false) => "They are shooting a film back there!",
         (Seen::Film, true) => "I hear they are shooting a film near here.",
+        (Seen::Crash, false) => "A car crashed right back there. My heart is still racing.",
+        (Seen::Crash, true) => "I hear there was a crash near here.",
+        (Seen::Blast, false) => "Something blew up! I thought that was it.",
+        (Seen::Blast, true) => "They say something blew up near here.",
+        (Seen::Collapse, false) => "It just came down! I saw it fall.",
+        (Seen::Collapse, true) => "I hear something big came down near here.",
+        (Seen::TreeDown, false) => "A tree nearly fell on me!",
+        (Seen::TreeDown, true) => "They say a tree came down near here.",
+        (Seen::Hail, false) => "I still have ice in my collar.",
+        (Seen::Hail, true) => "I hear it hailed here.",
+        (Seen::Goal, false) => "What a shot that was! Did you see it?",
+        (Seen::Goal, true) => "They say there is a good game on.",
+        (Seen::Rescue, false) => "Somebody helped a stranger back there. That made my day.",
+        (Seen::Rescue, true) => "I hear somebody was helped in the street. Good.",
+        (Seen::Theft, false) => "Somebody was stealing, right before my eyes!",
+        (Seen::Theft, true) => "I hear there is a thief about. Mind your bag.",
+        (Seen::Gift, false) => "Somebody was very kind to me today.",
+        (Seen::Gift, true) => "I hear people are being kind today. Imagine.",
     }
 }
 
@@ -119,7 +154,7 @@ fn day_line(person: &Identity, activity: Activity) -> String {
     let which = |lines: [&str; 2]| lines[((person.seed >> 8) % 2) as usize].to_owned();
     match (activity, person.occupation) {
         (Activity::Commute, occupation) => {
-            format!("I'm on my way to {}.", workplace(occupation))
+            format!("I'm on my way to {}.", workplace_words(occupation))
         }
         (Activity::Errand, Occupation::Visitor) => which([
             "I'm looking for a present to take home.",
@@ -142,6 +177,82 @@ fn day_line(person: &Identity, activity: Activity) -> String {
     }
 }
 
+/// What somebody says first to whom they have met before.
+fn greeting_again(person: &Identity, recall: &Recall) -> &'static str {
+    let warm = person.traits.friendliness > 0.5;
+    let turn = person.seed.wrapping_add(u64::from(recall.times));
+    let of = |lines: [&'static str; 2]| lines[(turn % 2) as usize];
+    // What was done to them is what they think of first, and every other time after that.
+    let deed = recall
+        .deed
+        .filter(|_| recall.times < 2 || turn.is_multiple_of(2));
+    match (deed, recall.days_ago) {
+        (Some(Deed::Harmed), _) => of([
+            "You are the one who knocked me down. I have not forgotten.",
+            "I know you. I still have the bruise.",
+        ]),
+        (Some(Deed::Held), _) => "You grabbed me the other day. Hands off this time.",
+        (Some(Deed::Saw), _) => "I saw what you did to that poor soul.",
+        (Some(Deed::Helped), 0) => of([
+            "My helper! I am still on my feet, thanks to you.",
+            "You again! Thank you for earlier.",
+        ]),
+        (Some(Deed::Helped), _) => "You helped me up that day. I tell everybody about it.",
+        (Some(Deed::Served), 0) => "You again! Thank you for before.",
+        (Some(Deed::Served), _) => "It's you! You did me a good turn, remember?",
+        (Some(Deed::Talked) | None, _) if recall.times >= 5 => of([
+            "There you are! I was wondering when you would come by.",
+            "My favorite stranger! Well, not a stranger any more.",
+        ]),
+        (Some(Deed::Talked) | None, 0) if warm => {
+            of(["Hello again!", "We keep running into each other!"])
+        }
+        (Some(Deed::Talked) | None, 0) => of(["You again?", "Back already?"]),
+        (Some(Deed::Talked) | None, 1) if warm => "Hello again! We talked yesterday.",
+        (Some(Deed::Talked) | None, 1) => "You were here yesterday too.",
+        (Some(Deed::Talked) | None, 2..=13) if warm => {
+            "Good to see you again! It has been a few days."
+        }
+        (Some(Deed::Talked) | None, 2..=13) => "I know your face from somewhere.",
+        (Some(Deed::Talked) | None, _) if warm => "Is that you? I have not seen you in ages!",
+        (Some(Deed::Talked) | None, _) => "Have we met? It was a while ago.",
+    }
+}
+
+/// What somebody says first, by how they feel and what the sky is like.
+fn greeting_now(
+    person: &Identity,
+    (hour, is_wet): (f64, bool),
+    mood: Mood,
+    turn: u64,
+) -> &'static str {
+    let warm = person.traits.friendliness;
+    let of = |lines: &[&'static str]| {
+        let which = person.seed.wrapping_add(turn) % lines.len().max(1) as u64;
+        lines.get(which as usize).copied().unwrap_or("Hello.")
+    };
+    let by_the_hour = match hour.rem_euclid(24.0) {
+        hour if (4.0..11.0).contains(&hour) => "Good morning!",
+        hour if (11.0..18.0).contains(&hour) => "Good day to you!",
+        _ => "Good evening!",
+    };
+    match mood {
+        Mood::Shaken => of(&["Oh! You gave me a start.", "Sorry, I'm a little shaken."]),
+        Mood::Cross if warm < 0.66 => of(&["What now?", "Make it quick, please."]),
+        Mood::Low => of(&["Oh, hello. I was miles away.", "Hello."]),
+        _ if warm <= 0.33 => of(&["Yes?", "What is it?", "Hm?"]),
+        _ if is_wet => of(&["Hello! What weather!", "Hi! Come under here a moment."]),
+        Mood::Merry => of(&["Hello! Isn't it a great day?", "Hi there, friend!"]),
+        _ if warm > 0.66 => of(&[
+            by_the_hour,
+            "Hi there! Lovely day, isn't it?",
+            "Hello! How's it going?",
+            "Hey! Good to see a friendly face.",
+        ]),
+        _ => of(&[by_the_hour, "Hello.", "Hi."]),
+    }
+}
+
 /// The scripted line a person says about a topic. Warm people say more
 /// and say it kindly; the same person always says the same thing.
 pub fn say(person: &Identity, topic: &Topic<'_>) -> String {
@@ -161,6 +272,16 @@ pub fn say(person: &Identity, topic: &Topic<'_>) -> String {
             } else {
                 pick(&["Yes?", "What is it?", "Hm?"])
             }
+        }
+        Topic::GreetingNow {
+            hour,
+            is_wet,
+            mood,
+            turn,
+        } => greeting_now(person, (*hour, *is_wet), *mood, *turn).to_owned(),
+        Topic::GreetingAgain(recall) => greeting_again(person, recall).to_owned(),
+        Topic::Feeling(mood) => {
+            mood_line(person, *mood).map_or_else(|| say(person, &Topic::HowAreYou), str::to_owned)
         }
         Topic::WaryGreeting => {
             if warm > 0.5 {

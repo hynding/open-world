@@ -150,6 +150,7 @@ mod lifters;
 #[cfg(test)]
 mod light_player;
 mod lines;
+mod living;
 mod look_through;
 #[cfg(test)]
 mod looks;
@@ -405,6 +406,7 @@ pub use left_at_work::{LeftAtWorkReport, check_left_at_work};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lifters::{LiftersReport, check_lifters};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
+pub use living::{LivingReport, check_living};
 pub use look_through::{LookThroughReport, check_look_through};
 pub use low::{LowReport, check_low};
 pub use machines::{MachinesReport, WorkersReport, check_machine_workers, check_machines};
@@ -2561,6 +2563,13 @@ impl ClientModule for Scripted {
                                 | StandIn::Dancing
                                 | StandIn::Filming
                                 | StandIn::Directing
+                                | StandIn::Startled
+                                | StandIn::Covering
+                                | StandIn::Cheering
+                                | StandIn::Clapping
+                                | StandIn::Pointing
+                                | StandIn::Gasping
+                                | StandIn::Waving
                                 | StandIn::Drumming
                                 | StandIn::BearingFlag
                                 | StandIn::Placard

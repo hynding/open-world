@@ -297,9 +297,10 @@ pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, DeliveryWatch,
     FareWatch, FixtureWatch, FlatsWatch, GoodsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch,
-    LookFrom, MissionState, MissionWatch, NightWatch, OpenFlats, QuarrelWatch, RiderWatch,
-    RoundWatch, RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch, SleepWatch, StreetWatch,
-    StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
+    LookFrom, MissionState, MissionWatch, NightWatch, OpenFlats, OverheardWatch, QuarrelWatch,
+    ReactionWatch, RiderWatch, RoundWatch, RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch,
+    SleepWatch, StreetWatch, StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch,
+    VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 use town::{Panel, Town};
@@ -1976,6 +1977,7 @@ impl PlayServer {
         let mut group_rules = ow_agents::GroupRules::default();
         let mut night_rules = ow_agents::NightRules::default();
         let mut quarrel_rules = ow_agents::QuarrelRules::default();
+        let mut living_rules = ow_agents::LivingRules::default();
         let mut delivery_rules = ow_economy::DeliveryRules::default();
         let mut goods_rules = ow_economy::GoodsRules::default();
         let mut life_rules = ow_agents::LifeRules::default();
@@ -2136,6 +2138,7 @@ impl PlayServer {
             .and_then(|()| group_rules.apply(&rules))
             .and_then(|()| night_rules.apply(&rules))
             .and_then(|()| quarrel_rules.apply(&rules))
+            .and_then(|()| living_rules.apply(&rules))
             .and_then(|()| delivery_rules.apply(&rules))
             .and_then(|()| goods_rules.apply(&rules))
             .and_then(|()| life_rules.apply(&rules))
@@ -2341,6 +2344,7 @@ impl PlayServer {
             .with_chance(chance)
             .with_halls(hall_rules)
             .with_street_life(night_rules, delivery_rules, quarrel_rules)
+            .with_living(living_rules)
             .with_goods(goods_rules)
             .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
             traffic: {
@@ -2909,11 +2913,7 @@ impl PlayServer {
             }
             homes = save.homes.clone();
             brings = save.company.clone();
-            regard = ow_agents::Regard::kept(
-                save.regard
-                    .iter()
-                    .map(|(id, thinks)| (*id, f64::from(*thinks))),
-            );
+            regard = town::regard_of(&save.regard, &save.met);
             inventory.take_up(save.in_use.iter().map(String::as_str), &self.town.catalogue);
             missions = save.missions.clone();
             work = town::Work::taken_up(save.work.clone(), seconds);

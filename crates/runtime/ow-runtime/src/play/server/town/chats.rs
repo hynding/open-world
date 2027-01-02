@@ -168,7 +168,7 @@ impl Town {
             .map(|(index, person)| (index, person.id, person.place.to_ecef()))
             .collect();
         let mut meet: Vec<(usize, usize, f64)> = Vec::new();
-        for (number, (one, one_id, at)) in free.iter().enumerate() {
+        for (number, (one, _, at)) in free.iter().enumerate() {
             if meet.iter().any(|(a, b, _)| a == one || b == one) {
                 continue;
             }
@@ -178,8 +178,13 @@ impl Town {
                     at.distance(*there) < rules.chats_within_m
                         && !meet.iter().any(|(a, b, _)| a == other || b == other)
                 })
-                .find_map(|(other, other_id, _)| {
-                    Some((*other, rules.talks_with(*one_id, *other_id)?))
+                .find_map(|(other, ..)| {
+                    let (one, them) = (self.people.get(*one)?, self.people.get(*other)?);
+                    // They had their talk.
+                    if one.met.has(them.id) || them.met.has(one.id) {
+                        return None;
+                    }
+                    Some((*other, self.talks_for_s(one, them)?))
                 });
             if let Some((other, for_s)) = other {
                 meet.push((*one, other, for_s));
@@ -189,13 +194,16 @@ impl Town {
             let (Some(a), Some(b)) = (self.people.get(one), self.people.get(other)) else {
                 continue;
             };
-            // They had their talk.
-            if a.met == Some(b.id) || b.met == Some(a.id) {
-                continue;
-            }
+            let who = [a.id, b.id];
             let Some(at) = self.meet((one, other), for_s, ground) else {
                 continue;
             };
+            self.begin_talk(who, for_s);
+            for index in [one, other] {
+                if let Some(person) = self.people.get_mut(index) {
+                    person.waves();
+                }
+            }
             self.daily_watch.chats += 1;
             self.begun.push((TALK, at));
         }
@@ -218,7 +226,7 @@ impl Town {
         };
         for (index, with, at, there) in [(one, b_id, a_at, b_at), (other, a_id, b_at, a_at)] {
             if let Some(person) = self.people.get_mut(index) {
-                person.met = Some(with);
+                person.met.note(with);
                 person.music = Some(Music::Chats(Chat {
                     with,
                     at,

@@ -567,11 +567,14 @@ impl Town {
             races: false,
             on_wide_path: false,
             on_path: false,
-            heard: None,
+            heard: super::Lately::default(),
             at_market: false,
             home: None,
             been_to: None,
-            met: None,
+            met: super::Lately::default(),
+            ways: super::bounds::Ways::default(),
+            gesture: None,
+            mood: ow_agents::Mood::Content,
             hailed: None,
             news: None,
             done_with: None,
@@ -869,6 +872,7 @@ impl PlayServer {
                 player.inventory.mass_kg(&self.town.catalogue) - helped_kg,
                 self.town.economy.carry_kg,
             );
+            player.regard.turn_to(self.town.today);
             player.regard.pass(dt, &self.town.regard);
         }
         self.watch_company(context);

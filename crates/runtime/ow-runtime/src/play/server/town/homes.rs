@@ -332,7 +332,7 @@ impl Town {
             person.show(world);
             let for_s = rules.takes_s(id);
             person.music = Some(Music::stops(window, place, spot, for_s, 0));
-            person.heard = Some(window.id);
+            person.heard.note(window.id);
             self.people.push(person);
             self.street_watch.came_out += 1;
         }

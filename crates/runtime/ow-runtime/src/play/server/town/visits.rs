@@ -347,7 +347,8 @@ impl Town {
                 && person.crossing.is_none()
                 && matches!(person.music, None | Some(Music::Leaves))
                 && person.identity.traits.boldness < rules.hides_below;
-            let browses = person.is_free() && person.been_to.is_none();
+            let is_bound = (person.ways.bound.as_ref()).is_some_and(|bound| bound.number.is_some());
+            let browses = person.is_free() && (is_bound || person.been_to.is_none());
             if !hides && !browses {
                 continue;
             }
@@ -368,10 +369,19 @@ impl Town {
                     ShopKind::Grocery | ShopKind::Bar => 1.0,
                     _ => 0.6,
                 };
+                let is_goal = person.ways.leads_to(number);
+                if is_bound && !is_goal && !hides {
+                    // They have somewhere else to be.
+                    continue;
+                }
                 let visit = if hides {
                     (away_m < rules.hides_within_m).then_some((HIDES_S, None))
                 } else {
-                    let visit = rules.visits_shop(person.id, number, appeal);
+                    let visit = if is_goal {
+                        Some(rules.goes_to_shop(person.id, number))
+                    } else {
+                        rules.visits_shop(person.id, number, appeal)
+                    };
                     visit
                         .filter(|_| away_m < rules.shopper_within_m)
                         .map(|visit| (visit.for_s, visit.buys.then(|| bought_at(kind)).flatten()))
@@ -398,6 +408,12 @@ impl Town {
                 let local = LocalFrame::at(stands).to_local(unit.counter.to_ecef());
                 taken.push((number, place));
                 person.been_to = Some(unit.door);
+                if is_goal {
+                    if person.ways.goes_as_always() {
+                        self.overheard.guests.push((person.id, index));
+                    }
+                    person.ways.arrives();
+                }
                 person.home = None;
                 person.music = Some(Music::Visits(Visit {
                     shop: number,

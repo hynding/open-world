@@ -90,6 +90,13 @@ impl Person {
                     | StandIn::Dancing
                     | StandIn::Filming
                     | StandIn::Directing
+                    | StandIn::Startled
+                    | StandIn::Covering
+                    | StandIn::Cheering
+                    | StandIn::Clapping
+                    | StandIn::Pointing
+                    | StandIn::Gasping
+                    | StandIn::Waving
             )
         {
             *kind = pose;

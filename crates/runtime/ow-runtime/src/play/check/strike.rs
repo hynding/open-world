@@ -9,7 +9,7 @@
 //! third striking is switched off, and nothing comes of it.
 
 use super::{Coast, HOUSE_HALF_DEPTH_M, Moment, SHOP_NORTH_M, Session, expect};
-use crate::play::{ConflictWatch, LawWatch, NoiseWatch, StrikeWatch};
+use crate::play::{ConflictWatch, LawWatch, NoiseWatch, PlayConfig, StrikeWatch};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame, StandIn};
@@ -214,6 +214,12 @@ fn give_first_aid(session: &mut Session) -> Result<(bool, f64), String> {
     Ok((helped_at.is_some(), f64::INFINITY))
 }
 
+/// Has people walk up and down the made-up street, so that the same few are about from the first
+/// blow to the last: what is looked at here is what blows do, not who passes by.
+fn keeps_to_the_street(config: &mut PlayConfig) {
+    let _ = config.rules.set("living.goals", 0.0);
+}
+
 /// Strikes people on `physics` and reports what came of it, or says what
 /// went wrong.
 ///
@@ -239,6 +245,7 @@ pub fn check_strike(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Strike
     // Everyone is bold, and keeps at it for longer than the check stands.
     let mut session = Session::start(physics(), Coast::with_town()?, |config| {
         config.load = Some(save);
+        keeps_to_the_street(config);
         let _ = config.rules.set("strike.stands_ground_above", -1.0);
         let _ = config.rules.set("strike.cools_after_s", BOLD_FOR_S);
         // Officers come to such a fight, and nobody strikes whoever is in their hands.
@@ -313,6 +320,7 @@ pub fn check_strike(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Strike
 
     // Nobody is bold: whoever is struck runs, and nobody strikes back.
     let mut timid = Session::start(physics(), Coast::with_town()?, |config| {
+        keeps_to_the_street(config);
         let _ = config.rules.set("strike.stands_ground_above", 2.0);
     })?;
     timid.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;
@@ -330,6 +338,7 @@ pub fn check_strike(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Strike
 
     // Switched off, nothing comes of it.
     let mut off = Session::start(physics(), Coast::with_town()?, |config| {
+        keeps_to_the_street(config);
         let _ = config.rules.set("strike.enabled", 0.0);
     })?;
     off.until("standing on the ground", 20.0, |m| m.activity == OnFoot)?;

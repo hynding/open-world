@@ -286,7 +286,7 @@ impl Town {
             person.stand_on(ground);
             person.show(world);
             person.music = Some(Music::stops(stage, place, spot, for_s, 0));
-            person.heard = Some(stage.id);
+            person.heard.note(stage.id);
             person.at_market = true;
             came.push(person);
         }

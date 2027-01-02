@@ -49,7 +49,12 @@ pub fn check_crossing(
 ) -> Result<CrossingReport, String> {
     let mut session = Session::start(physics(), Coast::with_crossroads()?, |config| {
         config.set_local_hour(12.0);
-        for (rule, value) in [("time.fixed_hour", 12.0), ("traffic.density", 3.0)] {
+        for (rule, value) in [
+            ("time.fixed_hour", 12.0),
+            ("traffic.density", 3.0),
+            // Most have somewhere to go on their own side of the road.
+            ("street.people", 2.5),
+        ] {
             let _ = config.rules.set(rule, value);
         }
     })?;

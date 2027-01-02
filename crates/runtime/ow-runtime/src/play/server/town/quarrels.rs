@@ -25,7 +25,7 @@ const STEPS_IN_M: f64 = 2.6;
 pub(in crate::play::server) const PROMPT: &str = "Press E to step in between them";
 /// How far off a player is told what they shout, in metres, and for how long, in seconds.
 const HEARD_M: f64 = 16.0;
-const SHOWN_S: f64 = 3.6;
+pub(super) const SHOWN_S: f64 = 3.6;
 /// How long they take to come to stand before each other before the first word, in seconds.
 const MEETS_S: f64 = 2.0;
 /// How long it is before a player who was not listened to can try again, in seconds.

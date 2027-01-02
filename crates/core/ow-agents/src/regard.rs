@@ -7,6 +7,12 @@
 use ow_rules::rule_struct;
 use std::collections::BTreeMap;
 
+/// The most people who remember that they have met a player, and how many times at most. Those
+/// who met them longest ago forget first.
+const MET_MOST: usize = 256;
+const TIMES_MOST: u32 = 9_999;
+/// How long after they last spoke two people meet anew, on the same day, in seconds of play.
+const MEETS_ANEW_S: f64 = 600.0;
 /// The most people one player is remembered by. Those who care least forget
 /// first.
 const REMEMBERED_BY_MOST: usize = 256;
@@ -65,6 +71,65 @@ pub enum Deed {
     Talked,
 }
 
+impl Deed {
+    /// Every kind there is, in the order of the numbers they are kept by.
+    const ALL: [Self; 6] = [
+        Self::Harmed,
+        Self::Held,
+        Self::Saw,
+        Self::Helped,
+        Self::Served,
+        Self::Talked,
+    ];
+
+    /// The number it is kept by, from 1.
+    fn number(self) -> u8 {
+        self as u8 + 1
+    }
+
+    /// Whether it is more than words, so that somebody thinks of it when they meet again.
+    fn is_memorable(self) -> bool {
+        self != Self::Talked
+    }
+}
+
+/// What somebody remembers of a player whatever they think of them by now.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Acquaintance {
+    /// The day they last met, counted from any day.
+    pub last_day: i64,
+    /// How many times they have met.
+    pub times: u32,
+    /// What the player did to them last that was more than words.
+    pub deed: Option<Deed>,
+    /// When they last spoke, in seconds of this session.
+    last_s: f64,
+}
+
+/// The same as it is kept.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeptAcquaintance {
+    /// The number of the person.
+    pub id: u64,
+    /// The day they last met.
+    pub last_day: i64,
+    /// How many times they have met.
+    pub times: u32,
+    /// The number of what the player did to them last, or 0.
+    pub deed: u8,
+}
+
+/// What somebody remembers as a player walks up to them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recall {
+    /// How many days ago they last met: 0 for today.
+    pub days_ago: i64,
+    /// How many times they have met before.
+    pub times: u32,
+    /// What the player did to them last that was more than words.
+    pub deed: Option<Deed>,
+}
+
 /// How someone takes a player who walks up to them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Stance {
@@ -81,6 +146,11 @@ pub enum Stance {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Regard {
     by: BTreeMap<u64, f64>,
+    /// Those who have met the player, by the number each is made from.
+    met: BTreeMap<u64, Acquaintance>,
+    /// The day it is, and how long this session has gone on, in seconds.
+    day: i64,
+    now_s: f64,
 }
 
 impl Regard {
@@ -99,6 +169,85 @@ impl Regard {
     /// Everyone who remembers the player, and what they think, from -1 to 1.
     pub fn all(&self) -> impl Iterator<Item = (u64, f64)> + '_ {
         self.by.iter().map(|(id, thinks)| (*id, *thinks))
+    }
+
+    /// The same with those who remember having met the player. What cannot be is left out.
+    pub fn with_met(mut self, met: impl IntoIterator<Item = KeptAcquaintance>) -> Self {
+        for kept in met.into_iter().take(MET_MOST) {
+            let deed = Deed::ALL
+                .into_iter()
+                .find(|deed| deed.number() == kept.deed);
+            self.met.insert(
+                kept.id,
+                Acquaintance {
+                    last_day: kept.last_day,
+                    times: kept.times.clamp(1, TIMES_MOST),
+                    deed,
+                    last_s: f64::NEG_INFINITY,
+                },
+            );
+        }
+        self
+    }
+
+    /// Everyone who has met the player, as it is kept.
+    pub fn all_met(&self) -> impl Iterator<Item = KeptAcquaintance> + '_ {
+        self.met.iter().map(|(id, met)| KeptAcquaintance {
+            id: *id,
+            last_day: met.last_day,
+            times: met.times,
+            deed: met.deed.map_or(0, Deed::number),
+        })
+    }
+
+    /// Says which day it is, counted from any day.
+    pub fn turn_to(&mut self, day: i64) {
+        self.day = day;
+    }
+
+    /// What somebody remembers of the player, if they have met.
+    pub fn recall(&self, id: u64) -> Option<Recall> {
+        self.met.get(&id).map(|met| Recall {
+            days_ago: (self.day - met.last_day).max(0),
+            times: met.times,
+            deed: met.deed,
+        })
+    }
+
+    /// Notes that somebody and the player meet or go on talking, and what the player does to
+    /// them.
+    fn meets(&mut self, id: u64, deed: Deed) {
+        let (day, now_s) = (self.day, self.now_s);
+        let met = self.met.entry(id).or_insert(Acquaintance {
+            last_day: day,
+            times: 0,
+            deed: None,
+            last_s: f64::NEG_INFINITY,
+        });
+        if met.times == 0 || met.last_day != day || now_s - met.last_s > MEETS_ANEW_S {
+            met.times = (met.times + 1).min(TIMES_MOST);
+        }
+        (met.last_day, met.last_s) = (day, now_s);
+        if deed.is_memorable() {
+            met.deed = Some(deed);
+        }
+        if self.met.len() > MET_MOST {
+            let longest_ago = |met: &Acquaintance| (met.last_day, met.last_s);
+            let oldest = self.met.iter().min_by(|a, b| {
+                let (a, b) = (longest_ago(a.1), longest_ago(b.1));
+                a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+            });
+            if let Some(oldest) = oldest.map(|(id, _)| *id) {
+                self.met.remove(&oldest);
+            }
+        }
+    }
+
+    /// Has somebody remember that they have met the player, whatever they think of them.
+    pub fn greet(&mut self, id: u64, rules: &RegardRules) {
+        if rules.enabled >= 0.5 {
+            self.meets(id, Deed::Talked);
+        }
     }
 
     /// What someone thinks of the player, from -1 to 1: 0 for a stranger.
@@ -125,6 +274,7 @@ impl Regard {
         if rules.enabled < 0.5 {
             return;
         }
+        self.meets(id, deed);
         let thinks = self.of(id);
         self.set(
             id,
@@ -156,6 +306,7 @@ impl Regard {
 
     /// Lets `dt` seconds pass, in which people forget a little.
     pub fn pass(&mut self, dt: f64, rules: &RegardRules) {
+        self.now_s += dt.max(0.0);
         if rules.forgets_minutes <= 0.0 {
             return;
         }
@@ -223,7 +374,8 @@ mod tests {
         }
         assert_eq!(regard.stance(3, &rules), Stance::Stranger);
         assert_eq!(regard.of(2), 0.5);
-        assert_eq!(Regard::kept(regard.all()), regard);
+        let kept = Regard::kept(regard.all()).with_met(regard.all_met());
+        assert!(kept.all().eq(regard.all()) && kept.all_met().eq(regard.all_met()));
     }
 
     #[test]
@@ -234,7 +386,9 @@ mod tests {
         regard.pass(3_600.0, &rules);
         assert!((regard.of(1) + 0.3).abs() < 1e-9);
         regard.pass(6.0 * 3_600.0, &rules);
-        assert_eq!(regard, Regard::default());
+        assert_eq!(regard.all().count(), 0);
+        // But not that it was done.
+        assert_eq!(regard.recall(1).unwrap().deed, Some(Deed::Harmed));
         rules.forgets_minutes = 0.0;
         regard.note(1, Deed::Harmed, &rules);
         regard.pass(1e9, &rules);
@@ -253,5 +407,37 @@ mod tests {
         }
         assert_eq!(regard.of(7), 0.0);
         assert_eq!(regard.all().count(), 256);
+    }
+
+    #[test]
+    fn whoever_has_met_a_player_knows_when_and_how_often() {
+        let rules = RegardRules::default();
+        let mut regard = Regard::default();
+        regard.turn_to(100);
+        assert_eq!(regard.recall(5), None);
+        regard.note(5, Deed::Talked, &rules);
+        regard.pass(3.0, &rules);
+        regard.note(5, Deed::Talked, &rules);
+        // One talk is one meeting, however much is said.
+        assert_eq!(regard.recall(5).unwrap().times, 1);
+        regard.pass(1_000.0, &rules);
+        regard.note(5, Deed::Served, &rules);
+        let recall = regard.recall(5).unwrap();
+        assert_eq!((recall.times, recall.days_ago), (2, 0));
+        let mut kept = Regard::kept(regard.all()).with_met(regard.all_met());
+        kept.turn_to(103);
+        let recall = kept.recall(5).unwrap();
+        assert_eq!((recall.times, recall.days_ago), (2, 3));
+        assert_eq!(recall.deed, Some(Deed::Served));
+        kept.note(5, Deed::Talked, &rules);
+        let recall = kept.recall(5).unwrap();
+        assert_eq!((recall.times, recall.days_ago), (3, 0));
+        assert_eq!(recall.deed, Some(Deed::Served));
+        for id in 1_000..1_400 {
+            kept.pass(1.0, &rules);
+            kept.note(id, Deed::Talked, &rules);
+        }
+        assert_eq!(kept.all_met().count(), 256);
+        assert!(kept.recall(5).is_none() && kept.recall(1_399).is_some());
     }
 }

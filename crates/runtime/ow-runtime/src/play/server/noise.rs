@@ -249,6 +249,7 @@ impl PlayServer {
         if noises.is_empty() {
             return;
         }
+        self.turn_to_noises(&noises, context.clock.simulated_seconds());
         for (peer, player) in &self.players {
             let heard = within_earshot(&noises, player.place.to_ecef());
             if heard.is_empty() {

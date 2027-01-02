@@ -67,6 +67,8 @@ pub enum Happening {
 /// What somebody makes of whoever asks them, as they stand there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Impression {
+    /// Whether they have met before.
+    pub is_known: bool,
     /// What they remember of them.
     pub stance: Stance,
     /// Whether the police look for them.
@@ -225,6 +227,11 @@ fn you_line(warm: bool, turn: usize, seen: Impression) -> &'static str {
             stance: Stance::Wary,
             ..
         } => "I remember what you did.",
+        Impression { is_known: true, .. } if warm => of([
+            "We have talked before. I like that about you.",
+            "I'm beginning to know you. You seem all right.",
+        ]),
+        Impression { is_known: true, .. } => of(["I have seen you around.", "You turn up a lot."]),
         _ if warm => of([
             "We have never met, but you seem nice.",
             "I like people who stop and talk.",
@@ -410,6 +417,7 @@ mod tests {
     fn what_they_see_first_is_said_first() {
         let person = identity(5);
         let seen = Impression {
+            is_known: true,
             stance: Stance::Friend,
             is_wanted: true,
             is_hurt: true,

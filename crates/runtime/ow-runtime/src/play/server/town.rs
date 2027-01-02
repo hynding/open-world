@@ -13,6 +13,7 @@ mod bay_doors;
 mod block;
 
 mod booths;
+mod bounds;
 mod brawl;
 mod buskers;
 mod camp;
@@ -33,6 +34,7 @@ mod fixtures;
 mod flats;
 mod gates;
 pub(super) mod goods;
+mod greeting;
 mod grip;
 pub(super) mod guises;
 mod halls;
@@ -41,6 +43,7 @@ mod households;
 mod indoors;
 mod inspected;
 mod knock;
+mod lately;
 pub(super) mod law;
 mod lookout;
 mod mail;
@@ -51,11 +54,13 @@ mod moving;
 mod nights;
 mod onlook;
 mod onward;
+mod overheard;
 mod parties;
 mod patrol;
 mod property;
 mod quarrels;
 pub(super) mod race;
+mod reacting;
 mod residents;
 mod riders;
 mod rounds;
@@ -101,6 +106,7 @@ pub(super) use fixtures::Fixtures;
 pub(super) use flats::Blocks;
 pub use flats::{FlatsWatch, OpenFlats};
 pub use goods::GoodsWatch;
+pub(super) use greeting::{kept_met, regard_of};
 pub use halls::HallWatch;
 pub(super) use households::Households;
 pub use households::{VisitWatch, VisitedHome};
@@ -111,6 +117,7 @@ pub(in crate::play) use mail::mail_on_foot;
 pub(super) use missions::{Jobs, Missions};
 pub use missions::{MissionState, MissionWatch};
 pub use nights::NightWatch;
+pub use overheard::OverheardWatch;
 pub use parties::GroupWatch;
 pub use property::HouseWatch;
 pub(super) use property::{AtHome, House, Houses};
@@ -118,6 +125,7 @@ pub(super) use quarrels::PROMPT as QUARREL_PROMPT;
 pub use quarrels::QuarrelWatch;
 pub(super) use race::Entrant;
 pub use race::RunWatch;
+pub use reacting::ReactionWatch;
 pub use riders::RiderWatch;
 pub(super) use rounds::ORDER;
 pub use rounds::RoundWatch;
@@ -150,12 +158,13 @@ use concert::Concert;
 use crossing::{Crossed, EXPECTED_AFTER_S, Streets};
 use crowd::Crowd;
 pub(super) use inspected::Around;
+use lately::Lately;
 use market::Market;
 use onward::Onward;
 use ow_agents::{
-    Composure, ConflictRules, Crossing, DailyRules, Deed, FestivalRules, Group, GroupRules,
-    Identity, LawRules, NightRules, QuarrelRules, RegardRules, RunRules, Stance, StreetRules,
-    Thrown, Topic, Walker, going_round, identity, say,
+    Composure, ConflictRules, Crossing, DailyRules, Deed, FestivalRules, Group, GroupRules, Habit,
+    Identity, LawRules, LivingRules, NightRules, QuarrelRules, RegardRules, RunRules, Stance,
+    StreetRules, Thrown, Topic, Walker, going_round, identity, say,
 };
 use ow_agents::{LifeRules, TheftRules};
 use ow_bodies::StrikeRules;
@@ -240,6 +249,10 @@ const ON_FOOT_STREET_STAYS_IN: f64 = 0.4;
 const APPEAR_WITHIN_M: f64 = 150.0;
 /// How far from every player someone must be to be taken away, in metres.
 const VANISH_BEYOND_M: f64 = 200.0;
+/// How much farther off somebody may be who has just come that way, in metres.
+const COMES_IN_M: f64 = 20.0;
+/// Mixed into the number of a place on the street for who walks there next.
+const NEXT_SALT: u64 = 0x6e65_7874;
 /// How far from every player someone must be to go indoors when the hour
 /// calls fewer people out, in metres.
 const INDOORS_BEYOND_M: f64 = 60.0;
@@ -264,6 +277,8 @@ const TAPE_OFF_M: f64 = 1.5;
 const RUNS_ASIDE_TIMES: f64 = 2.5;
 /// The least path each runner in a race has, in metres.
 const LEAST_BETWEEN_RUNNERS_M: f64 = 2.0;
+/// The shortest piece of a road people walk along, in metres.
+const SHORTEST_STRETCH_M: f64 = 1.0;
 /// The shortest road people are put on, in metres.
 const SHORTEST_WALK_M: f64 = 30.0;
 /// The shortest path or street on foot guides show visitors along, in metres, how far to the
@@ -551,6 +566,34 @@ struct Slot {
     walk: Option<u64>,
     tour: Option<Group>,
     tour_day: Option<u64>,
+    /// The number of whoever walks here first on any day, when they are at the same shop every
+    /// day if they are, and the last day on which they were put out for that.
+    regular: u64,
+    habit: Option<Habit>,
+    kept_day: Option<i64>,
+}
+
+impl Slot {
+    /// Whether whoever walks here every day is due at their shop and has not been out for it.
+    fn is_expected(&self, hour: f64, today: i64) -> bool {
+        self.habit.is_some_and(|habit| habit.is_due(hour)) && self.kept_day != Some(today)
+    }
+
+    /// Whether whoever is out from here is so for what they do every day at this time.
+    fn keeps_habit(&self, hour: f64) -> bool {
+        let is_due = self.habit.is_some_and(|habit| habit.is_due(hour));
+        self.out && self.id == self.regular && is_due
+    }
+
+    /// Settles who comes along here next: whoever does every day at this time, or somebody
+    /// else.
+    fn turn_over(&mut self, hour: f64, today: i64) {
+        self.id = if self.is_expected(hour, today) && self.id != self.regular {
+            self.regular
+        } else {
+            SeededRng::new(self.id).fork(NEXT_SALT).next_u64()
+        };
+    }
 }
 
 /// A road people walk beside.
@@ -679,16 +722,22 @@ struct Person {
     on_wide_path: bool,
     /// Whether they are on a path and not beside a street.
     on_path: bool,
-    /// Whoever they last heard play, or the stall they last looked at.
-    heard: Option<u64>,
+    /// Those they heard play of late, and the stalls and sights they looked at.
+    heard: Lately,
     /// Whether they came for a market.
     at_market: bool,
     /// The house they came out of for a while, if they did.
     home: Option<homes::Home>,
     /// The door of the shop they last went into, until they are well away from it.
     been_to: Option<Geodetic>,
-    /// The number of whoever they last stopped to talk with.
-    met: Option<u64>,
+    /// The numbers of those they stopped to talk with of late.
+    met: Lately,
+    /// Where they are going.
+    ways: bounds::Ways,
+    /// What they do with their hands for a moment.
+    gesture: Option<reacting::Gesturing>,
+    /// How they feel.
+    mood: ow_agents::Mood,
     /// The player they last called out to, until they are well away from them.
     hailed: Option<PeerId>,
     /// What they saw or were told of, and speak of.
@@ -754,6 +803,14 @@ pub(super) struct Town {
     pub(super) chance: ow_rules::ChanceRules,
     /// What there has been of it in this session.
     street_watch: StreetWatch,
+    /// What people on the street go by: what they want, feel and remember.
+    pub(super) living: LivingRules,
+    /// What has happened of late, where and until when it is the same, in seconds of play.
+    happened: Vec<(ow_agents::Event, DVec3, f64)>,
+    /// What people are about to call out.
+    calls: Vec<reacting::Call>,
+    overheard: overheard::Overheard,
+    reaction_watch: reacting::ReactionWatch,
     /// What people do on the street besides walking along it.
     pub(super) daily: DailyRules,
     daily_watch: DailyWatch,
@@ -1069,6 +1126,12 @@ impl Town {
         self
     }
 
+    /// Sets what people on the street go by.
+    pub(super) fn with_living(mut self, rules: LivingRules) -> Self {
+        self.living = rules;
+        self
+    }
+
     /// Sets what is done in the buildings people walk into.
     pub(super) fn with_halls(mut self, rules: HallRules) -> Self {
         self.halls = halls::Halls::new(rules);
@@ -1106,12 +1169,13 @@ impl Town {
     }
 
     /// The rules of those.
-    pub(super) fn street_life_rules(&self) -> [ow_rules::RuleSet; 4] {
+    pub(super) fn street_life_rules(&self) -> [ow_rules::RuleSet; 5] {
         [
             self.nights.rules.rule_set(),
             self.deliveries.rules.rule_set(),
             self.goods.rules.rule_set(),
             self.quarrels.rules.rule_set(),
+            self.living.rule_set(),
         ]
     }
 
@@ -1167,6 +1231,11 @@ impl Town {
             street,
             street_watch: StreetWatch::default(),
             chance: ow_rules::ChanceRules::default(),
+            living: LivingRules::default(),
+            happened: Vec::new(),
+            calls: Vec::new(),
+            overheard: overheard::Overheard::default(),
+            reaction_watch: reacting::ReactionWatch::default(),
             daily,
             daily_watch: DailyWatch::default(),
             groups,
@@ -1376,7 +1445,7 @@ impl Town {
                 .windows(2)
                 .map(|pair| hypot(pair[1].0 - pair[0].0, pair[1].1 - pair[0].1))
                 .sum();
-            if length < SHORTEST_WALK_M {
+            if length < SHORTEST_STRETCH_M {
                 continue;
             }
             let half_m = f64::from(road.width_m) * 0.5;
@@ -1397,7 +1466,12 @@ impl Town {
             };
             // With nobody about at all there is a place every so many thousand kilometres.
             let walker_every_m = walker_every_m / self.street.people.max(1e-6);
-            let places = (length / walker_every_m).floor() as usize;
+            // Nobody sets out on a short piece between two corners, but people walk along it.
+            let places = if length < SHORTEST_WALK_M {
+                0
+            } else {
+                (length / walker_every_m).floor() as usize
+            };
             let is_wide_path = road.kind == RoadKind::Path && side_m >= race::WIDE_SIDE_M;
             let race_every_m = self.running.race_every_m.max(LEAST_BETWEEN_RUNNERS_M);
             let racers = if is_wide_path {
@@ -1439,6 +1513,9 @@ impl Town {
                         walk: None,
                         tour: None,
                         tour_day: None,
+                        regular: id,
+                        habit: (self.living).habit_of(&identity(id)).filter(|_| !races),
+                        kept_day: None,
                     })
                 })
                 .collect::<Vec<_>>();
@@ -1469,6 +1546,9 @@ impl Town {
                         walk: Some(walk),
                         tour: None,
                         tour_day: None,
+                        regular: walk,
+                        habit: None,
+                        kept_day: None,
                     });
                 }
             }
@@ -1494,7 +1574,7 @@ impl Town {
     /// far from all of them. `share` of those who could be out are, 0 to 1.
     fn populate(
         &mut self,
-        players: &[DVec3],
+        (players, hour): (&[DVec3], f64),
         ceded: &[ServerArea],
         world: &mut World,
         turns: &StreetTurns,
@@ -1512,6 +1592,7 @@ impl Town {
         let running = self.running;
         let tours_are_on = self.tours_are_on;
         let (day, groups) = (self.today as u64, self.groups);
+        let today = self.today;
         let mut guides = self.guides_at();
         let nights = &self.nights;
         let is_wanted = |slot: &Slot| {
@@ -1522,16 +1603,24 @@ impl Town {
                 race.is_some_and(|race| running.is_out_in(slot.id, &race)) && turn.race.is_some()
             } else {
                 slot.stays_in_below < turn.out_share
+                    || turn.out_share > 0.0
+                        && (slot.is_expected(hour, today) || slot.keeps_habit(hour))
                     || nights.has_out(slot.stays_in_below, slot.home, turn.outdoors)
             }
         };
+        let (living, life) = (self.living, self.life);
+        let crossing_watch = &mut self.crossing_watch;
         let stretches = &mut self.stretches;
         self.people.retain_mut(|person| {
             if person.hired.is_some() {
                 return true;
             }
-            let away = nearest(person.place.to_ecef());
-            let slot = stretches
+            let here = person.place.to_ecef();
+            let away = nearest(here);
+            if away < VANISH_BEYOND_M - COMES_IN_M {
+                person.ways.comes_in = false;
+            }
+            let mut slot = stretches
                 .get_mut(&person.tile)
                 .and_then(|list| list.get_mut(person.stretch))
                 .and_then(|stretch| stretch.slots.get_mut(person.slot));
@@ -1541,8 +1630,42 @@ impl Town {
             let home = slot
                 .as_ref()
                 .map_or(person.place.to_ecef(), |slot| slot.home);
+            let goes_past = living.goals >= 0.5
+                && away > VANISH_BEYOND_M
+                && !person.ways.comes_in
+                && !PlayServer::is_ceded(ceded, home)
+                && nearest(home) < APPEAR_WITHIN_M
+                && wanted_out
+                && person.is_walking()
+                && person.party.is_none()
+                && !person.races;
+            if let Some(slot) = slot
+                .as_deref_mut()
+                .filter(|slot| goes_past && slot.walk.is_none())
+            {
+                // Somebody else comes the other way: nobody is out of sight for a moment and back
+                // where they were.
+                slot.turn_over(hour, today);
+                person.vanish(physics, world);
+                let who = life.person(slot.id, today);
+                let look = on_the_street(slot.id, size);
+                let toward = players.iter().min_by(|a, b| {
+                    let away = |at: &DVec3| at.distance(here);
+                    away(a).total_cmp(&away(b))
+                });
+                person.comes_in(slot.id, who, toward.copied());
+                let at = PlayServer::person_transform(person.place, person.heading_rad);
+                (person.entity, _) = spawn_replicated(world, at, look);
+                crossing_watch.came_in += 1;
+                return true;
+            }
+            let rim_m = if person.ways.comes_in {
+                COMES_IN_M
+            } else {
+                0.0
+            };
             let stays = !PlayServer::is_ceded(ceded, home)
-                && away <= VANISH_BEYOND_M
+                && away <= VANISH_BEYOND_M + rim_m
                 && !person.home.as_ref().is_some_and(homes::Home::is_in)
                 && (wanted_out
                     || person.plays()
@@ -1558,6 +1681,10 @@ impl Town {
                 if let Some(slot) = slot {
                     slot.out = false;
                     slot.has_left = true;
+                    if living.goals >= 0.5 && !slot.races && slot.walk.is_none() {
+                        // The next from here is somebody else.
+                        slot.turn_over(hour, today);
+                    }
                 }
             }
             stays
@@ -1572,6 +1699,9 @@ impl Town {
                     let away_m = nearest(slot.home);
                     if away_m < APPEAR_WITHIN_M {
                         slot.settle_tour(day, &groups);
+                        if !slot.out && slot.id != slot.regular && slot.is_expected(hour, today) {
+                            slot.id = slot.regular;
+                        }
                     }
                     if slot.out
                         || away_m > APPEAR_WITHIN_M
@@ -1632,6 +1762,9 @@ impl Town {
                     let (entity, _) =
                         spawn_replicated(world, PlayServer::person_transform(at, heading), look);
                     slot.out = true;
+                    if slot.id == slot.regular && slot.is_expected(hour, today) {
+                        slot.kept_day = Some(today);
+                    }
                     // Buses take people one by one.
                     let is_alone = runs.is_some() || slot.races || riders::takes_buses(slot.id);
                     let group = tour.or_else(|| {
@@ -1666,11 +1799,14 @@ impl Town {
                         races: slot.races,
                         on_wide_path,
                         on_path: stretch.kind == RoadKind::Path,
-                        heard: None,
+                        heard: Lately::default(),
                         at_market: false,
                         home: None,
                         been_to: None,
-                        met: None,
+                        met: Lately::default(),
+                        ways: bounds::Ways::default(),
+                        gesture: None,
+                        mood: ow_agents::Mood::Content,
                         hailed: None,
                         news: None,
                         done_with: None,
@@ -1995,6 +2131,8 @@ impl Town {
                 || person.at_stop.is_some()
                 || person.rest.is_some()
                 || person.music.is_some()
+                || person.stands_to_look()
+                || person.home.as_ref().is_some_and(homes::Home::is_in)
                 || person.composure.is_down()
                 || person.composure.is_fighting()
                 || person.composure.is_held()
@@ -2023,7 +2161,7 @@ impl Town {
                 1.0
             };
             // Whoever has sore legs limps.
-            let pace = pace * person.fighter.pace(&self.strike);
+            let pace = pace * person.fighter.pace(&self.strike) * person.pace_now();
             let (pace, keeps_in_m) = crowd.as_ref().map_or((pace, 0.0), |crowd| {
                 (pace * crowd.pace(person), crowd::keeps_in_m(person))
             });
@@ -2088,6 +2226,7 @@ impl Town {
                 // A guide goes on where a path does and crosses no road.
                 let goes_on = !person.leads_tour() || person.is_on_a_long_path();
                 if step.at_end && !(goes_on && person.come_to_end(stretches)) {
+                    watch.turned_at_ends += 1;
                     person.walker.turn_back();
                 }
                 match person.crossing {
@@ -2439,7 +2578,7 @@ impl PlayServer {
                 context.ports.telemetry.log(Severity::Info, "play", &line);
             }
             self.town.populate(
-                &players,
+                (&players, hour),
                 &self.ceded,
                 context.world,
                 &turns,
@@ -2731,6 +2870,8 @@ impl PlayServer {
         self.pass_on(&talks);
         self.take_goods_in(context);
         self.step_quarrels(dt, context);
+        self.step_overheard(dt, context);
+        self.step_reactions(dt, context);
         for at in std::mem::take(&mut self.town.boxes_down) {
             let kind = NoiseKind::Struck(Material::Wood, Material::Concrete);
             self.noise.make(kind, at, moving::BOX_DOWN_J);
@@ -2970,31 +3111,33 @@ impl PlayServer {
         let before = (self.players.get(&peer)).and_then(|player| self.person_before(player));
         if let Some(person) = before {
             let (id, who) = (person.id, person.identity.clone());
-            let (situation, topic) = match self
-                .players
-                .get(&peer)
-                .map(|player| self.stance(player, id))
-                .unwrap_or_default()
-            {
-                Stance::Stranger if self.is_a_host(id) => {
-                    ("At home, with a visitor.", Topic::Greeting)
+            let seconds = context.clock.simulated_seconds();
+            let (stance, topic) = match self.players.get(&peer) {
+                Some(player) => (
+                    self.stance(player, id),
+                    self.greeting_for(player, id, seconds),
+                ),
+                None => (Stance::default(), Topic::Greeting),
+            };
+            let situation = match stance {
+                Stance::Stranger if self.is_a_host(id) => "At home, with a visitor.",
+                Stance::Stranger => "Walking down the street, stopped by a stranger.",
+                Stance::Wary => {
+                    "Walking down the street, stopped by someone who has done them harm."
                 }
-                Stance::Stranger => (
-                    "Walking down the street, stopped by a stranger.",
-                    Topic::Greeting,
-                ),
-                Stance::Wary => (
-                    "Walking down the street, stopped by someone who has done them harm.",
-                    Topic::WaryGreeting,
-                ),
-                Stance::Friend => (
-                    "Walking down the street, stopped by someone who has done them a good turn.",
-                    Topic::FriendGreeting,
-                ),
+                Stance::Friend => {
+                    "Walking down the street, stopped by someone who has done them a good turn."
+                }
             };
             let said = self.speak(peer, &who, situation, &topic, context);
+            let own = self.missions.own_of(id);
             if let Some(player) = self.players.get_mut(&peer) {
                 player.panel = Panel::Talk { person: id, said };
+                player.regard.greet(own, &self.town.regard);
+            }
+            let mut people = self.town.people.iter_mut();
+            if let Some(person) = people.find(|person| person.id == id) {
+                person.hailed = Some(peer);
             }
             return true;
         }
@@ -3324,17 +3467,23 @@ impl PlayServer {
             0 => {
                 self.note_deed(peer, person, Deed::Talked);
                 let seconds = context.clock.simulated_seconds();
-                let day = self.day_of(person, self.hour(seconds), seconds);
+                let (topic, day) = self.how_is(person, self.hour(seconds), seconds);
                 let situation = format!(
                     "Stopped in the street by a stranger who asks how they are. On their mind: {}",
                     day.as_deref().unwrap_or("nothing")
                 );
-                let said = self.speak(peer, &who, &situation, &Topic::HowAreYou, context);
+                let said = self.speak(peer, &who, &situation, &topic, context);
                 day.map_or(said.clone(), |day| format!("{said} {day}"))
             }
             1 => self.way_to_a_shop(&who, from),
             2 => self.give_errand(peer, person, from, context),
-            3 => say(&who, &Topic::Farewell),
+            3 => {
+                let mut people = self.town.people.iter_mut();
+                if let Some(other) = people.find(|other| other.id == person && !wary) {
+                    other.waves();
+                }
+                say(&who, &Topic::Farewell)
+            }
             5 => {
                 self.begin_asking(peer, Whom::Street(person), None);
                 return;

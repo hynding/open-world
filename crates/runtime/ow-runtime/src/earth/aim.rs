@@ -132,6 +132,13 @@ fn kind_of(kind: StandIn) -> Option<bool> {
         | StandIn::Dancing
         | StandIn::Filming
         | StandIn::Directing
+        | StandIn::Startled
+        | StandIn::Covering
+        | StandIn::Cheering
+        | StandIn::Clapping
+        | StandIn::Pointing
+        | StandIn::Gasping
+        | StandIn::Waving
         | StandIn::Drumming
         | StandIn::BearingFlag
         | StandIn::Placard
