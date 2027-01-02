@@ -39,7 +39,7 @@ pub const MOST_GARAGE_UP: u32 = 7;
 pub const GARAGE_RISE_M: f64 = 0.1;
 
 /// How deep a garage goes, and how far it has to for a car, in metres.
-const DEEP_M: f64 = 6.0;
+const DEEP_M: f64 = 6.3;
 const LEAST_DEEP_M: f64 = 5.3;
 /// How far its walls are from its doorway on either side, in metres.
 const BESIDE_DOOR_M: f64 = 0.42;

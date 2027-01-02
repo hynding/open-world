@@ -15,7 +15,7 @@ be in the way of those who work there.
   shop sells. Bars, bakers and restaurants have tables instead and get none.
 - The server asks `add_solid_islands` for the same things as boxes. A shop that does not trade or has a
   wall knocked in has none, to be seen or to run into.
-- A garage has up to four things along its back wall, which leave 5.1 m for a car, and boards, a ladder
+- A garage has up to four things along its back wall, which leave 5.4 m for a car, and boards, a ladder
   and hooks on its side walls, which stop nobody. The steps to the house stay free.
 - The halls of flats have letter boxes by the street door, and on each storey a pram, parcels or a plant
   by a wall, out of the way to the flats, the stairs and the lift.

@@ -9,7 +9,7 @@ use ow_math::SeededRng;
 use ow_props::Prop;
 
 /// How deep a garage is left free for a car, from its doorway in, in metres.
-const FOR_A_CAR_M: f64 = 5.1;
+const FOR_A_CAR_M: f64 = 5.4;
 /// How far things are from the wall behind them, from each other and from the corners, and how
 /// far apart the places are that are tried for them, in metres.
 const OFF_WALL_M: f64 = 0.015;
