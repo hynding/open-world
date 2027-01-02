@@ -254,9 +254,11 @@ pub(super) fn floats_at(label: &Label) -> Geodetic {
 /// Names are taken most important first and nearest first among equals; a
 /// name that would overlap one already placed is left out. `reach` says how far away names are
 /// shown. None is over what is `covered`, as left, top, right and bottom edges in logical
-/// pixels.
+/// pixels. `is_seen` is asked last, and only of names that there is room for: whether a wall
+/// stands before one takes far longer to find out than all the rest.
 pub fn place_labels<'a>(
     labels: impl Iterator<Item = &'a Label>,
+    is_seen: &dyn Fn(&Label) -> bool,
     view: &View,
     viewport: Viewport,
     (reach, covered): (LabelReach, Vec<[f32; 4]>),
@@ -275,16 +277,15 @@ pub fn place_labels<'a>(
             .then(a.2.total_cmp(&b.2))
             .then_with(|| a.0.text.cmp(&b.0.text))
     });
-    fit_names(
-        candidates.into_iter().map(|(label, screen_px, _)| Named {
-            text: &label.text,
-            screen_px,
-            size_px: (LARGEST_TEXT_PX - TEXT_STEP_PX * f32::from(label.rank)).max(SMALLEST_TEXT_PX),
-            color: color(label.kind),
-        }),
-        covered,
-        viewport,
-    )
+    let names = candidates.iter().map(|(label, screen_px, _)| Named {
+        text: &label.text,
+        screen_px: *screen_px,
+        size_px: (LARGEST_TEXT_PX - TEXT_STEP_PX * f32::from(label.rank)).max(SMALLEST_TEXT_PX),
+        color: color(label.kind),
+    });
+    fit_names(names, covered, viewport, &|index| {
+        (candidates.get(index)).is_some_and(|(label, _, _)| is_seen(label))
+    })
 }
 
 /// A name to be written on the screen.
@@ -299,15 +300,17 @@ pub(super) struct Named<'a> {
 /// Writes names, the first ones first. One that would overlap another already there is
 /// left out, and so is one over what is `taken` before, as the left, top, right and bottom
 /// edges in logical pixels, and what comes once there are enough. One that would run off a side
-/// of the `viewport` is moved in until all of it can be read.
+/// of the `viewport` is moved in until all of it can be read. `is_seen` is asked of each there
+/// is room for, by its number.
 pub(super) fn fit_names<'a>(
     names: impl Iterator<Item = Named<'a>>,
     mut taken: Vec<[f32; 4]>,
     viewport: Viewport,
+    is_seen: &dyn Fn(usize) -> bool,
 ) -> Vec<PlacedWidget> {
     let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
     let mut widgets = Vec::new();
-    for name in names {
+    for (index, name) in names.enumerate() {
         if widgets.len() >= MAX_LABELS {
             break;
         }
@@ -324,7 +327,7 @@ pub(super) fn fit_names<'a>(
         let overlaps = taken
             .iter()
             .any(|t| rect[0] < t[2] && t[0] < rect[2] && rect[1] < t[3] && t[1] < rect[3]);
-        if overlaps {
+        if overlaps || !is_seen(index) {
             continue;
         }
         taken.push(rect);
@@ -398,7 +401,7 @@ mod tests {
                 label("Near", 34.003, -118.48, 0),
             ];
             let reach = (LabelReach::from_height(up_m), Vec::new());
-            place_labels(names.iter(), &view, viewport(), reach).len()
+            place_labels(names.iter(), &|_| true, &view, viewport(), reach).len()
         };
         assert_eq!(from(2.0), 1);
         assert_eq!(from(60.0), 2);
@@ -453,7 +456,7 @@ mod tests {
             (wide_px / 2.0, (wide_px - width) / 2.0),
             (wide_px - 2.0, wide_px - width - PADDING_PX),
         ] {
-            let widgets = fit_names([named(x)].into_iter(), Vec::new(), viewport());
+            let widgets = fit_names([named(x)].into_iter(), Vec::new(), viewport(), &|_| true);
             assert!((widgets[0].offset_px[0] - left).abs() < 0.01, "{widgets:?}");
         }
     }
@@ -483,6 +486,7 @@ mod tests {
         let labels = [label("Ocean Park", 34.0, -118.48, 2)];
         let widgets = place_labels(
             labels.iter(),
+            &|_| true,
             &view_down_at(34.0, -118.48, 2_000.0),
             viewport(),
             (LabelReach::on_map(1.0), Vec::new()),
@@ -507,6 +511,7 @@ mod tests {
         ];
         let widgets = place_labels(
             labels.iter(),
+            &|_| true,
             &view,
             viewport(),
             (LabelReach::on_map(1.0), Vec::new()),
@@ -518,6 +523,7 @@ mod tests {
         assert_eq!(
             place_labels(
                 labels.iter(),
+                &|_| true,
                 &view,
                 viewport(),
                 (LabelReach::on_map(100.0), Vec::new())
@@ -536,12 +542,28 @@ mod tests {
         ];
         let widgets = place_labels(
             near.iter(),
+            &|_| true,
             &view,
             viewport(),
             (LabelReach::on_map(1.0), Vec::new()),
         );
         assert_eq!(widgets.len(), 1);
         assert!(matches!(&widgets[0].widget, Widget::Text { text, .. } if text == "Major"));
+        // What is behind a wall takes no room, and what has none is not looked for.
+        let asked = std::cell::RefCell::new(Vec::new());
+        let minor_only = |label: &Label| {
+            asked.borrow_mut().push(label.text.clone());
+            label.text == "Minor"
+        };
+        let reach = || (LabelReach::on_map(1.0), Vec::new());
+        let widgets = place_labels(near.iter(), &minor_only, &view, viewport(), reach());
+        assert!(matches!(&widgets[0].widget, Widget::Text { text, .. } if text == "Minor"));
+        let all = |label: &Label| {
+            asked.borrow_mut().push(label.text.clone());
+            true
+        };
+        place_labels(near.iter(), &all, &view, viewport(), reach());
+        assert_eq!(*asked.borrow(), ["Major", "Minor", "Major"]);
 
         let many: Vec<Label> = (0..40)
             .flat_map(|row| {
@@ -558,6 +580,7 @@ mod tests {
         assert_eq!(
             place_labels(
                 many.iter(),
+                &|_| true,
                 &view,
                 viewport(),
                 (LabelReach::on_map(1.0), Vec::new())

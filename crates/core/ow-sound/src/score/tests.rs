@@ -197,3 +197,24 @@ fn other_seeds_are_other_music_and_the_same_one_is_the_same() {
     assert_eq!(of(7), of(7));
     assert_ne!(of(7), of(8));
 }
+
+#[test]
+fn it_is_the_same_however_much_is_asked_for_at_once_and_is_pressed_as_tanh_would() {
+    let of = |many: usize| {
+        let mut score = playing(Mood::Chase, 0.9);
+        let mut out = vec![[0.0; 2]; SCORE_HZ as usize * 6];
+        for part in out.chunks_mut(many) {
+            score.play(part);
+        }
+        out
+    };
+    let (frames, other) = (of(400), of(3_001));
+    for (a, b) in frames.iter().flatten().zip(other.iter().flatten()) {
+        assert!((a - b).abs() < 1e-4, "{a} {b}");
+    }
+    for step in -400..=400 {
+        let loud = step as f32 / 50.0;
+        let wrong = (pressed(loud) - loud.tanh()).abs();
+        assert!(wrong < if loud.abs() < 1.5 { 1e-5 } else { 2e-3 }, "{loud}");
+    }
+}

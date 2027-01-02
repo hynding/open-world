@@ -146,8 +146,8 @@ pub use drains::{
     CHAMBER_HIGH_M, CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, Leg, Shaft, WALKS_OFF_WALL_M,
 };
 pub use entrance::{
-    HouseDoor, Lift, add_entrances, door_steps, door_treads, flat_doors, home_deep_m, house_doors,
-    lifts,
+    ENTRANCE_PARTS, HouseDoor, Lift, add_entrances, add_entrances_part, door_steps, door_treads,
+    flat_doors, home_deep_m, house_doors, lifts,
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{
@@ -198,9 +198,9 @@ pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
     EIGHT_STEPS_UP, LESS_DEEP, OPEN_DOOR, ROAD_LIFT_M, ROOM_HEIGHT_M, SHOP_GLASS, TreeLook,
-    WALL_SECTIONS, add_buildings_part, add_trees_look, breach_of, buildings_look_as,
-    buildings_mesh, buildings_mesh_as, buildings_solid, door_of, roads_mesh, solid_as,
-    trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
+    WALL_SECTIONS, add_buildings_part, add_trees, breach_of, buildings_look_as, buildings_mesh,
+    buildings_mesh_as, buildings_solid, door_of, roads_mesh, solid_as, trees_look_as, trees_mesh,
+    trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use nearby::Nearby;
 pub use notices::add_shop_notices;
