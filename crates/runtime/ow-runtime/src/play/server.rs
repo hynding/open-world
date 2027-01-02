@@ -64,6 +64,7 @@ mod fire;
 mod fishing;
 mod flowers;
 mod footing;
+mod forget;
 mod friends;
 mod fun_run;
 mod gala;
@@ -180,6 +181,7 @@ mod washing;
 mod water_mains;
 mod waterspouts;
 pub(crate) mod weather;
+mod weigh;
 mod whats_on;
 mod whirls;
 mod wildlife;
@@ -3127,6 +3129,7 @@ impl PlayServer {
         if let Some(ragdoll) = player.ragdoll.take() {
             ragdoll.end(context.ports.physics.as_mut(), context.world);
         }
+        self.forget(peer);
         self.leave_props(peer);
         self.leaves_goods(&mut player, context.world);
         let place = was_at.map_or_else(|| self.kept_place(&player), |(place, _)| place);
@@ -5916,6 +5919,7 @@ impl ServerModule for PlayServer {
         self.tell(context.clock.tick().0, context);
         self.after_tick(&inputs, &peers, context);
         self.take_census(context);
+        self.weigh(context);
     }
 }
 

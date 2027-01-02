@@ -70,6 +70,11 @@ pub(super) struct Whirls {
 }
 
 impl Whirls {
+    /// Lets go of what was kept of a player who has left.
+    pub(in crate::play::server) fn forget(&mut self, peer: PeerId) {
+        self.told.remove(&peer);
+    }
+
     pub(super) fn new(rules: WhirlRules) -> Self {
         Self {
             rules,

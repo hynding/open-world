@@ -7,7 +7,7 @@
 //! [`Condition`]; the conditions of the things in a map tile that are not
 //! as built are that tile's [`TileDamage`], and a [`DamageBook`] holds
 //! them for every tile, so damage outlives the tile being unloaded and a
-//! session being saved. A thing that breaks comes apart into the
+//! session being saved. Whoever holds a book is sent [`DamageChanges`] of it. A thing that breaks comes apart into the
 //! [`Piece`]s [`fracture`] gives, the same for the same seed on every
 //! machine (a trunk or a pole into the [`lengths`] it is cut in), and each piece of [`Debris`] comes to rest and is cleared
 //! away. [`burn`] and [`catch_chance`] are fire: what burning does to a
@@ -42,6 +42,7 @@ mod bridge;
 mod brigade;
 mod buried;
 mod car_fire;
+mod changes;
 mod condition;
 mod cordon;
 mod debris;
@@ -67,6 +68,7 @@ pub use bridge::{BridgeRules, FallsAs, fallen_m};
 pub use brigade::BrigadeRules;
 pub use buried::{Buried, BuriedRules, buried_near};
 pub use car_fire::{Blaze, CarFireRules, Flaming};
+pub use changes::{DAMAGE_CHANGES_MAGIC, DAMAGE_CHANGES_VERSION, DamageChanges};
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FALLEN, FRONT_DOOR,
     LAMP_GLASS, MOST_DOOR_STEPS, MOST_FLAT, MOST_GARAGE_UP, MOST_LESS_DEEP, MOST_OPEN_FLATS,
