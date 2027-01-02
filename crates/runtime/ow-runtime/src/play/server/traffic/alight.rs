@@ -3,6 +3,7 @@
 
 use super::{Ride, Traffic};
 use crate::play::server::car_fires::{Hull, charred};
+use ow_destruction::Flaming;
 use ow_entity::World;
 use ow_session::Appearance;
 
@@ -23,6 +24,8 @@ impl Traffic {
                         is_electric: car.kind.is_electric(),
                         fuel: car.energy,
                         has_driver: car.parks.is_none(),
+                        flaming: Flaming::CAR,
+                        on_land: true,
                     },
                 )
             })

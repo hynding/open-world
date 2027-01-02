@@ -1,10 +1,15 @@
 //! The client module that puts the camera, the terrain and the sky together.
 
+mod controls;
+mod interface;
+mod layers;
+mod surroundings;
+
 use super::drains::DrainLayer;
 use super::globe_clouds::GlobeClouds;
 use crate::airliners::AirRoute;
 use crate::body::Fineness;
-use crate::dates::moment_text;
+use crate::dates::{local_hours, moment_text};
 use crate::deeds::Tally;
 use crate::earth::aim::{Aim, Around, Thrower};
 use crate::earth::air_show::{AirShowLayer, ShowSite};
@@ -34,13 +39,15 @@ use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
 use crate::earth::flames::{Burns, Fire, FlameLayer, lit, plumes_over};
 use crate::earth::flora::{KnownFineness, Land};
+use crate::earth::flyway::FlywayLayer;
 use crate::earth::footing::FootingLayer;
 use crate::earth::friends::{self, FriendLayer, looked_at};
 use crate::earth::garlands::GarlandLights;
 use crate::earth::glow::GlowLayer;
 use crate::earth::grills;
 use crate::earth::grunion::GrunionLayer;
-use crate::earth::guide::ShopSign;
+use crate::earth::guide::{By, ShopSign};
+use crate::earth::hailstones::Hailstones;
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
@@ -73,6 +80,7 @@ use crate::earth::run_layer::RunLayer;
 use crate::earth::runoff::{self, RunoffLayer};
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
+use crate::earth::shoals::ShoalLayer;
 use crate::earth::signals::SignalLayer;
 use crate::earth::skins::SkinLayer;
 use crate::earth::skirting::SkirtingLayer;
@@ -91,6 +99,7 @@ use crate::earth::swimmers::{Swimmers, Water};
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::tide_pools::TidePoolLife;
+use crate::earth::towers::Towers;
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
@@ -278,6 +287,9 @@ const EAR_MOST_M_S: f64 = 150.0;
 const GUIDE_REFRESH_FRAMES: u32 = 90;
 /// How near the place a player must come to have arrived, in metres.
 const ARRIVED_WITHIN_M: f64 = 12.0;
+/// The same for whoever flies over it, and for whoever comes to it in a boat.
+const FLOWN_TO_WITHIN_M: f64 = 120.0;
+const BOATED_TO_WITHIN_M: f64 = 30.0;
 /// How far somebody on foot is moved from one frame to the next, in metres, when they did not
 /// go there but were brought.
 const SET_DOWN_BEYOND_M: f64 = 60.0;
@@ -313,6 +325,10 @@ const CREDIT_LINE_SHARE: f32 = 1.2;
 /// The gap between the credit line and the screen's corner, in logical
 /// pixels.
 const CREDIT_MARGIN_PX: f32 = 8.0;
+/// How long all the credits stand over the play, in seconds, and what stands there after that.
+/// The licence of the map asks for five seconds and a place where they are found again.
+const CREDITS_STAND_S: f64 = 15.0;
+const CREDITS_FOLDED: &str = "Map credits: see the menu";
 
 /// How an [`EarthViewer`] starts.
 #[derive(Debug, Clone, PartialEq)]
@@ -514,6 +530,9 @@ pub struct EarthViewer {
     clouds: CloudLayer,
     globe_clouds: GlobeClouds,
     rain: RainLayer,
+    /// The hail that falls, and that lies on the ground.
+    hail: RainLayer,
+    hailstones: Hailstones,
     wakes: WakeLayer,
     spouts: SpoutLayer,
     dust: DustLayer,
@@ -531,6 +550,11 @@ pub struct EarthViewer {
     seabed: SeabedLife,
     eelgrass: EelgrassLayer,
     bay: BayLife,
+    /// The birds that fly home of an evening, and the compass direction to the land.
+    flyway: FlywayLayer,
+    inland_rad: f64,
+    /// The shoals of fish at the top of the sea.
+    shoals: ShoalLayer,
     bathers: Bathers,
     swimmers: Swimmers,
     kites: KiteLayer,
@@ -538,6 +562,8 @@ pub struct EarthViewer {
     rainbow: Rainbow,
     low_deck: LowDeck,
     curtains: Curtains,
+    /// The heaped clouds in the distance.
+    towers: Towers,
     wisps: Wisps,
     bolts: Bolts,
     airliners: AirlinerLayer,
@@ -642,6 +668,9 @@ pub struct EarthViewer {
     hints: Hints,
     /// Whether an open list needs the room of the credits.
     credits_aside: bool,
+    /// How long all of them have stood there, in seconds, and whether that is enough for now.
+    credits_stood_s: f64,
+    credits_folded: bool,
     /// What the player chose to spell out, from the next frame on.
     spells: Option<Spelling>,
 }
@@ -829,7 +858,7 @@ impl Play {
             line: Vec::new(),
             length_m: 0.0,
             seconds: 0.0,
-            driving: false,
+            by: By::Foot,
         });
         self.guide_age = GUIDE_REFRESH_FRAMES;
     }
@@ -1012,6 +1041,8 @@ impl EarthViewer {
             tally: Tally::default(),
             reads_menu: false,
             credits_aside: false,
+            credits_stood_s: 0.0,
+            credits_folded: false,
             spells: None,
             camera: FlyCamera::new(config.start),
             units: crate::settings::Units::default(),
@@ -1050,6 +1081,8 @@ impl EarthViewer {
             clouds: CloudLayer::new(),
             globe_clouds: GlobeClouds::default(),
             rain: RainLayer::new(),
+            hail: RainLayer::of_hail(),
+            hailstones: Hailstones::default(),
             wakes: WakeLayer::default(),
             spouts: SpoutLayer::default(),
             dust: DustLayer::default(),
@@ -1065,10 +1098,15 @@ impl EarthViewer {
             seabed: SeabedLife::default(),
             eelgrass: EelgrassLayer::new(config.eelgrass.clone()),
             bay: BayLife::default(),
+            flyway: FlywayLayer::default(),
+            // Weather comes off the sea.
+            inland_rad: config.climate.fronts_from_rad + std::f64::consts::PI,
+            shoals: ShoalLayer::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
             low_deck: LowDeck::off(config.climate.coast.clone()),
             curtains: Curtains::off(config.climate.coast.clone()),
+            towers: Towers::off(config.climate.coast.clone()),
             wisps: Wisps::default(),
             bolts: Bolts::default(),
             airliners: AirlinerLayer::default(),
@@ -1159,6 +1197,11 @@ impl EarthViewer {
     /// What the layer of wild plants holds.
     pub fn flora_stats(&self) -> FloraStats {
         self.flora.stats()
+    }
+
+    /// How many shoals of fish are at the top of the sea near by.
+    pub fn shoals(&self) -> usize {
+        self.shoals.count()
     }
 
     /// What is drawn of the sky and what stands in it.
@@ -1645,7 +1688,12 @@ impl EarthViewer {
         let size_px = credit_text_px(viewport);
         let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
         let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
-        let lines = crate::play::broken_to(&credits.join(" | "), room_px, size_px);
+        let mut words = credits.join(" | ");
+        if self.credits_folded && !words.is_empty() {
+            CREDITS_FOLDED.clone_into(&mut words);
+            self.interpreter.turn(&mut words);
+        }
+        let lines = crate::play::broken_to(&words, room_px, size_px);
         (!credits.is_empty()).then(|| PlacedWidget {
             anchor: Anchor::BottomLeft,
             offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
@@ -2215,7 +2263,7 @@ impl EarthViewer {
 
         // The search: a name typed and entered, then the way to it, kept
         // up to date as the player moves.
-        let driving = status.activity.in_vehicle();
+        let by = By::of(status.activity, f64::from(status.speed_m_s));
         let mut replan = false;
         let own = context.session.welcome.as_ref();
         let own = own.map_or("", |welcome| welcome.name.as_str());
@@ -2230,7 +2278,7 @@ impl EarthViewer {
                 line: Vec::new(),
                 length_m: 0.0,
                 seconds: 0.0,
-                driving,
+                by,
             });
             replan = true;
         }
@@ -2258,7 +2306,7 @@ impl EarthViewer {
                         line: Vec::new(),
                         length_m: 0.0,
                         seconds: 0.0,
-                        driving,
+                        by,
                     });
                     replan = true;
                 }
@@ -2276,7 +2324,12 @@ impl EarthViewer {
         }
         play.guide_age += 1;
         if let Some(guide) = &play.guide {
-            if guide.is_reached(place, ARRIVED_WITHIN_M) {
+            let within_m = match by {
+                By::Air(_) => FLOWN_TO_WITHIN_M,
+                By::Water(_) => BOATED_TO_WITHIN_M,
+                By::Foot | By::Road => ARRIVED_WITHIN_M,
+            };
+            if guide.is_reached(place, within_m) {
                 play.notice = (format!("You have arrived at {}", guide.name), NOTICE_S);
                 context.ports.telemetry.log(
                     Severity::Info,
@@ -2287,7 +2340,7 @@ impl EarthViewer {
                 play.erase_guide(context.ports.render.as_mut());
             } else if replan || play.guide_age >= GUIDE_REFRESH_FRAMES {
                 let roads = self.built.iter().flat_map(BuiltLayer::roads);
-                let fresh = plan(&guide.name, roads, place, guide.target, driving);
+                let fresh = plan(&guide.name, roads, place, guide.target, by);
                 if replan {
                     context.ports.telemetry.log(
                         Severity::Info,
@@ -2905,7 +2958,21 @@ impl EarthViewer {
         self.look_for_perchers(eye, seconds);
         self.perchers.update(context.ports, &day, seconds, &figures);
         self.pigeons.update(context.ports, &day, seconds, figures);
+        let place = Geodetic::from_ecef(eye);
+        let local_hours =
+            self.sky.time().unix_seconds / 3_600.0 + place.longitude_rad.to_degrees() / 15.0;
+        let is_evening = local_hours.rem_euclid(24.0) > 12.0;
+        let terrain = self.terrain.as_ref();
+        let ground_m =
+            terrain.and_then(|t| t.ground_height_m(place.latitude_rad, place.longitude_rad));
+        let over = (
+            ground_m.unwrap_or(self.sea_level_m).max(self.sea_level_m),
+            self.inland_rad,
+        );
+        self.flyway
+            .update(context.ports, eye, seconds, (&day, is_evening), over);
         let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("wildlife.flying_home", self.flyway.count() as f64);
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
         telemetry.gauge("wildlife.perchers", self.perchers.count() as f64);
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
@@ -3212,7 +3279,7 @@ impl EarthViewer {
         let eye = self.camera.eye();
         let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
         let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
-        let world_hours = self.sky.time().unix_seconds / 3_600.0 + longitude_deg / 15.0;
+        let world_hours = local_hours(self.sky.time().unix_seconds, longitude_deg);
         let sun_rad = light.sun_elevation_rad;
         // High up the sun is still seen after it has set below.
         let day = ((sun_rad + TRAILS_DARK_RAD) / TRAILS_DARK_RAD).clamp(TRAILS_BY_NIGHT, 1.0);
@@ -3269,7 +3336,7 @@ impl EarthViewer {
         let eye = self.camera.eye();
         let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
         let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
-        let world_hours = self.sky.time().unix_seconds / 3_600.0 + longitude_deg / 15.0;
+        let world_hours = local_hours(self.sky.time().unix_seconds, longitude_deg);
         // None while there is no world to sail in.
         let terrain = self.terrain.as_ref();
         let has_ground = terrain.is_some_and(|terrain| terrain.stats().shown > 0);
@@ -4355,237 +4422,15 @@ impl ClientModule for EarthViewer {
 
     fn frame(&mut self, context: &mut ClientContext<'_>) {
         self.frames += 1;
-        // While a name is being typed the keys spell it.
-        let typing = self.play.as_ref().map_or(self.roam.is_busy(), |play| {
-            play.controls.is_typing() || play.photo.is_some()
-        });
-        let spelling = typing;
-        // Nor while they are for the camera that a place is built at.
-        let typing = typing || self.builder.is_flying();
-        // Neither do the settings open over a run that is watched.
-        let is_busy = typing
-            || self.runs.is_up()
-            || self.maker.is_up()
-            || self.builder.is_up()
-            || self.friends.is_up()
-            || self.studio.is_up()
-            || self.inspector.is_up()
-            || self.survey.is_open();
-        let typing = self.step_menu(context, is_busy) || typing;
-        if self.play.is_some() {
-            let others = self.runs.is_up()
-                || self.maker.is_up()
-                || self.builder.is_up()
-                || self.inspector.is_up()
-                || self.friends.is_up();
-            self.step_studio(context, typing || others);
-        }
-        // What they follow is the present.
-        if self.play.is_some() && !(self.studio.is_up() || context.is_another_moment()) {
-            let busy = spelling
-                || self.menu.is_some()
-                || self.runs.is_up()
-                || self.maker.is_up()
-                || self.inspector.is_up()
-                || self.friends.is_up();
-            self.step_places(context, busy);
-            let typing = typing || self.builder.has_keys() || self.inspector.is_up();
-            self.step_challenges(context, typing || self.friends.is_up());
-            self.step_friends(
-                context,
-                typing || self.runs.has_keys() || self.maker.has_keys(),
-            );
-            let others = self.runs.has_keys()
-                || self.maker.has_keys()
-                || self.friends.has_keys()
-                || self.studio.has_keys();
-            self.step_inspector(context, typing && !self.inspector.is_up() || others);
-            if self.runs.is_watching() && self.map_on {
-                self.set_map(false);
-            }
-        }
-        let typing = typing || self.has_layer_keys();
-        // Whoever goes back to a saved game while they look at the world from outside is in
-        // it without having stepped in.
-        if self.play.is_none() && context.door() == DoorStands::Inside && context.status.is_some() {
-            let heading_rad = self.camera.pose().heading_rad;
-            self.begin_play(context, heading_rad);
-            if let Some(play) = &mut self.play {
-                play.notice = (context.session.notice.clone(), NOTICE_S);
-            }
-        }
-        self.step_welcome(context);
-        let list_open = self.play.is_some()
-            && context
-                .status
-                .is_some_and(|status| !status.panel.is_empty());
-        if Self::pressed(context.input, Key::Tab)
-            && self.config.tour.is_some()
-            && self.play.is_none()
-        {
-            self.touring = !self.touring;
-        }
-        if Self::pressed(context.input, Key::M) && !typing {
-            self.set_map(!self.map_on);
-        }
-        if Self::pressed(context.input, Key::L) && !typing {
-            self.labels_on = !self.labels_on;
-        }
-        let typing = self.step_survey(context, typing) || typing;
-        self.step_pins(context, typing);
-        if Self::pressed(context.input, Key::Z) && !typing && !list_open {
-            self.leave_world(context);
-        }
-        if !context.session.board.is_empty()
-            && self.menu.is_none()
-            && let Some(number) = context.input.iter().find_map(|event| match event {
-                InputEvent::Key { key, pressed: true } => crate::play::digit(*key),
-                _ => None,
-            })
-        {
-            context.choose_server(usize::from(number));
-        }
+        let typing = self.step_pages(context);
         let place = self.camera.pose().position;
         let ground = self.terrain.as_ref().and_then(|terrain| {
             terrain.ground_under_m(place.latitude_rad, place.longitude_rad, place.height_m)
         });
 
-        let tour_pose = self
-            .config
-            .tour
-            .as_ref()
-            .filter(|_| self.touring)
-            .and_then(|tour| tour.pose_at(self.tour_seconds));
-        if let Some(pose) = tour_pose {
-            if context.elapsed_seconds.is_finite() {
-                self.tour_seconds += context.elapsed_seconds.max(0.0);
-            }
-            self.camera.set_pose(pose);
-            if let Some(ground) = ground {
-                self.camera.keep_above(ground);
-            }
-        } else if self.play.is_some() && self.roam.is_flying() {
-            // On the way to where the player has just stepped in.
-            let sight = Sight {
-                viewport: context.viewport,
-                ground_m: &|latitude, longitude| {
-                    self.terrain.as_ref()?.ground_height_m(latitude, longitude)
-                },
-                is_map: false,
-            };
-            self.roam
-                .go_on(context.elapsed_seconds, &mut self.camera, &sight);
-        } else if self.play.is_some() {
-            // Until the server has put the player in the world the camera
-            // waits where it started.
-            if let Some(play) = &mut self.play {
-                // Before the first sound is made, so that none is made here.
-                play.sound.make_beside(context.ports, &mut self.inbox);
-                Fineness::make_beside(context.ports.task.as_mut());
-            }
-            self.advance_play(context);
-            self.watch_run(context.elapsed_seconds);
-            self.watch_moment(context);
-        } else if self.map_on {
-            let left = self.step_roam(context, typing);
-            self.advance_map(context, &left, ground);
-        } else {
-            // Only a press or a scroll is the player taking the controls; a
-            // pointer passing over the window, or a key released as the
-            // window opens, is not.
-            let steered = context.input.iter().any(|event| {
-                matches!(
-                    event,
-                    InputEvent::Key { pressed: true, .. }
-                        | InputEvent::PointerButton { pressed: true, .. }
-                        | InputEvent::Scroll { .. }
-                        | InputEvent::Pinch { .. }
-                )
-            }) || context.steering != crate::Steering::default();
-            // The ground height read this frame comes from the tiles of the
-            // frame before, so hold on for a few frames after the view has
-            // loaded to pick up the finest ground.
-            let loaded = self
-                .settled_at
-                .is_some_and(|frame| self.frames > frame + FRAMES_HELD_AFTER_LOADING);
-            if steered || loaded {
-                self.holding_start_height = false;
-            }
-            let left = self.step_roam(context, typing);
-            if self.roam.is_flying() {
-                self.holding_start_height = false;
-            }
-            if self.holding_start_height {
-                let mut pose = self.camera.pose();
-                pose.position.height_m = self.config.start.position.height_m;
-                self.camera.set_pose(pose);
-            }
-            if self.menu.is_none() {
-                self.camera.apply_input(&left);
-                self.camera.steer(context.steering);
-            }
-            self.camera.advance(context.elapsed_seconds, ground);
-        }
-        if self.play.as_ref().is_none_or(|play| play.photo.is_none()) {
-            let chosen = context.settings.view_deg;
-            let chosen_rad = (chosen != Settings::default().view_deg)
-                .then(|| (f64::from(chosen).to_radians(), 0.0));
-            let is_scope = self.scope.1 && self.play.is_some();
-            let of_shot = self.studio.lens_rad().map(|lens_rad| (lens_rad, 0.0));
-            self.camera.set_lens(
-                of_shot
-                    .or(is_scope.then_some((SCOPE_LENS_RAD, 0.0)))
-                    .or(chosen_rad),
-            );
-        }
-        let points = self.map_on
-            || self.menu.is_some()
-            || self.has_layer_keys()
-            || !context.session.board.is_empty()
-            || context
-                .status
-                .is_some_and(|status| !status.panel.is_empty());
-        if let Some(play) = &mut self.play {
-            let free = context.settings.mouse_looks
-                && context.device == Device::Keyboard
-                && !points
-                && !play.controls.is_typing()
-                && play.photo.is_none();
-            play.controls.free_pointer(free);
-            if self.hints.is_past(&play.notice.0, context.status) {
-                play.notice = (String::new(), 0.0);
-            }
-            let is_shown_how = self.welcome.is_guiding(context)
-                && context
-                    .status
-                    .is_some_and(|status| self.welcome.shows_how(context, status.activity));
-            let quiet = play.notice.1 > 0.0 || play.guide.is_some() || points || is_shown_how;
-            let wide_px = context.viewport.width_px as f32 / context.viewport.scale_factor.max(0.1);
-            let interpreter = &self.interpreter;
-            self.hints.step(context, quiet, &|line| {
-                let mut line = line.to_owned();
-                interpreter.turn(&mut line);
-                Hud::told_fits(&line, wide_px)
-            });
-        }
-        let looking = match &self.play {
-            Some(play) => play
-                .photo
-                .as_ref()
-                .map(Photo::is_looking)
-                .or(self.builder.is_looking())
-                .or(self.runs.is_looking())
-                .or(self.studio.is_looking())
-                .unwrap_or(play.controls.is_looking()),
-            None => self.camera.is_looking(),
-        };
-        if looking != self.pointer_captured {
-            self.pointer_captured = looking;
-            context
-                .ports
-                .platform
-                .set_pointer_captured(self.pointer_captured);
-        }
+        self.move_camera(context, typing, ground);
+        self.set_lens(context);
+        self.take_pointer(context);
 
         let error_scale = if self.config.adaptive_detail {
             let power = context.health.vitals().power;
@@ -4640,338 +4485,12 @@ impl ClientModule for EarthViewer {
         self.show_atlas(context, above_m);
         self.share_memory(context);
         self.sea_level_m = self.tide_level_m(context);
-        let sea_level_m = self.sea_level_m;
-        if let Some(terrain) = &mut self.terrain {
-            context.ports.timed("client.terrain", |ports| {
-                terrain.set_tide(ports.render.as_mut(), sea_level_m);
-                terrain.update(ports, &mut self.inbox, &view, error_scale);
-            });
-            let stats = terrain.stats();
-            let telemetry = &mut context.ports.telemetry;
-            telemetry.gauge("terrain.tiles_shown", stats.shown as f64);
-            telemetry.gauge("terrain.tiles_waiting", stats.waiting as f64);
-            telemetry.gauge("terrain.megabytes", stats.bytes as f64 / 1_048_576.0);
-        }
-        if let Some(built) = &mut self.built {
-            let mods = &context.session.mods;
-            if self.map_changes != Some((mods.count, mods.up_count)) {
-                self.map_changes = Some((mods.count, mods.up_count));
-                built.change(mods.map_changes());
-            }
-            if self.damage_shown != Some(context.damage.1) {
-                self.damage_shown = Some(context.damage.1);
-                let redrawn = built.show_damage(context.ports.render.as_mut(), context.damage.0);
-                if redrawn > 0 {
-                    context.ports.telemetry.log(
-                        Severity::Info,
-                        "earth_viewer",
-                        &format!(
-                            "{} things in the world are not as built; {redrawn} tiles drawn again",
-                            context.damage.0.len()
-                        ),
-                    );
-                }
-            }
-            let session = context.session;
-            let _ = built.show_grove((&session.grove, session.grove_count));
-            context.ports.timed("client.built", |ports| {
-                built.update(ports, &mut self.inbox, &view, error_scale);
-            });
-            let stats = built.stats();
-            let telemetry = &mut context.ports.telemetry;
-            telemetry.gauge("built.tiles_shown", stats.shown as f64);
-            telemetry.gauge("built.tiles_waiting", stats.waiting as f64);
-            telemetry.gauge("built.megabytes", stats.bytes as f64 / 1_048_576.0);
-        }
-        self.watch_the_source(context);
-        if !self.announced_settled && self.is_settled() {
-            self.announced_settled = true;
-            self.settled_at = Some(self.frames);
-            self.log_what_weighs_most(context);
-            let terrain = self.terrain_stats();
-            let built = self.built_stats();
-            context.ports.telemetry.log(
-                Severity::Info,
-                "earth_viewer",
-                &format!(
-                    "terrain settled after {} frames: {} tiles shown to level {}, {} loaded; \
-                     built: {} tiles shown to level {}, {} loaded; camera at {:.1} m, ground {:.1} m; \
-                     tile memory {:.0} MB of {:.0} MB allowed \
-                     (terrain {:.0} MB, built {:.0} MB); detail reduced to fit: terrain x{:.2}, built x{:.2}",
-                    self.frames,
-                    terrain.shown,
-                    terrain.finest_level_shown,
-                    terrain.loaded,
-                    built.shown,
-                    built.finest_level_shown,
-                    built.loaded,
-                    place.height_m,
-                    ground.unwrap_or(f64::NAN),
-                    (terrain.bytes + built.bytes) as f64 / 1_048_576.0,
-                    self.tile_memory_bytes as f64 * BUILT_AND_TERRAIN_SHARES / 1_048_576.0,
-                    terrain.bytes as f64 / 1_048_576.0,
-                    built.bytes as f64 / 1_048_576.0,
-                    f64::from(terrain.coarsened_percent.max(100)) / 100.0,
-                    f64::from(built.coarsened_percent.max(100)) / 100.0
-                ),
-            );
-        }
+        self.show_layers(context, &view, error_scale);
+        self.tell_when_settled(context, place.height_m, ground);
         // A frame the interface adapter will not draw is not worth stopping
         // for; the scene is still shown.
         let span = context.ports.telemetry.begin_span("client.interface");
-        if let Some(play) = &mut self.play {
-            let most_px = if is_small_upright(context.viewport) {
-                crate::play::MAP_UPRIGHT_PX
-            } else {
-                u32::MAX
-            };
-            let text_scale = context.settings.text_scale(context.viewport);
-            play.hud.fit(text_scale, most_px);
-            play.hud.set_easy_colors(context.settings.easy_colors);
-            play.hud.set_past(self.studio.is_showing());
-            play.controls
-                .know_arabic(context.settings.language == crate::settings::Language::Arabic);
-            play.hud.set_crowded(Hud::is_crowded(
-                !context.on_screen.is_empty(),
-                context.viewport,
-            ));
-        }
-        self.credits_aside = false;
-        let picturing = self.play.as_ref().and_then(|play| play.photo.as_ref());
-        self.interpreter
-            .speak(context.settings.language, &context.settings.books);
-        let interface = if let Some(photo) = picturing {
-            let place = self.camera.pose().position;
-            let hour = context.status.map_or(0.0, |status| {
-                Hud::hour(status, place.longitude_rad.to_degrees()) + photo.hours
-            });
-            let mut widgets: Vec<PlacedWidget> =
-                self.credits(context.viewport).into_iter().collect();
-            widgets.extend(photo.widgets(
-                hour,
-                context.world_can_wait(),
-                context.device,
-                &context.settings.keys,
-            ));
-            if !photo.is_taking() {
-                widgets.extend_from_slice(context.on_screen);
-            }
-            self.interpreter.reword(widgets.iter_mut());
-            self.break_words(&mut widgets, context.viewport);
-            context.leave_room_below(self.credits_px(context.viewport));
-            UiFrame {
-                widgets,
-                ..UiFrame::default()
-            }
-        } else if self.builder.is_flying()
-            && !self.builder.is_up()
-            && !self.map_on
-            && self.menu.is_none()
-            && !(self.play.as_ref()).is_some_and(|play| play.controls.is_typing())
-        {
-            let mut widgets: Vec<PlacedWidget> =
-                self.credits(context.viewport).into_iter().collect();
-            widgets.extend(self.builder.widgets(
-                context.device,
-                &context.settings.keys,
-                context.viewport,
-                &|line| self.interpreter.turn(line),
-            ));
-            widgets.extend_from_slice(context.on_screen);
-            self.interpreter.reword(widgets.iter_mut());
-            self.break_words(&mut widgets, context.viewport);
-            context.leave_room_below(self.credits_px(context.viewport));
-            UiFrame {
-                widgets,
-                ..UiFrame::default()
-            }
-        } else if self.studio.is_bare() {
-            let mut widgets: Vec<PlacedWidget> =
-                self.credits(context.viewport).into_iter().collect();
-            widgets.extend(self.studio.bare_widgets(context));
-            self.interpreter.reword(widgets.iter_mut());
-            self.break_words(&mut widgets, context.viewport);
-            context.leave_room_below(self.credits_px(context.viewport));
-            UiFrame {
-                widgets,
-                ..UiFrame::default()
-            }
-        } else {
-            self.units = context.settings.units;
-            let text_scale = context.settings.text_scale(context.viewport);
-            // The settings are drawn like any other list, in place of one.
-            let list = match &self.menu {
-                Some(menu) => Some(menu.lines(context.settings)),
-                None => self
-                    .runs
-                    .list(context)
-                    .or_else(|| self.maker.list(context))
-                    .or_else(|| self.builder.list(context))
-                    .or_else(|| self.inspector.list())
-                    .or_else(|| self.studio.list(context))
-                    .or_else(|| self.friends.list(context))
-                    .or_else(|| self.survey.is_open().then(|| self.survey.lines(&self.pins)))
-                    .or_else(|| self.roam.almanac().filter(|_| self.play.is_none())),
-            };
-            let settings = list.map(|mut lines| {
-                if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
-                    line.insert_str(0, "> ");
-                }
-                if let Some(line) = lines.get_mut(1).filter(|_| context.device == Device::Touch)
-                    && line == BY_NUMBER
-                {
-                    TAP_ONE.clone_into(line);
-                }
-                for line in &mut lines {
-                    self.interpreter.turn(line);
-                }
-                lines
-            });
-            let first_step = self.welcome.told(context);
-            if let Some(told) = &first_step {
-                context.show_task(told);
-            }
-            // The button for it is there only while it is of use.
-            let on_screen = (context.device == Device::Touch).then(|| "Hold".to_owned());
-            let inspect_key = context.name_of(Key::Backquote).or(on_screen);
-            let set_aside = context
-                .status
-                .zip(settings.as_ref())
-                .map(|(status, lines)| PlayerStatus {
-                    panel: lines.clone(),
-                    prompt: String::new(),
-                    ..status.clone()
-                })
-                .or_else(|| self.runs.told(context))
-                .or_else(|| {
-                    let typed = (self.play.as_ref()).and_then(|play| play.controls.commanding());
-                    let told = self.inspector.told(
-                        context.status?,
-                        typed,
-                        inspect_key.as_deref(),
-                        context.device != Device::Keyboard,
-                    );
-                    told.map(|mut status| {
-                        for line in &mut status.panel {
-                            self.interpreter.turn(line);
-                        }
-                        status
-                    })
-                })
-                .or(first_step);
-            let list_open = settings.is_some()
-                || context
-                    .status
-                    .is_some_and(|status| !status.panel.is_empty());
-            // So does the board of letters, which they would show through.
-            let is_spelling =
-                (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
-            self.credits_aside = (list_open || is_spelling)
-                && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
-            if let Some(play) = &mut self.play
-                && (context.status).is_some_and(|told| told.activity == PlayerActivity::Driving)
-            {
-                let names = context.names_that_differ([Key::Comma, Key::Period]);
-                play.sound.call_dial_keys(names);
-            }
-            let (mut widgets, mut own) = self.interface(
-                &view,
-                context.viewport,
-                place.height_m - ground.unwrap_or(0.0),
-                set_aside.as_ref().or(context.status),
-                context.session,
-                context.snapshot,
-            );
-            let is_listing = self.survey.is_open() || self.roam.is_busy() || self.menu.is_some();
-            if self.play.is_none() && is_listing {
-                // Names would stand among the lines of a list.
-                let clear_px = LIST_WIDE_PX * text_scale;
-                widgets.retain(|name| covers(name).is_none_or(|[left, ..]| left > clear_px));
-            }
-            if self.play.is_none()
-                && let Some(lines) = settings.or_else(|| self.roam_list())
-            {
-                let mut hud = Hud::new();
-                hud.set_crowded(Hud::is_crowded(
-                    !context.on_screen.is_empty(),
-                    context.viewport,
-                ));
-                own.extend(hud.list_widgets(&lines));
-            }
-            Hud::enlarge(&mut own, text_scale);
-            let credits_px = self.credits_px(context.viewport);
-            context.leave_room_below(credits_px);
-            Hud::clear_credits(&mut own, credits_px, text_scale);
-            let logical = context.viewport.scale_factor.max(0.1);
-            let room_px = [context.viewport.width_px, context.viewport.height_px];
-            let [wide_px, high_px] = room_px.map(|side| side as f32 / logical);
-            if let Some(play) = &self.play {
-                let list_lines = set_aside
-                    .as_ref()
-                    .or(context.status)
-                    .map_or(0, |status| status.panel.len());
-                if !context.on_screen.is_empty() {
-                    Hud::fit_phone(&mut own, wide_px, list_lines > 0);
-                }
-                play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
-            }
-            Hud::fit_lines(&mut own, (wide_px, high_px));
-            Hud::clear_bars(&mut own, wide_px, text_scale);
-            if is_spelling && !context.on_screen.is_empty() {
-                let board_px = taken_by(context.on_screen, None)
-                    .iter()
-                    .map(|[_, top, ..]| *top)
-                    .fold(high_px, f32::min);
-                Hud::leave_to_board(&mut own, board_px);
-            }
-            if context.on_screen.is_empty() {
-                Hud::break_lines(&mut own, (wide_px, high_px));
-                Hud::clear_task(&mut own, wide_px);
-            } else {
-                // First what is at the sides, which what is in the middle keeps clear of.
-                let mirrored = context.settings.touch.left_handed.then_some(wide_px);
-                let buttons = taken_by(context.on_screen, mirrored);
-                if !is_spelling {
-                    Hud::clear_left(&mut own, &buttons, list_open);
-                }
-                Hud::clear_task(&mut own, wide_px);
-                Hud::clear_top_buttons(&mut own, &buttons, wide_px);
-                Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
-            }
-            Hud::clear_talk(&mut own, wide_px);
-            // On a touch screen it goes by the hand, for the buttons are in the way.
-            let turned_round = if context.on_screen.is_empty() {
-                context.settings.language.is_from_the_right()
-            } else {
-                context.settings.touch.left_handed
-            };
-            if turned_round {
-                Hud::mirror(&mut own, text_scale - 1.0);
-            }
-            let told = own.iter().chain(context.on_screen);
-            super::pins::clear_of_told(&mut widgets, told, (wide_px, high_px));
-            widgets.append(&mut own);
-            widgets.extend(self.inspector.widget());
-            widgets.extend(self.over_the_middle(
-                context.status,
-                context.settings.steady,
-                &view,
-                (high_px, text_scale),
-            ));
-            let mut interface = UiFrame {
-                widgets,
-                enlarged: text_scale - 1.0,
-                backing: if context.settings.contrast {
-                    TEXT_BACKING
-                } else {
-                    TEXT_SHADE
-                },
-            };
-            interface.widgets.extend(self.studio.beside(context));
-            self.show_speed(context, &mut interface.widgets);
-            interface.widgets.extend_from_slice(context.on_screen);
-            interface
-        };
+        let interface = self.interface_now(context, &view, place.height_m, ground);
         let _ = context.ports.ui.submit(interface);
         context.ports.telemetry.end_span(span);
         // What follows is told apart for whoever looks at how fast the game is.
@@ -5012,7 +4531,9 @@ impl ClientModule for EarthViewer {
         context.ports.next_span(&mut part, "view.effects");
         self.shade_under_things(context, self.camera.eye());
         context.ports.next_span(&mut part, "view.sky");
-        let weather = self.sky.weather().filter(|_| self.under_sea_m.is_none());
+        let weather = self.sky.weather().copied();
+        let weather = weather.filter(|_| self.under_sea_m.is_none());
+        let weather = weather.as_ref();
         let (eye, elapsed) = (self.camera.eye(), context.elapsed_seconds);
         // The deck off the sea is drawn where it is, and the other clouds over it.
         let coast_m = self.low_deck.coast_m(eye);
@@ -5033,12 +4554,40 @@ impl ClientModule for EarthViewer {
         );
         self.curtains
             .update(context.ports, eye, world_s, weather, &light);
+        let (toward, flash) = (self.sky.toward(), self.bolts.flash());
+        self.towers.update(
+            context.ports,
+            eye,
+            world_s,
+            weather,
+            (&light, toward, flash),
+        );
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("sky.towers", self.towers.count() as f64);
+        telemetry.gauge("sky.tower_m", self.towers.tallest_m());
         let cloud = weather.map(|weather| weather.cloud_cover);
         let time = self.sky.time();
         self.wisps
             .update(context.ports, &mut self.inbox, eye, time, cloud, &light);
         let falling = weather.filter(|_| !self.in_tunnel(eye));
         self.rain.update(context.ports, eye, elapsed, falling);
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let hail = falling.map_or(0.0, |weather| weather.hail(seconds));
+        self.hail
+            .update_hail(context.ports, eye, elapsed, (hail, falling));
+        let (terrain, built) = (self.terrain.as_ref(), self.built.as_ref());
+        let lies_m = |latitude, longitude| {
+            let ground_m = terrain?.ground_height_m(latitude, longitude)?;
+            let at = Geodetic::new(latitude, longitude, ground_m).to_ecef();
+            Some(ground_m + built.map_or(0.0, |built| built.laid_at_m(at)))
+        };
+        // Under a roof there is none on the floor.
+        let on_ground = if self.indoors(eye) { 0.0 } else { hail };
+        self.hailstones
+            .update(context.ports, eye, seconds, on_ground, &lies_m);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("sky.hail", hail);
+        telemetry.gauge("sky.hailstones", self.hailstones.count() as f64);
         self.rainbow.update(context.ports, eye, &light, weather);
         context
             .ports
@@ -5072,122 +4621,7 @@ impl ClientModule for EarthViewer {
         );
         self.glow.update(context.ports, context.snapshot, eye, glow);
         self.signals.update(context.ports, context.snapshot, eye);
-        let run = context.status.map_or(0.0, |status| status.grunion);
-        let laws = context.session.sea;
-        if let Some(terrain) = &self.terrain {
-            let ground_m = |latitude, longitude| terrain.ground_height_m(latitude, longitude);
-            self.grunion.update(
-                context.ports,
-                eye,
-                (f64::from(run), self.sea_level_m),
-                sea.seconds,
-                &ground_m,
-            );
-            let tide = laws.tide.at_julian_day(self.sky.time().julian_day());
-            self.kelp.update(
-                context.ports,
-                eye,
-                (&sea, self.sea_level_m),
-                laws.stream.runs(&tide),
-                &ground_m,
-            );
-            let now_at_sea = SeaNow {
-                laws: &laws,
-                sea: &sea,
-                level_m: self.sea_level_m,
-                tide,
-                sun_rad: self.sun_rad,
-            };
-            self.rips
-                .update(context.ports, eye, &now_at_sea, elapsed, &ground_m);
-            let (rips, signs) = self.rips.count();
-            let telemetry = &mut context.ports.telemetry;
-            telemetry.gauge("sea.rips", rips as f64);
-            telemetry.gauge("sea.rip_signs", signs as f64);
-            let now = (sea.seconds, self.sea_level_m);
-            self.seabed.update(context.ports, eye, now, &ground_m);
-            let stream = laws.stream.runs(&tide);
-            let level_m = self.sea_level_m;
-            self.eelgrass
-                .update(context.ports, eye, level_m, stream, &ground_m);
-            let season = self.flora.day_of_year();
-            let divers = bay::divers(context.snapshot, eye);
-            self.bay
-                .update(context.ports, eye, (now, season), &divers, &ground_m);
-            let drawn_m = terrain.drawn_height_m();
-            let near = crawlers::who_is_near(context.snapshot, eye);
-            self.crawlers
-                .update(context.ports, eye, now, &near, &drawn_m);
-            let rock = |within_m| terrain.rock_pieces_near(eye, within_m);
-            self.tide_pools
-                .update(context.ports, eye, now, &near, &rock);
-            let now = (sea.seconds, self.sea_level_m, f64::from(sea.swell_m));
-            self.swash
-                .update(context.ports, context.snapshot, eye, now, &drawn_m);
-            if let Some(waves) = self.swash.at_sea() {
-                let day = self.sky.time().julian_day();
-                let mut before = self.tide_before.borrow_mut();
-                let high_m = before.highest_m(&TideRules::default(), day);
-                let now = (sea.seconds, high_m.max(self.sea_level_m));
-                self.wrack.update(context.ports, eye, now, &waves, &drawn_m);
-            }
-            if let (Some(weather), Some(status)) = (self.sky.weather(), context.status) {
-                let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
-                let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
-                let day = BeachDay {
-                    hour: local_hours.rem_euclid(24.0),
-                    day: (local_hours / 24.0).floor() as i64,
-                    air_c: weather.temperature_c,
-                    rain_mm_h: weather.rain_mm_h,
-                    wind_m_s: hypot(weather.wind_east_m_s, weather.wind_north_m_s),
-                    flood_m: self.flood_m(),
-                };
-                let built = self.built.as_ref();
-                let fine_m = |latitude, longitude| {
-                    let is_fine =
-                        terrain.level_at(latitude, longitude) >= Some(bathers::GROUND_FROM_LEVEL);
-                    is_fine.then(|| ground_m(latitude, longitude)).flatten()
-                };
-                self.bathers.make_room(context.snapshot);
-                self.bathers.update(context.ports, eye, day, built, &fine_m);
-                let water = Water {
-                    sea: &sea,
-                    level_m: self.sea_level_m,
-                    surf: &context.session.sea.surf,
-                };
-                self.swimmers.update(
-                    context.ports,
-                    context.snapshot,
-                    eye,
-                    (day, water),
-                    built,
-                    &fine_m,
-                );
-                self.kites.update(
-                    context.ports,
-                    eye,
-                    &self.bathers.fliers(),
-                    self.wind_m_s(),
-                    sea.seconds,
-                );
-            }
-            let telemetry = &mut context.ports.telemetry;
-            telemetry.gauge("beach.groups", self.bathers.count() as f64);
-            let (swimmers, surfers) = self.swimmers.count();
-            telemetry.gauge("sea.swimmers", (swimmers - surfers) as f64);
-            telemetry.gauge("sea.surfers", surfers as f64);
-            telemetry.gauge("sea.surfers_riding", self.swimmers.riding() as f64);
-            telemetry.gauge("beach.kites", self.kites.count() as f64);
-            telemetry.gauge("sea.kelp", self.kelp.count() as f64);
-            telemetry.gauge("sea.wrack", self.wrack.count() as f64);
-            telemetry.gauge("sea.swash", self.swash.count() as f64);
-            telemetry.gauge("sea.eelgrass", self.eelgrass.count() as f64);
-            telemetry.gauge("sea.floor", self.seabed.count() as f64);
-            telemetry.gauge("sea.crawlers", self.crawlers.count() as f64);
-            telemetry.gauge("sea.on_rocks", self.tide_pools.count() as f64);
-            telemetry.gauge("sea.fish", self.bay.count() as f64);
-            telemetry.gauge("sea.grunion", self.grunion.count() as f64);
-        }
+        self.show_shore(context, eye, &sea, elapsed);
         context.ports.next_span(&mut part, "view.effects");
         if let Some(from) = self.config.fireworks_from {
             let is_seen = self.under_sea_m.is_none() && !context.settings.calm_lights;
@@ -5211,63 +4645,7 @@ impl ClientModule for EarthViewer {
         );
         self.spouts
             .update(context.ports, context.snapshot, eye, elapsed);
-        let mut fires = self
-            .built
-            .as_ref()
-            .map(BuiltLayer::fires)
-            .unwrap_or_default();
-        fires.extend(context.snapshot.entities.iter().filter_map(|entity| {
-            let Appearance::Figure {
-                kind, size, dents, ..
-            } = entity.appearance
-            else {
-                return None;
-            };
-            let mut crown = entity.transform.translation;
-            if kind == StandIn::OpenHood
-                || (kind == StandIn::Car && dents.sides()[0] == Dents::WORST)
-            {
-                let bonnet = Vec3::new(0.0, size.y * BONNET.0, -size.z * BONNET.1);
-                crown += entity.transform.rotation.rotate(bonnet).as_dvec3();
-                return Some(Fire {
-                    burns: Burns::Engine,
-                    crown,
-                    radius_m: 1.0,
-                });
-            }
-            Some(Fire {
-                burns: match kind {
-                    StandIn::GasLeak => Burns::Unlit,
-                    StandIn::GasFlame => Burns::Gas,
-                    StandIn::CarFire => {
-                        // Over the engine, and out of the cabin behind it once it has grown.
-                        let radius_m = size.y / CAR_FLAMES;
-                        let back = Vec3::new(0.0, 0.0, radius_m * 0.8);
-                        let up = LocalFrame::at_ecef(crown).up * ENGINE_UP_M;
-                        crown += up + entity.transform.rotation.rotate(back).as_dvec3();
-                        return Some(Fire {
-                            burns: Burns::Car,
-                            crown,
-                            radius_m,
-                        });
-                    }
-                    _ => return None,
-                },
-                crown,
-                radius_m: size.y / 3.0,
-            })
-        }));
-        if let (Some(status), Some(built)) = (context.status, &self.built) {
-            let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
-            let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
-            let rain_mm_h = weather.map_or(0.0, |weather| weather.rain_mm_h);
-            let hot = (built.grills_near(eye, grills::COOKING_WITHIN_M).into_iter())
-                .filter(|at| grills::is_hot(*at, local_hours, rain_mm_h));
-            let hot: Vec<Fire> = hot.map(grills::over_grill).collect();
-            self.hot_grills = hot.iter().map(|fire| fire.crown).collect();
-            fires.extend(hot);
-            fires.extend(grills::over_trucks(context.snapshot, eye));
-        }
+        let fires = self.fires_now(context, eye, weather);
         for noise in context.noises {
             if noise.kind == NoiseKind::Blast {
                 self.flames
@@ -5315,96 +4693,12 @@ impl ClientModule for EarthViewer {
                 )
             })
             .and_then(|status| status.follow);
-        if let Some(terrain) = &self.terrain {
-            let underfoot = self
-                .play
-                .as_ref()
-                .map_or(Underfoot::Paving, |play| play.surroundings.underfoot());
-            let near_m = Geodetic::from_ecef(eye).height_m;
-            let ground_m =
-                |latitude, longitude| terrain.ground_under_m(latitude, longitude, near_m);
-            for noise in context.noises {
-                if noise.kind == NoiseKind::Blast {
-                    self.marks
-                        .goes_off(noise.at, f64::from(noise.energy_j), &ground_m);
-                }
-            }
-            let burning = fires.iter().filter_map(|fire| {
-                let reach_m = f64::from(fire.radius_m);
-                matches!(fire.burns, Burns::Tree | Burns::Gas | Burns::Car)
-                    .then_some((fire.crown, reach_m))
-            });
-            self.marks.burn(burning, eye, &ground_m);
-            let shore = self
-                .swash
-                .waves()
-                .map(|waves| (waves, sea.seconds, self.sea_level_m));
-            self.marks.update(
-                context.ports,
-                (context.status, context.snapshot),
-                (underfoot, eye, shore),
-                elapsed,
-                (&ground_m, &|at| {
-                    self.built.as_ref().is_some_and(|built| built.is_paved(at))
-                }),
-            );
-            self.lawn
-                .trodden
-                .update(context.snapshot, eye, elapsed, &ground_m);
-            self.lawn.show_trodden(context.ports.render.as_mut());
-            self.puddles.update(
-                context.ports,
-                eye,
-                elapsed,
-                weather.map_or((0.0, 0.0, light.haze_color), |now| {
-                    (now.wetness, now.rain_mm_h, light.haze_color)
-                }),
-                (
-                    // The road under a hill is no reason for a puddle on the hill.
-                    &|latitude, longitude| {
-                        let deep = Geodetic::new(latitude, longitude, f64::NEG_INFINITY);
-                        let is_over = terrain.is_in_tunnel(deep);
-                        let height_m = terrain.ground_height_m(latitude, longitude);
-                        height_m.filter(|_| !is_over)
-                    },
-                    &|at| self.built.as_ref().is_some_and(|built| built.is_paved(at)),
-                ),
-            );
-            let place = Geodetic::from_ecef(eye);
-            let over_m = terrain
-                .ground_height_m(place.latitude_rad, place.longitude_rad)
-                .map_or(f64::MAX, |ground| place.height_m - ground);
-            self.runoff.update(
-                context.ports,
-                (eye, over_m),
-                elapsed,
-                weather.map_or(0.0, |now| now.rain_mm_h),
-                || {
-                    let near = GeoRect::around(place, runoff::SEEN_M);
-                    let built = self.built.iter();
-                    built.flat_map(move |built| built.roads_around(near))
-                },
-                || {
-                    let near = GeoRect::around(place, runoff::SEEN_M);
-                    let built = self.built.iter();
-                    let holes = built.flat_map(move |built| built.potholes_around(near));
-                    holes.copied().collect()
-                },
-            );
-            context
-                .ports
-                .telemetry
-                .gauge("gutters run", self.runoff.much());
-            let wetness = weather.map_or(0.0, |now| now.wetness);
-            if let Some(terrain) = &mut self.terrain {
-                terrain.dampen(context.ports.render.as_mut(), wetness);
-            }
-            if let Some(built) = &mut self.built {
-                built.wet_streets(context.ports.render.as_mut(), wetness);
-            }
-            let puddles = self.puddles.count() as f64;
-            context.ports.telemetry.gauge("puddles", puddles);
-        }
+        self.mark_and_wet_the_ground(
+            context,
+            (eye, elapsed),
+            (&sea, weather, light.haze_color),
+            &fires,
+        );
         self.dust.comes_down(context.noises);
         self.dust.update(
             context.ports,
@@ -5469,8 +4763,8 @@ impl ClientModule for EarthViewer {
         };
         let share = context.status.map_or(0.0, |status| {
             let longitude_deg = Geodetic::from_ecef(eye).longitude_rad.to_degrees();
-            let local_hours = status.world_seconds / 3_600.0 + longitude_deg / 15.0;
-            riders_share(local_hours.rem_euclid(24.0))
+            let hours = local_hours(status.world_seconds, longitude_deg);
+            riders_share(hours.rem_euclid(24.0))
         });
         let mut riders = self.landmarks.riders(&next, share);
         riders.extend(self.wheels.people(eye, &wheels));

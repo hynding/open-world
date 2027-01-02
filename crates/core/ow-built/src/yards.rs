@@ -105,6 +105,14 @@ impl Footing {
     }
 }
 
+/// Whether two stretches cross.
+fn do_cross((a, b): (Plan, Plan), (c, d): (Plan, Plan)) -> bool {
+    let side = |from: Plan, to: Plan, at: Plan| {
+        (to.0 - from.0) * (at.1 - from.1) - (to.1 - from.1) * (at.0 - from.0)
+    };
+    side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+}
+
 /// A rectangle from east to east and north to north, in metres.
 type Bounds = (Plan, Plan);
 
@@ -185,9 +193,16 @@ impl Yards<'_> {
             .filter(|(b, _)| is_within(*b, footing.at));
         near.flat_map(|(_, line)| line.windows(2)).all(|pair| {
             let [a, b] = pair else { return true };
-            footing
-                .places(0.0)
-                .all(|at| !within_of_stretch(at, *a, *b, FROM_FENCES_M))
+            // One may run between the places that are looked at, but none runs through it that
+            // crosses neither of its diagonals.
+            let corners = [(-1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (1.0, -1.0)];
+            let [from, to, left, right] =
+                corners.map(|(right, ahead)| footing.place(right, ahead, 0.0));
+            !do_cross((*a, *b), (from, to))
+                && !do_cross((*a, *b), (left, right))
+                && footing
+                    .places(0.0)
+                    .all(|at| !within_of_stretch(at, *a, *b, FROM_FENCES_M))
         })
     }
 }

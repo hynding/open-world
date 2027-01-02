@@ -748,13 +748,16 @@ impl Presenter {
     /// Where an animal is drawn that is at `placed`: off the ground in a bound, or leaning
     /// into its turn. Everything else is drawn where it is.
     fn posed(drawn: &Drawn, placed: &Transform) -> Transform {
-        let Appearance::Figure { kind, size, .. } = drawn.appearance else {
+        let Appearance::Figure {
+            kind, size, color, ..
+        } = drawn.appearance
+        else {
             return *placed;
         };
         if !beasts::is_beast(kind) {
             return *placed;
         }
-        on(placed, &beasts::posed(kind, size, &drawn.motion))
+        on(placed, &beasts::posed(kind, size, color, &drawn.motion))
     }
 
     /// The parts of a figure that move by themselves, and where on it each is by now: a

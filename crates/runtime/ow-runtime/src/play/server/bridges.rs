@@ -9,6 +9,7 @@
 mod pieces;
 
 use super::PlayServer;
+use super::scenes::{ReportScene, SceneKind};
 use super::struck::Oncoming;
 use crate::bridge_piece_mesh::PARAPET_M;
 use crate::{ServerContext, spawn_replicated};
@@ -615,6 +616,12 @@ impl PlayServer {
         self.noise
             .make(NoiseKind::SpanFalls, lies.to_ecef(), energy_j);
         self.bridges.watch.fallen += 1;
+        let asked = ReportScene {
+            place: lies,
+            reaches_m: f64::from(it.part.half_wide_m),
+            kind: SceneKind::Bridge,
+        };
+        self.report_scene(asked, context);
         let loses = (falls_m * LOSES_A_METRE).min(LOSES_MOST);
         let half_m = f64::from(it.part.half_wide_m);
         // Beside it, at the height of the ground there, for what was under it: where it is

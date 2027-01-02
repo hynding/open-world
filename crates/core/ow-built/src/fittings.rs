@@ -1743,7 +1743,7 @@ mod tests {
             };
             ways.map(along)
         };
-        for kind in ALL_KINDS {
+        for &kind in ALL_KINDS {
             if kind.model().is_none() {
                 continue;
             }
@@ -1759,7 +1759,7 @@ mod tests {
         assert!(back < -0.2 && ahead > 0.2);
     }
 
-    const ALL_KINDS: [FittingKind; 32] = [
+    const ALL_KINDS: &[FittingKind] = &[
         FittingKind::SolarBin,
         FittingKind::TicketMachine,
         FittingKind::PhoneBooth,

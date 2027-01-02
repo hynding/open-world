@@ -43,7 +43,7 @@ impl PlayServer {
             .chain(thought.filter(|(id, thinks)| !with.contains(id) && thinks.abs() >= KNOWS_FROM))
             .map(|(id, thinks)| Known {
                 id,
-                name: identity(id).name,
+                name: (self.missions.name_of(id)).map_or_else(|| identity(id).name, str::to_owned),
                 rank: match player.regard.stance(id, rules) {
                     _ if with.contains(&id) => 0,
                     Stance::Friend => 1,
@@ -79,6 +79,12 @@ impl PlayServer {
             return;
         };
         let all = self.known_to(peer, player);
+        // Somebody who has something for the player says so at once.
+        let rung = all.get(page * PER_PAGE + line).filter(|_| line < PER_PAGE);
+        if let Some(index) = rung.and_then(|known| self.would_ring(peer, player, known.id)) {
+            self.ring_back(peer, index);
+            return;
+        }
         let (page, said) = if line == PER_PAGE {
             (page_after(page, all.len()), String::new())
         } else {
@@ -105,7 +111,7 @@ impl PlayServer {
         }
         match self
             .town
-            .place_of(known.id)
+            .place_of(self.missions.about_as(known.id))
             .filter(|at| apart(player.place, *at).0 <= TELLS_WITHIN_M)
         {
             Some(at) => {

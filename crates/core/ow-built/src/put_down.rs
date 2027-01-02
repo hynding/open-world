@@ -1,8 +1,10 @@
 //! Models that are put down in a room, or hung in one: to be seen, and as what they stop.
 
+use crate::goods::take_off;
 use crate::home::{Placed, add_box};
 use crate::interior::{Standing, touch};
 use crate::mesh::{BuiltMesh, Site, linear};
+use ow_math::DVec3;
 use ow_math::polygon::holds_point;
 use ow_props::Prop;
 
@@ -54,13 +56,18 @@ impl Put {
             && !taken.iter().any(|taken| touch(taken, &ring))
     }
 
-    /// Adds its model.
-    pub(crate) fn add_seen(&self, mesh: &mut BuiltMesh, site: &Site) {
+    /// Adds its model without what is `gone` of what comes off it, one bit each.
+    pub(crate) fn add_seen(&self, mesh: &mut BuiltMesh, site: &Site, gone: u32) {
         let (prop, color) = self.look;
-        mesh.model(&prop.solid(linear(color, 1.0)), &|[right, up, back]| {
-            let at = self.beside(f64::from(right), -f64::from(back));
-            site.world(at.0, at.1, self.foot_m + f64::from(up))
-        });
+        let mut solid = prop.solid(linear(color, 1.0));
+        take_off(&mut solid, gone);
+        mesh.model(&solid, &|at| self.world(site, at));
+    }
+
+    /// Where a place of its model is, in Earth-centred metres.
+    pub(crate) fn world(&self, site: &Site, [right, up, back]: [f32; 3]) -> DVec3 {
+        let at = self.beside(f64::from(right), -f64::from(back));
+        site.world(at.0, at.1, self.foot_m + f64::from(up))
     }
 
     /// Adds a box as large as it is: what it stops, and what is seen of it from afar.

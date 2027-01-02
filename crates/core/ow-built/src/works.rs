@@ -64,7 +64,7 @@ pub(crate) const CONCRETE: [u8; 3] = [168, 166, 160];
 const CRANE: [u8; 3] = [222, 176, 40];
 
 /// What may lie on the lowest floor, and how many there are of it all, from and to.
-const ON_THE_FLOOR: [OutdoorKind; 7] = [
+const ON_THE_FLOOR: [OutdoorKind; 13] = [
     OutdoorKind::CementBags,
     OutdoorKind::BrickStack,
     OutdoorKind::TimberStack,
@@ -72,10 +72,16 @@ const ON_THE_FLOOR: [OutdoorKind; 7] = [
     OutdoorKind::PipeStack,
     OutdoorKind::SandHeap,
     OutdoorKind::MiniDigger,
+    OutdoorKind::CageOfSteelBars,
+    OutdoorKind::WallHalfBuilt,
+    OutdoorKind::WelderAndBottles,
+    OutdoorKind::GlassThatMeasures,
+    OutdoorKind::DoorsAndWindowsWaiting,
+    OutdoorKind::ShuttersForConcrete,
 ];
 const ON_THE_FLOOR_COUNT: (f64, f64) = (4.0, 8.0);
 /// What stands outside the hoarding, where there is room.
-const OUTSIDE: [OutdoorKind; 11] = [
+const OUTSIDE: [OutdoorKind; 15] = [
     OutdoorKind::SiteSign,
     OutdoorKind::PortableToilet,
     OutdoorKind::SiteCabin,
@@ -87,6 +93,10 @@ const OUTSIDE: [OutdoorKind; 11] = [
     OutdoorKind::TrafficDrum,
     OutdoorKind::RoadworksSign,
     OutdoorKind::DetourSign,
+    OutdoorKind::PumpForConcrete,
+    OutdoorKind::BoxThatHoldsATrench,
+    OutdoorKind::BundlesOfPlanks,
+    OutdoorKind::CubesOfLiquid,
 ];
 /// How many places are tried for each thing.
 const TRIES: usize = 24;

@@ -5,6 +5,7 @@
 //! knows it plays. It knows nothing of the world around the court: whoever
 //! runs it says where the ground is and where the players taking part are.
 
+mod baseball;
 mod basketball;
 mod chess;
 mod exercise;
@@ -13,11 +14,16 @@ mod laps;
 mod pier;
 mod playground;
 mod rings;
+mod soccer;
 mod springboard;
 mod stunts;
 mod tennis;
 mod volleyball;
 
+pub use baseball::{
+    BALL_PLAYERS, BATTERS, BallPlayer, Baseball, BaseballEvent, BaseballPhase, BaseballRules,
+    BatHand, Batting, FIELDERS, FULL_BASE_M,
+};
 pub use basketball::{
     Basketball, BasketballRules, HoopEvent, HoopHand, HoopPhase, SHOOTERS, Shooter,
 };
@@ -36,6 +42,9 @@ pub use playground::{
     PlaygroundRules, SEESAW_MOST_RAD, SWING_LONG_M, SeatSwing, SeesawPlank, SlideRun,
 };
 pub use rings::{RING_HANGS_M, RINGS, RINGS_APART_M, RingSwing, RingSwinger, RingsRules};
+pub use soccer::{
+    KICKERS, Kicker, SIDE, Soccer, SoccerEvent, SoccerHand, SoccerPhase, SoccerRules, side_of,
+};
 pub use springboard::{
     BOARD_LONG_M, BOARD_ROLLER_M, BoardRider, Dive, DivingRules, EmptyBoard, Entry,
 };

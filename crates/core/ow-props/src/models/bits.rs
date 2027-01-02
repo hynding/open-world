@@ -436,6 +436,22 @@ pub(crate) fn blades(
     }
 }
 
+/// Cuts away what is below the ground, for what is sunk into it: a stone, or a heap.
+pub(crate) fn cut_at_ground(it: &mut Solid) {
+    for place in &mut it.positions {
+        place[1] = place[1].max(0.0);
+    }
+    let corners = it.indices.as_chunks::<3>().0;
+    let kept = corners.iter().filter(|corners| {
+        let [a, b, c] = corners.map(|corner| {
+            let place = it.positions.get(corner as usize).copied();
+            Vec3::from_array(place.unwrap_or_default())
+        });
+        (b - a).cross(c - a).length() > 1e-7 && a.y + b.y + c.y > 1e-5
+    });
+    it.indices = kept.flatten().copied().collect();
+}
+
 /// Moves everything so that it stands on the ground about the middle.
 pub(crate) fn settle(it: &mut Solid) {
     let (low, high) = it.bounds();

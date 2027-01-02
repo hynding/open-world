@@ -908,7 +908,11 @@ mod tests {
 
     #[test]
     fn every_car_is_as_wide_and_high_as_it_is_said_and_stands_on_the_rails() {
-        for kind in StandIn::ALL.into_iter().filter(|kind| kind.is_of_train()) {
+        for kind in StandIn::ALL
+            .iter()
+            .copied()
+            .filter(|kind| kind.is_of_train())
+        {
             let size = Vec3::new(3.0, 4.7, 18.0);
             let mut mesh = MeshData::default();
             push_vehicle(&mut mesh, kind, size, 0.0, [0.5, 0.4, 0.3, 1.0]);

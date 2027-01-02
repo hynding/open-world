@@ -184,7 +184,7 @@ pub enum RideKind {
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: &'static [Self] = &[
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
@@ -237,7 +237,7 @@ impl RideKind {
 
     /// The kind a number in a handover stands for.
     pub(crate) fn of_tag(tag: u8) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.tag() == tag)
+        Self::ALL.iter().copied().find(|kind| kind.tag() == tag)
     }
 
     /// True for what keeps to the ground, and so arrives at the height
@@ -512,7 +512,7 @@ impl Handover {
         let stunts = read_stunts(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
-        let missions = read_missions(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let missions = read_missions(&mut r, true)?.ok_or(HandoverError::OutOfRange)?;
         let work = read_work(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let rides_with = r.u64()?;
         let group = if r.bool()? {
@@ -815,7 +815,7 @@ mod tests {
 
     #[test]
     fn what_is_ridden_goes_with_its_rider() {
-        for kind in RideKind::ALL {
+        for kind in RideKind::ALL.iter().copied() {
             let mut rider = someone();
             rider.ride = Some(HandedRide {
                 kind,

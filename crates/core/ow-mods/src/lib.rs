@@ -11,6 +11,7 @@
 //! - people who stand about, and what they say;
 //! - characters that players can choose to look like;
 //! - happenings of its own, and panels to choose from;
+//! - missions, which may follow from each other and from those the world has;
 //! - models it borrows from another mod, and what it changes of one;
 //! - a script, which is called as things happen and may do no more than the
 //!   file says it does.
@@ -55,6 +56,7 @@ mod kit;
 mod layout;
 mod lines;
 mod map;
+mod mission;
 mod parse;
 mod permission;
 mod rules;
@@ -77,6 +79,7 @@ pub use kit::{KitGroup, KitModel, KitTheme, kit, kit_model};
 pub use layout::{Content, Layout, LayoutError, Put, rounded_deg};
 pub use lines::{LINES, LineForm, LineGroup, OTHER_BLOCKS};
 pub use map::{MOST_ADDED, MOST_TAKEN};
+pub use mission::MOST_MISSIONS;
 pub use parse::{
     INTERFACE_VERSION, LONGEST_SCRIPT, LONGEST_TITLE, MOST_BYTES, Mod, ModError, Need, Version,
     fit_to_show,

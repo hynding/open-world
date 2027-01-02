@@ -6,6 +6,7 @@
 
 use super::super::PlayServer;
 use super::super::occasions::nearest_m;
+use super::super::scenes::{ReportScene, SceneKind};
 use super::super::town::festive::way_to;
 use super::{Due, Surprise};
 use crate::opening::Opening;
@@ -244,6 +245,12 @@ impl PlayServer {
                 );
                 Self::log_occasion("a road falls in", hole.at, context);
                 self.tell_near(hole.at, "The road has fallen in!", context);
+                let asked = ReportScene {
+                    place: hole.at,
+                    reaches_m: f64::from(hole.size.x) * 0.5,
+                    kind: SceneKind::Sinkhole,
+                };
+                self.report_scene(asked, context);
             }
         }
         if hole.is_open && hole.cones.is_empty() {

@@ -165,6 +165,60 @@ impl Ocean {
     }
 }
 
+/// How far from its middle, in radians of a wave, a series stands in for its sine and cosine.
+const SERIES_RAD: f64 = 1.6;
+
+/// The sea round one place at one moment, for whoever asks for its height at many points a few
+/// metres apart. It costs a fraction of asking [`Ocean::height_m`] for each.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SeaRound {
+    level_m: f64,
+    /// For each train its height over the level in the middle, the height a quarter of a wave
+    /// on, both in metres, and its turns per metre to the east and to the north, in radians.
+    trains: Vec<[f64; 4]>,
+}
+
+impl SeaRound {
+    /// The height of the surface so many metres east and north of the middle, in metres.
+    pub fn height_m(&self, east_m: f64, north_m: f64) -> f64 {
+        let waves = self.trains.iter().map(|&[here, on, east, north]| {
+            let turn = east * east_m + north * north_m;
+            let (sin, cos) = if turn.abs() < SERIES_RAD {
+                let t = turn * turn;
+                (
+                    turn * (1.0 - t / 6.0 * (1.0 - t / 20.0 * (1.0 - t / 42.0))),
+                    1.0 - t / 2.0 * (1.0 - t / 12.0 * (1.0 - t / 30.0 * (1.0 - t / 56.0))),
+                )
+            } else {
+                turn.sin_cos()
+            };
+            here * cos + on * sin
+        });
+        self.level_m + waves.sum::<f64>()
+    }
+}
+
+impl Ocean {
+    /// The sea round a place at a time.
+    pub fn round(&self, east_m: f64, north_m: f64, seconds: f64) -> SeaRound {
+        let trains = self.waves.iter().map(|wave| {
+            let (sin, cos) = wave.angle(east_m, north_m, seconds).sin_cos();
+            let (east, north) = wave.toward_rad.sin_cos();
+            let number = wave.wave_number();
+            [
+                wave.amplitude_m * sin,
+                wave.amplitude_m * cos,
+                number * east,
+                number * north,
+            ]
+        });
+        SeaRound {
+            level_m: self.level_m(),
+            trains: trains.collect(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -222,6 +276,20 @@ mod tests {
         let dn = (sea.height_m(40.0, 15.0 + step, 5.0) - sea.height_m(40.0, 15.0 - step, 5.0))
             / (2.0 * step);
         assert!((e - de).abs() < 1e-6 && (n - dn).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_sea_round_a_place_is_as_high_as_the_sea() {
+        let sea = Ocean::with_swell(0.3, 1.4, 0.8, 5);
+        let round = sea.round(120.0, -45.0, 33.0);
+        for step in 0..200 {
+            let (east, north) = (f64::from(step) * 0.17 - 15.0, f64::from(step % 13) - 6.0);
+            let (is, so) = (
+                round.height_m(east, north),
+                sea.height_m(120.0 + east, -45.0 + north, 33.0),
+            );
+            assert!((is - so).abs() < 3.0e-4, "{is} is not {so}");
+        }
     }
 
     #[test]

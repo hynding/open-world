@@ -271,7 +271,8 @@ impl Take {
             let (from_s, own) = (seconds(r.varint()?), r.varint()?);
             let name = r.string()?;
             let activity = PlayerActivity::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .find(|held| format!("{held:?}") == name);
             scenes.push(Scene {
                 from_s,

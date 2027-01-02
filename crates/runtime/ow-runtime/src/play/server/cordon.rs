@@ -1,5 +1,4 @@
-//! Tape round the places where fire crews work, and round whoever lies in a street while the
-//! crew of an ambulance is with them.
+//! Tape round the places where fire, ambulance and police crews work.
 //!
 //! Once a crew is out it puts up tape on posts in a circle, one length after another, but
 //! not through buildings, trees or vehicles. Drivers stop before it or take another street,
@@ -61,6 +60,7 @@ struct Length {
 struct Cordon {
     number: u64,
     place: Geodetic,
+    /// How far from there the tape runs, in metres.
     radius_m: f64,
     /// The lengths that are not up yet, the next one last.
     to_come: Vec<(Geodetic, Transform, f64)>,
@@ -93,7 +93,7 @@ impl Cordons {
 }
 
 impl PlayServer {
-    /// Has a crew begin to close off a place to so many metres from it, under a number.
+    /// Has a crew begin to close off a place for so many metres round it, under a number.
     pub(super) fn close_off(
         &mut self,
         number: u64,
@@ -114,8 +114,10 @@ impl PlayServer {
             Severity::Info,
             "play",
             &format!(
-                "a crew closes off {radius_m:.0} m round its work with {} lengths of tape",
-                to_come.len()
+                "a crew closes off {radius_m:.0} m round its work with {} lengths of tape, at {:.6}, {:.6}",
+                to_come.len(),
+                place.latitude_rad.to_degrees(),
+                place.longitude_rad.to_degrees()
             ),
         );
         self.cordons.now.push(Cordon {
@@ -243,7 +245,11 @@ impl PlayServer {
                 }
                 let (off_m, up_m) = apart(one.place, player.place);
                 let is_within = off_m < within_m && up_m.abs() < 4.0 && player.world_known;
-                if is_within && !player.is_below() && !one.told_s.contains_key(peer) {
+                if is_within
+                    && !player.is_below()
+                    && player.hurt.is_none()
+                    && !one.told_s.contains_key(peer)
+                {
                     one.told_s.insert(*peer, now_s);
                     player.said = Some((
                         "Stay behind the tape, please.".to_owned(),

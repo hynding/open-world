@@ -22,6 +22,8 @@ const SEEN_FROM_M: f64 = 4.0;
 /// How far off a fish of a school is drawn whole, in metres. Further off it has fewer
 /// corners.
 const WHOLE_WITHIN_M: f64 = 9.0;
+/// The same for a large one, in lengths of it.
+const WHOLE_LENGTHS: f64 = 11.0;
 /// It is looked again who lives about once the eye has gone this far, in metres, and at least
 /// this often, in seconds, for the sea floor may not have arrived.
 const LOOKED_AFTER_M: f64 = 5.0;
@@ -67,8 +69,9 @@ struct Fish {
     side: Color,
     belly: Color,
     fin: Color,
-    /// The colour of its bars or blotches, and how many there are along it.
-    marks: Option<(Color, f32)>,
+    /// The colour of its bars or blotches, how many there are along it, and whether they have a
+    /// pale middle and spots between them, as the saddles of a leopard shark do.
+    marks: Option<(Color, f32, bool)>,
     /// How far its tail swings to each side, as a share of its length.
     swings: f32,
 }
@@ -219,7 +222,7 @@ const KELP_BASS: Fish = Fish {
     side: [0.17, 0.135, 0.055],
     belly: [0.45, 0.4, 0.25],
     fin: [0.12, 0.09, 0.03],
-    marks: Some(([0.4, 0.35, 0.2], 7.0)),
+    marks: Some(([0.4, 0.35, 0.2], 7.0, false)),
     swings: 0.08,
 };
 
@@ -287,12 +290,16 @@ const LEOPARD_SHARK: Fish = Fish {
     side: [0.3, 0.265, 0.2],
     belly: [0.62, 0.6, 0.53],
     fin: [0.21, 0.18, 0.135],
-    marks: Some(([0.035, 0.028, 0.022], 13.0)),
+    marks: Some(([0.035, 0.028, 0.022], 13.0, true)),
     swings: 0.1,
 };
 
 /// How many corners a ring of a fish has near by and further off, and how many a jelly has.
 const CORNERS: (usize, usize) = (10, 4);
+/// How many there are on one with marks near by, and how many rings each mark then has, or the
+/// marks would fall between them.
+const MARKED_CORNERS: usize = 16;
+const MARK_RINGS: f32 = 6.0;
 const JELLY_CORNERS: usize = 14;
 /// The bell of a jelly from its top to its rim: how far out and how high, as shares of its
 /// width.
@@ -482,7 +489,35 @@ fn push_one(mesh: &mut MeshData, (kind, seed): (BayKind, u64), at: Vec3, is: &Af
             return;
         }
     };
-    push_fish(mesh, fish, at, long_m, is, away_m < WHOLE_WITHIN_M);
+    let whole = away_m < WHOLE_WITHIN_M.max(WHOLE_LENGTHS * f64::from(long_m));
+    push_fish(mesh, fish, at, long_m, is, whole);
+}
+
+/// The rings a fish is drawn with: near by, one with marks has more between its own.
+fn rings_of(fish: &Fish, whole: bool) -> Vec<Ring> {
+    let apart = match fish.marks {
+        Some((_, times, _)) if whole => 1.0 / (times * MARK_RINGS),
+        _ => 1.0,
+    };
+    let mut rings = Vec::new();
+    for pair in fish.rings.windows(2) {
+        let &[from, to] = pair else {
+            continue;
+        };
+        let count = ((to.0 - from.0) / apart).ceil().max(1.0);
+        rings.extend((0..count as usize).map(|step| {
+            let share = step as f32 / count;
+            let at = |from: f32, to: f32| from + (to - from) * share;
+            (
+                at(from.0, to.0),
+                at(from.1, to.1),
+                at(from.2, to.2),
+                at(from.3, to.3),
+            )
+        }));
+    }
+    rings.extend(fish.rings.last().copied());
+    rings
 }
 
 /// Adds a fish whose middle is at `at`, with Y up.
@@ -495,9 +530,14 @@ fn push_fish(mesh: &mut MeshData, fish: &Fish, at: Vec3, long_m: f32, is: &Afloa
         let bent = beat * fish.swings * ((back - 0.25).max(0.0).powi(2) * 1.8 - 0.05);
         at + (ahead * (0.45 - back) + Vec3::Y * up + right * (aside + bent)) * long_m
     };
-    let corners = if whole { CORNERS.0 } else { CORNERS.1 };
+    let corners = match (whole, fish.marks) {
+        (true, Some(_)) => MARKED_CORNERS,
+        (true, None) => CORNERS.0,
+        (false, _) => CORNERS.1,
+    };
+    let rings = rings_of(fish, whole);
     let first = mesh.positions.len() as u32;
-    for &(back, high, low, wide) in fish.rings {
+    for &(back, high, low, wide) in &rings {
         for corner in 0..corners {
             // From the top round by its right side.
             let (out, up) = (corner as f32 / corners as f32 * TAU).sin_cos();
@@ -507,11 +547,11 @@ fn push_fish(mesh: &mut MeshData, fish: &Fish, at: Vec3, long_m: f32, is: &Afloa
             let normal = (right * out + Vec3::Y * up * 0.6 + ahead * (0.2 - back) * 0.5)
                 .normalize_or(Vec3::Y);
             mesh.normals.push(normal.to_array());
-            mesh.colors.push(painted(fish, back, up));
+            mesh.colors.push(painted(fish, back, up, whole));
         }
     }
     let around = corners as u32;
-    for ring in 0..fish.rings.len() as u32 - 1 {
+    for ring in 0..(rings.len() as u32).saturating_sub(1) {
         for corner in 0..around {
             let next = (corner + 1) % around;
             let (a, b) = (first + ring * around + corner, first + ring * around + next);
@@ -557,7 +597,8 @@ fn push_eyes(
 }
 
 /// The colour of a fish so far back along it, and so far up its side, from -1 to 1.
-fn painted(fish: &Fish, back: f32, up: f32) -> [f32; 4] {
+/// From afar its marks run into one another.
+fn painted(fish: &Fish, back: f32, up: f32, whole: bool) -> [f32; 4] {
     let mix = |a: Color, b: Color, share: f32| {
         let mut mixed = a;
         for (is, to) in mixed.iter_mut().zip(b) {
@@ -570,10 +611,21 @@ fn painted(fish: &Fish, back: f32, up: f32) -> [f32; 4] {
     } else {
         mix(fish.side, fish.belly, -up * 1.8 - 0.2)
     };
-    if let Some((mark, times)) = fish.marks {
+    if let Some((mark, times, saddled)) = fish.marks.filter(|_| whole) {
         // They cross its back and end half way down its side.
         let bar = ((back * times + up * 0.25) * TAU).sin();
-        color = mix(color, mark, (bar * 2.0).min(up * 1.5 + 0.7));
+        let pale = if saddled {
+            ((bar - 0.75) * 2.4).max(0.0) * (1.3 - up)
+        } else {
+            0.0
+        };
+        color = mix(color, mark, (bar * 2.0).min(up * 1.5 + 0.7) - pale);
+        if saddled {
+            let low = 1.0 - ((up + 0.05) / 0.3).powi(2);
+            color = mix(color, mark, (-bar - 0.35) * 2.0 * low);
+        }
+    } else if let Some((mark, ..)) = fish.marks {
+        color = mix(color, mark, 0.3 * (up * 1.5 + 0.7).min(1.0));
     }
     let [r, g, b] = color;
     [r, g, b, 1.0]

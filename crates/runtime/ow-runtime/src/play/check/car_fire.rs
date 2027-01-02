@@ -188,7 +188,8 @@ pub fn check_car_fire(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CarF
     frames += session.frames;
     drop(session);
 
-    let mut session = start(physics(), &[])?;
+    // Long enough at work for drivers to come upon the tape.
+    let mut session = start(physics(), &[("car_fire.douses_s", 50.0)])?;
     ask(&mut session, BurnCar::InTraffic)?;
     let (mut waited_s, mut put_out_after_s, mut had_driver) = (0.0, 0.0, false);
     let mut tape = Taped::default();
@@ -214,6 +215,15 @@ pub fn check_car_fire(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CarF
     }
     expect(had_driver, || {
         "nobody got out of the burning car".to_owned()
+    })?;
+    // The car rolled on after it began to smoke, and the crew works where it stands.
+    let stood: CarFireWatch = resource(&session);
+    let taped: CordonWatch = resource(&session);
+    let off_m = (stood.place.zip(taped.place))
+        .map(|(car, tape)| car.to_ecef().distance(tape.to_ecef()))
+        .ok_or("no car burnt, or nothing was taped off")?;
+    expect(off_m < 3.0, || {
+        format!("the tape went up {off_m:.1} m from the car")
     })?;
     session.run("the street opening again", 0.5)?;
     expect(tape.lengths_most >= 8, || {

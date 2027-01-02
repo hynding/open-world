@@ -14,6 +14,8 @@ use ow_scenario::{
     Subject,
 };
 
+pub(super) use words::{Earlier, earlier_of};
+
 /// What something is chosen for: a scene, a way or a happening that is new with it, or a part
 /// that is there.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -137,6 +139,9 @@ enum Sheet {
     Weathers(Target, usize),
     Events(Target, usize),
     Notes(NoteFor, usize),
+    /// What an earlier mission left behind, for something to need, or to need not to be.
+    Before(Part, bool, usize),
+    After(usize),
     NeedKinds(Part),
     Sums(Part),
     Leads(Part, usize),
@@ -164,6 +169,8 @@ impl Sheet {
                 | Self::Weathers(..)
                 | Self::Events(..)
                 | Self::Notes(..)
+                | Self::Before(..)
+                | Self::After(_)
                 | Self::NeedKinds(_)
                 | Self::Sums(_)
                 | Self::Leads(..)
@@ -199,6 +206,8 @@ enum Typed {
     NewFailure,
     Failure(usize),
     Tell(Target),
+    /// What somebody writes to the player.
+    Message(Target, usize),
     Note(NoteFor),
 }
 
@@ -217,6 +226,7 @@ impl Typed {
             Self::NewEnding | Self::Ending(_) => "How does it end?",
             Self::NewFailure | Self::Failure(_) => "What went wrong?",
             Self::Tell(_) => "What is the player told?",
+            Self::Message(..) => "What do they write?",
             Self::Note(_) => "What is to be remembered?",
         }
     }
@@ -267,6 +277,10 @@ enum Act {
     MoreEffect(Part, usize, bool),
     OnFoot(Part),
     Later(usize),
+    /// A talk is on the phone, or no more.
+    ByPhone(usize),
+    /// What it comes after, by its number among what earlier missions leave behind.
+    After(Option<usize>),
     Move(usize, bool),
     Goal(Target, Goal, String),
     /// Coming to where the player is.
@@ -344,6 +358,8 @@ pub(crate) struct Mark {
 #[derive(Debug)]
 pub(super) struct Desk {
     pub(super) draft: MissionDraft,
+    /// What the player's other missions can leave behind for this one.
+    pub(super) earlier: Vec<Earlier>,
     sheets: Vec<Sheet>,
     awaits: Option<Typed>,
     pub(super) hint: String,
@@ -435,6 +451,7 @@ impl Desk {
             sheets: vec![Sheet::Root],
             awaits: None,
             hint: String::new(),
+            earlier: Vec::new(),
             is_tried_whole: false,
         }
     }
@@ -646,6 +663,16 @@ impl Desk {
                 }
             }
             Act::Later(person) => self.draft.toggle_later(person)?,
+            Act::ByPhone(scene) => {
+                let by_phone = self.is_by_phone(scene);
+                self.draft.by_phone(scene, !by_phone);
+            }
+            Act::After(number) => {
+                let earlier = number.and_then(|number| self.earlier.get(number));
+                let (fact, story) = earlier.map_or((None, ""), |it| (Some(&it.fact), &it.story));
+                self.draft.comes_after(fact.map(String::as_str), story);
+                self.leave_choices();
+            }
             Act::Move(scene, later) => {
                 let scene = self.draft.move_scene(scene, later);
                 // The sheets under this one are of the scene where it was.
@@ -734,6 +761,11 @@ impl Desk {
             Act::Finish => return Ok(Wants::Finish),
         }
         Ok(Wants::Nothing)
+    }
+
+    /// Whether the talk of a scene is on the phone.
+    fn is_by_phone(&self, scene: usize) -> bool {
+        self.draft.talk(scene).is_some_and(|talk| talk.by_phone)
     }
 
     fn try_it(&mut self, scene: usize, here: Option<&Here>) -> Result<Wants, Refused> {
@@ -944,6 +976,9 @@ impl Desk {
             }
             Typed::Failure(failure) => draft.say_failure(failure, text),
             Typed::Tell(target) => self.add_effect(target, Effect::Tell(text.to_owned()))?,
+            Typed::Message(target, person) => {
+                self.add_effect(target, Effect::Message(person, text.to_owned()))?;
+            }
             Typed::Note(purpose) => {
                 // A note is one word in the file.
                 let word = ow_scenario::Draft::new(text, "").id();

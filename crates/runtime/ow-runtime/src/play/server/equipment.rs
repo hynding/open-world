@@ -10,22 +10,25 @@
 use super::craft::GRIP_HEIGHT_M;
 use super::damage::{PaneKey, StandingKey};
 use super::offered::Sight;
+use super::town::goods::{Blow, Owed, Which};
 use super::town::{Arrival, GOODS, ICE_CREAM_M, ORDER, PARCEL, Target, ice_cream_color};
 use super::{CAR_REACH_M, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
+use ow_destruction::Material;
 use ow_entity::{Entity, World};
 use ow_flight::{Shot, ShotRules};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_inventory::{Catalogue, Effect, Inventory, Item, Look, LookShape, Strike, WornAt};
+use ow_inventory::{Brittle, Catalogue, Effect, Inventory, Item, Look, LookShape, Strike, WornAt};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
-use ow_port_physics::BodyId;
+use ow_port_physics::{BodyId, Shape};
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, Throws};
 use ow_sound::NoiseKind;
 use ow_vehicles::{Held, has_flat_tyres, with_tyres_flat};
 use std::collections::BTreeMap;
+use std::f32::consts::TAU;
 use std::f64::consts::FRAC_PI_2;
 
 /// The name of an ice cream in the catalogue.
@@ -39,7 +42,7 @@ const PICK_UP_REACH_M: f64 = 1.5;
 /// How far in front of a player what they put down lands, in metres.
 const PUT_DOWN_AHEAD_M: f64 = 0.6;
 /// The most things that lie about at once. The oldest go first.
-const LIE_AT_MOST: usize = 60;
+const LIE_AT_MOST: usize = 120;
 /// The most marks of paint at once. The oldest go first.
 const MARKS_AT_MOST: usize = 120;
 /// The most things in the air at once.
@@ -135,6 +138,8 @@ struct Flying {
     strike: Option<Strike>,
     color: [f32; 4],
     since_s: f64,
+    /// The shop it belongs to, if nobody has paid for it.
+    owed: Option<Owed>,
 }
 
 /// Something that lies about for anyone to pick up.
@@ -147,6 +152,8 @@ struct Lying {
     /// Where its middle is and how it is turned, and half its width and half
     /// its length in metres, if it has spikes.
     spikes: Option<(Transform, [f64; 2])>,
+    /// Those of them that belong to a shop, where nobody has paid for them.
+    owed: Vec<Owed>,
 }
 
 /// Someone in a net.
@@ -344,6 +351,7 @@ impl Equipment {
             count,
             place,
             entity,
+            owed: Vec::new(),
             until_s: seconds + self.rules.lies_s.max(0.0),
             spikes: (item.effect == Effect::Spikes).then(|| {
                 let half = [look.size_m[0], look.size_m[2]].map(|size_m| f64::from(size_m) * 0.5);
@@ -354,6 +362,15 @@ impl Equipment {
             world.despawn(self.lying.remove(0).entity);
         }
         entity
+    }
+
+    /// Has what was last laid down belong to shops, whose staff put it back after so many
+    /// seconds of play.
+    fn is_owed(&mut self, owed: Vec<Owed>, tidied_at_s: f64) {
+        if let Some(lying) = self.lying.last_mut().filter(|_| !owed.is_empty()) {
+            lying.until_s = lying.until_s.min(tidied_at_s);
+            lying.owed = owed;
+        }
     }
 
     /// Where something is that was thrown or lies about, by what it is drawn as, and whether it
@@ -403,9 +420,23 @@ fn sent_by<'a>(held: &'a Item, rules: &ShotRules) -> Option<(&'a str, f64, f64)>
     }
 }
 
+/// How many pieces something breaks to, how wide each is, as a share of it, and at least, in
+/// metres.
+const PIECES: u32 = 4;
+const PIECE_SHARE: f32 = 0.38;
+const LEAST_PIECE_M: f32 = 0.03;
+/// How loud something is at least that breaks, as the energy of an impact in joules.
+const SHATTERS_J: f64 = 12.0;
+/// The share of the speed of something thrown that what it meets on a shelf goes off with, and
+/// the share it goes on with itself.
+const KEPT_BY_A_GOOD: f32 = 0.3;
+const KEPT_PAST_A_GOOD: f64 = 0.6;
+
 /// What a shot met first.
 enum Met {
     Someone(Target, f64),
+    /// Something on a shelf.
+    Good(Which),
     /// An animal, which nothing hurts.
     Animal,
     /// The lamp of a street light.
@@ -493,6 +524,8 @@ impl PlayServer {
         let Some(flight) = item.flight else {
             return true;
         };
+        // What comes off a shelf flies as what it is.
+        let is_good = catalogue.good_of(&item);
         let ready_s = self.equipment.ready_s.get(&peer).copied().unwrap_or(0.0);
         if rules.enabled < 0.5
             || !Self::has_hands_free(player)
@@ -514,6 +547,7 @@ impl PlayServer {
             ));
             return true;
         }
+        let owed = player.unpaid.part_with(&item.id, 1).pop();
         let heading_rad = f64::from(input.heading_rad);
         player.character.facing_rad = heading_rad;
         // From behind something they come up over it, or reach out round its end.
@@ -544,9 +578,12 @@ impl PlayServer {
                 // A ball flies as what it is, and anything else as a ball.
                 shape: match look.shape {
                     LookShape::Model(Prop::TennisBall) => PrimitiveShape::Prop(Prop::TennisBall),
-                    _ => PrimitiveShape::Sphere,
+                    _ => is_good.map_or(PrimitiveShape::Sphere, PrimitiveShape::Prop),
                 },
-                size: Vec3::splat(flight.radius_m as f32 * 2.0),
+                size: match is_good {
+                    Some(_) => Vec3::from_array(look.size_m),
+                    None => Vec3::splat(flight.radius_m as f32 * 2.0),
+                },
                 color,
             },
         );
@@ -572,6 +609,7 @@ impl PlayServer {
             strike: Some(flight.strike),
             color,
             since_s: now,
+            owed,
         });
         true
     }
@@ -588,6 +626,13 @@ impl PlayServer {
             .strike
             .and_then(|strike| self.shot_meets(flying.by, &flying.frame, (from, to), strike))
             .map(|(share, target, up)| (share, Met::Someone(target, up)));
+        let good = (flying.strike.is_some())
+            .then(|| {
+                let (from, to) = (flying.frame.to_world(from), flying.frame.to_world(to));
+                self.good_on_way(from, to)
+            })
+            .flatten()
+            .map(|(share, which)| (share, Met::Good(which)));
         let animal = self
             .wildlife
             .shot_meets(&flying.frame, (from, to))
@@ -655,7 +700,7 @@ impl PlayServer {
                     )
                 })
         };
-        [someone, animal, lamp, window, solid, ground]
+        [someone, good, animal, lamp, window, solid, ground]
             .into_iter()
             .flatten()
             .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -729,6 +774,16 @@ impl PlayServer {
                     flying.shot.position =
                         at - going.normalize_or(DVec3::ZERO) * (flying.radius_m + CLEAR_M);
                 }
+                Met::Good(which) => {
+                    let push = flying.frame.direction_to_world(going).as_vec3() * KEPT_BY_A_GOOD;
+                    let blow = Blow {
+                        by: flying.by,
+                        energy_j: 0.0,
+                        push,
+                    };
+                    self.good_falls(which, blow, context);
+                    flying.shot.velocity = going * KEPT_PAST_A_GOOD;
+                }
                 Met::Animal => {
                     self.equipment.watch.animals_hit += 1;
                     self.startle(flying.frame.to_world(at));
@@ -786,6 +841,15 @@ impl PlayServer {
                         let at = flying.frame.to_world(at);
                         self.noise.make(NoiseKind::Ball, at, 0.0);
                     }
+                    let world_at = flying.frame.to_world(at);
+                    let velocity = flying.frame.direction_to_world(going);
+                    if flying.strike.is_some() {
+                        let thrown = (flying.mass_kg, velocity);
+                        self.room_is_hit((flying.by, world_at), thrown, context);
+                    }
+                    if self.shatters(flying, (at, normal), going.length(), context) {
+                        return false;
+                    }
                     flying.shot.position = at + normal * (flying.radius_m + CLEAR_M);
                     rests = !flying.shot.bounce(normal, flying.bounce);
                 }
@@ -798,12 +862,128 @@ impl PlayServer {
         }
         if rests || now - flying.since_s > self.equipment.rules.flies_s {
             let lies = self.comes_down(&flying.item, place, now, context.world);
+            let tidied_at_s = now + self.town.goods.rules.tidied_after_s.max(0.0);
+            let owed = flying.owed.take().into_iter().collect();
+            self.equipment.is_owed(owed, tidied_at_s);
             self.pets.goes_on_after(flying.entity, lies);
             return false;
         }
         if let Some(transform) = context.world.get_mut::<Transform>(flying.entity) {
             transform.translation = flying.frame.to_world(flying.shot.position);
         }
+        true
+    }
+
+    /// Has something fall from a place with a velocity, both in the world's axes, in metres and
+    /// metres per second: it lies where it comes to rest, or breaks there.
+    pub(super) fn let_fall(
+        &mut self,
+        by: PeerId,
+        item: &Item,
+        (at, velocity): (DVec3, Vec3),
+        owed: Option<Owed>,
+        context: &mut ServerContext<'_>,
+    ) {
+        let now = context.clock.simulated_seconds();
+        let Some(flight) = item.flight else {
+            return;
+        };
+        let place = Geodetic::from_ecef(at);
+        if self.equipment.flying.len() >= FLY_AT_MOST {
+            self.comes_down(&item.id, place, now, context.world);
+            let tidied_at_s = now + self.town.goods.rules.tidied_after_s.max(0.0);
+            self.equipment
+                .is_owed(owed.into_iter().collect(), tidied_at_s);
+            return;
+        }
+        let frame = LocalFrame::at(Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0));
+        let shot = Shot::new(
+            frame.to_local(at),
+            frame.direction_to_local(velocity.as_dvec3()),
+            item.mass_kg,
+            flight.radius_m,
+            flight.drag,
+        );
+        let turned = frame.orientation().as_quat();
+        let transform = Transform::from_translation(at).with_rotation(turned);
+        let (entity, _) = spawn_replicated(context.world, transform, lying_look(item));
+        self.equipment.flying.push(Flying {
+            by,
+            item: item.id.clone(),
+            shot,
+            frame,
+            entity,
+            bounce: flight.bounce,
+            radius_m: flight.radius_m,
+            mass_kg: item.mass_kg,
+            strike: None,
+            color: color_of_look(&item.look.unwrap_or(PLAIN)),
+            since_s: now,
+            owed,
+        });
+    }
+
+    /// Has something that comes down so fast break to pieces, if it is of the kind that does.
+    /// Returns whether it did.
+    fn shatters(
+        &mut self,
+        flying: &mut Flying,
+        (at, normal): (DVec3, DVec3),
+        speed_m_s: f64,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let Some(item) = self.town.catalogue.get(&flying.item) else {
+            return false;
+        };
+        let Some(breaks) = item.breaks.filter(|it| speed_m_s >= it.breaks_at_m_s()) else {
+            return false;
+        };
+        let size = Vec3::from_array(item.look.unwrap_or(PLAIN).size_m);
+        let material = match breaks {
+            Brittle::Glass => Some(Material::Glass),
+            Brittle::Pottery => Some(Material::Masonry),
+            Brittle::Plastic => Some(Material::Plastic),
+            Brittle::Wood => Some(Material::Wood),
+            Brittle::Food => None,
+        };
+        let now = context.clock.simulated_seconds();
+        let world_at = flying.frame.to_world(at);
+        let energy_j = 0.5 * flying.mass_kg * speed_m_s * speed_m_s;
+        match material {
+            Some(material) => {
+                self.noise.make(
+                    NoiseKind::Broke(material),
+                    world_at,
+                    energy_j.max(SHATTERS_J),
+                );
+                let out = flying.frame.direction_to_world(normal).as_vec3();
+                let turned = flying.frame.orientation().as_quat();
+                let wide_m = size.x.max(size.y).max(size.z) * PIECE_SHARE;
+                let wide_m = wide_m.max(LEAST_PIECE_M);
+                let size = Vec3::new(wide_m, wide_m * 0.35, wide_m * 0.8);
+                for number in 0..PIECES {
+                    let way = Quat::from_axis_angle(out, number as f32 * TAU / PIECES as f32);
+                    let along = way.rotate(out.any_orthonormal());
+                    let from = world_at + (out * 0.06 + along * wide_m).as_dvec3();
+                    self.damage.throw(
+                        context,
+                        Transform::from_translation(from).with_rotation(way * turned),
+                        Shape::Cuboid {
+                            half_extents_m: size * 0.5,
+                        },
+                        (PrimitiveShape::Cuboid, size, flying.color),
+                        (material, material.density_kg_m3() as f32),
+                        along * 1.1 + out * 1.0,
+                        along.cross(out) * 6.0,
+                    );
+                }
+            }
+            None => {
+                self.noise.make(NoiseKind::Crunch, world_at, 0.0);
+                self.leave_mark(flying, at, normal, now, context.world);
+            }
+        }
+        self.has_broken(flying.by, flying.owed.take(), now);
         true
     }
 
@@ -925,13 +1105,19 @@ impl PlayServer {
         }
         self.let_tyres_down(dt, context);
         let world = &mut *context.world;
-        self.equipment.lying.retain(|lying| {
+        let mut tidied = Vec::new();
+        self.equipment.lying.retain_mut(|lying| {
             let stays = now < lying.until_s;
             if !stays {
                 world.despawn(lying.entity);
+                tidied.append(&mut lying.owed);
             }
             stays
         });
+        // Whoever keeps the shop puts it back where it belongs.
+        for owed in tidied {
+            self.back_on_shelf(&owed);
+        }
         self.equipment.marks.retain(|(entity, until_s)| {
             let stays = now < *until_s;
             if !stays {
@@ -1152,6 +1338,7 @@ impl PlayServer {
             return Some(super::practice::ONLY_LENT.to_owned());
         }
         player.inventory.remove(&stack.item, stack.count).ok()?;
+        let owed = player.unpaid.part_with(&stack.item, stack.count);
         let facing_rad = player.character.facing_rad;
         let frame = LocalFrame::at(player.place);
         let ahead = ow_character::heading_vector(facing_rad) * PUT_DOWN_AHEAD_M;
@@ -1187,6 +1374,9 @@ impl PlayServer {
             context.clock.simulated_seconds(),
             context.world,
         );
+        let tidied_after_s = self.town.goods.rules.tidied_after_s.max(0.0);
+        let tidied_at_s = context.clock.simulated_seconds() + tidied_after_s;
+        self.equipment.is_owed(owed, tidied_at_s);
         Some(format!("{}: on the ground.", item.name))
     }
 
@@ -1225,7 +1415,7 @@ impl PlayServer {
             .catalogue
             .get(&lying.item)
             .map_or(lying.item.clone(), |item| item.name.clone());
-        let mut taken = 0;
+        let (mut taken, mut owes) = (0, false);
         while lying.count > 0
             && player
                 .inventory
@@ -1234,12 +1424,23 @@ impl PlayServer {
         {
             lying.count -= 1;
             taken += 1;
+            // What is the player's own comes up first.
+            if lying.owed.len() > lying.count as usize
+                && let Some(owed) = lying.owed.pop()
+            {
+                player.unpaid.takes(owed);
+                owes = true;
+            }
         }
         let said = if taken == 0 {
             format!("{name}: too much to carry.")
         } else {
             self.equipment.watch.picked_up += 1;
-            format!("{name}: yours. Press I to see what you carry.")
+            if owes {
+                format!("{name}: still to be paid for at the counter.")
+            } else {
+                format!("{name}: yours. Press I to see what you carry.")
+            }
         };
         player.said = Some((said, now + TOLD_FOR_S));
         if lying.count == 0 {

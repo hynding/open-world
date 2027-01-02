@@ -257,6 +257,8 @@ pub enum NoiseKind {
     TriesOn,
     /// A car is washed, said anew as long as it is.
     Washes,
+    /// Somebody played a few bars on a piano or the like.
+    PianoBars,
 }
 
 impl NoiseKind {
@@ -276,7 +278,7 @@ impl NoiseKind {
 
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 102] = [
+    const PLAIN: &'static [(Self, Recipe)] = &[
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -379,6 +381,7 @@ impl NoiseKind {
         (Self::HairDryer, Recipe::HairDryer),
         (Self::TriesOn, Recipe::TriesOn),
         (Self::Washes, Recipe::Washes),
+        (Self::PianoBars, Recipe::PianoBars),
     ];
 
     fn numbers(self) -> [u8; 3] {
@@ -638,7 +641,11 @@ mod tests {
                 energy_j: 40.0,
             },
         ];
-        let plain = NoiseKind::PLAIN.map(|(kind, _)| Noise { kind, ..noises[0] });
+        let plain = NoiseKind::PLAIN.iter().map(|(kind, _)| Noise {
+            kind: *kind,
+            ..noises[0]
+        });
+        let plain: Vec<Noise> = plain.collect();
         // More kinds than one message holds.
         for noises in plain.chunks(MOST_NOISES).map(<[Noise]>::to_vec) {
             let message = Noises { noises };

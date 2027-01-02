@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 129;
+pub const PLAY_FORMAT_VERSION: u32 = 131;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -128,7 +128,7 @@ pub struct Signal {
 }
 
 /// The kinds of message that cross between a client and the server.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum MessageKind {
     /// A [`crate::Snapshot`] of the world.
     Snapshot,
@@ -138,6 +138,8 @@ pub enum MessageKind {
     Status,
     /// An [`ow_destruction::DamageBook`]: everything that is not as built.
     Damage,
+    /// An [`ow_destruction::DamageChanges`]: what of it has changed since.
+    DamageChanges,
     /// An [`crate::Update`]: what one client is told of the world.
     Update,
     /// A [`crate::Hello`].
@@ -205,6 +207,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == INPUT_MAGIC => Some(MessageKind::Input),
         magic if magic == STATUS_MAGIC => Some(MessageKind::Status),
         magic if magic == ow_destruction::DAMAGE_MAGIC => Some(MessageKind::Damage),
+        magic if magic == ow_destruction::DAMAGE_CHANGES_MAGIC => Some(MessageKind::DamageChanges),
         magic if magic == crate::UPDATE_MAGIC => Some(MessageKind::Update),
         magic if magic == crate::HELLO_MAGIC => Some(MessageKind::Hello),
         magic if magic == crate::WELCOME_MAGIC => Some(MessageKind::Welcome),
@@ -520,7 +523,7 @@ pub enum PlayerActivity {
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: &'static [Self] = &[
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -1494,7 +1497,7 @@ mod tests {
 
     #[test]
     fn every_activity_round_trips_and_has_words() {
-        for activity in PlayerActivity::ALL {
+        for activity in PlayerActivity::ALL.iter().copied() {
             let status = PlayerStatus {
                 activity,
                 ..PlayerStatus::default()

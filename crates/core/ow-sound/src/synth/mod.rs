@@ -242,6 +242,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         TentUp => places::tent_up(),
         Zip => places::zip(),
         RainOnTent => places::rain_on_tent(),
+        Hail => weather::hail(),
         Culvert => places::culvert(),
         Mortar => places::mortar(),
         Crackle => places::crackle(),
@@ -303,6 +304,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         GasFills => yards::gas_fills(),
         SkinStrains => yards::skin_strains(),
         WhistlePips => yards::whistle_pips(),
+        PianoBars => errands::piano_bars(),
 
         SpanCracks => troubles::span_cracks(),
         SpanFalls => troubles::span_falls(),

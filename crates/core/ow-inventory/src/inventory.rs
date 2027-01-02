@@ -456,10 +456,10 @@ mod tests {
     fn what_is_not_known_here_is_kept_out_of_sight() {
         let catalogue = Catalogue::built_in();
         let mut bag = Inventory::new(0, 20.0);
-        assert_eq!(bag.bring([("kite", 3), ("water", 2)], &catalogue), 1);
-        assert!(bag.stacks().len() == 1 && bag.count("kite") == 0);
-        assert!(bag.remove("kite", 1).is_err());
-        let kept = [("water".to_owned(), 2), ("kite".to_owned(), 3)];
+        assert_eq!(bag.bring([("moon-rock", 3), ("water", 2)], &catalogue), 1);
+        assert!(bag.stacks().len() == 1 && bag.count("moon-rock") == 0);
+        assert!(bag.remove("moon-rock", 1).is_err());
+        let kept = [("water".to_owned(), 2), ("moon-rock".to_owned(), 3)];
         assert_eq!(bag.everything(), kept);
     }
 

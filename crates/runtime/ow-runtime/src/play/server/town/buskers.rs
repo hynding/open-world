@@ -398,13 +398,6 @@ pub(super) fn is_on_road(stretches: &StreetMap, at: Geodetic) -> bool {
         .any(|(_, _, stretch)| stretch.is_driven_at(place))
 }
 
-impl super::Town {
-    /// Whether a place is on a street that cars drive on.
-    pub(in crate::play::server) fn is_in_a_street(&self, at: Geodetic) -> bool {
-        is_on_road(&self.stretches, at)
-    }
-}
-
 impl Person {
     /// Whether they stand in their place before a band, or have it for their
     /// part in a mission.

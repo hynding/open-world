@@ -416,6 +416,8 @@ pub enum Recipe {
     Zip,
     /// Rain on the cloth of a tent, for whoever lies in it.
     RainOnTent,
+    /// Hail that rattles down on the ground all round.
+    Hail,
     /// Storm water that rushes through a drain.
     Culvert,
     /// A firework that is let off: its shell leaves the pipe.
@@ -614,6 +616,8 @@ pub enum Recipe {
     TriesOn,
     /// Jets and brushes on a car that is washed.
     Washes,
+    /// A few bars played on a piano.
+    PianoBars,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -647,7 +651,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 298] = [
+        const PLAIN: &[Recipe] = &[
             StepPaving,
             StepSand,
             StepGrass,
@@ -843,6 +847,7 @@ impl Recipe {
             TentUp,
             Zip,
             RainOnTent,
+            Hail,
             Culvert,
             Mortar,
             Crackle,
@@ -942,13 +947,15 @@ impl Recipe {
             HairDryer,
             TriesOn,
             Washes,
+            PianoBars,
             Tick,
             Open,
             Coins,
             Notice,
         ];
         PLAIN
-            .into_iter()
+            .iter()
+            .copied()
             .chain(Material::ALL.map(Struck))
             .chain(Material::ALL.map(Broken))
     }
@@ -1039,6 +1046,7 @@ impl Recipe {
                 | SeasideTune
                 | HarvestTune
                 | RainOnTent
+                | Hail
                 | Culvert
                 | Sizzle
                 | Jets
@@ -1285,6 +1293,7 @@ impl Recipe {
             TentUp => 70.0,
             Zip => 62.0,
             RainOnTent => 64.0,
+            Hail => 68.0,
             Culvert => 75.0,
             Mortar => 118.0,
             Crackle => 132.0,
@@ -1384,6 +1393,7 @@ impl Recipe {
             HairDryer => 78.0,
             TriesOn => 58.0,
             Washes => 86.0,
+            PianoBars => 74.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1746,6 +1756,7 @@ impl Recipe {
             TentUp => like((1.5, 3.0), (700.0, 3_000.0), (0.0, 0.7)),
             Zip => like((0.5, 1.5), (1_800.0, 5_000.0), (0.0, 0.7)),
             RainOnTent => like((3.0, 8.0), (400.0, 2_500.0), (0.0, 0.8)),
+            Hail => like((3.0, 8.0), (1_500.0, 7_000.0), (0.0, 0.8)),
             Culvert => like((4.0, 8.0), (120.0, 900.0), (0.0, 0.7)),
             Mortar => like((0.2, 0.7), (80.0, 700.0), (0.0, 0.6)),
             Crackle => like((1.5, 3.0), (1_800.0, 5_500.0), (0.1, 0.9)),
@@ -1843,6 +1854,7 @@ impl Recipe {
             HairDryer => like((3.8, 6.5), (2_500.0, 8_300.0), (0.3, 0.8)),
             TriesOn => like((1.2, 2.0), (1_700.0, 5_900.0), (0.4, 0.9)),
             Washes => like((1.0, 1.7), (1_900.0, 6_500.0), (0.5, 1.0)),
+            PianoBars => like((2.0, 4.0), (200.0, 1_200.0), (0.0, 0.3)),
             Clucks => like((5.0, 10.0), (450.0, 1_800.0), (0.0, 0.4)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -1895,6 +1907,7 @@ impl Recipe {
             Screams => "screams from the ride",
             Cheer => "cheering",
             Whistle | WhistlePips => "whistle",
+            PianoBars => "a piano",
             Beep => "beep",
             Punch => "a blow",
             Broken(Material::Glass) => "glass breaking",
@@ -2027,6 +2040,7 @@ impl Recipe {
 mod tests {
     use super::*;
     use crate::{Measured, RATE_HZ, read_wav};
+    use std::collections::HashSet;
 
     #[test]
     fn every_sound_measures_like_what_it_is() {
@@ -2132,6 +2146,7 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 254 + 28 + 38);
+        let once: HashSet<Recipe> = Recipe::all().collect();
+        assert_eq!(once.len(), Recipe::all().count(), "a recipe stands twice");
     }
 }

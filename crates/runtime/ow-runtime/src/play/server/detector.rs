@@ -82,6 +82,11 @@ pub struct DetectorWatch {
 }
 
 impl Detectors {
+    /// Lets go of what was kept of a player who has left.
+    pub(in crate::play::server) fn forget(&mut self, peer: PeerId) {
+        self.hear.remove(&peer);
+    }
+
     pub(super) fn new(rules: BuriedRules, seed: u64) -> Self {
         Self {
             rules,

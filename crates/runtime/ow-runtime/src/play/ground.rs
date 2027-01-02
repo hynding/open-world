@@ -15,15 +15,7 @@ use crate::earth::{put_cleared, read_cleared, street_things, wares_of};
 use crate::errands;
 use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
-use ow_built::{
-    BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, Grove, HallDoor, HouseDoor,
-    KerbBins, Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, Roof, ShopWindow, SiteCrane,
-    StreetLight, StreetRoom, add_solid_islands, barriers_mesh, begin_sites, bridges_mesh,
-    deck_height_m, docks_solid, door_steps, drains_between, flat_doors, forecourts,
-    front_paths_of_houses, halls, has_docks, house_doors, is_fallen, kerb_bins_in, lay_car_ramps,
-    lay_supplies, lifts, manholes, potholes, reach_of, settle, shop_windows, solid_as,
-    standing_cranes, step_height_m, street_lights_in,
-};
+use ow_built::*;
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
 use ow_port_geodata::{GeodataError, GeodataPort, TileAddress, TileRequestId};
@@ -289,18 +281,18 @@ fn spans_of(tile: &BuiltTile) -> Option<[GeoPoint; 2]> {
 /// doors standing open or windows broken.
 fn solid_with(tile: &BuiltTile, open: &[Opened]) -> Option<Solid> {
     let of = |index: u32| open.iter().find(|opened| opened.building == index);
-    let mut mesh = solid_as(
-        tile,
-        &|index| of(index).map_or(0, |opened| opened.record),
-        &|index| of(index).map_or(&[], |opened| opened.panes.as_slice()),
-    );
+    let record = |index: u32| match room_thing(index) {
+        Some((building, _)) => {
+            let is_gone = of(building).is_some_and(|opened| opened.gone.contains(&index));
+            u64::from(is_gone) << FALLEN
+        }
+        None => of(index).map_or(0, |opened| opened.record),
+    };
+    let mut mesh = solid_as(tile, &record, &|index| {
+        of(index).map_or(&[], |opened| opened.panes.as_slice())
+    });
     // Nobody runs through a table of jeans.
-    add_solid_islands(
-        &mut mesh,
-        tile,
-        &|index| of(index).map_or(0, |opened| opened.record),
-        &|place| wares_of(place.kind),
-    );
+    add_solid_islands(&mut mesh, tile, &record, &|place| wares_of(place.kind));
     // Each is measured from the same middle of the tile.
     for more in [bridges_mesh(tile), barriers_mesh(tile)] {
         let first = u32::try_from(mesh.positions.len()).ok()?;
@@ -1023,6 +1015,8 @@ pub(super) struct Opened {
     pub(super) record: u64,
     /// The numbers of its other windows that are broken.
     pub(super) panes: Vec<u32>,
+    /// The numbers of what has been knocked over in its rooms, see [`room_thing`].
+    pub(super) gone: Vec<u32>,
 }
 
 /// The buildings of a tile that let something through.
@@ -1056,6 +1050,7 @@ impl OpenDoors {
                 both.building = opened.building;
                 both.record |= opened.record;
                 both.panes.extend(&opened.panes);
+                both.gone.extend(&opened.gone);
             }
         }
         all.into_values().collect()

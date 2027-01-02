@@ -13,6 +13,7 @@
 use super::PlayServer;
 use super::breach::{BuildingKey, HOLED_KEEPS, wall_of};
 use super::damage::struck;
+use super::scenes::{ReportScene, SceneKind};
 use super::struck::Oncoming;
 use crate::ServerContext;
 use ow_built::{
@@ -596,6 +597,12 @@ impl PlayServer {
         self.throw_clear(building, coming);
         self.hit_cars_by(building, coming);
         self.strike_beside(key, building, coming, context);
+        let asked = ReportScene {
+            place: middle,
+            reaches_m: (coming.floor_m2 * 0.5).sqrt(),
+            kind: SceneKind::Building,
+        };
+        self.report_scene(asked, context);
         let frightens_m = FRIGHTENS_M.max(height_m * FRIGHTENS_HEIGHTS);
         self.town.frighten(middle, frightens_m)
     }

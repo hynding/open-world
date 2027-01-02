@@ -1334,14 +1334,14 @@ mod tests {
         };
         let (pulled, pushed) = (slides_for_s(CarKind::Saloon), slides_for_s(CarKind::Sports));
         assert!(pushed > pulled + 0.5, "{pushed} s against {pulled} s");
-        for kind in CarKind::ALL.into_iter().filter(on_roads) {
+        for kind in CarKind::ALL.iter().copied().filter(on_roads) {
             let _ = slides_for_s(kind);
         }
     }
 
     #[test]
     fn the_handbrake_with_the_wheel_straight_stops_a_car_straight() {
-        for kind in CarKind::ALL.into_iter().filter(on_roads) {
+        for kind in CarKind::ALL.iter().copied().filter(on_roads) {
             let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
             rig.run(1.0, CarControls::default());
             rig.velocity = Vec3::new(0.0, 0.0, -45.0);
@@ -1362,7 +1362,7 @@ mod tests {
 
     #[test]
     fn a_car_goes_straight_back() {
-        for kind in CarKind::ALL.into_iter().filter(|kind| kind.is_driven()) {
+        for kind in CarKind::ALL.iter().copied().filter(|kind| kind.is_driven()) {
             let mut rig = Rig::new(kind.rules(&CarRules::realistic()));
             rig.car.electric = kind.is_electric();
             rig.run(1.0, CarControls::default());

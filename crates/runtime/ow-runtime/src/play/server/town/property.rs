@@ -605,7 +605,7 @@ impl PlayServer {
                     open.push(Opened {
                         building: house.building,
                         record: door.lost_walls,
-                        panes: Vec::new(),
+                        ..Opened::default()
                     });
                 }
                 if wanted == stands && garage == garage_stands && flats == flats_stand {

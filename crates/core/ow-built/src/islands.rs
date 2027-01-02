@@ -5,6 +5,7 @@
 //! tile sees the same and is stopped by the same. It keeps clear of the way from the door to
 //! whoever keeps the shop, of where those stand who come in, and of the stands at the walls.
 
+use crate::goods::Left;
 use crate::mesh::{BuiltMesh, SHOP_GLASS, Site};
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::put_down::{Look, Put};
@@ -140,8 +141,8 @@ pub(crate) fn islands(street: &Front<'_>, room: &[Plan], wares: Wares, seed: u32
     found
 }
 
-/// Adds what stops people on the floors of the shops of a tile: a box for each thing there. A
-/// shop with a wall knocked in has nothing left.
+/// Adds what stops people on the floors of the shops of a tile: a box for each thing there that
+/// has not been knocked over. A shop with a wall knocked in has nothing left.
 pub fn add_solid_islands(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
@@ -178,9 +179,13 @@ fn each_island(
             else {
                 return;
             };
-            let (street, room, _) = stands_in(building, site, layout);
-            for put in islands(&street, &room, sells(place), place.seed) {
-                take(site, &put);
+            let (street, room, stands) = stands_in(building, site, layout);
+            let first = stands.len() as u32;
+            let puts = islands(&street, &room, sells(place), place.seed);
+            for (stand, put) in (first..).zip(puts) {
+                if !Left::of(lost_walls, number, stand).is_down {
+                    take(site, &put);
+                }
             }
         },
     );

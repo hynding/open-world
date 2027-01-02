@@ -36,6 +36,7 @@ use ow_port_net::{Delivery, PeerId};
 use ow_port_script::{ScriptError, ScriptHandle, ScriptPort, ScriptValue};
 use ow_port_telemetry::Severity;
 use ow_rules::RuleSet;
+use ow_scenario::Scenario;
 use ow_session::{FileShown, ModShown, Modded};
 use ow_weather::WeatherKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,7 +110,7 @@ fn bare(signature: &str) -> &str {
 
 /// The functions a mod's script may call besides those of a scenario's,
 /// with what each takes and gives.
-pub const MOD_FUNCTIONS: [(&str, &str); 19] = [
+pub const MOD_FUNCTIONS: &[(&str, &str)] = &[
     ("name()", "what the player is called"),
     ("players()", "how many players are in the world"),
     (
@@ -355,6 +356,33 @@ pub(super) fn ready(mods: Vec<Mod>, arcade: bool) -> (Vec<Mod>, RuleSet, Vec<Str
     (mods, rules, problems)
 }
 
+/// Puts the missions of mods among those of a world, in order: one with the name of one that is
+/// there stands in its place. The one that a session is `given` stays as it is.
+pub(super) fn lay_missions(mods: &[Mod], missions: &mut Vec<Scenario>, given: Option<&str>) {
+    let all = mods.iter().flat_map(|it| &it.missions);
+    for mission in all.filter(|it| given != Some(it.id.as_str())) {
+        match missions.iter_mut().find(|had| had.id == mission.id) {
+            Some(had) => had.clone_from(mission),
+            None => missions.push(mission.clone()),
+        }
+    }
+}
+
+/// What is wrong with the missions of a mod as one follows from another. Where one follows from
+/// a mission of somewhere else, nothing can be said of that.
+fn story_slips(it: &Mod) -> Vec<String> {
+    let is_own = |id: &str| it.missions.iter().any(|mission| mission.id == id);
+    let asked = |mission: &Scenario| {
+        (mission.asked_of_before().iter())
+            .all(|fact| is_own(fact.split('/').next().unwrap_or_default()))
+    };
+    if it.missions.iter().all(asked) {
+        ow_scenario::story_problems(&it.missions)
+    } else {
+        Vec::new()
+    }
+}
+
 /// What a mod holds, a line for each kind of thing.
 fn held_by(it: &Mod) -> String {
     let may: Vec<&str> = it
@@ -363,7 +391,7 @@ fn held_by(it: &Mod) -> String {
         .map(|permission| permission.allows())
         .collect();
     format!(
-        "{} rules, {} items, {} models, {} places, {} characters, {} events, {} panels, {} files, {}",
+        "{} rules, {} items, {} models, {} places, {} characters, {} events, {} panels, {} missions, {} files, {}",
         it.rules.len(),
         it.items.len(),
         it.things.models.len(),
@@ -371,6 +399,7 @@ fn held_by(it: &Mod) -> String {
         it.things.characters.len(),
         it.events.len(),
         it.panels.len(),
+        it.missions.len(),
         it.things.files.len(),
         match (it.script.is_empty(), may.is_empty()) {
             (true, _) => "no script".to_owned(),
@@ -516,6 +545,20 @@ pub fn look_over(it: &Mod, script: &mut dyn ScriptPort) -> ModLookedOver {
         }
     }
     problems.extend(script_slips(it));
+    problems.extend(story_slips(it));
+    let words = catalogue_with(std::slice::from_ref(it));
+    for mission in &it.missions {
+        for item in mission
+            .items_named()
+            .iter()
+            .filter(|word| words.get(word).is_none())
+        {
+            problems.push(format!(
+                "the mission {} is about the item {item:?}, and there is none called that",
+                mission.id
+            ));
+        }
+    }
     let weathers = it.events.iter().filter(|event| !event.weather.is_empty());
     for event in weathers.filter(|event| WeatherKind::from_words(&event.weather).is_none()) {
         problems.push(format!(
@@ -1025,7 +1068,7 @@ mod tests {
             "set_words",
             "show_board",
         ];
-        for (signature, _) in HOST_FUNCTIONS.iter().chain(&MOD_FUNCTIONS) {
+        for (signature, _) in HOST_FUNCTIONS.iter().chain(MOD_FUNCTIONS) {
             let name = signature.split('(').next().unwrap_or_default();
             let ways = [
                 free.contains(&name),

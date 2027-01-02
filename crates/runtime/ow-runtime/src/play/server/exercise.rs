@@ -2,6 +2,7 @@
 //! afternoon. One of them leads, the others do as they see a little later, and there are mats
 //! left for players who want to join in.
 
+use super::car_fires::Hull;
 use super::offered::Sight;
 use super::playground::{AtPlay, On};
 use super::town::{guises, on_the_street};
@@ -15,6 +16,7 @@ use ow_games::{ExerciseRules, Meeting, Move};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
+use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, StandIn};
 use ow_sound::NoiseKind;
@@ -49,6 +51,10 @@ const REACH_M: f64 = 1.5;
 const MAT_SEEN_M: (f64, f64, f64) = (0.7, 0.1, 1.9);
 /// How much the ground may rise or fall where they meet, in metres.
 const LEVEL_WITHIN_M: f64 = 1.3;
+/// Whoever exercises keeps so far from a car or a crate, in metres, and without so many places
+/// that are free nobody meets.
+const KEEPS_OFF_M: f64 = 1.3;
+const FEWEST_PLACES: usize = 5;
 /// Rain from which nobody meets, in millimetres an hour.
 const RAINED_OFF_MM_H: f64 = 0.3;
 /// How long the others take until they do what they see, in seconds, and how far into what they
@@ -82,6 +88,8 @@ struct Group {
     /// The one who leads, and then the others by their places.
     leader: Partaker,
     people: BTreeMap<usize, Partaker>,
+    /// The places that a car, a crate or the like stood on when they came.
+    taken: BTreeSet<usize>,
     mats: Vec<Entity>,
 }
 
@@ -96,6 +104,8 @@ pub struct ExerciseWatch {
     pub does: Vec<StandIn>,
     /// How many times a player joined in, and how many times it did one good.
     pub joined: (u32, u32),
+    /// How many places stay empty because a car, a crate or the like stands there.
+    pub taken: usize,
 }
 
 /// The lawns that people meet on.
@@ -180,6 +190,18 @@ fn doing(look: &Appearance, does: StandIn) -> Appearance {
     look
 }
 
+/// Which of these places something stands on, or so near that nobody could stretch there.
+fn taken_by(stand: &[Hull], places: &[Geodetic]) -> BTreeSet<usize> {
+    let is_taken = |at: Geodetic| {
+        let up_m = |it: &Hull| (it.place.height_m - at.height_m).abs();
+        (stand.iter()).any(|it| up_m(it) < LEVEL_WITHIN_M && it.off_m(at) < KEEPS_OFF_M)
+    };
+    (places.iter().enumerate())
+        .filter(|(_, at)| is_taken(**at))
+        .map(|(place, _)| place)
+        .collect()
+}
+
 impl Group {
     fn vanish(self, world: &mut World) {
         let people = self.people.into_values().map(|one| one.entity);
@@ -223,6 +245,7 @@ impl PlayServer {
 
     fn is_free_mat(&self, key: Key, group: &Group, place: usize) -> bool {
         !group.people.contains_key(&place)
+            && !group.taken.contains(&place)
             && !self.players.values().any(|player| {
                 (player.at_play).is_some_and(
                     |play| matches!(play.on, On::Mat(of, at, _) if (of, at) == (key, place)),
@@ -352,8 +375,9 @@ impl PlayServer {
         });
         let groups = groups.collect();
         let does = out.values().map(|group| group.leader.does).collect();
+        let taken = out.values().map(|group| group.taken.len()).sum();
         let watch = &mut self.exercise.watch;
-        (watch.groups, watch.does) = (groups, does);
+        (watch.groups, watch.does, watch.taken) = (groups, does, taken);
         context.world.insert_resource(watch.clone());
     }
 
@@ -420,7 +444,7 @@ impl PlayServer {
     }
 
     /// Learns of the lawns in the tiles that are here.
-    fn settle_lawns(&mut self) {
+    pub(super) fn settle_lawns(&mut self) {
         let here: BTreeSet<TileId> = self.ground.built_tiles().map(|tile| tile.id).collect();
         if here == self.exercise.settled {
             return;
@@ -433,6 +457,17 @@ impl PlayServer {
             }
         }
         self.exercise.settled = here;
+    }
+
+    /// Whether a place is within `room_m` metres of where people meet on a lawn at `now_s`, in
+    /// seconds of the world.
+    pub(super) fn is_met_on(&self, place: Geodetic, room_m: f64, now_s: f64) -> bool {
+        let hour = self.local_hours(now_s).rem_euclid(24.0);
+        self.exercise.rules.meeting_at(hour).is_some()
+            && self.exercise.all.values().any(|lawn| {
+                let to = LocalFrame::at(place).to_local(on_lawn(lawn, (0.0, 0.0), 0.0).to_ecef());
+                to.x.hypot(to.z) < MEETS_IN_M + room_m
+            })
     }
 
     /// Has people meet on the lawns near players, and go home.
@@ -467,6 +502,7 @@ impl PlayServer {
             }
         }
         let Some(meeting) = meeting else { return };
+        let mut in_the_way: Option<Vec<Hull>> = None;
         let seed = self.config.weather_seed ^ EXERCISE_SALT;
         let wanted: Vec<(Key, Lawn)> = (self.exercise.all.iter())
             .filter(|(key, _)| !self.exercise.out.contains_key(key))
@@ -487,7 +523,10 @@ impl PlayServer {
                 continue;
             }
             let number = SeededRng::new(number).fork(day).next_u64();
-            if let Some(group) = self.gathers((lawn, meeting), (number, come), context.world) {
+            let stand =
+                in_the_way.get_or_insert_with(|| self.what_stands_about(&*context.ports.physics));
+            let gathered = self.gathers((lawn, meeting), (number, come), stand, context.world);
+            if let Some(group) = gathered {
                 let at = group.middle();
                 let what = match meeting {
                     Meeting::Yoga => "do yoga",
@@ -508,11 +547,23 @@ impl PlayServer {
         }
     }
 
+    /// The cars and the loose things there are, by the ground each takes up.
+    fn what_stands_about(&self, physics: &dyn PhysicsPort) -> Vec<Hull> {
+        let loose = self.props.iter().filter_map(|prop| {
+            let at = physics.body_state(prop.body).ok()?.transform.translation;
+            let half_m = f64::from(prop.size_m.x.max(prop.size_m.z)) * 0.5;
+            Some(Hull::of_a_thing(Geodetic::from_ecef(at), half_m))
+        });
+        let cars = self.all_hulls().into_iter().map(|(_, hull)| hull);
+        cars.chain(loose).collect()
+    }
+
     /// Has so many people come to a lawn, if it is level enough.
     fn gathers(
         &self,
         (lawn, meeting): (Lawn, Meeting),
         (number, come): (u64, usize),
+        stand: &[Hull],
         world: &mut World,
     ) -> Option<Group> {
         let ground_m = self.lawn_m(on_lawn(&lawn, (0.0, 0.0), lawn.ground_m))?;
@@ -526,6 +577,11 @@ impl PlayServer {
                 is_level.then_some(Geodetic { height_m, ..at })
             })
             .collect::<Option<_>>()?;
+        let taken = taken_by(stand, &spots);
+        // Nobody leads from under a car, and two or three are no class.
+        if taken.contains(&PLACES) || taken.len() > PLACES - FEWEST_PLACES {
+            return None;
+        }
         let size = self.person_size();
         let mut mats = Vec::new();
         let mut rng = SeededRng::new(number);
@@ -552,8 +608,9 @@ impl PlayServer {
         for index in (1..PLACES).rev() {
             order.swap(index, drawn.index(index + 1));
         }
+        order.retain(|place| !taken.contains(place));
         // There is always room for some players.
-        let come = come.min(PLACES - 2);
+        let come = come.min(order.len().saturating_sub(2));
         let mut people = BTreeMap::new();
         for place in order.iter().take(come) {
             if let Some(at) = places.get(*place) {
@@ -561,8 +618,11 @@ impl PlayServer {
                 people.insert(*place, someone(*at, lawn.heading_rad, late_s, world));
             }
         }
-        for at in &spots {
+        for (place, at) in spots.iter().enumerate() {
             let color = MATS[drawn.index(MATS.len())];
+            if taken.contains(&place) {
+                continue;
+            }
             let lies = Geodetic {
                 height_m: at.height_m + MAT_UP_M - f64::from(MAT_M.y) * 0.5,
                 ..*at
@@ -581,7 +641,26 @@ impl PlayServer {
             ground_m,
             leader,
             people,
+            taken,
             mats,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crate_takes_the_places_beside_it_and_no_others() {
+        let frame = LocalFrame::at(Geodetic::from_degrees(34.0, -118.5, 20.0));
+        let at = |east_m: f64, up_m: f64| {
+            Geodetic::from_ecef(frame.to_world(DVec3::new(east_m, up_m, 0.0)))
+        };
+        let places = [at(0.0, 0.0), at(2.0, 0.0), at(5.0, 0.0)];
+        let a_crate = Hull::of_a_thing(at(1.0, 0.4), 0.4);
+        assert_eq!(taken_by(&[a_crate], &places), BTreeSet::from([0, 1]));
+        // One on the roof beside the lawn takes none.
+        assert!(taken_by(&[Hull::of_a_thing(at(1.0, 4.0), 0.4)], &places).is_empty());
     }
 }

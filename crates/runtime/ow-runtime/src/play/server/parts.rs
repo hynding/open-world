@@ -268,6 +268,8 @@ impl PlayServer {
         let price = self
             .crafts
             .get(index)
+            // The fire would undo what was paid for.
+            .filter(|unit| !self.is_craft_alight(unit))
             .and_then(|unit| self.craft_mending_cents(unit));
         let (Some(price), Some(player), Some(unit)) = (
             price,
@@ -280,6 +282,8 @@ impl PlayServer {
             return;
         }
         unit.mend();
+        unit.repaint(context.world);
+        self.car_fires.closes_tank(unit.net_id);
         if let Craft::Plane { make, rigging, .. } = &unit.craft {
             let shown = rigging::shown(rigging, *make);
             rigging::show(context.world, unit.entity, shown);

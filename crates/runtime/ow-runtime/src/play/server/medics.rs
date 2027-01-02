@@ -426,9 +426,12 @@ impl PlayServer {
                                 apart(car.place, call.place).0
                             ),
                         );
-                        let radius_m = self.cordons.rules.ambulance_radius_m;
-                        if radius_m > 0.0 && self.town.is_in_a_street(call.place) {
-                            self.close_off(number, (call.place, radius_m), context);
+                        let tape = self.cordons.rules;
+                        let is_in_street = self
+                            .traffic
+                            .is_beside_lane(call.place, tape.aid_from_lane_m.max(0.0));
+                        if tape.aid_radius_m > 0.0 && is_in_street {
+                            self.close_off(number, (call.place, tape.aid_radius_m), context);
                         }
                         call.stage = Stage::Out {
                             ambulance: number,
@@ -509,6 +512,7 @@ impl PlayServer {
                     *treated_s += dt;
                     if *treated_s >= treats_s {
                         *done = true;
+                        self.open_up(number, context);
                         self.medics.watch.helped += 1;
                         better(self, context);
                         context.ports.telemetry.log(

@@ -25,11 +25,13 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 24;
+pub const SAVE_FORMAT_VERSION: u32 = 25;
 /// The first version that says which bridges are down.
 const BRIDGES_SINCE: u32 = 24;
 /// The first version that says what is stolen and what lies in the boots of cars.
 const STOWED_SINCE: u32 = 24;
+/// The first version that says what was noted in the missions somebody has been through.
+const NOTES_SINCE: u32 = 25;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -444,7 +446,8 @@ impl SaveGame {
             }
         }
         let missions = if version >= 11 {
-            read_missions(&mut from)?.ok_or(SaveError::BadValue("a mission that cannot be"))?
+            read_missions(&mut from, version >= NOTES_SINCE)?
+                .ok_or(SaveError::BadValue("a mission that cannot be"))?
         } else {
             KeptMissions::default()
         };
@@ -461,8 +464,8 @@ impl SaveGame {
         if version >= 13 {
             is_a_servers = from.bool()?;
             bearing = read_bearing(&mut from)?.ok_or(SaveError::BadValue("hurt that cannot be"))?;
-            players =
-                read_players(&mut from)?.ok_or(SaveError::BadValue("a player who cannot be"))?;
+            players = read_players(&mut from, version >= NOTES_SINCE)?
+                .ok_or(SaveError::BadValue("a player who cannot be"))?;
             let kept = if version >= 16 {
                 read_pets(&mut from)?
             } else {
@@ -990,6 +993,8 @@ mod tests {
         let mut before = save.clone();
         before.faults.clear();
         before.bridges.clear();
+        // Nor of what was noted in missions that are over: see the tests of those.
+        before.players[0].missions.done.clear();
         let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - FAULTS_BYTES - GARDEN_BYTES);
         bytes[4..8].copy_from_slice(&19_u32.to_le_bytes());

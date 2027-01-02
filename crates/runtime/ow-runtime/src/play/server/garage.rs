@@ -296,7 +296,9 @@ impl PlayServer {
     pub(super) fn can_fill_craft_up(&self, unit: &CraftUnit) -> bool {
         let rules = &self.garage.fuel;
         let is_full = unit.tank_l(rules).is_none() || unit.fuel >= FULL_ENOUGH;
-        if is_full || !self.has_power_at(unit.place) {
+        // What a fire took the tank of is mended first.
+        let is_burnt = unit.painted.is_some() || self.is_craft_alight(unit);
+        if is_full || is_burnt || !self.has_power_at(unit.place) {
             return false;
         }
         let flies = matches!(unit.craft, Craft::Plane { .. } | Craft::Helicopter { .. });

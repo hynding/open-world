@@ -304,7 +304,7 @@ pub(crate) fn bunch_of_radishes(it: &mut Solid, color: Color) {
     settle(it);
 }
 
-/// Tall tins of a drink with a lightning flash.
+/// Tall tins of an energy drink.
 pub(crate) fn energy_drinks(it: &mut Solid, color: Color) {
     for (x, z, _) in each(3, 2) {
         let (x, z) = (x * 0.062, z * 0.062);

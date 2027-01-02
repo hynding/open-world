@@ -459,8 +459,8 @@ impl KelpLayer {
                 ..plant.foot
             };
             let (east_m, north_m) = sea_map(top);
-            let lift_m =
-                |east: f64, south: f64| ocean.height_m(east_m + east, north_m - south, sea.seconds);
+            let round = ocean.round(east_m, north_m, sea.seconds);
+            let lift_m = |east: f64, south: f64| round.height_m(east, -south);
             let at = frame.to_local(top.to_ecef()).as_vec3();
             let is_near = f64::from(at.x.hypot(at.z)) < FLOATING_WITHIN_M;
             push_mat(&mut mesh, at, plant.seed, (is_near, toward_rad), &lift_m);
