@@ -734,6 +734,90 @@ pub enum Recipe {
     HullSinks,
     /// The bell in a cockpit that warns of fire.
     FireWarning,
+    /// A fire engine's ladder that turns on its table: a pump that whines and a gear.
+    LadderTurns,
+    /// The sections of a ladder that run out of each other or back in.
+    LadderSlides,
+    /// The pawls of a ladder that drop onto a rung.
+    LadderLocks,
+    /// A boot on a hollow rung of alloy.
+    LadderRung,
+    /// Somebody on a ladder who talks another down, one foot after the other.
+    EasyNow,
+    /// A breath let go, and thanks.
+    Relieved,
+    /// The count before a football is snapped.
+    SnapCount,
+    /// A football that leaves a hand and spins off.
+    PassThrown,
+    /// A football between two hands.
+    HandsCatch,
+    /// Two hands on a back, and shoes that tear at grass.
+    TwoHandsTouch,
+    /// Praise across a lawn.
+    NiceOne,
+    /// Hundreds of running shoes on a street.
+    ManyFeet,
+    /// People along a kerb who clap.
+    Clapping,
+    /// A paper cup taken off a table, crushed and dropped.
+    CupTaken,
+    /// Somebody with a microphone at the line of a race.
+    RaceVoice,
+    /// The mat at the line of a race that reads a runner's chip.
+    MatBeeps,
+    /// A medal hung round a neck.
+    MedalHangs,
+    /// Slow words with open hands.
+    CalmWords,
+    /// A breath let go by somebody who lets it be.
+    Sighs,
+    /// A small can that sprays.
+    SprayCan,
+    /// Somebody who coughs and catches their breath.
+    Coughs,
+    /// Handcuffs that run in over their teeth, one and the other.
+    CuffsClose,
+    /// Handcuffs that a key opens.
+    CuffsOpen,
+    /// A bow that is let go.
+    BowString,
+    /// The bands of a sling that snap back.
+    BandSnaps,
+    /// A puff of gas behind a ball of paint.
+    MarkerPops,
+    /// A charge that throws out a net.
+    NetFlies,
+    /// An arrow that goes in, and shakes.
+    ArrowSticks,
+    /// A shot through a fence of boards.
+    ThroughBoards,
+    /// A shot through a hedge.
+    ThroughLeaves,
+    /// A shot through the thin steel of a car.
+    ThroughSteel,
+    /// The doors of a bus.
+    BusDoors,
+    /// The bell over a bus driver.
+    StopBell,
+    /// The reader beside a bus driver that takes a fare.
+    FareTaken,
+    /// A bus that says where it stops next.
+    NextStop,
+    /// What is tied to a vehicle and knocks.
+    LoadRattles,
+    /// Straps over a load that hum in the wind.
+    StrapsHum,
+    /// An empty box of steel as large as a room that goes over.
+    HollowBoom,
+    /// A block of stone or concrete that goes over.
+    StoneFalls,
+    /// A frame of tubes, or a metal table, that clatters down.
+    FrameFalls,
+    /// A timed try that wins a medal.
+    MedalWon,
+    /// A timed try that ends without one.
+    TryIsOver,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -1122,6 +1206,48 @@ impl Recipe {
             CallEnds,
             HullSinks,
             FireWarning,
+            LadderTurns,
+            LadderSlides,
+            LadderLocks,
+            LadderRung,
+            EasyNow,
+            Relieved,
+            SnapCount,
+            PassThrown,
+            HandsCatch,
+            TwoHandsTouch,
+            NiceOne,
+            ManyFeet,
+            Clapping,
+            CupTaken,
+            RaceVoice,
+            MatBeeps,
+            MedalHangs,
+            CalmWords,
+            Sighs,
+            SprayCan,
+            Coughs,
+            CuffsClose,
+            CuffsOpen,
+            BowString,
+            BandSnaps,
+            MarkerPops,
+            NetFlies,
+            ArrowSticks,
+            ThroughBoards,
+            ThroughLeaves,
+            ThroughSteel,
+            BusDoors,
+            StopBell,
+            FareTaken,
+            NextStop,
+            LoadRattles,
+            StrapsHum,
+            HollowBoom,
+            StoneFalls,
+            FrameFalls,
+            MedalWon,
+            TryIsOver,
             Tick,
             Open,
             Coins,
@@ -1253,6 +1379,10 @@ impl Recipe {
                 | Breaths
                 | JumpFeet
                 | TyreSqueal
+                | ManyFeet
+                | Clapping
+                | LoadRattles
+                | StrapsHum
         )
     }
 
@@ -1626,6 +1756,48 @@ impl Recipe {
             CallEnds => 62.0,
             HullSinks => 80.0,
             FireWarning => 88.0,
+            LadderTurns => 82.0,
+            LadderSlides => 84.0,
+            LadderLocks => 88.0,
+            LadderRung => 69.0,
+            EasyNow => 72.0,
+            Relieved => 66.0,
+            SnapCount => 86.0,
+            PassThrown => 67.0,
+            HandsCatch => 70.0,
+            TwoHandsTouch => 71.0,
+            NiceOne => 78.0,
+            ManyFeet => 74.0,
+            Clapping => 78.0,
+            CupTaken => 67.0,
+            RaceVoice => 92.0,
+            MatBeeps => 72.0,
+            MedalHangs => 62.0,
+            CalmWords => 70.0,
+            Sighs => 64.0,
+            SprayCan => 72.0,
+            Coughs => 78.0,
+            CuffsClose => 70.0,
+            CuffsOpen => 64.0,
+            BowString => 78.0,
+            BandSnaps => 74.0,
+            MarkerPops => 92.0,
+            NetFlies => 94.0,
+            ArrowSticks => 78.0,
+            ThroughBoards => 90.0,
+            ThroughLeaves => 72.0,
+            ThroughSteel => 96.0,
+            BusDoors => 78.0,
+            StopBell => 70.0,
+            FareTaken => 66.0,
+            NextStop => 72.0,
+            LoadRattles => 74.0,
+            StrapsHum => 76.0,
+            HollowBoom => 100.0,
+            StoneFalls => 86.0,
+            FrameFalls => 84.0,
+            MedalWon => 64.0,
+            TryIsOver => 60.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -2145,6 +2317,48 @@ impl Recipe {
             CallEnds => like((0.8, 1.3), (230.0, 780.0), (0.0, 0.3)),
             HullSinks => like((1.0, 1.8), (170.0, 580.0), (0.0, 0.3)),
             FireWarning => like((0.9, 1.6), (900.0, 3_000.0), (0.0, 0.3)),
+            LadderTurns => like((1.1, 1.3), (200.0, 900.0), (0.0, 0.3)),
+            LadderSlides => like((1.1, 1.3), (350.0, 1_800.0), (0.0, 0.5)),
+            LadderLocks => like((0.9, 1.3), (200.0, 900.0), (0.0, 0.5)),
+            LadderRung => like((0.2, 0.5), (300.0, 1_200.0), (0.0, 0.5)),
+            EasyNow => like((2.2, 2.9), (200.0, 1_200.0), (0.0, 0.3)),
+            Relieved => like((1.4, 2.0), (300.0, 2_000.0), (0.0, 0.6)),
+            SnapCount => like((1.3, 1.9), (300.0, 1_400.0), (0.0, 0.4)),
+            PassThrown => like((0.4, 0.7), (500.0, 2_200.0), (0.05, 0.7)),
+            HandsCatch => like((0.3, 0.6), (300.0, 1_600.0), (0.0, 0.6)),
+            TwoHandsTouch => like((0.4, 0.8), (300.0, 2_000.0), (0.05, 0.7)),
+            NiceOne => like((0.9, 1.4), (350.0, 1_400.0), (0.0, 0.3)),
+            ManyFeet => like((3.5, 4.5), (400.0, 1_800.0), (0.05, 0.7)),
+            Clapping => like((4.0, 6.0), (800.0, 2_500.0), (0.05, 0.7)),
+            CupTaken => like((0.7, 1.2), (700.0, 3_500.0), (0.0, 0.7)),
+            RaceVoice => like((2.6, 3.6), (500.0, 1_800.0), (0.0, 0.4)),
+            MatBeeps => like((0.1, 0.2), (2_300.0, 3_300.0), (0.0, 0.2)),
+            MedalHangs => like((1.1, 1.7), (1_500.0, 4_000.0), (0.0, 0.4)),
+            CalmWords => like((2.2, 2.9), (180.0, 1_200.0), (0.0, 0.3)),
+            Sighs => like((1.1, 1.7), (250.0, 1_700.0), (0.0, 0.6)),
+            SprayCan => like((0.5, 0.8), (2_500.0, 7_000.0), (0.2, 0.9)),
+            Coughs => like((1.4, 2.1), (400.0, 1_700.0), (0.0, 0.5)),
+            CuffsClose => like((1.0, 1.6), (1_500.0, 5_000.0), (0.0, 0.5)),
+            CuffsOpen => like((0.7, 1.3), (1_400.0, 5_000.0), (0.0, 0.5)),
+            BowString => like((0.3, 0.6), (200.0, 1_600.0), (0.0, 0.5)),
+            BandSnaps => like((0.15, 0.4), (500.0, 2_800.0), (0.0, 0.7)),
+            MarkerPops => like((0.15, 0.4), (350.0, 1_800.0), (0.0, 0.7)),
+            NetFlies => like((0.5, 1.0), (200.0, 1_500.0), (0.0, 0.7)),
+            ArrowSticks => like((0.3, 0.8), (150.0, 1_200.0), (0.0, 0.6)),
+            ThroughBoards => like((0.4, 0.8), (500.0, 2_600.0), (0.0, 0.7)),
+            ThroughLeaves => like((0.6, 1.2), (1_800.0, 5_000.0), (0.1, 0.9)),
+            ThroughSteel => like((0.5, 1.0), (500.0, 2_800.0), (0.0, 0.6)),
+            BusDoors => like((1.2, 1.8), (500.0, 3_500.0), (0.05, 0.8)),
+            StopBell => like((0.8, 1.4), (1_200.0, 2_200.0), (0.0, 0.2)),
+            FareTaken => like((0.2, 0.5), (1_100.0, 2_500.0), (0.0, 0.2)),
+            NextStop => like((2.5, 3.4), (350.0, 1_500.0), (0.0, 0.3)),
+            LoadRattles => like((3.5, 4.5), (400.0, 2_500.0), (0.0, 0.6)),
+            StrapsHum => like((3.5, 4.5), (300.0, 1_400.0), (0.0, 0.6)),
+            HollowBoom => like((2.0, 3.0), (100.0, 700.0), (0.0, 0.5)),
+            StoneFalls => like((1.0, 1.8), (150.0, 1_200.0), (0.0, 0.6)),
+            FrameFalls => like((1.2, 2.0), (400.0, 2_200.0), (0.0, 0.5)),
+            MedalWon => like((1.2, 1.9), (500.0, 1_700.0), (0.0, 0.2)),
+            TryIsOver => like((0.6, 1.1), (200.0, 700.0), (0.0, 0.2)),
             Clucks => like((5.0, 10.0), (450.0, 1_800.0), (0.0, 0.4)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -2236,6 +2450,34 @@ impl Recipe {
             PhoneRings => "a phone ringing",
             HullSinks => "a boat going down",
             FireWarning => "a fire warning",
+            LadderTurns => "a ladder turning",
+            LadderSlides => "a ladder running out",
+            LadderLocks => "a ladder locking",
+            LadderRung => "steps on a fire ladder",
+            EasyNow => "somebody is talked down a ladder",
+            Relieved => "somebody is safe and breathes out",
+            SnapCount => "a quarterback's count",
+            NiceOne => "praise for a good catch",
+            ManyFeet => "many feet running",
+            Clapping => "people clapping",
+            RaceVoice => "a voice from loudspeakers",
+            CalmWords => "calming words",
+            SprayCan => "a hiss of spray",
+            Coughs => "coughing",
+            CuffsClose => "handcuffs closing",
+            CuffsOpen => "handcuffs opening",
+            MarkerPops => "a paint marker",
+            NetFlies => "a net thrown",
+            ThroughBoards => "boards holed",
+            ThroughSteel => "a car holed",
+            BusDoors => "bus doors",
+            StopBell => "the bell on a bus",
+            NextStop => "the next stop is announced",
+            LoadRattles => "a load rattling",
+            StrapsHum => "straps humming in the wind",
+            HollowBoom => "a large box of steel booming",
+            StoneFalls => "stone falling over",
+            FrameFalls => "a metal frame clattering down",
             Beep => "beep",
             Punch => "a blow",
             Broken(Material::Glass) => "glass breaking",

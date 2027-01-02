@@ -16,6 +16,7 @@ mod filmed;
 mod gatherings;
 mod handling;
 mod lawns;
+mod loads;
 mod machines;
 mod mixer;
 mod others;
@@ -62,7 +63,18 @@ const GO_ON: &[NoiseKind] = &[
     NoiseKind::Washes,
     NoiseKind::HullSinks,
     NoiseKind::FireWarning,
+    NoiseKind::LadderTurns,
+    NoiseKind::LadderSlides,
 ];
+/// What sounds in a bus or a tram for those who ride it: it goes with them. How near them it
+/// begins, in metres, and how much is left of it under a ceiling two metres off, in decibels.
+const ABOARD: &[NoiseKind] = &[
+    NoiseKind::FareTaken,
+    NoiseKind::NextStop,
+    NoiseKind::StopBell,
+];
+const ABOARD_WITHIN_M: f64 = 9.0;
+const ABOARD_DB: f32 = -2.0;
 
 /// How much louder it is to put down a building than something small, in decibels, and how fast
 /// the sound of it is played.
@@ -284,7 +296,9 @@ impl WorldSound {
             self.outings.sound(scene, has_music, &mut self.mixer);
             self.camps.sound(scene, &mut self.mixer);
             self.evenings.sound(scene, &mut self.mixer);
-            self.gatherings.sound(scene, &mut self.mixer);
+            self.gatherings
+                .sound(scene, self.others.running(), &mut self.mixer);
+            loads::sound(scene, self.others.cars(), &mut self.mixer);
             self.troubles.sound(scene, &mut self.mixer);
             self.handling.sound(scene, &mut self.mixer);
             lawns::sound(scene, &mut self.mixer);
@@ -360,6 +374,10 @@ impl WorldSound {
             if is_own && scene.film.is_none() {
                 continue;
             }
+            let is_aboard = scene.status.activity == PlayerActivity::OnBus
+                && scene.film.is_none()
+                && away_m < ABOARD_WITHIN_M
+                && ABOARD.contains(&noise.kind);
             let has_voice = noise.kind.is_spoken() || noise.kind == NoiseKind::Gasp;
             let voice = if has_voice {
                 talk::voice_at(scene, noise.at)
@@ -367,8 +385,13 @@ impl WorldSound {
                 1.0
             };
             for voicing in noise.voicings() {
-                let mut sounding = Sounding::at(voicing.recipe, noise.at);
-                sounding.level_db = voicing.level_db;
+                let mut sounding = if is_aboard {
+                    Sounding::here(voicing.recipe)
+                } else {
+                    Sounding::at(voicing.recipe, noise.at)
+                };
+                let aboard_db = if is_aboard { ABOARD_DB } else { 0.0 };
+                sounding.level_db = voicing.level_db + aboard_db;
                 sounding.pitch = voicing.pitch * voice;
                 if GO_ON.contains(&noise.kind) {
                     // Each goes on where the one before ends.

@@ -7,6 +7,7 @@
 use super::apart::stand_at;
 use super::climb::goes_at_it;
 use super::equipment::from_bag;
+use super::sound::heard_in;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
@@ -14,6 +15,7 @@ use crate::play::DamageWatch;
 use ow_built::{FittingKind, OutdoorKind};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{Driving, OnFoot};
+use ow_sound::NoiseKind;
 
 /// What stands where, in metres east and north of the start. The first is on the way of the car.
 const BEFORE_CAR_AT_M: (f64, f64) = (3.5, 70.0);
@@ -25,6 +27,8 @@ const BEFORE_M: f64 = 0.8;
 /// How long somebody runs at the tower, and the car at the other one, in seconds.
 const RUNS_S: f64 = 4.0;
 const DRIVES_S: f64 = 30.0;
+/// How long the piano takes to come down at most, in seconds.
+const FALLS_S: f64 = 3.0;
 /// How often the piano is struck at most.
 const MOST_BLOWS: u32 = 6;
 
@@ -151,6 +155,11 @@ pub fn check_large_things(
         blows += 1;
     }
     expect(blows > 1, || "one blow was enough for a piano".to_owned())?;
+    if is_solid {
+        // It comes down on the ground, and is heard as furniture that goes over.
+        session.run("hearing it come down", FALLS_S)?;
+        heard_in(&session, &[NoiseKind::GoesOver])?;
+    }
 
     let mut driving = start()?;
     walk_to(&mut driving, "walking to the car", (3.5, 7.0), 2.6, 20.0)?;

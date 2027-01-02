@@ -1,11 +1,13 @@
 //! The headless check of buses: someone waits at a bus stop, gets on the bus
 //! that pulls up there, rides it to the next stop and gets off.
 
+use super::sound::heard_in;
 use super::{BUS_ROAD_EAST_M, BUS_ROAD_WIDTH_M, BUS_STOPS_NORTH_M, Coast, Session, expect};
 use crate::play::server::{RiderWatch, TrafficWatch};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{OnBus, OnFoot};
+use ow_sound::NoiseKind;
 use ow_traffic::BusLine;
 
 /// The longest a bus may be in coming, in seconds: it may have just left, and
@@ -116,6 +118,14 @@ pub fn check_bus(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<BusReport
         watched_s += 1.0;
         riders = riding(&session);
     }
+    heard_in(
+        &session,
+        &[
+            NoiseKind::BusDoors,
+            NoiseKind::FareTaken,
+            NoiseKind::StopBell,
+        ],
+    )?;
     let watch = traffic(&session);
     let report = BusReport {
         rode_m: off.distance_m(&on),

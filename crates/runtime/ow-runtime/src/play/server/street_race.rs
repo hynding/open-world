@@ -23,7 +23,7 @@ use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, PrimitiveShape, StandIn};
-use ow_sound::NoiseKind;
+use ow_sound::{Noise, NoiseKind};
 use std::collections::BTreeMap;
 use std::f64::consts::PI;
 
@@ -79,6 +79,12 @@ const TOLD_FOR_S: f64 = 8.0;
 const WAITED_FOR_S: f64 = 5_400.0;
 /// How often people call out at the line, in seconds.
 const CHEER_EVERY_S: f64 = 14.0;
+/// The same for the voice from the loudspeakers, in seconds.
+const SPEAKS_EVERY_S: f64 = 23.0;
+/// Of so many runners one takes a cup of water off each table, and how long it takes to hang a
+/// medal round a neck, in ticks.
+const THIRSTY_ONE_IN: i64 = 3;
+const MEDAL_TICKS: u64 = 75;
 /// The share of a race that has set out while the clock stands still.
 const STILL_SHARE: f64 = 0.35;
 /// The first number under which streets are closed, and how many numbers each street has.
@@ -180,6 +186,8 @@ struct Closed {
     tiles: usize,
     runners: BTreeMap<i64, Figure>,
     cheers_in_s: f64,
+    /// How long it is until the voice at the line speaks again, in seconds.
+    speaks_in_s: f64,
     /// Whether the first had set out when it was last looked.
     has_begun: bool,
 }
@@ -188,6 +196,15 @@ impl Closed {
     /// How far it is from the line to the turn and back, in metres.
     fn long_m(&self) -> f64 {
         2.0 * (self.route.long_m() - self.line_m) + PI * LANE_M
+    }
+
+    /// How far somebody has run from the line who passes a table with water, on the way out and on
+    /// the way back, in metres.
+    fn cups_m(&self) -> Vec<f64> {
+        let round_m = 2.0 * self.route.long_m() + PI * LANE_M;
+        tables_m(self.route.long_m())
+            .flat_map(|at_m| [at_m - self.line_m, round_m - at_m - self.line_m])
+            .collect()
     }
 
     /// Where somebody is who has run so far from the line, in metres, below 0 before it, and so
@@ -406,6 +423,7 @@ impl PlayServer {
                 tiles: 0,
                 runners: BTreeMap::new(),
                 cheers_in_s: 0.0,
+                speaks_in_s: 0.0,
                 has_begun: true,
             };
             closed.puts = places_beside(&closed);
@@ -638,21 +656,41 @@ impl PlayServer {
         for closed in &mut self.street_race.now {
             let long = (closed.long_m(), closed.line_m);
             let mut runners = std::mem::take(&mut closed.runners);
+            let cups_m = closed.cups_m();
+            let is_near = !closed.runners.is_empty() || !runners.is_empty();
             runners.retain(|who, figure| {
                 let at_s = rules.sets_out_s(*who);
                 let pace = rules.pace_m_s(*who, Self::share_at(times, at_s));
-                let Some(gone_m) = gone_m(&rules, seconds - at_s, pace, long) else {
+                let Some(in_m) = gone_m(&rules, seconds - at_s, pace, long) else {
                     context.world.despawn(figure.entity);
                     return false;
                 };
-                let (at, heading_rad) = closed.place(gone_m, aside_m(*who));
+                let (at, heading_rad) = closed.place(in_m, aside_m(*who));
                 figure.goes(at, heading_rad, &self.ground, context.world);
                 places.push(figure.place);
+                let Some(was_m) = gone_m(&rules, seconds - dt - at_s, pace, long) else {
+                    return true;
+                };
+                let has_passed = |mark_m: &f64| (was_m..in_m).contains(mark_m);
+                let feet = figure.place.to_ecef();
+                // The mat at the line reads whoever sets out or comes home.
+                if [0.0, long.0].iter().any(has_passed) {
+                    self.noise.make(NoiseKind::MatBeeps, feet, 0.0);
+                }
+                let is_thirsty = who.rem_euclid(THIRSTY_ONE_IN) == 0;
+                if is_thirsty && cups_m.iter().any(has_passed) {
+                    self.noise.make(NoiseKind::CupTaken, feet, 0.0);
+                }
                 true
             });
             closed.runners = runners;
             let has_begun = times.first_s <= seconds;
             let line = closed.place(0.0, -LANE_M).0.to_ecef();
+            closed.speaks_in_s -= dt;
+            if is_near && closed.speaks_in_s <= 0.0 {
+                closed.speaks_in_s = SPEAKS_EVERY_S;
+                self.noise.make(NoiseKind::RaceVoice, line, 0.0);
+            }
             if has_begun && !closed.has_begun {
                 self.noise.make(NoiseKind::AirHorn, line, 0.0);
                 closed.cheers_in_s = 0.0;
@@ -775,6 +813,8 @@ impl PlayServer {
         self.street_race.entrants.insert(peer, entrant);
         self.street_race.watch.started += 1;
         if let Some(player) = self.players.get_mut(&peer) {
+            let feet = player.place.to_ecef();
+            self.noise.make(NoiseKind::MatBeeps, feet, 0.0);
             let said = "Go! Down the street to the turn, and back on the other side.";
             player.said = Some((said.to_owned(), seconds + TOLD_FOR_S));
         }
@@ -824,6 +864,14 @@ impl PlayServer {
                     told.push_str(" Well run!");
                 }
                 told.push_str(" Here is your medal.");
+                let feet = player.place.to_ecef();
+                self.noise.make(NoiseKind::MatBeeps, feet, 0.0);
+                let medal = Noise {
+                    kind: NoiseKind::MedalHangs,
+                    at: feet,
+                    energy_j: 0.0,
+                };
+                self.noise.make_later(medal, MEDAL_TICKS);
                 let money = &mut player.inventory.money_cents;
                 *money = money.saturating_add(result.cents);
                 context.ports.telemetry.log(
@@ -867,6 +915,12 @@ fn prop_there(
     (spawn_replicated(world, place, look).0, size)
 }
 
+/// How far along a street that is so long the tables with water stand, in metres.
+fn tables_m(long_m: f64) -> impl Iterator<Item = f64> {
+    let tables = (long_m / TABLE_EVERY_M).ceil().max(1.0);
+    (0..tables as u32).map(move |table| long_m * (f64::from(table) + 0.55) / tables)
+}
+
 /// What may stand along a street: the arch, tables with water, and those who watch.
 fn places_beside(closed: &Closed) -> Vec<(Put, Geodetic, f64, Option<Stands>)> {
     let route = &closed.route;
@@ -879,9 +933,8 @@ fn places_beside(closed: &Closed) -> Vec<(Put, Geodetic, f64, Option<Stands>)> {
     };
     let (line, way_rad) = at(closed.line_m, 0.0);
     let mut puts = vec![(Put::Arch, line, way_rad, None)];
-    let tables = (long_m / TABLE_EVERY_M).ceil().max(1.0);
-    for table in 0..tables as u32 {
-        let (table, way_rad) = at(long_m * (f64::from(table) + 0.55) / tables, 0.0);
+    for along_m in tables_m(long_m) {
+        let (table, way_rad) = at(along_m, 0.0);
         puts.push((Put::Table, table, way_rad + PI * 0.5, None));
     }
     let watch_m = closed.half_wide_m + WATCHERS_ASIDE_M;

@@ -1,6 +1,7 @@
 //! Everyone and everything else that moves: traffic, craft, animals,
 //! people, rides.
 
+use super::loads::Carrier;
 use super::machines::Machines;
 use super::mixer::{Mixer, Sounding};
 use super::outings::{chute, in_boughs, leans_rad};
@@ -48,6 +49,10 @@ const TAXIES_M_S: f64 = 4.0;
 const ROCKS_M_S: f64 = 1.5;
 /// What goes faster than this in a film is not only settling, in metres per second.
 const MOVES_FROM_M_S: f64 = 1.0;
+/// Those who run and cars that carry something are listened for as near as this, in metres, and
+/// somebody runs who goes faster than this, in metres per second.
+const LISTENED_TO_M: f64 = 70.0;
+const RUNS_FROM_M_S: f64 = 2.0;
 /// A driver changes up at these speeds, in metres per second.
 const GEARS_M_S: [f32; 6] = [0.0, 5.0, 10.0, 16.0, 23.0, 40.0];
 /// How fast an engine turns at rest, just after a change up and just before
@@ -292,6 +297,9 @@ pub(super) struct Others {
     frame: u64,
     /// The people who stand or sit, and where.
     standing: Vec<(NetId, DVec3)>,
+    /// Where those are who run, in Earth-centred metres, and the cars that go.
+    running: Vec<DVec3>,
+    cars: Vec<Carrier>,
     /// The time everyone shares at the frame before, in seconds.
     before_s: Option<f64>,
     machines: Machines,
@@ -370,6 +378,16 @@ pub(super) fn slide(underfoot: Underfoot, speed_m_s: f32) -> Sounding {
 }
 
 impl Others {
+    /// Where those are who ran near by in the last frame, in Earth-centred metres.
+    pub(super) fn running(&self) -> &[DVec3] {
+        &self.running
+    }
+
+    /// The cars that go by, in the last frame.
+    pub(super) fn cars(&self) -> &[Carrier] {
+        &self.cars
+    }
+
     /// The people who stood or sat somewhere near in the last frame.
     pub(super) fn standing(&self) -> &[(NetId, DVec3)] {
         &self.standing
@@ -438,6 +456,8 @@ impl Others {
         let ear = scene.ear.translation;
         let mut talking: Vec<DVec3> = Vec::new();
         self.standing.clear();
+        self.running.clear();
+        self.cars.clear();
         for entity in &scene.snapshot.entities {
             let Appearance::Figure {
                 kind,
@@ -570,6 +590,16 @@ impl Others {
                     && mover.velocity.length() < STANDS_BELOW_M_S
                 {
                     self.standing.push((entity.id, at));
+                }
+            }
+            if away_m < LISTENED_TO_M {
+                let speed_m_s = mover.velocity.length();
+                match kind {
+                    StandIn::Person if speed_m_s > RUNS_FROM_M_S => self.running.push(at),
+                    StandIn::Car if speed_m_s > MOVES_FROM_M_S => {
+                        self.cars.push((entity.id, at, mover.velocity.as_vec3()));
+                    }
+                    _ => {}
                 }
             }
             // A trailer has no radio.

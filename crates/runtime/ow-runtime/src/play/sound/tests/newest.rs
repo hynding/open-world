@@ -210,3 +210,135 @@ fn a_boat_goes_down_once_and_a_caller_keeps_their_own_voice() {
     assert_eq!(listener.times(Recipe::HullSinks), 4);
     assert_eq!(listener.times(Recipe::PhoneTalk), 1);
 }
+
+fn says(listener: &mut Listener, kind: NoiseKind, for_s: f64) {
+    listener.noises = vec![Noise {
+        kind,
+        at: aside(3.0),
+        energy_j: 0.0,
+    }];
+    listener.run(for_s);
+}
+
+#[test]
+fn a_ladder_is_heard_to_run_out_and_boots_on_its_rungs() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    for _ in 0..3 {
+        says(&mut listener, NoiseKind::LadderSlides, 1.0);
+    }
+    assert_eq!(listener.times(Recipe::LadderSlides), 3);
+    let up = here().normalize_or(DVec3::Y);
+    let (person, section) = (Vec3::new(0.5, 1.75, 0.3), Vec3::new(0.86, 0.3, 6.6));
+    // The same climb is silent where there is no ladder to be seen.
+    for (is_there, heard) in [(false, false), (true, true)] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        if is_there {
+            listener.put(81, StandIn::RaisedLadder, section, aside(8.0));
+        }
+        for step in 0..(4.0 / FRAME_S) as u32 {
+            let high_m = 0.7 * FRAME_S * f64::from(step);
+            listener.put(82, StandIn::OnLadder, person, aside(8.0) + up * high_m);
+            listener.frame();
+        }
+        assert_eq!(listener.times(Recipe::LadderRung) >= 3, heard);
+        assert_eq!(listener.times(Recipe::Rung), 0);
+    }
+}
+
+#[test]
+fn many_who_run_are_a_crowd_of_feet_and_are_clapped_for() {
+    let person = Vec3::new(0.5, 1.75, 0.3);
+    for (many, speed_m_s, heard) in [(8, 3.5, true), (2, 3.5, false), (8, 0.8, false)] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.put(90, StandIn::Dancing, person, aside(12.0));
+        for step in 0..(2.0 / FRAME_S) as u32 {
+            let gone_m = speed_m_s * FRAME_S * f64::from(step);
+            for who in 0..many {
+                let at = aside(8.0 + f64::from(who) + gone_m);
+                listener.put(100 + u64::from(who as u32), StandIn::Person, person, at);
+            }
+            listener.frame();
+        }
+        assert_eq!(listener.goes_on(Recipe::ManyFeet), heard, "{many}");
+        assert_eq!(listener.goes_on(Recipe::Clapping), heard, "{many}");
+    }
+}
+
+#[test]
+fn a_load_knocks_and_hums_with_the_speed_of_its_car() {
+    let van = Vec3::new(2.03, 2.49, 5.7);
+    let look = |id: u64| {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.put(id, StandIn::Car, van, aside(10.0));
+        let entity = &listener.snapshot.entities[0];
+        crate::car_loads::load_of(NetId(id), &entity.appearance).map(|load| load.prop)
+    };
+    let with = (200..900).find(|id| look(*id) == Some(ow_props::Prop::LaddersOnARack));
+    let without = (200..900).find(|id| look(*id).is_none());
+    for (id, speed_m_s, knocks, hums) in [
+        (with.unwrap(), 18.0, true, true),
+        (with.unwrap(), 5.0, true, false),
+        (without.unwrap(), 18.0, false, false),
+    ] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        for step in 0..(1.5 / FRAME_S) as u32 {
+            let at = aside(-15.0 + speed_m_s * FRAME_S * f64::from(step));
+            listener.put(id, StandIn::Car, van, at);
+            listener.frame();
+        }
+        let heard = [Recipe::LoadRattles, Recipe::StrapsHum].map(|it| listener.goes_on(it));
+        assert_eq!(heard, [knocks, hums], "{speed_m_s}");
+    }
+}
+
+#[test]
+fn what_sounds_in_a_bus_goes_with_those_in_it() {
+    let loud = |activity: PlayerActivity, away_m: f64| {
+        let mut listener = Listener::new(activity);
+        listener.noises = vec![Noise {
+            kind: NoiseKind::NextStop,
+            at: aside(away_m),
+            energy_j: 0.0,
+        }];
+        listener.run(0.5);
+        let mut played = listener.sound.mixer.played.iter();
+        let (_, loud) = played.find(|(it, _)| *it == Recipe::NextStop).unwrap();
+        *loud
+    };
+    // Wherever the bus was as it began, it is as near.
+    let aboard = [1.5, 5.0].map(|away_m| loud(PlayerActivity::OnBus, away_m));
+    let beside = [1.5, 5.0].map(|away_m| loud(PlayerActivity::OnFoot, away_m));
+    assert!((aboard[0] / aboard[1] - 1.0).abs() < 0.01, "{aboard:?}");
+    assert!(beside[0] > beside[1] * 1.5, "{beside:?}");
+}
+
+#[test]
+fn a_timed_try_ends_with_a_medal_or_without() {
+    use ow_scenario::Medal;
+    use ow_session::{AttemptStatus, Finish};
+    let attempt = |clock_s: f32, finish: Option<Finish>| AttemptStatus {
+        id: "round-the-pier".to_owned(),
+        course: 1,
+        chosen: true,
+        clock_s,
+        finish,
+    };
+    let ended = |medal: Option<Medal>| {
+        let seconds = 31.0;
+        attempt(31.0, Some(Finish { seconds, medal }))
+    };
+    for (then, won, over) in [
+        (ended(Some(Medal::ALL[0])), 1, 0),
+        (ended(None), 0, 1),
+        (attempt(0.0, None), 0, 1),
+        (attempt(31.0, None), 0, 0),
+    ] {
+        let mut listener = Listener::new(PlayerActivity::OnFoot);
+        listener.status.attempt = Some(attempt(30.0, None));
+        listener.run(0.2);
+        listener.status.attempt = Some(then);
+        listener.run(0.5);
+        let heard = [Recipe::MedalWon, Recipe::TryIsOver].map(|it| listener.times(it));
+        assert_eq!(heard, [won, over]);
+    }
+}

@@ -4,11 +4,13 @@
 //! sprayed, once, and told so; they smell of it for a while and then no longer. With the
 //! spraying switched off nothing happens to them.
 
+use super::sound::heard_in;
 use super::strike::resource;
 use super::{Coast, Session, expect};
 use crate::play::{SkunkWatch, WildlifeWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::OnFoot;
+use ow_sound::NoiseKind;
 use ow_wildlife::Species;
 
 /// The longest a player may walk to it, in seconds, and how often it is looked where it is.
@@ -94,6 +96,7 @@ pub fn check_skunks(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SkunkR
     let mut session = by_night(physics(), 2.4)?;
     let sprayed_at_m = walk_up(&mut session)?;
     let watch: SkunkWatch = resource(&session);
+    heard_in(&session, &[NoiseKind::SprayCan])?;
     expect(watch.sprayed == 1 && watch.smell == 1, || {
         format!("the player should smell of skunk: {watch:?}")
     })?;

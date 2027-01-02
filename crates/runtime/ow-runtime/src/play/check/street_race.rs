@@ -4,12 +4,14 @@
 //! runners go down it and back on its other side. The player joins them at the line, runs to the
 //! turn and home, and is told their place and paid. On another day cars drive there.
 
+use super::sound::heard_in;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{BUS_ROAD_EAST_M, BUS_ROAD_WIDTH_M, Coast, Session, expect};
 use crate::play::{StreetCourse, StreetRaceWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
+use ow_sound::NoiseKind;
 
 /// From where to where north of the start the street is closed, in metres.
 const COURSE_NORTH_M: (f64, f64) = (0.0, 150.0);
@@ -164,6 +166,16 @@ pub fn check_street_race(
         format!("the race was not run: {told:?}")
     })?;
     expect(told.contains("medal"), || format!("they say {told:?}"))?;
+    session.run("the medal", 1.5)?;
+    heard_in(
+        &session,
+        &[
+            NoiseKind::RaceVoice,
+            NoiseKind::MatBeeps,
+            NoiseKind::CupTaken,
+            NoiseKind::MedalHangs,
+        ],
+    )?;
     Ok(StreetRaceReport {
         runners: watch.runners.len(),
         watching: watch.watching,

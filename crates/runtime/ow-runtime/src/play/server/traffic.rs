@@ -1598,6 +1598,7 @@ impl Traffic {
             id: car.id,
             place: car.place,
             is_bus: car.ride.has_stops(),
+            has_doors: car.ride == Ride::Bus,
             at_stop: car.at_stop(),
             held_s: car.held_s,
         })

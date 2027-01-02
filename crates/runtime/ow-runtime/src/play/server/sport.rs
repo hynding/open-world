@@ -596,8 +596,11 @@ impl News {
 /// fast a bat sends one off, in metres per second.
 const SOCCER_BALL_KG: f64 = 0.43;
 const BASEBALL_KG: f64 = 0.145;
+const FOOTBALL_KG: f64 = 0.41;
 const PUSHED_ON_M_S: f64 = 4.0;
 const BATTED_M_S: f64 = 36.0;
+/// How fast a ball comes down that nobody caught, in metres per second.
+const FALLS_AT_M_S: f64 = 9.0;
 /// Who crouches behind the plate, and so calls what a pitch was, as there is no umpire to be seen.
 const CATCHER: usize = 1;
 /// How long it takes until what a pitch was is called, in ticks.
@@ -744,16 +747,28 @@ fn news_of_football(events: &[FootballEvent], game: &Football, watch: &mut Sport
         match *event {
             FootballEvent::Begun => {
                 watch.tries += 1;
-                news.heard(NoiseKind::Whistle);
+                // Whoever has the ball calls for it.
+                match game.holder() {
+                    Some(by) => news.calls.push((by, NoiseKind::SnapCount)),
+                    None => news.heard(NoiseKind::Whistle),
+                }
             }
-            FootballEvent::Thrown { .. } => news.heard(NoiseKind::Ball),
+            FootballEvent::Thrown { .. } => news.heard(NoiseKind::PassThrown),
             FootballEvent::Caught { by } | FootballEvent::Intercepted { by } => {
                 watch.passes.0 += 1;
                 watch.passes.1 += u32::from(players[by].taken);
-                news.heard(NoiseKind::GlovesHold);
+                news.heard(NoiseKind::HandsCatch);
                 news.told.push((by, "You have the ball: run!".to_owned()));
             }
             FootballEvent::Stopped { how, .. } => {
+                match how {
+                    Stopped::Touched => news.heard(NoiseKind::TwoHandsTouch),
+                    Stopped::Out => {}
+                    Stopped::Dropped => {
+                        news.heard_hit(NoiseKind::BallOnGrass, FOOTBALL_KG, FALLS_AT_M_S);
+                    }
+                }
+                news.heard(NoiseKind::Whistle);
                 let words = match how {
                     Stopped::Touched => "Touched: the ball is down there.",
                     Stopped::Out => "Over the line: the ball is down there.",
@@ -761,13 +776,19 @@ fn news_of_football(events: &[FootballEvent], game: &Football, watch: &mut Sport
                 };
                 all(&|_| Some(words), &mut news);
             }
-            FootballEvent::FirstTry => all(
-                &|seat| {
-                    let is_ours = squad_of(seat) == game.attempt().0;
-                    is_ours.then_some("Far enough: you have new tries.")
-                },
-                &mut news,
-            ),
+            FootballEvent::FirstTry => {
+                let side = game.attempt().0;
+                let first = (0..GRIDDERS).find(|seat| squad_of(*seat) == side);
+                news.calls
+                    .extend(first.map(|seat| (seat, NoiseKind::NiceOne)));
+                all(
+                    &|seat| {
+                        let is_ours = squad_of(seat) == side;
+                        is_ours.then_some("Far enough: you have new tries.")
+                    },
+                    &mut news,
+                );
+            }
             FootballEvent::Over { to } => all(
                 &|seat| {
                     Some(if squad_of(seat) == to {
@@ -803,6 +824,7 @@ fn news_of_football(events: &[FootballEvent], game: &Football, watch: &mut Sport
                 &mut news,
             ),
             FootballEvent::Won { side, points } => {
+                news.heard(NoiseKind::WhistlePips);
                 for seat in 0..GRIDDERS {
                     let own = squad_of(seat);
                     let (ours, theirs) = (points[own], points[1 - own]);
@@ -823,13 +845,14 @@ fn news_of_catch(events: &[CatchEvent], game: &Catch, watch: &mut SportWatch) ->
     let mut news = News::default();
     for event in events {
         match *event {
-            CatchEvent::Thrown { .. } => {}
+            CatchEvent::Thrown { .. } => news.heard(NoiseKind::PassThrown),
             CatchEvent::Caught { by, in_a_row } => {
                 watch.caught.0 += 1;
                 watch.caught.1 += u32::from(game.players()[by].taken);
                 news.heard(NoiseKind::MittPops);
                 // Every tenth is worth a word.
                 if in_a_row % 10 == 0 {
+                    news.calls.push(((by + 1) % CATCHERS, NoiseKind::NiceOne));
                     for seat in 0..CATCHERS {
                         let words = format!("That is {in_a_row} in a row!");
                         news.told.push((seat, words));
@@ -837,6 +860,7 @@ fn news_of_catch(events: &[CatchEvent], game: &Catch, watch: &mut SportWatch) ->
                 }
             }
             CatchEvent::Fell { by, in_a_row } => {
+                news.heard_hit(NoiseKind::BallOnGrass, BASEBALL_KG, FALLS_AT_M_S);
                 let words = if in_a_row > 1 {
                     format!("It fell after {in_a_row}. Fetch it.")
                 } else {

@@ -21,6 +21,9 @@ const SETTLES_S: f64 = 1.5;
 /// How far apart the rungs of a shaft are, in metres, and how far the hands that go along bars
 /// and up a dome reach each time.
 const RUNG_M: f64 = 0.33;
+/// How far somebody climbs on the ladder of a fire engine from one step that is heard to the next,
+/// in metres. They go fast, and only one foot is heard.
+const ENGINE_RUNG_M: f64 = 0.6;
 const BAR_M: f64 = 0.36;
 /// Somebody who hangs and goes faster than this swings on rings and does not go hand over hand,
 /// in metres per second.
@@ -31,6 +34,8 @@ const STEADIES_S: f64 = 0.25;
 const HANDS_WITHIN_M: f64 = 25.0;
 /// How near a chamber of the drains somebody on a ladder is on its rungs, in metres.
 const SHAFT_M: f64 = 9.0;
+/// The same for a section of a ladder on a fire engine, in metres.
+const ON_LADDER_M: f64 = 8.0;
 /// How far somebody goes with each step in a drain as they walk and as they run, in metres, and
 /// the slowest they step, in metres per second.
 const DRAIN_STRIDES_M: (f32, f32) = (0.74, 1.2);
@@ -174,6 +179,13 @@ impl Camps {
                 ) && entity.transform.translation.distance(at) < SHAFT_M
             })
         };
+        // The ladder of a fire engine is of alloy, and nobody is near a shaft on it.
+        let by_engine = |at: DVec3| {
+            figures().any(|(entity, kind)| {
+                kind == StandIn::RaisedLadder
+                    && entity.transform.translation.distance(at) < ON_LADDER_M
+            })
+        };
         for (entity, kind) in figures() {
             let at = entity.transform.translation;
             let is_own = entity.id == scene.own && scene.film.is_none();
@@ -181,6 +193,7 @@ impl Camps {
                 && scene.status.activity == PlayerActivity::OnDome
                 && kind == StandIn::Climbing;
             let (recipe, every_m) = match kind {
+                StandIn::OnLadder if by_engine(at) => (Recipe::LadderRung, ENGINE_RUNG_M),
                 StandIn::OnLadder => (Recipe::Rung, RUNG_M),
                 StandIn::OnRings => (Recipe::Grip, BAR_M),
                 StandIn::Climbing if climbs_dome => (Recipe::Grip, BAR_M),
@@ -218,9 +231,10 @@ impl Camps {
                 continue;
             }
             hand.gone_m -= every_m;
-            if kind == StandIn::OnLadder && !by_shaft(at) {
-                continue;
-            }
+            let recipe = match kind {
+                StandIn::OnLadder if recipe == Recipe::Rung && !by_shaft(at) => continue,
+                _ => recipe,
+            };
             mixer.once(if is_own {
                 Sounding::here(recipe)
             } else {

@@ -7,6 +7,7 @@ use crate::ServerContext;
 use ow_character::Mode;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_sound::NoiseKind;
 use ow_wildlife::{SkunkRules, Species};
 use std::collections::BTreeMap;
 
@@ -97,6 +98,8 @@ impl PlayServer {
                 if rules.sprays(away_m) {
                     self.skunks.smell_s.insert(*peer, rules.smells_s);
                     self.skunks.watch.sprayed += 1;
+                    let at = player.place.to_ecef();
+                    self.noise.make(NoiseKind::SprayCan, at, 0.0);
                     let words = "A skunk sprayed you! You smell of it now.".to_owned();
                     player.said = Some((words, until_s));
                     context.ports.telemetry.log(

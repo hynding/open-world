@@ -8,6 +8,7 @@
 //! bounces off.
 
 use super::equipment::{from_bag, grip_someone, packed};
+use super::sound::heard_in;
 use super::strike::{nearest, resource, strike_until};
 use super::traversal::walk_to;
 use super::{Coast, RATE_HZ, SAPLINGS_EAST_M, Session, expect};
@@ -15,6 +16,7 @@ use crate::play::server::{CalmWatch, Seek};
 use crate::play::{ConflictWatch, EquipmentWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
+use ow_sound::NoiseKind;
 
 /// What is offered beside an angry person: what comes before their name and what after it.
 const TALKS_DOWN: (&str, &str) = ("Press E to talk ", " down");
@@ -151,6 +153,15 @@ fn shots_go_through(physics: Box<dyn PhysicsPort>, save: SaveGame) -> Result<(u3
     expect(went[0] >= 2 && went[1] == 0, || {
         format!("so many shots of a bow and a slingshot went through: {went:?}")
     })?;
+    heard_in(
+        &session,
+        &[
+            NoiseKind::BowString,
+            NoiseKind::BandSnaps,
+            NoiseKind::ThroughBoards,
+            NoiseKind::ThroughSteel,
+        ],
+    )?;
     Ok((went[0], went[1]))
 }
 
@@ -189,6 +200,8 @@ pub fn check_calming(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CalmR
     expect(seen.calmed == 1 && seen.angry.is_empty(), || {
         format!("nobody was talked down: {seen:?}, and it says {said:?}")
     })?;
+    session.run("hearing them out", 2.5)?;
+    heard_in(&session, &[NoiseKind::CalmWords, NoiseKind::Sighs])?;
     // An officer comes and lets it stay at a warning, and another does not.
     is_sought(&mut session)?;
     let before = session.status().money_cents;
@@ -228,6 +241,15 @@ pub fn check_calming(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CalmR
     expect(after.in_cuffs.is_empty(), || {
         format!("the handcuffs did not come off: {after:?}")
     })?;
+    heard_in(
+        &session,
+        &[
+            NoiseKind::SprayCan,
+            NoiseKind::Coughs,
+            NoiseKind::CuffsClose,
+            NoiseKind::CuffsOpen,
+        ],
+    )?;
     let stung = resource::<EquipmentWatch>(&session).stung;
     drop(session);
 

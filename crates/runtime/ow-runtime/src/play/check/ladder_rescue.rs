@@ -6,12 +6,14 @@
 //! rules off nobody gets stuck.
 
 use super::medics::count;
+use super::sound::heard_in;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::{Coast, Session, TOWER_HALF_M, expect};
 use crate::play::{CordonWatch, FarRescueWatch, GetStuck};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
+use ow_sound::NoiseKind;
 
 /// How far north of the start the middle of the building is, in metres: its front looks at the
 /// main road.
@@ -112,6 +114,15 @@ fn wait(session: &mut Session) -> Result<f64, String> {
     expect(left == 0 && closed == 0, || {
         format!("{left} sections of the ladder are left, {closed} places closed off")
     })?;
+    heard_in(
+        session,
+        &[
+            NoiseKind::LadderTurns,
+            NoiseKind::LadderSlides,
+            NoiseKind::LadderLocks,
+            NoiseKind::EasyNow,
+        ],
+    )?;
     Ok(waited_s)
 }
 
@@ -141,6 +152,7 @@ fn fetched(
     let up_m = session.frame.to_local(someone.to_ecef()).y;
     expect(up_m > UP_M, || format!("they are {up_m:.1} m up"))?;
     let took_s = wait(&mut session)?;
+    heard_in(&session, &[NoiseKind::Relieved])?;
     *frames += session.frames;
     Ok(took_s)
 }

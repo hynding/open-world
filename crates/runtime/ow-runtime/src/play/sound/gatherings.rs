@@ -30,6 +30,15 @@ const BY_GUESTS_M: f64 = 14.0;
 /// are for that.
 const BELLS_FOR: f32 = 4.0;
 const CAMERAS_FOR: f32 = 5.0;
+/// So many who run near each other are heard as one crowd of feet, and how many there are while
+/// that is as loud as it was made.
+const MANY_FROM: usize = 5;
+const FEET_FOR: f32 = 15.0;
+/// How far off those who clap are heard, how near somebody who runs has to be to them, in
+/// metres, and how many clap while it is as loud as it was made.
+const CLAPS_WITHIN_M: f64 = 60.0;
+const BY_RUNNERS_M: f64 = 16.0;
+const CLAPS_FOR: f32 = 12.0;
 /// How often those at a red carpet may cheer, in seconds, and how likely it is that they do.
 const CHEERS_EVERY_S: f64 = 7.0;
 const CHEERS_CHANCE: f64 = 0.55;
@@ -79,8 +88,8 @@ fn many_db(many: usize, made_for: f32) -> f32 {
 }
 
 impl Gatherings {
-    /// Sounds all of it.
-    pub(super) fn sound(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
+    /// Sounds all of it, given where those are who run near by, in Earth-centred metres.
+    pub(super) fn sound(&mut self, scene: &SoundScene<'_>, running: &[DVec3], mixer: &mut Mixer) {
         self.frame += 1;
         let ear = scene.ear.translation;
         for entity in &scene.snapshot.entities {
@@ -97,6 +106,7 @@ impl Gatherings {
         let frame = self.frame;
         self.arms.retain(|_, arm| arm.seen == frame);
         race(scene, mixer);
+        runners(scene, running, mixer);
         red_carpet(scene, mixer);
     }
 
@@ -143,6 +153,27 @@ fn race(scene: &SoundScene<'_>, mixer: &mut Mixer) {
             ("cowbells", 0),
             Sounding::at(Recipe::Cowbells, at).louder(more_db),
         );
+    }
+}
+
+/// The feet of many who run together, and those along their way who clap for them.
+fn runners(scene: &SoundScene<'_>, running: &[DVec3], mixer: &mut Mixer) {
+    if running.len() < MANY_FROM {
+        return;
+    }
+    let Some(middle) = middle_of(running) else {
+        return;
+    };
+    let more_db = many_db(running.len(), FEET_FOR);
+    let feet = Sounding::at(Recipe::ManyFeet, middle).louder(more_db);
+    mixer.hold(("many feet", 0), feet);
+    let mut watchers = places(scene, StandIn::Dancing, CLAPS_WITHIN_M);
+    watchers.extend(places(scene, StandIn::Filming, CLAPS_WITHIN_M));
+    watchers.retain(|at| running.iter().any(|one| one.distance(*at) < BY_RUNNERS_M));
+    if let Some(at) = middle_of(&watchers) {
+        let more_db = many_db(watchers.len(), CLAPS_FOR);
+        let claps = Sounding::at(Recipe::Clapping, at).louder(more_db);
+        mixer.hold(("clapping", 0), claps);
     }
 }
 

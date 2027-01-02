@@ -13,6 +13,7 @@ use ow_inventory::money_text;
 use ow_math::{DVec3, SeededRng, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_sound::NoiseKind;
 use ow_traffic::RoadClass;
 
 /// The size of a bus: width, height and length, in metres.
@@ -617,8 +618,12 @@ impl PlayServer {
             return false;
         };
         if let Some(seat) = &mut player.bus {
-            seat.leaving = true;
+            let asks = !std::mem::replace(&mut seat.leaving, true);
             let cab = seat.bus;
+            if asks && self.traffic.is_between_stops(cab) {
+                let at = player.place.to_ecef();
+                self.noise.make(NoiseKind::StopBell, at, 0.0);
+            }
             self.stop_cab(cab);
             return true;
         }
@@ -639,6 +644,10 @@ impl PlayServer {
                 drives: is_cab.then(Hands::default),
             });
             player.surf = None;
+            if fare_cents > 0 && matches!(carrier.name, "bus" | "tram") {
+                let at = player.place.to_ecef();
+                self.noise.make(NoiseKind::FareTaken, at, 0.0);
+            }
             match carrier.name {
                 "tram" => self.trams.watch.got_on += 1,
                 "train" | "freight train" => self.railway.watch.got_on += 1,
@@ -791,6 +800,12 @@ impl Traffic {
                 rides_most: RIDES_MOST,
             })
             .collect()
+    }
+
+    /// Whether this is a bus that goes, and not one that stands at a stop with its doors open.
+    fn is_between_stops(&self, bus: u64) -> bool {
+        let mut cars = self.cars.iter();
+        cars.any(|car| car.id == bus && car.ride == Ride::Bus && !car.is_open())
     }
 
     /// Whether a bus is still in service.

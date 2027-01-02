@@ -8,11 +8,13 @@ use super::{Player, apart, given};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use ow_agents::{Angry, CalmRules, Composure, Offence, Stance};
+use ow_destruction::Material;
 use ow_entity::World;
 use ow_geo::Geodetic;
 use ow_math::SeededRng;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
+use ow_sound::{Noise, NoiseKind};
 use std::collections::BTreeMap;
 
 /// What the catalogue calls handcuffs.
@@ -25,6 +27,10 @@ const LEVEL_M: f64 = 2.5;
 const STANDS_BELOW_M_S: f32 = 0.5;
 /// How long a player is told what came of it, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
+/// How long it takes until whoever was talked to answers, in ticks.
+const ANSWERS_TICKS: u64 = 130;
+/// How hard handcuffs come down that slip off a wrist, in joules: 300 g from as high as a hand.
+const CUFFS_FALL_J: f64 = 2.5;
 /// Mixed into the numbers drawn for who listens.
 const CALM_SALT: u64 = 0x6361_6C6D;
 
@@ -220,8 +226,20 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let said = match offer {
             Offer::Cuff(id) => self.puts_cuffs_on(peer, id, context),
-            Offer::TalkDown(id) => self.talks_down(peer, id, seconds),
-            Offer::Officer(index) => self.talks_to_officer(peer, index, context),
+            Offer::TalkDown(id) => {
+                let was = self.calming.watch.calmed;
+                let said = self.talks_down(peer, id, seconds);
+                let has_calmed = self.calming.watch.calmed > was;
+                self.hear_talk(peer, id, has_calmed);
+                said
+            }
+            Offer::Officer(index) => {
+                if let Some(player) = self.players.get(&peer) {
+                    let at = player.place.to_ecef();
+                    self.noise.make(NoiseKind::CalmWords, at, 0.0);
+                }
+                self.talks_to_officer(peer, index, context)
+            }
             Offer::TakeOff(id) => self.takes_cuffs_off(peer, id),
         };
         let line = format!("a player is told: {said}");
@@ -230,6 +248,28 @@ impl PlayServer {
             player.said = Some((said, seconds + TOLD_FOR_S));
         }
         true
+    }
+
+    /// What is heard as a player talks to somebody who comes at them, and what these say to it.
+    fn hear_talk(&mut self, peer: PeerId, id: u64, has_calmed: bool) {
+        if let Some(player) = self.players.get(&peer) {
+            let at = player.place.to_ecef();
+            self.noise.make(NoiseKind::CalmWords, at, 0.0);
+        }
+        let Some(person) = self.town.people.iter().find(|person| person.id == id) else {
+            return;
+        };
+        let kind = if has_calmed {
+            NoiseKind::Sighs
+        } else {
+            NoiseKind::Argues
+        };
+        let answer = Noise {
+            kind,
+            at: person.place.to_ecef(),
+            energy_j: 0.0,
+        };
+        self.noise.make_later(answer, ANSWERS_TICKS);
     }
 
     fn talks_down(&mut self, peer: PeerId, id: u64, seconds: f64) -> String {
@@ -329,6 +369,8 @@ impl PlayServer {
         player.holds = None;
         person.composure = Composure::Held { left_s: hold_s };
         person.is_cuffed = true;
+        self.noise
+            .make(NoiseKind::CuffsClose, person.place.to_ecef(), 0.0);
         self.calming.cuffed.push(Cuffed { id, left_s: hold_s });
         self.calming.watch.cuffed += 1;
         let follows = if is_due {
@@ -346,6 +388,8 @@ impl PlayServer {
         if let Some(person) = people.find(|person| person.id == id) {
             person.is_cuffed = false;
             person.composure = Composure::Returning;
+            self.noise
+                .make(NoiseKind::CuffsOpen, person.place.to_ecef(), 0.0);
         }
         if let Some(player) = self.players.get_mut(&peer) {
             let _ = player.inventory.add(HANDCUFFS, 1, &self.town.catalogue);
@@ -394,6 +438,8 @@ impl PlayServer {
         });
         // They have worked themselves free, and the handcuffs lie there.
         for place in dropped {
+            let falls = NoiseKind::Struck(Material::Steel, Material::Concrete);
+            self.noise.make(falls, place.to_ecef(), CUFFS_FALL_J);
             if let Some(item) = self.town.catalogue.get(HANDCUFFS) {
                 let _ = self
                     .equipment

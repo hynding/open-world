@@ -522,7 +522,7 @@ impl PlayServer {
     }
 
     /// Where the bus or tram of a number goes.
-    pub(super) fn goes_of(&self, id: u64) -> Goes {
+    pub(in crate::play::server) fn goes_of(&self, id: u64) -> Goes {
         let station = self
             .trams
             .next_station(id, &self.config.tram_stations)

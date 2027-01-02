@@ -5,6 +5,7 @@ use super::solid::{Bulky, LARGEST_REACH_M};
 use super::{Damage, Post, StandingKey, Top, Trunk};
 use crate::ServerContext;
 use crate::play::server::breach::BuildingKey;
+use crate::play::server::heard_of;
 use crate::play::server::town::goods::{BLOW_REACH_M, Blow, HAND_J, SLEDGE_J};
 use crate::play::server::{PlayServer, Player};
 use ow_built::{
@@ -218,7 +219,7 @@ impl PlayServer {
             if let Some(trunk) = self.damage.drop_trunk(key, physics) {
                 self.noise.make(NoiseKind::Ratchet, here, 0.0);
                 self.noise.make(
-                    NoiseKind::Broke(trunk.top.material()),
+                    NoiseKind::Broke(trunk.top.heard()),
                     trunk.foot_ecef,
                     impact_energy_j(CUT_SOUNDS_KG, f64::from(FALLS_AT_M_S)),
                 );
@@ -452,12 +453,26 @@ impl PlayServer {
         blow: Blow,
         context: &mut ServerContext<'_>,
     ) -> bool {
-        let of = (self.damage.trunks.get(&key)).map_or(Material::Wood, |it| it.top.material());
+        let of = (self.damage.trunks.get(&key)).map_or(Material::Wood, |it| it.top.heard());
         let mut condition = self.damage.book.condition(key.0, key.1);
         let is_down = condition.hit(share);
         self.damage.book.set(key.0, key.1, condition);
-        let struck = NoiseKind::Struck(Material::Wood, of);
-        self.noise.make(struck, at, blow.energy_j);
+        let by_steel = blow.energy_j >= SLEDGE_J;
+        let with = if by_steel {
+            Material::Steel
+        } else {
+            Material::Wood
+        };
+        self.noise
+            .make(NoiseKind::Struck(with, of), at, blow.energy_j);
+        let over = (self.damage.trunks.get(&key)).and_then(|it| match it.top {
+            Top::Fitting(kind, _) => heard_of::goes_over(kind),
+            _ => None,
+        });
+        if by_steel && over == Some(NoiseKind::HollowBoom) {
+            // What is empty within answers a hammer without going over.
+            self.noise.make(NoiseKind::HollowBoom, at, blow.energy_j);
+        }
         if !is_down {
             return false;
         }
@@ -635,7 +650,7 @@ impl PlayServer {
         if let Some(trunk) = self.damage.drop_trunk(key, physics) {
             let away = falls_away(&trunk, here);
             self.noise.make(
-                NoiseKind::Broke(trunk.top.material()),
+                NoiseKind::Broke(trunk.top.heard()),
                 trunk.foot_ecef,
                 impact_energy_j(CUT_SOUNDS_KG, f64::from(FALLS_AT_M_S)),
             );

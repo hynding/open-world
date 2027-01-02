@@ -20,6 +20,7 @@ pub(super) use inspected::{foot_of, frame_of, meets_post, tells_of_post};
 
 use super::PlayServer;
 use super::bench::{Bench, BenchWay, by_bench};
+use super::heard_of;
 use super::ladders::Stem;
 use super::noise::LANDS_IN_S;
 use super::parts::Shed;
@@ -367,6 +368,14 @@ impl Top {
         }
     }
 
+    /// What it sounds like when something knocks against it.
+    fn heard(self) -> Material {
+        match self {
+            Top::Fitting(kind, _) => heard_of::outdoors(kind),
+            _ => self.material(),
+        }
+    }
+
     /// The word for the whole thing in a log line.
     pub(super) fn words(self) -> &'static str {
         match self {
@@ -696,6 +705,8 @@ struct PieceUnit {
     of: Option<StandingKey>,
     body: Option<BodyId>,
     material: Material,
+    /// What it was a part of sounds like, where that is not what all of its kind do.
+    heard: Option<FittingKind>,
     entity: Entity,
     life: Debris,
     /// How it sits in the water, and whether it does.
@@ -1133,12 +1144,25 @@ impl Damage {
     pub(super) fn bodies(&self) -> impl Iterator<Item = (BodyId, Material)> {
         let trunks = self.trunks.values();
         trunks
-            .filter_map(|trunk| Some((trunk.body?, trunk.top.material())))
-            .chain(
-                self.pieces
-                    .iter()
-                    .filter_map(|piece| Some((piece.body?, piece.material))),
-            )
+            .filter_map(|trunk| Some((trunk.body?, trunk.top.heard())))
+            .chain(self.pieces.iter().filter_map(|piece| {
+                let heard = piece.heard.map_or(piece.material, heard_of::outdoors);
+                Some((piece.body?, heard))
+            }))
+    }
+
+    /// The bodies of what is large enough to have a sound of its own as it goes over or is run
+    /// into, and that sound.
+    pub(super) fn large_bodies(&self) -> impl Iterator<Item = (BodyId, NoiseKind)> {
+        let standing = self.trunks.values().filter_map(|trunk| match trunk.top {
+            Top::Fitting(kind, _) => Some((trunk.body?, kind)),
+            _ => None,
+        });
+        let lying = self.pieces.iter();
+        let lying = lying.filter_map(|piece| Some((piece.body?, piece.heard?)));
+        standing
+            .chain(lying)
+            .filter_map(|(body, kind)| Some((body, heard_of::goes_over(kind)?)))
     }
 
     /// Takes away the loose pieces with these bodies, which something heavy has crushed.
@@ -1335,6 +1359,7 @@ impl Damage {
             of: None,
             body,
             material,
+            heard: None,
             entity,
             life: Debris::new(),
             loose,
@@ -1470,6 +1495,7 @@ impl Damage {
             }
             for piece in self.pieces.iter_mut().skip(already) {
                 piece.of = Some(key);
+                piece.heard = Some(kind);
             }
             self.fittings_down += 1;
             if kind == FittingKind::Hydrant {
@@ -2053,11 +2079,8 @@ impl PlayServer {
                     struck_at *= keeps;
                     if let Some(trunk) = self.damage.drop_trunk(key, context.ports.physics.as_mut())
                     {
-                        self.noise.make(
-                            NoiseKind::Broke(top.material()),
-                            trunk.foot_ecef,
-                            to_fell_j,
-                        );
+                        self.noise
+                            .make(NoiseKind::Broke(top.heard()), trunk.foot_ecef, to_fell_j);
                         self.damage.fell(key, &trunk, struck_at, context);
                     }
                     context.ports.telemetry.log(

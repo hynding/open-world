@@ -9,7 +9,14 @@ fn faded(t: f32, long_s: f32, (rises_s, falls_s): (f32, f32)) -> f32 {
 }
 
 /// A word, as long in seconds as it is, that falls from a pitch in hertz by a share of it.
-fn word(hz: f32, falls: f32, long_s: f32, mouths: (Mouth, Mouth), breath: f32, seed: u64) -> Tape {
+pub(super) fn word(
+    hz: f32,
+    falls: f32,
+    long_s: f32,
+    mouths: (Mouth, Mouth),
+    breath: f32,
+    seed: u64,
+) -> Tape {
     Tape::voice(
         long_s,
         move |t| hz * (1.0 + falls * (0.5 - t / long_s)),

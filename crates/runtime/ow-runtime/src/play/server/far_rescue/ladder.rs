@@ -15,7 +15,7 @@ use super::{COMES_WITHIN_S, Call, Stage, Who, pose};
 use crate::{ServerContext, spawn_replicated};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::{Transform, Vec3, hypot, wrap_angle};
+use ow_math::{DVec3, Transform, Vec3, hypot, wrap_angle};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, StandIn};
 use ow_sound::NoiseKind;
@@ -45,6 +45,10 @@ const TURNS_FOR: f64 = 0.45;
 /// them somebody on the way down is, in metres.
 const FEET_OVER_M: f64 = 0.1;
 const AHEAD_M: f64 = 1.1;
+/// At which shares of the way up whoever brings somebody down speaks to them again, and how high
+/// over their feet, in metres.
+const TALKS_AT: [f64; 2] = [0.66, 0.33];
+const MOUTH_M: f64 = 1.6;
 /// How near somebody on a roof one of the crew takes hold of them, in metres.
 const TAKES_M: f64 = 0.9;
 /// How far beside the engine somebody is put down, in metres.
@@ -144,6 +148,25 @@ impl Raised {
                 *shown = super::super::traffic::car_transform(at, heading_rad, slope_rad);
             }
         }
+    }
+
+    /// What is heard of it, and where, that had been raised by a share of `was`: its turntable and
+    /// its sections, said anew while `is_due`, and its pawls as it stands or lies where it has to.
+    fn sounds(&self, was: f64, is_due: bool) -> [Option<(NoiseKind, DVec3)>; 2] {
+        let now = self.share;
+        let has_passed = |at: f64| (was < at) != (now < at);
+        let goes = if now.max(was) <= TURNS_FOR {
+            (NoiseKind::LadderTurns, self.foot)
+        } else {
+            (NoiseKind::LadderSlides, self.foot)
+        };
+        let goes_on = (0.0..1.0).contains(&now) && (is_due || has_passed(TURNS_FOR));
+        let locks = has_passed(1.0) || (was > 0.0 && now <= 0.0);
+        let heard = |(kind, at): (NoiseKind, Geodetic)| (kind, at.to_ecef());
+        [
+            goes_on.then(|| heard(goes)),
+            locks.then(|| heard((NoiseKind::LadderLocks, self.foot))),
+        ]
     }
 
     /// The place of the feet of somebody on it, as a share of the way up.
@@ -256,11 +279,12 @@ impl PlayServer {
         let climbs = rules.climbs_ladder_m_s.max(0.1) * dt / ladder.long_m();
         if call.stage == Stage::LineDown {
             if ladder.share < 1.0 {
+                let was = ladder.share;
                 ladder.share = (ladder.share + dt / rules.ladder_raised_s.max(0.1)).min(1.0);
                 ladder.show(context.world);
-                if winches_sound(context.clock) {
-                    self.noise
-                        .make(NoiseKind::Winch, ladder.foot.to_ecef(), 0.0);
+                let sounds = ladder.sounds(was, winches_sound(context.clock));
+                for (kind, at) in sounds.into_iter().flatten() {
+                    self.noise.make(kind, at, 0.0);
                 }
             } else if !ladder.is_over {
                 ladder.up = (ladder.up + climbs).min(1.0);
@@ -274,6 +298,7 @@ impl PlayServer {
                 }
                 if left_m <= TAKES_M || call.is_at_window() {
                     self.is_taken_up(&call, at, context);
+                    self.noise.make(NoiseKind::EasyNow, mouth(crew.place), 0.0);
                     call.at = at;
                     call.goes_on_to(Stage::LineUp);
                 }
@@ -286,8 +311,12 @@ impl PlayServer {
                 ladder.is_over = false;
             }
         } else {
+            let was = ladder.up;
             ladder.up = (ladder.up - climbs).max(0.0);
             crew.place = ladder.rung(ladder.up);
+            if TALKS_AT.iter().any(|at| (ladder.up..was).contains(at)) {
+                self.noise.make(NoiseKind::EasyNow, mouth(crew.place), 0.0);
+            }
             let over = ladder.rung(ladder.up + AHEAD_M / ladder.long_m());
             is_down = ladder.up <= 0.0;
             let feet = if is_down {
@@ -381,18 +410,19 @@ impl PlayServer {
                 crew.place = ladder.rung(ladder.up);
                 crew.heading_rad = bearing_rad(ladder.foot, ladder.tip);
             } else {
+                let was = ladder.share;
                 ladder.share -= dt / self.far.rules.ladder_raised_s.max(0.1);
                 ladder.show(context.world);
+                let sounds = ladder.sounds(was, winches_sound(context.clock));
+                for (kind, at) in sounds.into_iter().flatten() {
+                    self.noise.make(kind, at, 0.0);
+                }
                 let to = gets_out_at(car, -1.0);
                 crew.walks(to, CREW_RUNS_M_S, dt);
                 crew.place.height_m = self
                     .ground
                     .height_m(crew.place.latitude_rad, crew.place.longitude_rad)
                     .unwrap_or(car.place.height_m);
-                if winches_sound(context.clock) {
-                    self.noise
-                        .make(NoiseKind::Winch, ladder.foot.to_ecef(), 0.0);
-                }
             }
             let posed = if is_up {
                 StandIn::OnLadder
@@ -414,6 +444,11 @@ impl PlayServer {
         crew.goes_away(context.world);
         None
     }
+}
+
+/// Where somebody whose feet are at a place speaks, in Earth-centred metres.
+fn mouth(feet: Geodetic) -> DVec3 {
+    raised(feet, MOUTH_M).to_ecef()
 }
 
 /// Where the foot of the ladder of a fire engine is.
@@ -454,5 +489,33 @@ mod tests {
         assert!((long_m - ladder.long_m()).abs() < 1e-6);
         assert!((slope_rad.tan() - 0.8).abs() < 0.01, "{slope_rad}");
         assert!(apart(ladder.rung(1.0), tip).0 < 1e-3);
+    }
+
+    #[test]
+    fn a_ladder_turns_slides_and_locks_by_ear() {
+        let foot = Geodetic::from_degrees(34.01, -118.49, 23.0);
+        let mut ladder = Raised {
+            sections: Vec::new(),
+            foot,
+            tip: raised(aside(foot, 15.0, 0.0), 12.0),
+            heading_rad: 0.0,
+            share: 0.0,
+            up: 0.0,
+            is_over: false,
+        };
+        let mut heard = |was: f64, now: f64, is_due: bool| {
+            ladder.share = now;
+            let sounds = ladder.sounds(was, is_due).into_iter().flatten();
+            sounds.map(|(kind, _)| kind).collect::<Vec<_>>()
+        };
+        assert_eq!(heard(0.1, 0.11, true), [NoiseKind::LadderTurns]);
+        assert!(heard(0.1, 0.11, false).is_empty());
+        // It is heard at once that the sections begin to run.
+        assert_eq!(heard(0.449, 0.451, false), [NoiseKind::LadderSlides]);
+        assert_eq!(heard(0.99, 1.0, true), [NoiseKind::LadderLocks]);
+        // And the other way round as it is taken in.
+        assert_eq!(heard(1.0, 0.99, true).len(), 2);
+        assert_eq!(heard(0.2, 0.19, true), [NoiseKind::LadderTurns]);
+        assert_eq!(heard(0.01, -0.01, false), [NoiseKind::LadderLocks]);
     }
 }

@@ -273,9 +273,10 @@ impl PlayServer {
                 };
                 context.ports.telemetry.log(Severity::Info, "play", line);
                 if stings {
-                    self.noise.make(NoiseKind::Oof, at.to_ecef(), 0.0);
+                    self.noise.make(NoiseKind::Coughs, at.to_ecef(), 0.0);
                     return None;
                 }
+                self.noise.make(NoiseKind::Gasp, at.to_ecef(), 0.0);
                 let net_id = context.world.get::<Replicated>(entity)?.id;
                 Some((id, entity, net_id))
             }

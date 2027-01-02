@@ -10,22 +10,29 @@ mod fair;
 mod festival;
 mod fields;
 mod gardens;
+mod gridiron;
 mod handling;
+mod heavy;
 mod indoors;
+mod ladders;
 mod landings;
 mod lawns;
 mod life;
 mod machines;
 mod moves;
 mod nights;
+mod on_foot;
 mod outdoors;
 mod places;
 mod playground;
 mod rails;
+mod restraint;
+mod riding;
 mod rivals;
 mod roadside;
 mod ruin;
 mod sewers;
+mod shots;
 mod steps;
 mod supplies;
 mod surprises;
@@ -368,6 +375,49 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         CallEnds => calls::call_ends(),
         HullSinks => calls::hull_sinks(),
         FireWarning => calls::fire_warning(),
+
+        LadderTurns => ladders::ladder_turns(),
+        LadderSlides => ladders::ladder_slides(),
+        LadderLocks => ladders::ladder_locks(),
+        LadderRung => ladders::ladder_rung(),
+        EasyNow => ladders::easy_now(),
+        Relieved => ladders::relieved(),
+        SnapCount => gridiron::snap_count(),
+        PassThrown => gridiron::pass_thrown(),
+        HandsCatch => gridiron::hands_catch(),
+        TwoHandsTouch => gridiron::two_hands_touch(),
+        NiceOne => gridiron::nice_one(),
+        ManyFeet => on_foot::many_feet(),
+        Clapping => on_foot::clapping(),
+        CupTaken => on_foot::cup_taken(),
+        RaceVoice => on_foot::race_voice(),
+        MatBeeps => on_foot::mat_beeps(),
+        MedalHangs => on_foot::medal_hangs(),
+        CalmWords => restraint::calm_words(),
+        Sighs => restraint::sighs(),
+        SprayCan => restraint::spray_can(),
+        Coughs => restraint::coughs(),
+        CuffsClose => restraint::cuffs_close(),
+        CuffsOpen => restraint::cuffs_open(),
+        BowString => shots::bow_string(),
+        BandSnaps => shots::band_snaps(),
+        MarkerPops => shots::marker_pops(),
+        NetFlies => shots::net_flies(),
+        ArrowSticks => shots::arrow_sticks(),
+        ThroughBoards => shots::through_boards(),
+        ThroughLeaves => shots::through_leaves(),
+        ThroughSteel => shots::through_steel(),
+        BusDoors => riding::bus_doors(),
+        StopBell => riding::stop_bell(),
+        FareTaken => riding::fare_taken(),
+        NextStop => riding::next_stop(),
+        LoadRattles => riding::load_rattles(),
+        StrapsHum => riding::straps_hum(),
+        HollowBoom => heavy::hollow_boom(),
+        StoneFalls => heavy::stone_falls(),
+        FrameFalls => heavy::frame_falls(),
+        MedalWon => riding::medal_won(),
+        TryIsOver => riding::try_is_over(),
 
         SpanCracks => troubles::span_cracks(),
         SpanFalls => troubles::span_falls(),

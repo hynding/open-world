@@ -41,6 +41,11 @@ const KICK_J: f32 = 50.0;
 const BOUNCE_J: f32 = 6.0;
 const BAT_J: f32 = 90.0;
 const TOPPLE_J: f32 = 370.0;
+/// The same for large things that go over, in joules: an empty container of two tonnes and a half,
+/// a planter of stone of 250 kg that is knocked off its foot, and a metal table of 30 kg.
+const BOX_J: f32 = 20_000.0;
+const STONE_J: f32 = 800.0;
+const FRAME_J: f32 = 150.0;
 /// How high the voices of people are, of the one their sounds were made for: low ones and high
 /// ones. None is lower or higher than the first and the last.
 const LOW: (f64, f64) = (0.7, 0.9);
@@ -396,6 +401,76 @@ pub enum NoiseKind {
     HullSinks,
     /// The bell in a cockpit warns of fire. It is said anew as long as it burns.
     FireWarning,
+    /// A fire engine's ladder turns. It is said anew each second that it does.
+    LadderTurns,
+    /// The sections of a ladder run out or in. It is said anew each second that they do.
+    LadderSlides,
+    /// A ladder stands where it has to, and locks.
+    LadderLocks,
+    /// One of a crew talks somebody down a ladder.
+    EasyNow,
+    /// Whoever was in danger is safe.
+    Relieved,
+    /// A quarterback counts, and the ball is snapped.
+    SnapCount,
+    /// A football or a ball for a mitt is thrown.
+    PassThrown,
+    /// Somebody catches a football.
+    HandsCatch,
+    /// Whoever runs with the ball is touched.
+    TwoHandsTouch,
+    /// Somebody is glad of a good catch or of how well it goes.
+    NiceOne,
+    /// A runner takes a cup of water off a table.
+    CupTaken,
+    /// A voice from the loudspeakers of a race.
+    RaceVoice,
+    /// A runner crosses the mat at the line of a race.
+    MatBeeps,
+    /// A medal is hung round a neck.
+    MedalHangs,
+    /// Somebody talks another down.
+    CalmWords,
+    /// Whoever was angry lets it be.
+    Sighs,
+    /// A small can sprays, or an animal that sprays like one.
+    SprayCan,
+    /// Somebody breathes what burns, and coughs.
+    Coughs,
+    /// Handcuffs are put on somebody.
+    CuffsClose,
+    /// Handcuffs are taken off somebody.
+    CuffsOpen,
+    /// An arrow leaves a bow.
+    BowString,
+    /// A slingshot is let go.
+    BandSnaps,
+    /// A marker fires a ball of paint or of pepper.
+    MarkerPops,
+    /// A net is thrown out by a charge.
+    NetFlies,
+    /// An arrow sticks in something.
+    ArrowSticks,
+    /// A shot goes through boards.
+    ThroughBoards,
+    /// A shot goes through leaves.
+    ThroughLeaves,
+    /// A shot goes through thin steel.
+    ThroughSteel,
+    /// The doors of a bus open or close.
+    BusDoors,
+    /// Somebody on a bus asks for the next stop.
+    StopBell,
+    /// Somebody who boards pays.
+    FareTaken,
+    /// A bus says where it stops next.
+    NextStop,
+    /// A large hollow thing of steel goes over.
+    HollowBoom,
+    /// Something of stone or concrete goes over.
+    StoneFalls,
+    /// A light frame of metal goes over.
+    FrameFalls,
 }
 
 impl NoiseKind {
@@ -414,6 +489,13 @@ impl NoiseKind {
                 | Self::HeyThere
                 | Self::WantsBall
                 | Self::UmpireCalls
+                | Self::EasyNow
+                | Self::Relieved
+                | Self::SnapCount
+                | Self::NiceOne
+                | Self::CalmWords
+                | Self::Sighs
+                | Self::Coughs
         )
     }
 
@@ -581,6 +663,41 @@ impl NoiseKind {
         (Self::CallEnds, Recipe::CallEnds),
         (Self::HullSinks, Recipe::HullSinks),
         (Self::FireWarning, Recipe::FireWarning),
+        (Self::LadderTurns, Recipe::LadderTurns),
+        (Self::LadderSlides, Recipe::LadderSlides),
+        (Self::LadderLocks, Recipe::LadderLocks),
+        (Self::EasyNow, Recipe::EasyNow),
+        (Self::Relieved, Recipe::Relieved),
+        (Self::SnapCount, Recipe::SnapCount),
+        (Self::PassThrown, Recipe::PassThrown),
+        (Self::HandsCatch, Recipe::HandsCatch),
+        (Self::TwoHandsTouch, Recipe::TwoHandsTouch),
+        (Self::NiceOne, Recipe::NiceOne),
+        (Self::CupTaken, Recipe::CupTaken),
+        (Self::RaceVoice, Recipe::RaceVoice),
+        (Self::MatBeeps, Recipe::MatBeeps),
+        (Self::MedalHangs, Recipe::MedalHangs),
+        (Self::CalmWords, Recipe::CalmWords),
+        (Self::Sighs, Recipe::Sighs),
+        (Self::SprayCan, Recipe::SprayCan),
+        (Self::Coughs, Recipe::Coughs),
+        (Self::CuffsClose, Recipe::CuffsClose),
+        (Self::CuffsOpen, Recipe::CuffsOpen),
+        (Self::BowString, Recipe::BowString),
+        (Self::BandSnaps, Recipe::BandSnaps),
+        (Self::MarkerPops, Recipe::MarkerPops),
+        (Self::NetFlies, Recipe::NetFlies),
+        (Self::ArrowSticks, Recipe::ArrowSticks),
+        (Self::ThroughBoards, Recipe::ThroughBoards),
+        (Self::ThroughLeaves, Recipe::ThroughLeaves),
+        (Self::ThroughSteel, Recipe::ThroughSteel),
+        (Self::BusDoors, Recipe::BusDoors),
+        (Self::StopBell, Recipe::StopBell),
+        (Self::FareTaken, Recipe::FareTaken),
+        (Self::NextStop, Recipe::NextStop),
+        (Self::HollowBoom, Recipe::HollowBoom),
+        (Self::StoneFalls, Recipe::StoneFalls),
+        (Self::FrameFalls, Recipe::FrameFalls),
     ];
 
     /// The sound of a kind that carries no material.
@@ -625,7 +742,7 @@ pub struct Noise {
     pub at: DVec3,
     /// How hard, in joules, of what knocks, what breaks, what goes off, what goes into the
     /// water, a bike that lands, a part of a bridge that comes down and whoever a diving board
-    /// throws up, a foot or a bat on a ball, a ball that bounces and furniture that goes over. Of a
+    /// throws up, a foot or a bat on a ball, a ball that bounces and whatever goes over. Of a
     /// voice on a phone, how high it is, as a share of the middle one. Of a building that creaks, with how much it would come down.
     /// Of anything else it says nothing.
     pub energy_j: f32,
@@ -746,6 +863,17 @@ impl Noise {
             }
             NoiseKind::GoesOver if energy_j > 0.0 => {
                 let goes = Voicing::with_energy(Recipe::GoesOver, energy_j, TOPPLE_J);
+                (goes, None)
+            }
+            kind @ (NoiseKind::HollowBoom | NoiseKind::StoneFalls | NoiseKind::FrameFalls)
+                if energy_j > 0.0 =>
+            {
+                let usual_j = match kind {
+                    NoiseKind::HollowBoom => BOX_J,
+                    NoiseKind::StoneFalls => STONE_J,
+                    _ => FRAME_J,
+                };
+                let goes = Voicing::with_energy(kind.plain_recipe(), energy_j, usual_j);
                 (goes, None)
             }
             // A caller's voice comes as high as the caller's own.
@@ -980,6 +1108,7 @@ mod tests {
             NoiseKind::BallOnGrass,
             NoiseKind::BatCracks,
             NoiseKind::GoesOver,
+            NoiseKind::FrameFalls,
         ] {
             let (soft, hard) = (first(kind, 2.0), first(kind, 100.0));
             assert!(hard.level_db > soft.level_db + 8.0, "{kind:?}");

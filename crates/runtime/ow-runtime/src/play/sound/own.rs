@@ -14,7 +14,8 @@ use crate::bike_mesh::{MOTORCYCLE_FROM_M, SKATEBOARD_BELOW_M};
 use ow_math::{DVec3, Vec3};
 use ow_port_audio::AudioBus;
 use ow_session::{
-    Appearance, FlownRigging, Footwear, PlayerActivity, PlayerStatus, ReplicatedEntity, StandIn,
+    Appearance, AttemptStatus, FlownRigging, Footwear, PlayerActivity, PlayerStatus,
+    ReplicatedEntity, StandIn,
 };
 use ow_sound::Recipe;
 use ow_terrain::Ground;
@@ -148,6 +149,23 @@ pub(super) fn interface(recipe: Recipe) -> Sounding {
     }
 }
 
+/// A clock that is set back by more than this has begun anew, in seconds.
+const BEGINS_ANEW_S: f32 = 1.0;
+
+/// What is heard as a timed try ends: with a medal, without one, or because the time is up and
+/// it begins anew.
+fn ends(was: Option<&AttemptStatus>, now: Option<&AttemptStatus>) -> Option<Recipe> {
+    let (was, now) = (was?, now?);
+    if was.id != now.id || was.finish.is_some() {
+        return None;
+    }
+    match now.finish {
+        Some(finish) if finish.medal.is_some() => Some(Recipe::MedalWon),
+        Some(_) => Some(Recipe::TryIsOver),
+        None => (now.clock_s + BEGINS_ANEW_S < was.clock_s).then_some(Recipe::TryIsOver),
+    }
+}
+
 impl Own {
     pub(super) fn sound(&mut self, scene: &SoundScene<'_>, mixer: &mut Mixer) {
         let status = scene.status;
@@ -255,6 +273,9 @@ impl Own {
         }
         if status.scenario_step != before.scenario_step && status.scenario_step.0 > 1 {
             mixer.exactly_once(interface(Recipe::Notice));
+        }
+        if let Some(ends) = ends(before.attempt.as_ref(), status.attempt.as_ref()) {
+            mixer.exactly_once(interface(ends));
         }
     }
 

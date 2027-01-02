@@ -8,6 +8,7 @@
 
 use super::PlayServer;
 use super::craft::Air;
+use super::heard_of;
 use crate::ServerContext;
 use ow_destruction::Material;
 use ow_geo::Geodetic;
@@ -43,6 +44,8 @@ const SAME_CALL_S: f64 = 30.0;
 const SAME_STATION_M: f64 = 120.0;
 /// How many ticks it takes until somebody who is rung up answers: as long as the sound of it is.
 const TAKEN_UP_TICKS: u64 = 126;
+/// How long a bus stands before its doors open, in ticks.
+const DOORS_OPEN_TICKS: u64 = 48;
 /// What was to be heard on a phone this near to one that is put away was to be heard on that one,
 /// in metres.
 const SAME_PHONE_M: f64 = 3.0;
@@ -64,6 +67,8 @@ pub(super) struct HeardCar {
     pub(super) id: u64,
     pub(super) place: Geodetic,
     pub(super) is_bus: bool,
+    /// Whether people get on and off it.
+    pub(super) has_doors: bool,
     pub(super) at_stop: bool,
     /// How long its driver has been held up, in seconds.
     pub(super) held_s: f64,
@@ -74,6 +79,8 @@ pub(super) struct HeardCar {
 struct Stood {
     /// What somebody last said to them, and whether it was a question.
     told: Option<String>,
+    /// The bus or tram they ride, and where that stops next.
+    rides: Option<(u64, Option<String>)>,
     /// Who speaks with them on the phone.
     on_call: Option<u64>,
     in_car: bool,
@@ -272,6 +279,7 @@ impl PlayServer {
             return;
         }
         let mut made_of: BTreeMap<BodyId, Material> = self.damage.bodies().collect();
+        let large: BTreeMap<BodyId, NoiseKind> = self.damage.large_bodies().collect();
         made_of.extend(self.slides.bodies());
         made_of.extend(self.props.iter().map(|prop| (prop.body, Material::Wood)));
         // A crate drops the last hand's breadth when it is put into the
@@ -340,8 +348,13 @@ impl PlayServer {
                 };
                 made_of.get(&body).copied().unwrap_or(otherwise)
             });
+            // What is large has a sound of its own once it is struck or comes down hard.
+            let of_large = [contact.first, contact.second]
+                .into_iter()
+                .filter_map(|body| large.get(&body).copied())
+                .find(|kind| energy_j >= heard_of::goes_over_from_j(*kind));
             self.noise.make(
-                NoiseKind::Struck(first, second),
+                of_large.unwrap_or(NoiseKind::Struck(first, second)),
                 state.transform.translation,
                 energy_j,
             );
@@ -354,8 +367,10 @@ impl PlayServer {
         let mut stand = BTreeMap::new();
         for (peer, player) in &self.players {
             let told = (self.town.told(&player.panel)).or_else(|| self.told_in_job(player));
+            let rides = player.bus.filter(|seat| seat.drives.is_none());
             let now = Stood {
                 told: told.map(|(_, said)| said.to_owned()),
+                rides: rides.map(|seat| (seat.bus, self.goes_of(seat.bus).next)),
                 on_call: self.on_call(player),
                 in_car: player.driving.is_some(),
                 under_canopy: matches!(player.air, Some(Air::Parachute(_))),
@@ -406,6 +421,12 @@ impl PlayServer {
                 });
                 self.noise.make(NoiseKind::CallEnds, at, 0.0);
             }
+            if let (Some((on, was)), Some((bus, next @ Some(_)))) = (&before.rides, &now.rides)
+                && on == bus
+                && was != next
+            {
+                self.noise.make(NoiseKind::NextStop, at, 0.0);
+            }
             let car = player.driving.and_then(|index| self.cars.get(index));
             let is_electric = car.is_some_and(|unit| unit.electric);
             let kinds = [
@@ -442,9 +463,20 @@ impl PlayServer {
                     self.noise.make(kind, car.place.to_ecef(), 0.0);
                 }
             }
+            let stood = self.noise.standing.contains(&car.id);
+            if car.has_doors && car.at_stop != stood {
+                let doors = Noise {
+                    kind: NoiseKind::BusDoors,
+                    at: car.place.to_ecef(),
+                    energy_j: 0.0,
+                };
+                // They open once it stands, and close before it goes.
+                let in_ticks = if car.at_stop { DOORS_OPEN_TICKS } else { 0 };
+                self.noise.make_later(doors, in_ticks);
+            }
             if car.at_stop {
                 standing.insert(car.id);
-                if !self.noise.standing.contains(&car.id) {
+                if !stood {
                     // Who stops before a school lets somebody out, and has no brakes that hiss.
                     let kind = if car.is_bus {
                         NoiseKind::AirBrake

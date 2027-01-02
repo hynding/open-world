@@ -216,9 +216,16 @@ pub fn check_sport(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SportRe
     frames += session.frames;
     let mut session = beside(physics(), (PavedKind::Football, FOOTBALL_M), &[])?;
     let gridiron = joins(&mut session, "football")?;
+    let heard = [
+        NoiseKind::SnapCount,
+        NoiseKind::PassThrown,
+        NoiseKind::Whistle,
+    ];
+    heard_in(&session, &heard)?;
     frames += session.frames;
     let mut session = beside(physics(), (PavedKind::Baseball, SMALL_DIAMOND_M), &[])?;
     let ring = joins(&mut session, "catch")?;
+    heard_in(&session, &[NoiseKind::PassThrown, NoiseKind::MittPops])?;
     frames += session.frames;
     let report = SportReport {
         struck: seen.struck,

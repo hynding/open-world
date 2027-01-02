@@ -1342,6 +1342,7 @@ impl PlayServer {
 
     /// Lets whoever a crew brought to safety go there.
     fn is_safe(&mut self, mut call: Call, context: &mut ServerContext<'_>) {
+        let crew_at = call.crew.as_ref().map(|crew| crew.place.to_ecef());
         if let Some(mut crew) = call.crew.take() {
             crew.takes_line_in(context.world);
             self.far.leaving.push(crew);
@@ -1361,9 +1362,14 @@ impl PlayServer {
                     player.climb_m_s = 0.0;
                 }
                 self.tell_player(peer, "\"There you go. Look after yourself.\"", context);
+                if let Some(at) = crew_at {
+                    self.noise.make(NoiseKind::Says, at, 0.0);
+                }
             }
             Who::Stranded(someone) => {
                 self.far.watch.by_crew += 1;
+                self.noise
+                    .make(NoiseKind::Relieved, someone.place.to_ecef(), 0.0);
                 self.tell_near(
                     someone.place,
                     "The crew has brought them to safety.",

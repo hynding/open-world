@@ -76,6 +76,8 @@ const VEHICLE_HIGH_M: f64 = 3.0;
 /// how near the height of the spikes a wheel's middle must be, in metres.
 const SPIKES_LEAST_M_S: f64 = 0.5;
 const WHEEL_NEAR_M: f64 = 0.7;
+/// An arrow that is faster than this sticks in what it meets, in metres per second.
+const STICKS_ABOVE_M_S: f64 = 15.0;
 /// The share of its speed something keeps through a window it breaks, and how
 /// far behind the glass it goes on from, in metres.
 const KEPT_THROUGH_GLASS: f64 = 0.4;
@@ -634,7 +636,8 @@ impl PlayServer {
             self.equipment.watch.thrown += 1;
         } else {
             self.equipment.watch.fired += 1;
-            self.noise.make(NoiseKind::Hook, frame.to_world(hand), 0.0);
+            let kind = heard_of::fired(flight.strike, points);
+            self.noise.make(kind, frame.to_world(hand), 0.0);
         }
         if by_hand {
             self.dog_sees_thrown(peer, &item.id, entity, now);
@@ -905,7 +908,11 @@ impl PlayServer {
                     }
                     if going.length() > HEARD_ABOVE_M_S {
                         let item = self.town.catalogue.get(&flying.item);
-                        let kind = item.map_or(NoiseKind::Ball, heard_of::lands);
+                        let kind = if flying.points && going.length() > STICKS_ABOVE_M_S {
+                            NoiseKind::ArrowSticks
+                        } else {
+                            item.map_or(NoiseKind::Ball, heard_of::lands)
+                        };
                         let energy_j = 0.5 * flying.mass_kg * going.length_squared();
                         self.noise.make(kind, world_at, energy_j);
                     }
@@ -971,11 +978,11 @@ impl PlayServer {
         else {
             return false;
         };
-        let (thin, material) = match self.damage.thin_panel(body) {
-            Some(Material::Plant) => (Thin::Leaves(thick_m), Material::Plant),
-            Some(material) => (Thin::Boards(BOARDS_M), material),
+        let thin = match self.damage.thin_panel(body) {
+            Some(Material::Plant) => Thin::Leaves(thick_m),
+            Some(_) => Thin::Boards(BOARDS_M),
             // In at one side and out at the other.
-            None => (Thin::Steel(DOOR_STEEL_M * 2.0), Material::Steel),
+            None => Thin::Steel(DOOR_STEEL_M * 2.0),
         };
         let speed_m_s = going.length();
         let Some(left_m_s) = speed_through(thin, (flying.mass_kg, flying.radius_m), speed_m_s)
@@ -985,9 +992,7 @@ impl PlayServer {
         flying.shot.velocity = way * left_m_s;
         flying.shot.position = at + way * (thick_m + flying.radius_m + CLEAR_M);
         self.equipment.watch.went_through += 1;
-        let lost_j = 0.5 * flying.mass_kg * (speed_m_s * speed_m_s - left_m_s * left_m_s);
-        self.noise
-            .make(NoiseKind::Struck(Material::Wood, material), here, lost_j);
+        self.noise.make(heard_of::goes_through(thin), here, 0.0);
         self.startle(here);
         let what = if is_vehicle {
             "the side of a vehicle"
