@@ -122,6 +122,8 @@ fn goal_of_member(goal: Goal, to: &dyn Fn(usize) -> Option<usize>) -> Option<Goa
         Goal::Talk(member)
         | Goal::Harm(member)
         | Goal::Arrive { member, .. }
+        | Goal::Escort { member, .. }
+        | Goal::Disheartened(member)
         | Goal::Near { member, .. }
         | Goal::Far { member, .. }
         | Goal::Seen { member, .. }
@@ -149,6 +151,7 @@ fn member_of(effect: &mut Effect) -> Option<&mut usize> {
         | Effect::Go(member)
         | Effect::Thank(member)
         | Effect::Raid(member, _)
+        | Effect::Menace(member, _)
         | Effect::Wrong(member) => Some(member),
         _ => None,
     }
@@ -669,7 +672,8 @@ impl MissionDraft {
                 [only] => crate::draft::getting_in(only.kind).to_owned(),
                 _ => "Get into something that drives.".to_owned(),
             },
-            Goal::Drive(_) => "Drive on.".to_owned(),
+            Goal::Drive(_) | Goal::Ride(..) => "Drive on.".to_owned(),
+            Goal::Try => "Try it.".to_owned(),
             Goal::Speed(_) => "Go faster.".to_owned(),
             Goal::Exit => "Get out.".to_owned(),
             Goal::Reach { .. } => "Go where the marker is.".to_owned(),
@@ -687,6 +691,10 @@ impl MissionDraft {
             Goal::Script => String::new(),
             Goal::Talk(member) => format!("Talk to {}.", who(member)),
             Goal::Arrive { member, .. } => format!("Bring {} where the marker is.", who(member)),
+            Goal::Escort { member, .. } => {
+                format!("Bring {} where the marker is, safely.", who(member))
+            }
+            Goal::Disheartened(member) => format!("Let it be too much for {}.", who(member)),
             Goal::Near { member, .. } => format!("Stay near {}.", who(member)),
             Goal::Far { member, .. } => format!("Get away from {}.", who(member)),
             Goal::Harm(member) => format!("Push {} over.", who(member)),
@@ -821,6 +829,16 @@ impl MissionDraft {
         self.renumber_goals(&|goal| goal_of_member(goal, &to));
         for part in self.parts() {
             if let Some(effects) = self.effects_mut(part) {
+                effects.retain_mut(|effect| {
+                    // Nobody is after somebody who is not there.
+                    let Effect::Menace(_, whom) = effect else {
+                        return true;
+                    };
+                    to(*whom).is_some_and(|now| {
+                        *whom = now;
+                        true
+                    })
+                });
                 effects.retain_mut(|effect| match member_of(effect) {
                     Some(member) => match to(*member) {
                         Some(now) => {

@@ -739,6 +739,10 @@ core crate, and any exception to the engineering standards.
 | [1850](1850-a-court-is-a-bay-of-the-outline.md) | A court is a bay of a building's outline |
 | [1851](1851-outdoor-steps-climb-with-the-ground.md) | Outdoor steps climb with the ground |
 | [1852](1852-houses-on-hills-have-stilts-or-stepped-foundations.md) | Houses on hills have stilts or stepped foundations |
+| [1860](1860-somebody-is-brought-somewhere-under-protection.md) | Somebody is brought somewhere under protection |
+| [1861](1861-the-badly-hurt-choose-how-they-go-on.md) | The badly hurt choose how they go on |
+| [1862](1862-things-remember-whose-they-are.md) | Things remember whose they are, and the police look for them |
+| [1863](1863-a-place-to-practise-is-a-scenario.md) | A place to practise in is a scenario |
 | [1870](1870-a-part-of-a-bridge-falls-as-a-change-to-the-map.md) | A part of a bridge falls as a change to the map |
 | [1871](1871-the-larger-streets-have-sewers.md) | Under the larger streets lie sewers, and under the others storm drains |
 | [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |

@@ -85,7 +85,7 @@ fn middle_of(one: Geodetic, other: Geodetic) -> Geodetic {
 }
 
 impl Town {
-    fn place_of(&self, id: u64) -> Option<Geodetic> {
+    pub(in crate::play::server) fn place_of(&self, id: u64) -> Option<Geodetic> {
         let person = self.people.iter().find(|person| person.id == id)?;
         Some(person.place)
     }

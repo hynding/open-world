@@ -155,6 +155,7 @@ impl PlayServer {
             garage.dirt,
             garage.fuel,
             garage.tune,
+            garage.boot,
             cab_rules,
             houses.rules,
             households.rules,

@@ -446,6 +446,8 @@ pub struct EarthViewer {
     friends: FriendLayer,
     /// Receiving the player, if they have just come.
     welcome: Welcome,
+    /// Whether the player asked to be taken to the place to practise in, and is not yet.
+    wants_practice: bool,
     /// What the player does, until it is put with what they have done before.
     tally: Tally,
     /// Whether the menu was open in the frame before.
@@ -1003,6 +1005,7 @@ impl EarthViewer {
             menu: None,
             hints: Hints::default(),
             welcome: Welcome::default(),
+            wants_practice: false,
             tally: Tally::default(),
             reads_menu: false,
             credits_aside: false,
@@ -3533,7 +3536,8 @@ impl EarthViewer {
                     asked @ (Pressed::StepIn(_)
                     | Pressed::ShowRound(_)
                     | Pressed::LeaveOut
-                    | Pressed::Outing(_)) => {
+                    | Pressed::Outing(_)
+                    | Pressed::Practise(_)) => {
                         self.menu = None;
                         self.receive(context, asked);
                         break;
@@ -3548,6 +3552,7 @@ impl EarthViewer {
             }
         } else if !busy && self.welcome.is_due(context, &self.config.newcomers) {
             let mut at = whereabouts(context, self.play.is_some());
+            at.todo.practice = self.config.newcomers.practice_stands(context);
             at.saved = self.saved_words(context);
             if let Some((_, words)) = at.saved.first_mut() {
                 *words = go_on_line(words);
@@ -3588,6 +3593,15 @@ impl EarthViewer {
             Pressed::ShowRound(true) => self.welcome.begin(context),
             Pressed::ShowRound(false) => context.settings.first_steps.stop(),
             Pressed::LeaveOut => self.welcome.leave_out(context),
+            Pressed::Practise(true) => {
+                // The server takes them there once they are in the world.
+                self.wants_practice = true;
+                if self.play.is_none() {
+                    context.settings.first_steps.stop();
+                    self.step_in(context);
+                }
+            }
+            Pressed::Practise(false) => self.maker.leave(context),
             Pressed::Outing(place) => {
                 if let (Some(play), Some(outing)) = (&mut self.play, self.welcome.offered(place)) {
                     play.lead_to(outing.words, outing.at);
@@ -3767,6 +3781,12 @@ impl EarthViewer {
         let runs_busy = busy || self.maker.is_up() || self.maker.is_making();
         if let Some(words) = self.runs.step(context, runs_busy, can_begin_again) {
             self.tell(words);
+        }
+        if self.wants_practice && context.status.is_some() {
+            self.wants_practice = false;
+            if let Some(place) = &self.config.newcomers.practice {
+                self.maker.take_to(place, context);
+            }
         }
         match self.runs.take_asked() {
             Some(RunsAsk::Again) => self.maker.begin_again(context),

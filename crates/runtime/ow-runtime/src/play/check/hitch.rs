@@ -79,6 +79,7 @@ fn saved(place: Geodetic, paint: [f32; 3]) -> SavedCar {
             parts: ow_vehicles::Parts::WHOLE,
             dirt: 0.0,
         },
+        boot: Vec::new(),
     }
 }
 
