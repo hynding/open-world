@@ -1,0 +1,2433 @@
+# What stands on the shelves of shops, made by gen_goods.py: a thing is called as its model is.
+
+item alarm-clock
+name Alarm clock
+mass 0.3
+price 18
+look alarm-clock 0.12 0.163 0.054 0.67 0.19 0.27
+held
+flies 0.051 0.6 0.15
+strikes smart 0.26
+breaks plastic
+
+item avocados
+name Avocado, cut open
+mass 0.2
+price 2
+effect eat 0.06 8
+look avocados 0.148 0.067 0.092 0.12 0.29 0.05
+held
+flies 0.048 0.6 0.15
+strikes smart 0.22
+breaks food
+
+item baby-food-jars
+name Small jars of baby food
+mass 0.6
+price 5.5
+effect eat 0.05 8
+look baby-food-jars 0.215 0.154 0.066 0.11 0.03 0.14
+held
+flies 0.065 0.6 0.15
+strikes smart 0.36
+breaks glass
+
+item bag-of-frozen-peas
+name Bag of frozen peas
+mass 0.9
+price 4
+effect eat 0.06 8
+look bag-of-frozen-peas 0.2 0.24 0.086 0.19 0.39 0.07
+held
+flies 0.08 0.6 0.15
+strikes smart 0.46
+
+item bag-of-pet-food
+name Bag of food for a dog
+mass 2.5
+price 14
+effect treat
+look bag-of-pet-food 0.24 0.34 0.125 0.05 0.18 0.11
+held
+flies 0.108 0.6 0.15
+strikes smart 1.02
+
+item baguettes
+name Three baguettes
+mass 0.8
+price 8.5
+effect eat 0.25 15
+look baguettes 0.177 0.61 0.17 0.14 0.06 0.03
+held
+flies 0.132 0.6 0.15
+strikes smart 0.43
+
+item balls-of-wool
+name Balls of wool
+mass 0.3
+price 16
+look balls-of-wool 0.31 0.185 0.13 0.55 0.04 0.03
+held
+flies 0.098 0.6 0.15
+strikes smart 0.26
+
+item bananas
+name Bananas
+mass 0.9
+price 2.5
+effect eat 0.12 20
+look bananas 0.187 0.076 0.197 0.81 0.58 0.05
+held
+flies 0.07 0.6 0.15
+strikes smart 0.46
+breaks food
+
+item beer-glass
+name Glass of beer
+mass 0.9
+price 8
+effect eat 0 15
+look beer-glass 0.115 0.156 0.083 0.81 0.58 0.05
+held
+flies 0.057 0.6 0.15
+strikes smart 0.46
+breaks glass
+
+item beer-mugs
+name Three mugs of beer
+mass 2.7
+price 24
+effect eat 0 30
+look beer-mugs 0.343 0.16 0.236 0.76 0.43 0.05
+held
+flies 0.117 0.6 0.15
+strikes smart 1.09
+breaks glass
+
+item belts-in-rolls
+name Belts rolled up
+mass 0.6
+price 45
+look belts-in-rolls 0.287 0.04 0.093 0.14 0.06 0.03
+held
+flies 0.051 0.6 0.15
+strikes smart 0.36
+
+item blender
+name Blender
+mass 2.5
+price 79
+look blender 0.202 0.33 0.169 0.76 0.43 0.05
+held
+flies 0.112 0.6 0.15
+strikes smart 1.02
+breaks plastic
+
+item blow-dryer
+name Dryer for hair
+mass 0.6
+price 45
+look blow-dryer 0.133 0.215 0.186 0.67 0.19 0.27
+held
+flies 0.087 0.6 0.15
+strikes smart 0.36
+breaks plastic
+
+item book
+name Book
+mass 0.5
+price 18
+look book 0.152 0.22 0.032 0.05 0.18 0.11
+held
+flies 0.051 0.6 0.15
+strikes smart 0.32
+
+item book-row
+name Books in a row
+mass 3.5
+price 95
+look book-row 0.359 0.256 0.153 0.03 0.03 0.04
+held
+flies 0.121 0.6 0.15
+strikes smart 1.37
+
+item book-stack
+name Five books in a pile
+mass 2.2
+price 68
+look book-stack 0.222 0.162 0.182 0.19 0.39 0.55
+held
+flies 0.094 0.6 0.15
+strikes smart 0.92
+
+item boots
+name Pair of boots
+mass 1.4
+price 120
+look boots 0.198 0.26 0.28 0.03 0.08 0.19
+held
+flies 0.122 0.6 0.15
+strikes smart 0.64
+
+item box-for-sewing
+name Box of thread, buttons and scissors
+mass 1
+price 35
+look box-for-sewing 0.26 0.23 0.24 0.67 0.58 0.41
+held
+flies 0.122 0.6 0.15
+strikes smart 0.5
+breaks wood
+
+item box-of-chocolates
+name Open box of chocolates
+mass 0.5
+price 22
+effect eat 0.25 25
+look box-of-chocolates 0.26 0.2 0.22 0.03 0.08 0.19
+held
+flies 0.113 0.6 0.15
+strikes smart 0.32
+
+item box-of-crayons
+name Box of crayons
+mass 0.2
+price 7
+look box-of-crayons 0.1 0.095 0.032 0.05 0.18 0.11
+held
+flies 0.034 0.6 0.15
+strikes smart 0.22
+
+item broccoli
+name Broccoli
+mass 0.5
+price 3
+effect eat 0.06 8
+look broccoli 0.152 0.145 0.152 0.19 0.39 0.07
+held
+flies 0.075 0.6 0.15
+strikes smart 0.32
+breaks food
+
+item bunch-of-radishes
+name Bunch of radishes with their leaves
+mass 0.3
+price 2.5
+effect eat 0.04 6
+look bunch-of-radishes 0.166 0.111 0.339 0.19 0.39 0.04
+held
+flies 0.092 0.6 0.15
+strikes smart 0.26
+
+item cake
+name Cake with a slice cut out
+mass 1.5
+price 38
+effect eat 0.5 30
+look cake 0.304 0.187 0.299 0.73 0.3 0.34
+held
+flies 0.129 0.6 0.15
+strikes smart 0.67
+breaks food
+
+item camera
+name Camera
+mass 0.7
+price 640
+look camera 0.137 0.11 0.098 0.03 0.08 0.19
+held
+flies 0.057 0.6 0.15
+strikes smart 0.39
+breaks plastic
+
+item candles
+name Three candles on a dish
+mass 0.9
+price 24
+look candles 0.22 0.196 0.217 0.81 0.76 0.66
+held
+flies 0.105 0.6 0.15
+strikes smart 0.46
+
+item cap
+name Cap
+mass 0.1
+price 28
+look cap 0.2 0.12 0.29 0.03 0.08 0.19
+held
+flies 0.095 0.6 0.15
+strikes smart 0.18
+worn head 0
+
+item cereal-box
+name Box of cereal
+mass 0.5
+price 5.5
+effect eat 0.15 20
+look cereal-box 0.202 0.3 0.07 0.05 0.18 0.11
+held
+flies 0.081 0.6 0.15
+strikes smart 0.32
+
+item champagne
+name Bottle on ice
+mass 2.6
+price 75
+effect eat 0 25
+look champagne 0.207 0.348 0.2 0.55 0.04 0.03
+held
+flies 0.122 0.6 0.15
+strikes smart 1.06
+breaks glass
+
+item chess-set
+name Chess board set for a game
+mass 1.6
+price 55
+look chess-set 0.4 0.093 0.4 0.45 0.27 0.12
+held
+flies 0.123 0.6 0.15
+strikes smart 0.71
+breaks wood
+
+item cinnamon-rolls
+name Tray of cinnamon rolls
+mass 0.7
+price 16
+effect eat 0.3 25
+look cinnamon-rolls 0.28 0.064 0.2 0.84 0.67 0.46
+held
+flies 0.077 0.6 0.15
+strikes smart 0.39
+breaks food
+
+item cocktail-shaker
+name Shaker with a strainer
+mass 0.6
+price 36
+look cocktail-shaker 0.199 0.24 0.183 0.05 0.18 0.11
+held
+flies 0.103 0.6 0.15
+strikes smart 0.36
+
+item coffee-bag
+name Bag of coffee
+mass 0.5
+price 16
+look coffee-bag 0.124 0.236 0.073 0.67 0.19 0.27
+held
+flies 0.064 0.6 0.15
+strikes smart 0.32
+
+item coffee-machine
+name Machine that makes coffee
+mass 5
+price 249
+look coffee-machine 0.24 0.35 0.288 0.55 0.04 0.03
+held
+flies 0.145 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item coffee-press
+name Coffee press
+mass 0.7
+price 38
+look coffee-press 0.152 0.256 0.105 0.76 0.43 0.05
+held
+flies 0.08 0.6 0.15
+strikes smart 0.39
+breaks glass
+
+item cooking-pot
+name Pot with a lid
+mass 2.2
+price 65
+look cooking-pot 0.302 0.186 0.232 0.67 0.19 0.27
+held
+flies 0.118 0.6 0.15
+strikes smart 0.92
+
+item cool-box
+name Box of cold drinks
+mass 9
+price 85
+look cool-box 0.616 0.644 0.366 0.03 0.08 0.19
+held
+flies 0.263 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item cowboy-hat
+name Cowboy hat
+mass 0.2
+price 70
+look cowboy-hat 0.34 0.154 0.4 0.05 0.18 0.11
+held
+flies 0.138 0.6 0.15
+strikes smart 0.22
+worn head 0
+
+item crisps
+name Bag of crisps
+mass 0.2
+price 4.5
+effect eat 0.1 10
+look crisps 0.18 0.25 0.079 0.76 0.43 0.05
+held
+flies 0.076 0.6 0.15
+strikes smart 0.22
+
+item croissant
+name Croissant
+mass 0.08
+price 4.5
+effect eat 0.12 12
+look croissant 0.15 0.058 0.11 0.67 0.58 0.41
+held
+flies 0.049 0.6 0.15
+strikes smart 0.18
+breaks food
+
+item cuckoo-clock
+name Cuckoo clock
+mass 3
+price 210
+look cuckoo-clock 0.403 0.785 0.217 0.14 0.06 0.03
+held
+flies 0.205 0.6 0.15
+strikes smart 1.2
+breaks wood
+
+item cup-stack
+name Paper cups on a tray
+mass 0.3
+price 6
+look cup-stack 0.24 0.202 0.11 0.19 0.39 0.55
+held
+flies 0.087 0.6 0.15
+strikes smart 0.26
+
+item cupcake
+name Small cake
+mass 0.09
+price 4.5
+effect eat 0.1 15
+look cupcake 0.074 0.094 0.074 0.84 0.67 0.46
+held
+flies 0.04 0.6 0.15
+strikes smart 0.18
+breaks food
+
+item cups-of-gelato
+name Two cups of ice cream with spoons
+mass 0.4
+price 12
+effect eat 0.12 30
+look cups-of-gelato 0.214 0.13 0.084 0.67 0.19 0.27
+held
+flies 0.066 0.6 0.15
+strikes smart 0.29
+breaks food
+
+item cups-of-noodles
+name Cups of noodles to pour water on
+mass 0.2
+price 4
+effect eat 0.15 12
+look cups-of-noodles 0.206 0.227 0.097 0.3 0.12 0.05
+held
+flies 0.083 0.6 0.15
+strikes smart 0.22
+
+item cutting-board
+name Board with a knife
+mass 1.4
+price 34
+look cutting-board 0.38 0.092 0.25 0.45 0.27 0.12
+held
+flies 0.103 0.6 0.15
+strikes smart 0.64
+
+item desk-lamp
+name Lamp for a desk
+mass 1.3
+price 48
+look desk-lamp 0.17 0.433 0.301 0.76 0.43 0.05
+held
+flies 0.14 0.6 0.15
+strikes smart 0.6
+breaks glass
+
+item desktop-computer
+name Computer with a screen
+mass 9
+price 1150
+look desktop-computer 0.72 0.48 0.375 0.62 0.59 0.54
+held
+flies 0.253 0.6 0.15
+strikes smart 1.6
+breaks glass
+
+item dish-rack
+name Rack with clean dishes
+mass 3.5
+price 42
+look dish-rack 0.46 0.266 0.32 0.62 0.59 0.54
+held
+flies 0.17 0.6 0.15
+strikes smart 1.37
+breaks pottery
+
+item doughnut
+name Doughnut
+mass 0.07
+price 3
+effect eat 0.1 12
+look doughnut 0.098 0.041 0.096 0.16 0.05 0.02
+held
+flies 0.036 0.6 0.15
+strikes smart 0.17
+breaks food
+
+item duffel-bag
+name Long bag for sport
+mass 1.2
+price 58
+look duffel-bag 0.5 0.339 0.29 0.81 0.76 0.66
+held
+flies 0.183 0.6 0.15
+strikes smart 0.57
+
+item egg-box
+name Six eggs in a box
+mass 0.4
+price 5
+effect eat 0.15 10
+look egg-box 0.16 0.124 0.141 0.03 0.03 0.04
+held
+flies 0.07 0.6 0.15
+strikes smart 0.29
+breaks food
+
+item energy-drinks
+name Tall tins of an energy drink
+mass 1
+price 11
+effect eat 0 80
+look energy-drinks 0.178 0.166 0.118 0.67 0.19 0.27
+held
+flies 0.076 0.6 0.15
+strikes smart 0.5
+
+item fish-tin
+name Tin of fish
+mass 0.12
+price 3.5
+effect eat 0.15 8
+look fish-tin 0.108 0.03 0.064 0.81 0.76 0.66
+held
+flies 0.03 0.6 0.15
+strikes smart 0.19
+
+item flour
+name Bag of flour
+mass 1
+price 4.5
+look flour 0.111 0.186 0.074 0.76 0.43 0.05
+held
+flies 0.058 0.6 0.15
+strikes smart 0.5
+breaks food
+
+item flying-disc
+name Discs to throw
+mass 0.5
+price 24
+look flying-disc 0.272 0.259 0.272 0.03 0.03 0.04
+held
+flies 0.134 0.6 0.15
+strikes smart 0.32
+
+item folded-shirts
+name Five folded shirts
+mass 1
+price 95
+look folded-shirts 0.278 0.173 0.328 0.05 0.18 0.11
+held
+flies 0.125 0.6 0.15
+strikes smart 0.5
+worn body 0
+
+item fruit-crate
+name Crate of fruit
+mass 6
+price 28
+effect eat 0.3 30
+look fruit-crate 0.42 0.196 0.29 0.11 0.03 0.14
+held
+flies 0.144 0.6 0.15
+strikes smart 1.6
+breaks food
+
+item fruit-cup
+name Cut fruit in a clear cup
+mass 0.3
+price 7.5
+effect eat 0.12 20
+look fruit-cup 0.102 0.171 0.1 0.55 0.04 0.03
+held
+flies 0.06 0.6 0.15
+strikes smart 0.26
+breaks food
+
+item frying-pan
+name Frying pan
+mass 1.3
+price 42
+look frying-pan 0.276 0.073 0.459 0.03 0.08 0.19
+held
+flies 0.105 0.6 0.15
+strikes smart 0.6
+swing 1.5 0.2 1.4
+
+item game-console
+name Game console
+mass 3.2
+price 449
+look game-console 0.335 0.065 0.325 0.62 0.59 0.54
+held
+flies 0.096 0.6 0.15
+strikes smart 1.27
+breaks plastic
+
+item gherkins-in-a-jar
+name Gherkins in a jar
+mass 0.7
+price 5
+effect eat 0.05 6
+look gherkins-in-a-jar 0.106 0.168 0.105 0.19 0.39 0.07
+held
+flies 0.062 0.6 0.15
+strikes smart 0.39
+breaks glass
+
+item gift
+name Present with a bow
+mass 0.8
+price 35
+look gift 0.215 0.233 0.215 0.76 0.43 0.05
+held
+flies 0.11 0.6 0.15
+strikes smart 0.43
+
+item globe
+name Globe
+mass 1.5
+price 62
+look globe 0.299 0.367 0.28 0.3 0.12 0.05
+held
+flies 0.157 0.6 0.15
+strikes smart 0.67
+breaks plastic
+
+item greens-crate
+name Crate of greens
+mass 4
+price 24
+effect eat 0.25 25
+look greens-crate 0.42 0.18 0.29 0.12 0.29 0.05
+held
+flies 0.14 0.6 0.15
+strikes smart 1.55
+breaks food
+
+item guitar
+name Guitar on its end
+mass 2
+price 280
+look guitar 0.37 1.02 0.114 0.14 0.06 0.03
+held
+flies 0.175 0.6 0.15
+strikes smart 0.85
+breaks wood
+
+item half-a-melon
+name Half a melon in film
+mass 1
+price 4
+effect eat 0.12 20
+look half-a-melon 0.18 0.169 0.138 0.73 0.18 0.01
+held
+flies 0.081 0.6 0.15
+strikes smart 0.5
+breaks food
+
+item hamster-cage
+name Cage with a wheel for a hamster
+mass 3.5
+price 65
+look hamster-cage 0.6 0.487 0.36 0.03 0.08 0.19
+held
+flies 0.236 0.6 0.15
+strikes smart 1.37
+breaks plastic
+
+item handbag
+name Handbag
+mass 0.9
+price 165
+look handbag 0.3 0.34 0.13 0.19 0.39 0.55
+held
+flies 0.118 0.6 0.15
+strikes smart 0.46
+
+item hat-boxes
+name Boxes for hats
+mass 1.2
+price 48
+look hat-boxes 0.374 0.324 0.374 0.19 0.39 0.55
+held
+flies 0.178 0.6 0.15
+strikes smart 0.57
+
+item headphones
+name Headphones on a stand
+mass 0.4
+price 129
+look headphones 0.187 0.254 0.107 0.03 0.08 0.19
+held
+flies 0.086 0.6 0.15
+strikes smart 0.29
+breaks plastic
+
+item high-heels
+name Shoes with high heels
+mass 0.7
+price 110
+look high-heels 0.184 0.134 0.263 0.55 0.04 0.03
+held
+flies 0.093 0.6 0.15
+strikes smart 0.39
+
+item honey
+name Jar of honey
+mass 0.5
+price 11
+effect eat 0.06 15
+look honey 0.091 0.111 0.093 0.81 0.58 0.05
+held
+flies 0.049 0.6 0.15
+strikes smart 0.32
+breaks glass
+
+item hourglass
+name Hourglass
+mass 0.3
+price 19
+look hourglass 0.096 0.17 0.095 0.29 0.15 0.06
+held
+flies 0.058 0.6 0.15
+strikes smart 0.26
+breaks glass
+
+item ice-bucket
+name Bucket of ice with a bottle
+mass 3
+price 46
+look ice-bucket 0.246 0.383 0.227 0.19 0.39 0.55
+held
+flies 0.139 0.6 0.15
+strikes smart 1.2
+breaks glass
+
+item ice-cream-tub
+name Tub of ice cream
+mass 0.5
+price 7
+effect eat 0.15 30
+look ice-cream-tub 0.114 0.1 0.111 0.05 0.18 0.11
+held
+flies 0.054 0.6 0.15
+strikes smart 0.32
+breaks food
+
+item jar
+name Jar of jam
+mass 0.4
+price 6
+effect eat 0.05 12
+look jar 0.081 0.118 0.081 0.03 0.08 0.19
+held
+flies 0.046 0.6 0.15
+strikes smart 0.29
+breaks glass
+
+item jar-of-marbles
+name Jar of glass marbles
+mass 0.8
+price 12
+look jar-of-marbles 0.108 0.168 0.108 0.76 0.43 0.05
+held
+flies 0.063 0.6 0.15
+strikes smart 0.43
+breaks glass
+
+item jeans
+name Folded jeans
+mass 0.7
+price 74
+look jeans 0.48 0.181 0.282 0.19 0.39 0.55
+held
+flies 0.145 0.6 0.15
+strikes smart 0.39
+worn legs 0
+
+item jewellery-box
+name Box of jewels
+mass 0.9
+price 320
+look jewellery-box 0.24 0.234 0.221 0.76 0.43 0.05
+held
+flies 0.116 0.6 0.15
+strikes smart 0.46
+breaks wood
+
+item jigsaw
+name Puzzle
+mass 0.8
+price 22
+look jigsaw 0.5 0.176 0.36 0.03 0.03 0.04
+held
+flies 0.158 0.6 0.15
+strikes smart 0.43
+
+item juice-bottle
+name Bottle of juice
+mass 0.8
+price 5.5
+effect eat 0.03 35
+look juice-bottle 0.086 0.244 0.088 0.07 0.19 0.03
+held
+flies 0.061 0.6 0.15
+strikes smart 0.43
+
+item juice-box
+name Small box of juice
+mass 0.25
+price 1.75
+effect eat 0.02 20
+look juice-box 0.054 0.15 0.045 0.03 0.08 0.19
+held
+flies 0.036 0.6 0.15
+strikes smart 0.24
+
+item kettle
+name Kettle
+mass 1
+price 44
+look kettle 0.233 0.228 0.164 0.81 0.76 0.66
+held
+flies 0.103 0.6 0.15
+strikes smart 0.5
+breaks plastic
+
+item kit-of-bricks
+name Box of bricks with a picture of a house
+mass 1
+price 59
+look kit-of-bricks 0.32 0.24 0.08 0.55 0.04 0.03
+held
+flies 0.092 0.6 0.15
+strikes smart 0.5
+
+item kitchen-scales
+name Kitchen scales
+mass 0.9
+price 29
+look kitchen-scales 0.24 0.218 0.238 0.55 0.04 0.03
+held
+flies 0.116 0.6 0.15
+strikes smart 0.46
+breaks glass
+
+item knife-block
+name Knives in a block of wood
+mass 2.2
+price 95
+look knife-block 0.12 0.285 0.186 0.05 0.18 0.11
+held
+flies 0.093 0.6 0.15
+strikes smart 0.92
+
+item lamp-like-a-moon
+name Lamp shaped like the moon
+mass 0.6
+price 32
+look lamp-like-a-moon 0.257 0.33 0.267 0.81 0.58 0.05
+held
+flies 0.141 0.6 0.15
+strikes smart 0.36
+breaks plastic
+
+item laptop
+name Laptop
+mass 1.5
+price 1250
+look laptop 0.33 0.227 0.298 0.55 0.04 0.03
+held
+flies 0.141 0.6 0.15
+strikes smart 0.67
+breaks glass
+
+item loaf
+name Loaf of bread
+mass 0.6
+price 7
+effect eat 0.25 15
+look loaf 0.27 0.123 0.15 0.67 0.58 0.41
+held
+flies 0.085 0.6 0.15
+strikes smart 0.36
+
+item macarons
+name Box of macarons
+mass 0.15
+price 16
+effect eat 0.1 15
+look macarons 0.224 0.052 0.064 0.84 0.79 0.69
+held
+flies 0.045 0.6 0.15
+strikes smart 0.2
+breaks food
+
+item mantel-clock
+name Clock for a shelf
+mass 1.8
+price 89
+look mantel-clock 0.34 0.22 0.132 0.14 0.06 0.03
+held
+flies 0.107 0.6 0.15
+strikes smart 0.78
+breaks glass
+
+item milk-carton
+name Carton of milk
+mass 1
+price 4.5
+effect eat 0.06 20
+look milk-carton 0.091 0.25 0.093 0.67 0.19 0.27
+held
+flies 0.064 0.6 0.15
+strikes smart 0.5
+
+item mobile-phone
+name Phone that charges
+mass 0.2
+price 799
+look mobile-phone 0.08 0.158 0.079 0.55 0.04 0.03
+held
+flies 0.05 0.6 0.15
+strikes smart 0.22
+breaks glass
+
+item model-ship
+name Model of a ship
+mass 0.9
+price 85
+look model-ship 0.396 0.34 0.11 0.45 0.27 0.12
+held
+flies 0.123 0.6 0.15
+strikes smart 0.46
+breaks wood
+
+item muffins
+name Muffins in a tin
+mass 0.7
+price 14
+effect eat 0.3 20
+look muffins 0.2 0.082 0.2 0.14 0.06 0.03
+held
+flies 0.074 0.6 0.15
+strikes smart 0.39
+breaks food
+
+item mug
+name Mug
+mass 0.35
+price 12
+look mug 0.115 0.095 0.083 0.67 0.19 0.27
+held
+flies 0.048 0.6 0.15
+strikes smart 0.27
+breaks pottery
+
+item mushrooms-in-a-box
+name Mushrooms in a small box
+mass 0.4
+price 4.5
+effect eat 0.05 5
+look mushrooms-in-a-box 0.25 0.085 0.25 0.03 0.08 0.19
+held
+flies 0.087 0.6 0.15
+strikes smart 0.29
+breaks food
+
+item music-box
+name Music box
+mass 0.5
+price 54
+look music-box 0.201 0.197 0.169 0.81 0.76 0.66
+held
+flies 0.094 0.6 0.15
+strikes smart 0.32
+breaks wood
+
+item necklace
+name Necklace
+mass 0.3
+price 240
+look necklace 0.162 0.235 0.126 0.76 0.43 0.05
+held
+flies 0.084 0.6 0.15
+strikes smart 0.26
+
+item olive-oil
+name Bottle of olive oil
+mass 0.9
+price 14
+look olive-oil 0.06 0.27 0.065 0.76 0.43 0.05
+held
+flies 0.051 0.6 0.15
+strikes smart 0.46
+breaks glass
+
+item pack-of-batteries
+name Pack of batteries
+mass 0.15
+price 9
+look pack-of-batteries 0.1 0.14 0.021 0.19 0.39 0.55
+held
+flies 0.033 0.6 0.15
+strikes smart 0.2
+
+item pack-of-nappies
+name Pack of nappies
+mass 1.6
+price 26
+look pack-of-nappies 0.3 0.286 0.189 0.84 0.82 0.79
+held
+flies 0.127 0.6 0.15
+strikes smart 0.71
+
+item paint-by-numbers-set
+name Set of small paints and brushes
+mass 0.6
+price 21
+look paint-by-numbers-set 0.22 0.11 0.131 0.81 0.76 0.66
+held
+flies 0.073 0.6 0.15
+strikes smart 0.36
+
+item pasta
+name Packet of spaghetti
+mass 0.5
+price 2.5
+look pasta 0.08 0.26 0.045 0.03 0.03 0.04
+held
+flies 0.049 0.6 0.15
+strikes smart 0.32
+
+item peanut-butter
+name Jar of peanut butter
+mass 0.45
+price 5.5
+effect eat 0.12 15
+look peanut-butter 0.089 0.135 0.092 0.55 0.27 0.08
+held
+flies 0.052 0.6 0.15
+strikes smart 0.31
+breaks glass
+
+item pear
+name Pear
+mass 0.18
+price 0.9
+effect eat 0.04 6
+look pear 0.072 0.104 0.07 0.12 0.29 0.05
+held
+flies 0.04 0.6 0.15
+strikes smart 0.21
+breaks food
+
+item peppers
+name Three peppers
+mass 0.5
+price 4
+effect eat 0.06 8
+look peppers 0.177 0.105 0.157 0.07 0.19 0.03
+held
+flies 0.071 0.6 0.15
+strikes smart 0.32
+breaks food
+
+item perfume
+name Bottle of perfume
+mass 0.25
+price 88
+look perfume 0.107 0.11 0.035 0.55 0.04 0.03
+held
+flies 0.037 0.6 0.15
+strikes smart 0.24
+breaks glass
+
+item pet-bowls
+name Two bowls for a dog on a mat
+mass 1.1
+price 27
+look pet-bowls 0.62 0.082 0.36 0.19 0.39 0.55
+held
+flies 0.132 0.6 0.15
+strikes smart 0.54
+breaks pottery
+
+item phone-cases-row
+name Cases for phones in a row
+mass 0.2
+price 60
+look phone-cases-row 0.4 0.15 0.058 0.67 0.19 0.27
+held
+flies 0.076 0.6 0.15
+strikes smart 0.22
+breaks plastic
+
+item photo-frame
+name Photograph in a frame
+mass 0.4
+price 17
+look photo-frame 0.16 0.197 0.105 0.29 0.15 0.06
+held
+flies 0.075 0.6 0.15
+strikes smart 0.29
+breaks glass
+
+item pie
+name Pie
+mass 1.1
+price 22
+effect eat 0.45 25
+look pie 0.256 0.052 0.256 0.76 0.22 0.02
+held
+flies 0.075 0.6 0.15
+strikes smart 0.54
+breaks food
+
+item pier-picture
+name Picture of a pier at sunset
+mass 2.4
+price 140
+look pier-picture 0.9 0.6 0.036 0.3 0.12 0.05
+held
+flies 0.134 0.6 0.15
+strikes smart 0.99
+breaks glass
+
+item piggy-bank
+name Piggy bank
+mass 0.6
+price 23
+look piggy-bank 0.116 0.155 0.213 0.03 0.08 0.19
+held
+flies 0.078 0.6 0.15
+strikes smart 0.36
+breaks pottery
+
+item pill-bottle
+name Bottle of pills
+mass 0.06
+price 12
+effect eat 0.1 0
+look pill-bottle 0.053 0.1 0.054 0.76 0.43 0.05
+held
+flies 0.033 0.6 0.15
+strikes smart 0.17
+
+item pillow-in-a-bag
+name New pillow in a bag
+mass 0.8
+price 32
+look pillow-in-a-bag 0.42 0.346 0.166 0.84 0.82 0.79
+held
+flies 0.144 0.6 0.15
+strikes smart 0.43
+
+item pineapple
+name Pineapple
+mass 1.2
+price 5
+effect eat 0.12 20
+look pineapple 0.109 0.29 0.112 0.81 0.58 0.05
+held
+flies 0.076 0.6 0.15
+strikes smart 0.57
+breaks food
+
+item plates
+name Six plates in a pile
+mass 2.4
+price 48
+look plates 0.26 0.088 0.256 0.81 0.76 0.66
+held
+flies 0.09 0.6 0.15
+strikes smart 0.99
+breaks pottery
+
+item popcorn
+name Tub of popcorn
+mass 0.15
+price 6
+effect eat 0.08 10
+look popcorn 0.14 0.214 0.14 0.05 0.18 0.11
+held
+flies 0.081 0.6 0.15
+strikes smart 0.2
+breaks food
+
+item portrait
+name Picture of somebody
+mass 2.6
+price 180
+look portrait 0.5 0.66 0.038 0.76 0.43 0.05
+held
+flies 0.116 0.6 0.15
+strikes smart 1.06
+breaks glass
+
+item pretzel
+name Pretzel
+mass 0.1
+price 4.5
+effect eat 0.12 12
+look pretzel 0.18 0.043 0.15 0.84 0.79 0.69
+held
+flies 0.053 0.6 0.15
+strikes smart 0.18
+breaks food
+
+item printer
+name Printer
+mass 7
+price 169
+look printer 0.42 0.366 0.481 0.55 0.04 0.03
+held
+flies 0.21 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item projector
+name Projector
+mass 2.8
+price 389
+look projector 0.3 0.128 0.257 0.55 0.04 0.03
+held
+flies 0.107 0.6 0.15
+strikes smart 1.13
+breaks glass
+
+item radio
+name Radio
+mass 1.2
+price 65
+look radio 0.312 0.351 0.095 0.67 0.19 0.27
+held
+flies 0.109 0.6 0.15
+strikes smart 0.57
+breaks plastic
+
+item record-player
+name Record player
+mass 4.5
+price 199
+look record-player 0.44 0.141 0.34 0.67 0.19 0.27
+held
+flies 0.138 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item rice-sack
+name Sack of rice
+mass 4.5
+price 15
+look rice-sack 0.26 0.34 0.166 0.55 0.04 0.03
+held
+flies 0.122 0.6 0.15
+strikes smart 1.6
+
+item rotisserie-box
+name Roast chicken in its box
+mass 1.3
+price 11
+effect eat 0.6 25
+look rotisserie-box 0.247 0.13 0.173 0.05 0.18 0.11
+held
+flies 0.089 0.6 0.15
+strikes smart 0.6
+
+item round-mirror
+name Round mirror
+mass 4
+price 89
+look round-mirror 0.66 0.656 0.03 0.14 0.06 0.03
+held
+flies 0.118 0.6 0.15
+strikes smart 1.55
+breaks glass
+
+item row-of-beer-bottles
+name Six bottles of beer
+mass 3.4
+price 17
+effect eat 0 30
+look row-of-beer-bottles 0.438 0.238 0.063 0.3 0.12 0.05
+held
+flies 0.094 0.6 0.15
+strikes smart 1.34
+breaks glass
+
+item sandals
+name Pair of sandals
+mass 0.4
+price 38
+look sandals 0.194 0.05 0.27 0.05 0.18 0.11
+held
+flies 0.069 0.6 0.15
+strikes smart 0.29
+
+item sauce-bottle
+name Bottle of sauce
+mass 0.5
+price 5
+look sauce-bottle 0.067 0.17 0.069 0.55 0.04 0.03
+held
+flies 0.046 0.6 0.15
+strikes smart 0.32
+
+item scarf
+name Scarf
+mass 0.2
+price 34
+look scarf 0.26 0.443 0.197 0.67 0.19 0.27
+held
+flies 0.142 0.6 0.15
+strikes smart 0.22
+
+item scented-candles
+name Candles in glasses with lids
+mass 1.1
+price 42
+look scented-candles 0.276 0.105 0.107 0.67 0.19 0.27
+held
+flies 0.073 0.6 0.15
+strikes smart 0.54
+breaks glass
+
+item school-backpack
+name Backpack for school
+mass 0.7
+price 56
+look school-backpack 0.28 0.393 0.261 0.03 0.03 0.04
+held
+flies 0.153 0.6 0.15
+strikes smart 0.39
+
+item shampoo
+name Shampoo and soap
+mass 0.7
+price 13
+look shampoo 0.186 0.2 0.04 0.76 0.43 0.05
+held
+flies 0.057 0.6 0.15
+strikes smart 0.39
+
+item shapes-picture
+name Picture of shapes
+mass 2.2
+price 120
+look shapes-picture 0.7 0.7 0.038 0.05 0.18 0.11
+held
+flies 0.133 0.6 0.15
+strikes smart 0.92
+breaks glass
+
+item shot-glasses
+name Tray of small glasses
+mass 0.9
+price 26
+look shot-glasses 0.36 0.07 0.2 0.76 0.43 0.05
+held
+flies 0.086 0.6 0.15
+strikes smart 0.46
+breaks glass
+
+item six-pack
+name Six bottles in a carrier
+mass 3.4
+price 15
+effect eat 0 30
+look six-pack 0.206 0.262 0.146 0.3 0.12 0.05
+held
+flies 0.099 0.6 0.15
+strikes smart 1.34
+breaks glass
+
+item slippers
+name Pair of slippers
+mass 0.3
+price 26
+look slippers 0.213 0.081 0.27 0.55 0.04 0.03
+held
+flies 0.084 0.6 0.15
+strikes smart 0.26
+
+item soap-and-sponges
+name Soap for dishes with sponges
+mass 0.6
+price 9
+look soap-and-sponges 0.21 0.22 0.07 0.03 0.03 0.04
+held
+flies 0.074 0.6 0.15
+strikes smart 0.36
+
+item soap-bottle
+name Bottle of soap
+mass 0.4
+price 7
+look soap-bottle 0.073 0.201 0.078 0.67 0.19 0.27
+held
+flies 0.052 0.6 0.15
+strikes smart 0.29
+
+item soccer-ball
+name Football on a stand
+mass 0.43
+price 32
+look soccer-ball 0.221 0.232 0.22 0.03 0.03 0.04
+held
+flies 0.112 0.6 0.6
+strikes smart 0.3
+
+item socks
+name Socks
+mass 0.3
+price 18
+look socks 0.34 0.33 0.12 0.19 0.39 0.55
+held
+flies 0.119 0.6 0.15
+strikes smart 0.26
+
+item soda-can
+name Can of soda
+mass 0.35
+price 2
+effect eat 0 35
+look soda-can 0.066 0.122 0.066 0.55 0.04 0.03
+held
+flies 0.04 0.6 0.15
+strikes smart 0.27
+
+item soup-in-a-cup
+name Hot soup in a paper cup with bread
+mass 0.4
+price 8
+effect eat 0.25 10
+look soup-in-a-cup 0.211 0.142 0.111 0.03 0.03 0.04
+held
+flies 0.075 0.6 0.15
+strikes smart 0.29
+breaks food
+
+item soup-tin
+name Tin of soup
+mass 0.4
+price 3
+effect eat 0.15 5
+look soup-tin 0.076 0.11 0.075 0.76 0.43 0.05
+held
+flies 0.043 0.6 0.15
+strikes smart 0.29
+
+item speaker
+name Loudspeaker
+mass 5.5
+price 179
+look speaker 0.26 0.5 0.274 0.03 0.03 0.04
+held
+flies 0.165 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item spice-jars
+name Jars of spices
+mass 0.4
+price 15
+look spice-jars 0.208 0.23 0.061 0.81 0.76 0.66
+held
+flies 0.071 0.6 0.15
+strikes smart 0.29
+breaks glass
+
+item stack-of-doughnut-boxes
+name Boxes of doughnuts with one open
+mass 1.8
+price 42
+effect eat 0.6 40
+look stack-of-doughnut-boxes 0.3 0.343 0.222 0.81 0.76 0.66
+held
+flies 0.142 0.6 0.15
+strikes smart 0.78
+
+item stack-of-postcards
+name Stack of postcards from the coast
+mass 0.2
+price 12
+look stack-of-postcards 0.16 0.02 0.119 0.19 0.39 0.55
+held
+flies 0.036 0.6 0.15
+strikes smart 0.22
+
+item stack-of-tortillas
+name Flat bread in a bag
+mass 0.6
+price 4.5
+effect eat 0.2 15
+look stack-of-tortillas 0.205 0.07 0.237 0.84 0.79 0.69
+held
+flies 0.075 0.6 0.15
+strikes smart 0.36
+
+item stack-of-towels
+name Folded towels in a stack
+mass 1.6
+price 54
+look stack-of-towels 0.3 0.3 0.242 0.05 0.18 0.11
+held
+flies 0.14 0.6 0.15
+strikes smart 0.71
+
+item stand-mixer
+name Mixer for dough
+mass 9
+price 379
+look stand-mixer 0.239 0.355 0.376 0.19 0.39 0.55
+held
+flies 0.159 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item strawberries
+name Strawberries in a box
+mass 0.45
+price 5.5
+effect eat 0.1 15
+look strawberries 0.174 0.09 0.124 0.67 0.58 0.41
+held
+flies 0.062 0.6 0.15
+strikes smart 0.31
+breaks food
+
+item sun-mirror
+name Mirror like a sun
+mass 3.5
+price 115
+look sun-mirror 0.72 0.72 0.038 0.14 0.06 0.03
+held
+flies 0.135 0.6 0.15
+strikes smart 1.37
+breaks glass
+
+item sunglasses
+name Sunglasses
+mass 0.05
+price 85
+look sunglasses 0.145 0.047 0.136 0.19 0.39 0.55
+held
+flies 0.049 0.6 0.15
+strikes smart 0.17
+breaks plastic
+
+item sunscreen-and-balm
+name Sunscreen and a balm for lips
+mass 0.3
+price 16
+look sunscreen-and-balm 0.113 0.16 0.035 0.55 0.04 0.03
+held
+flies 0.043 0.6 0.15
+strikes smart 0.26
+
+item surf-poster
+name Poster of the surf
+mass 0.2
+price 24
+look surf-poster 0.6 0.84 0.028 0.81 0.76 0.66
+held
+flies 0.121 0.6 0.15
+strikes smart 0.22
+
+item swim-fins
+name Fins to swim with
+mass 1.4
+price 49
+look swim-fins 0.467 0.622 0.085 0.19 0.39 0.55
+held
+flies 0.146 0.6 0.15
+strikes smart 0.64
+
+item table-lamp
+name Lamp for a table
+mass 1.6
+price 59
+look table-lamp 0.28 0.42 0.276 0.81 0.76 0.66
+held
+flies 0.159 0.6 0.15
+strikes smart 0.71
+breaks glass
+
+item tablet
+name Tablet
+mass 0.5
+price 529
+look tablet 0.25 0.184 0.103 0.55 0.04 0.03
+held
+flies 0.084 0.6 0.15
+strikes smart 0.32
+breaks glass
+
+item talking-speaker
+name Round speaker that answers
+mass 0.4
+price 99
+look talking-speaker 0.114 0.159 0.11 0.62 0.59 0.54
+held
+flies 0.063 0.6 0.15
+strikes smart 0.29
+breaks plastic
+
+item tapestry
+name Carpet on the wall
+mass 3
+price 260
+look tapestry 1.0 0.792 0.045 0.81 0.76 0.66
+held
+flies 0.165 0.6 0.15
+strikes smart 1.2
+
+item tea-box
+name Box of tea
+mass 0.15
+price 6
+look tea-box 0.15 0.102 0.082 0.05 0.18 0.11
+held
+flies 0.054 0.6 0.15
+strikes smart 0.2
+
+item teapot
+name Teapot
+mass 0.9
+price 39
+look teapot 0.271 0.168 0.165 0.67 0.19 0.27
+held
+flies 0.098 0.6 0.15
+strikes smart 0.46
+breaks pottery
+
+item teddy-bear
+name Teddy bear
+mass 0.4
+price 29
+look teddy-bear 0.28 0.381 0.246 0.29 0.15 0.06
+held
+flies 0.149 0.6 0.15
+strikes smart 0.29
+
+item telephone
+name Telephone
+mass 0.9
+price 45
+look telephone 0.19 0.124 0.202 0.81 0.76 0.66
+held
+flies 0.084 0.6 0.15
+strikes smart 0.46
+breaks plastic
+
+item television
+name Television
+mass 12
+price 699
+look television 1.1 0.69 0.207 0.62 0.59 0.54
+held
+flies 0.27 0.6 0.15
+strikes smart 1.6
+breaks glass
+
+item tennis-racket
+name Tennis racket
+mass 0.3
+price 149
+look tennis-racket 0.247 0.678 0.036 0.05 0.18 0.11
+held
+flies 0.091 0.6 0.15
+strikes smart 0.26
+
+item ties
+name Ties on a wheel
+mass 0.8
+price 90
+look ties 0.24 0.582 0.24 0.67 0.19 0.27
+held
+flies 0.161 0.6 0.15
+strikes smart 0.43
+
+item tin-of-biscuits
+name Round tin of biscuits with its lid off
+mass 0.9
+price 14
+effect eat 0.3 25
+look tin-of-biscuits 0.226 0.23 0.24 0.81 0.76 0.66
+held
+flies 0.116 0.6 0.15
+strikes smart 0.46
+
+item tissues
+name Box of tissues
+mass 0.3
+price 3.5
+look tissues 0.23 0.148 0.121 0.81 0.76 0.66
+held
+flies 0.08 0.6 0.15
+strikes smart 0.26
+
+item toaster
+name Toaster
+mass 1.8
+price 49
+look toaster 0.317 0.225 0.181 0.67 0.19 0.27
+held
+flies 0.117 0.6 0.15
+strikes smart 0.78
+breaks plastic
+
+item toilet-rolls
+name Toilet paper
+mass 0.8
+price 9
+look toilet-rolls 0.232 0.202 0.115 0.19 0.39 0.55
+held
+flies 0.088 0.6 0.15
+strikes smart 0.43
+
+item toothbrushes
+name Toothbrushes in a cup
+mass 0.15
+price 11
+look toothbrushes 0.117 0.198 0.134 0.3 0.12 0.05
+held
+flies 0.073 0.6 0.15
+strikes smart 0.2
+
+item toy-boat
+name Toy boat
+mass 0.3
+price 19
+look toy-boat 0.1 0.29 0.175 0.67 0.19 0.27
+held
+flies 0.086 0.6 0.15
+strikes smart 0.26
+breaks plastic
+
+item toy-car
+name Toy car
+mass 0.25
+price 12
+look toy-car 0.103 0.098 0.205 0.81 0.76 0.66
+held
+flies 0.064 0.6 0.15
+strikes smart 0.24
+breaks plastic
+
+item toy-plane
+name Toy aeroplane
+mass 0.3
+price 24
+look toy-plane 0.34 0.132 0.259 0.76 0.43 0.05
+held
+flies 0.113 0.6 0.15
+strikes smart 0.26
+breaks plastic
+
+item toy-train
+name Toy train
+mass 0.6
+price 34
+look toy-train 0.084 0.136 0.34 0.3 0.12 0.05
+held
+flies 0.079 0.6 0.15
+strikes smart 0.36
+breaks wood
+
+item toys-for-a-dog
+name Rope, a ball and a rubber bone
+mass 0.4
+price 17
+effect treat
+look toys-for-a-dog 0.249 0.07 0.163 0.05 0.18 0.11
+held
+flies 0.071 0.6 0.15
+strikes smart 0.29
+
+item trainers
+name Pair of trainers
+mass 0.7
+price 98
+look trainers 0.198 0.11 0.28 0.3 0.12 0.05
+held
+flies 0.091 0.6 0.15
+strikes smart 0.39
+
+item trophy
+name Cup that was won
+mass 0.9
+price 45
+look trophy 0.217 0.264 0.138 0.76 0.43 0.05
+held
+flies 0.1 0.6 0.15
+strikes smart 0.46
+
+item two-way-radios
+name Pair of two-way radios
+mass 0.4
+price 72
+look two-way-radios 0.157 0.22 0.032 0.03 0.03 0.04
+held
+flies 0.052 0.6 0.15
+strikes smart 0.29
+breaks plastic
+
+item ukulele
+name Ukulele
+mass 0.5
+price 75
+look ukulele 0.138 0.565 0.072 0.76 0.43 0.05
+held
+flies 0.089 0.6 0.15
+strikes smart 0.32
+breaks wood
+
+item utensils
+name Spoons in a pot
+mass 0.8
+price 32
+look utensils 0.155 0.388 0.119 0.67 0.19 0.27
+held
+flies 0.096 0.6 0.15
+strikes smart 0.43
+breaks pottery
+
+item vase
+name Empty vase
+mass 0.9
+price 46
+look vase 0.165 0.25 0.165 0.3 0.12 0.05
+held
+flies 0.095 0.6 0.15
+strikes smart 0.46
+breaks pottery
+
+item violin
+name Violin
+mass 0.6
+price 420
+look violin 0.226 0.72 0.068 0.29 0.15 0.06
+held
+flies 0.111 0.6 0.15
+strikes smart 0.36
+breaks wood
+
+item wall-clock
+name Round clock
+mass 0.9
+price 34
+look wall-clock 0.3 0.3 0.036 0.03 0.08 0.19
+held
+flies 0.074 0.6 0.15
+strikes smart 0.46
+breaks glass
+
+item watermelon
+name Watermelon
+mass 5
+price 9
+effect eat 0.3 50
+look watermelon 0.314 0.22 0.22 0.12 0.29 0.05
+held
+flies 0.124 0.6 0.15
+strikes smart 1.6
+breaks food
+
+item whiskey-decanter
+name Cut glass decanter with two tumblers
+mass 2
+price 98
+look whiskey-decanter 0.34 0.24 0.2 0.81 0.58 0.05
+held
+flies 0.127 0.6 0.15
+strikes smart 0.85
+breaks glass
+
+item wine-bottle
+name Bottle of wine
+mass 1.3
+price 18
+effect eat 0 20
+look wine-bottle 0.077 0.31 0.077 0.67 0.19 0.27
+held
+flies 0.061 0.6 0.15
+strikes smart 0.6
+breaks glass
+
+item wine-glasses
+name Glasses of wine
+mass 0.9
+price 30
+look wine-glasses 0.181 0.19 0.179 0.81 0.76 0.66
+held
+flies 0.092 0.6 0.15
+strikes smart 0.46
+breaks glass
+
+item wine-rack
+name Rack of wine
+mass 9
+price 120
+look wine-rack 0.505 0.505 0.282 0.03 0.03 0.04
+held
+flies 0.208 0.6 0.15
+strikes smart 1.6
+breaks glass
+
+item wooden-toy-animals
+name Small animals of wood
+mass 0.5
+price 38
+look wooden-toy-animals 0.422 0.21 0.045 0.14 0.06 0.03
+held
+flies 0.079 0.6 0.15
+strikes smart 0.32
+breaks wood
+
+item wrapped-sandwiches
+name Sandwiches in triangle boxes
+mass 0.5
+price 11
+effect eat 0.35 20
+look wrapped-sandwiches 0.28 0.12 0.12 0.03 0.08 0.19
+held
+flies 0.08 0.6 0.15
+strikes smart 0.32
+
+item yoga-mat
+name Mat rolled up
+mass 1.2
+price 38
+look yoga-mat 0.617 0.148 0.15 0.19 0.39 0.55
+held
+flies 0.12 0.6 0.15
+strikes smart 0.57
+
+item snowboard
+name Board for snow
+mass 3.5
+price 429
+look snowboard 0.28 1.53 0.275 0.76 0.43 0.05
+held
+flies 0.245 0.6 0.15
+strikes smart 1.37
+breaks wood
+
+item camp-chair
+name Folding chair
+mass 2.8
+price 48
+look camp-chair 0.67 0.921 0.584 0.55 0.04 0.03
+held
+flies 0.3 0.6 0.15
+strikes smart 1.13
+
+item kite
+name Kite
+mass 0.4
+price 29
+look kite 0.72 1.25 0.243 0.03 0.03 0.04
+held
+flies 0.3 0.6 0.15
+strikes smart 0.29
+
+item garden-shovel
+name Shovel
+mass 1.9
+price 34
+look garden-shovel 0.34 1.18 0.3 0.05 0.18 0.11
+held
+flies 0.247 0.6 0.15
+strikes smart 0.81
+swing 1.7 0.5 1.7
+
+item garden-rake
+name Rake
+mass 1.4
+price 26
+look garden-rake 0.478 1.6 0.05 0.29 0.15 0.06
+held
+flies 0.168 0.6 0.15
+strikes smart 0.64
+swing 1.4 0.7 1.7
+
+item bird-house
+name House for birds
+mass 2.5
+price 44
+look bird-house 0.302 1.72 0.32 0.03 0.08 0.19
+held
+flies 0.275 0.6 0.15
+strikes smart 1.02
+breaks wood
+
+item coat
+name Coat on a stand
+mass 1.5
+price 210
+look jacket 0.62 0.62 0.12 0.55 0.04 0.03
+held
+flies 0.3 0.6 0.15
+strikes smart 0.67
+worn body 0.05
+
+item dress
+name Dress on a stand
+mass 0.5
+price 95
+look folded-shirts 0.28 0.09 0.33 0.67 0.19 0.27
+held
+flies 0.3 0.6 0.15
+strikes smart 0.32
+
+item hoodie
+name Top with a hood
+mass 0.6
+price 62
+look jacket 0.62 0.62 0.1 0.03 0.08 0.19
+held
+flies 0.3 0.6 0.15
+strikes smart 0.36
+worn body 0
+
+item skirt
+name Skirt
+mass 0.3
+price 48
+look folded-shirts 0.28 0.07 0.33 0.3 0.12 0.05
+held
+flies 0.3 0.6 0.15
+strikes smart 0.26
+
+item swimsuit
+name Bathing suit
+mass 0.15
+price 44
+look folded-shirts 0.2 0.05 0.2 0.81 0.76 0.66
+held
+flies 0.241 0.6 0.15
+strikes smart 0.2
+
+item electric-guitar
+name Electric guitar
+mass 3.6
+price 690
+look electric-guitar 0.317 0.964 0.315 0.81 0.76 0.66
+held
+flies 0.229 0.6 0.15
+strikes smart 1.41
+breaks wood
+
+item microphone
+name Microphone
+mass 2.2
+price 130
+look microphone 0.28 1.53 0.28 0.55 0.04 0.03
+held
+flies 0.247 0.6 0.15
+strikes smart 0.92
+
+item synthesizer
+name Keyboard on a stand
+mass 9
+price 899
+look synthesizer 1.0 0.858 0.4 0.55 0.04 0.03
+held
+flies 0.3 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item amplifier
+name Amplifier
+mass 11
+price 349
+look amplifier 0.533 0.541 0.282 0.03 0.08 0.19
+held
+flies 0.217 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item hockey-sticks
+name Hockey sticks
+mass 2.4
+price 110
+look hockey-sticks 1.05 1.33 0.152 0.05 0.18 0.11
+held
+flies 0.298 0.6 0.15
+strikes smart 0.99
+breaks wood
+
+item golf-bag
+name Bag of golf clubs
+mass 11
+price 480
+look golf-bag 0.324 1.1 0.523 0.03 0.08 0.19
+held
+flies 0.286 0.6 0.15
+strikes smart 1.6
+
+item baseball-glove
+name Glove and a ball
+mass 0.8
+price 64
+look baseball-glove 0.244 0.275 0.154 0.14 0.06 0.03
+held
+flies 0.109 0.6 0.15
+strikes smart 0.43
+
+item basketball
+name Basketball
+mass 0.62
+price 30
+look basketball 0.24 0.24 0.24 0.73 0.18 0.01
+held
+flies 0.12 0.6 0.7
+strikes smart 0.37
+
+item bonsai
+name Tiny old tree
+mass 1.6
+price 65
+look bonsai 0.359 0.36 0.2 0.03 0.03 0.04
+held
+flies 0.148 0.6 0.15
+strikes smart 0.71
+breaks pottery
+
+item bouquet
+name Flowers in a glass
+mass 0.9
+price 35
+look bouquet 0.23 0.385 0.236 0.3 0.12 0.05
+held
+flies 0.138 0.6 0.15
+strikes smart 0.46
+breaks glass
+
+item bowl-of-noodle-soup
+name Noodles in soup with an egg
+mass 0.9
+price 15
+effect eat 0.45 20
+look bowl-of-noodle-soup 0.311 0.103 0.24 0.3 0.12 0.05
+held
+flies 0.099 0.6 0.15
+strikes smart 0.46
+breaks food
+
+item boxing-gloves
+name Pair of boxing gloves
+mass 0.9
+price 58
+look boxing-gloves 0.356 0.29 0.143 0.19 0.39 0.55
+held
+flies 0.123 0.6 0.15
+strikes smart 0.46
+
+item cactus
+name Cactus in a pot
+mass 0.6
+price 14
+look cactus 0.139 0.266 0.12 0.05 0.18 0.11
+held
+flies 0.082 0.6 0.15
+strikes smart 0.36
+breaks pottery
+
+item camp-stove
+name Stove for camping
+mass 1.9
+price 74
+look camp-stove 0.283 0.262 0.166 0.03 0.03 0.04
+held
+flies 0.115 0.6 0.15
+strikes smart 0.81
+
+item can-to-water-with
+name Bottle that sprays leaves
+mass 0.4
+price 9
+look can-to-water-with 0.098 0.23 0.13 0.76 0.43 0.05
+held
+flies 0.072 0.6 0.15
+strikes smart 0.29
+
+item cheese
+name Wheel of cheese
+mass 2.4
+price 46
+effect eat 0.5 30
+look cheese 0.259 0.08 0.293 0.81 0.58 0.05
+held
+flies 0.091 0.6 0.15
+strikes smart 0.99
+
+item circular-saw
+name Round saw
+mass 3.9
+price 139
+look circular-saw 0.18 0.24 0.325 0.67 0.19 0.27
+held
+flies 0.121 0.6 0.15
+strikes smart 1.51
+breaks plastic
+
+item dumbbells
+name Two dumbbells
+mass 8
+price 55
+look dumbbells 0.303 0.095 0.26 0.55 0.04 0.03
+held
+flies 0.098 0.6 0.15
+strikes smart 1.6
+
+item fish-and-chips
+name Fried fish and chips in paper
+mass 0.5
+price 16
+effect eat 0.45 20
+look fish-and-chips 0.24 0.068 0.16 0.3 0.12 0.05
+held
+flies 0.069 0.6 0.15
+strikes smart 0.32
+breaks food
+
+item flower-pots
+name Flower pots in a pile
+mass 2.8
+price 22
+look flower-pots 0.394 0.262 0.269 0.03 0.08 0.19
+held
+flies 0.151 0.6 0.15
+strikes smart 1.13
+breaks pottery
+
+item football-helmet
+name Football helmet
+mass 1.8
+price 220
+look football-helmet 0.242 0.275 0.346 0.67 0.19 0.27
+held
+flies 0.142 0.6 0.15
+strikes smart 0.78
+
+item goggles-and-cap
+name Goggles and a cap for swimming
+mass 0.2
+price 27
+look goggles-and-cap 0.21 0.2 0.219 0.55 0.04 0.03
+held
+flies 0.105 0.6 0.15
+strikes smart 0.22
+
+item gridiron-ball
+name American football on a stand
+mass 0.42
+price 34
+look gridiron-ball 0.28 0.192 0.174 0.14 0.06 0.03
+held
+flies 0.105 0.6 0.45
+strikes smart 0.3
+
+item hammer
+name Hammer
+mass 0.7
+price 19
+look hammer 0.138 0.31 0.037 0.05 0.18 0.11
+held
+flies 0.058 0.6 0.15
+strikes smart 0.39
+swing 1.7 0.1 1.2
+
+item kettlebell
+name Kettlebell
+mass 12
+price 48
+look kettlebell 0.2 0.259 0.198 0.03 0.08 0.19
+held
+flies 0.109 0.6 0.15
+strikes smart 1.6
+
+item lantern
+name Lantern to carry
+mass 0.8
+price 29
+effect light 14
+look lantern 0.156 0.334 0.146 0.55 0.04 0.03
+held
+flies 0.098 0.6 0.15
+strikes smart 0.43
+breaks glass
+
+item nail-drawers
+name Drawers of nails
+mass 4.5
+price 36
+look nail-drawers 0.34 0.32 0.203 0.81 0.76 0.66
+held
+flies 0.14 0.6 0.15
+strikes smart 1.6
+breaks plastic
+
+item padlocks-on-a-card
+name Padlocks and their keys
+mass 0.5
+price 21
+look padlocks-on-a-card 0.22 0.24 0.036 0.51 0.53 0.55
+held
+flies 0.062 0.6 0.15
+strikes smart 0.32
+
+item pail
+name Bucket
+mass 0.8
+price 11
+look pail 0.3 0.39 0.29 0.3 0.12 0.05
+held
+flies 0.162 0.6 0.15
+strikes smart 0.43
+
+item paint-tin
+name Tin of paint
+mass 1.4
+price 32
+look paint-tin 0.19 0.24 0.18 0.19 0.39 0.55
+held
+flies 0.101 0.6 0.15
+strikes smart 0.64
+
+item power-drill
+name Drill
+mass 1.7
+price 119
+look power-drill 0.075 0.234 0.273 0.76 0.43 0.05
+held
+flies 0.084 0.6 0.15
+strikes smart 0.74
+breaks plastic
+
+item rolls-of-tape
+name Rolls of tape in several colours
+mass 0.5
+price 13
+look rolls-of-tape 0.289 0.132 0.089 0.19 0.39 0.55
+held
+flies 0.075 0.6 0.15
+strikes smart 0.32
+
+item sander
+name Sander
+mass 1.3
+price 69
+look sander 0.1 0.133 0.27 0.19 0.39 0.55
+held
+flies 0.077 0.6 0.15
+strikes smart 0.6
+breaks plastic
+
+item screwdrivers
+name Screwdrivers in a rack
+mass 1.1
+price 33
+look screwdrivers 0.24 0.305 0.043 0.81 0.76 0.66
+held
+flies 0.073 0.6 0.15
+strikes smart 0.54
+
+item seedlings
+name Three pots with young plants
+mass 1.2
+price 12
+look seedlings 0.4 0.26 0.14 0.05 0.18 0.11
+held
+flies 0.122 0.6 0.15
+strikes smart 0.57
+breaks pottery
+
+item snorkel-set-in-a-box
+name Mask and snorkel in a box
+mass 0.9
+price 45
+look snorkel-set-in-a-box 0.26 0.307 0.08 0.03 0.08 0.19
+held
+flies 0.093 0.6 0.15
+strikes smart 0.46
+
+item spirit-level
+name Spirit level
+mass 0.5
+price 24
+look spirit-level 0.612 0.06 0.028 0.03 0.03 0.04
+held
+flies 0.05 0.6 0.15
+strikes smart 0.32
+breaks glass
+
+item toolbox
+name Toolbox
+mass 5.5
+price 79
+look toolbox 0.44 0.24 0.2 0.81 0.76 0.66
+held
+flies 0.138 0.6 0.15
+strikes smart 1.6
+
+item tray-of-canapes
+name Tray of small bites for a party
+mass 0.8
+price 36
+effect eat 0.3 20
+look tray-of-canapes 0.392 0.07 0.392 0.03 0.03 0.04
+held
+flies 0.11 0.6 0.15
+strikes smart 0.43
+breaks food
+
+item water-flasks
+name Steel flasks for water
+mass 1.1
+price 52
+look water-flasks 0.253 0.311 0.073 0.76 0.43 0.05
+held
+flies 0.09 0.6 0.15
+strikes smart 0.54

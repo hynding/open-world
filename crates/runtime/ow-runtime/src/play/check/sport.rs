@@ -1,5 +1,7 @@
-//! A player plays tennis and shoots hoops on courts of the map.
+//! A player plays tennis, shoots hoops and plays soccer and baseball on courts
+//! and fields of the map.
 
+use super::sound::heard_in;
 use super::{Coast, Session, expect};
 use crate::play::SportWatch;
 use ow_built::PavedKind;
@@ -7,13 +9,18 @@ use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
+use ow_sound::NoiseKind;
 
 /// Where the middle of either court is, in metres east and north of the start, and how long
 /// and wide the ground of each is, in metres.
 const COURT_M: (f64, f64) = (-20.0, -5.0);
 const TENNIS_M: (f64, f64) = (27.0, 13.0);
 const HALF_COURT_M: (f64, f64) = (14.0, 15.0);
+const FIELD_M: (f64, f64) = (48.0, 32.0);
+const DIAMOND_M: (f64, f64) = (60.0, 60.0);
 const SAND_M: (f64, f64) = (23.0, 15.0);
+/// How near the goal the player of soccer kicks, in metres.
+const KICKS_WITHIN_M: f64 = 15.0;
 /// Where the player walks up to it.
 const WALKS_TO_M: (f64, f64) = (-12.0, -5.0);
 /// How long the player plays each game for, in seconds.
@@ -36,6 +43,14 @@ pub struct SportReport {
     pub shots: (u32, u32),
     /// How many of them went in, and how many of the player's.
     pub made: (u32, u32),
+    /// How many times a ball was kicked on the field, and how many were the player's.
+    pub kicked: (u32, u32),
+    /// How many goals there were, and how many were the player's.
+    pub goals: (u32, u32),
+    /// How many times a ball was hit on the diamond, and how many were the player's.
+    pub hits: (u32, u32),
+    /// How many were out there.
+    pub outs: u32,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -53,7 +68,12 @@ fn beside(
     let mut coast = Coast::new()?;
     coast.grounds.push((kind, COURT_M, size_m));
     let mut session = Session::start(physics, coast, |config| {
-        for name in ["tennis.in_use_share", "basketball.in_use_share"] {
+        for name in [
+            "tennis.in_use_share",
+            "basketball.in_use_share",
+            "soccer.in_use_share",
+            "baseball.in_use_share",
+        ] {
             let _ = config.rules.set(name, 1.0);
         }
         for (name, value) in rules {
@@ -74,7 +94,7 @@ fn around(session: &Session, at: Option<DVec3>) -> Option<(f64, f64)> {
 }
 
 /// Plays for a while: goes to where the ball will be, looks at where it is to go, and presses.
-fn play(session: &mut Session, stands_to_shoot: bool) -> Result<(), String> {
+fn play(session: &mut Session, name: &str) -> Result<(), String> {
     let mut since_press_s = 0.0;
     for _ in 0..(PLAYS_S * super::RATE_HZ) as u32 {
         let Some(at) = session.step()? else {
@@ -88,15 +108,23 @@ fn play(session: &mut Session, stands_to_shoot: bool) -> Result<(), String> {
         };
         let (east, north) = (to.0 - at.east_m, to.1 - at.north_m);
         let away_m = east.hypot(north);
-        let shoots = stands_to_shoot && seen.may_play;
+        let aim_m = (aim.0 - at.east_m).hypot(aim.1 - at.north_m);
+        let shoots = match name {
+            "basketball" => seen.may_play,
+            "soccer" => seen.may_play && aim_m < KICKS_WITHIN_M,
+            "baseball" => seen.may_play,
+            _ => false,
+        };
         let goes = !shoots && away_m > STANDS_WITHIN_M;
         let heading = if goes {
             east.atan2(north)
         } else {
             (aim.0 - at.east_m).atan2(aim.1 - at.north_m)
         };
-        let ready = seen.may_play && (shoots || away_m < PRESSES_WITHIN_M);
-        let press = ready && since_press_s > PRESSES_EVERY_S;
+        let is_due = name == "tennis" && away_m < PRESSES_WITHIN_M;
+        let ready = seen.may_play && (shoots || is_due);
+        // A swing has one right moment.
+        let press = ready && (name == "baseball" || since_press_s > PRESSES_EVERY_S);
         if press || !seen.may_play {
             since_press_s = if press {
                 0.0
@@ -133,15 +161,17 @@ fn joins(session: &mut Session, name: &str) -> Result<SportWatch, String> {
     session.run("joining", 0.3)?;
     let joined = watch(session);
     let prompt = session.status().prompt;
-    expect(joined.joined == 1 && prompt.starts_with("You "), || {
+    let is_told = prompt.starts_with("You ") || prompt.starts_with("Runs ");
+    expect(joined.joined == 1 && is_told, || {
         format!("the player is not in the game: {joined:?}, told {prompt:?}")
     })?;
-    play(session, name == "basketball")?;
+    play(session, name)?;
     let seen = watch(session);
     session.set(|input| input.use_presses += 1);
     session.run("leaving", 0.3)?;
     let left = watch(session);
-    expect(left.joined == 0 && left.in_use != (0, 0), || {
+    let is_used = left.in_use != (0, 0) || left.soccer_in_use + left.baseball_in_use > 0;
+    expect(left.joined == 0 && is_used, || {
         format!("the player is still in the game: {left:?}")
     })?;
     Ok(seen)
@@ -157,11 +187,29 @@ pub fn check_sport(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SportRe
     let mut session = beside(physics(), (PavedKind::Basketball, HALF_COURT_M), &[])?;
     let hoops = joins(&mut session, "basketball")?;
     frames += session.frames;
+    let mut session = beside(physics(), (PavedKind::Soccer, FIELD_M), &[])?;
+    let field = joins(&mut session, "soccer")?;
+    let heard = [NoiseKind::FootKick, NoiseKind::NetCatches, NoiseKind::Cheer];
+    heard_in(&session, &heard)?;
+    frames += session.frames;
+    let mut session = beside(physics(), (PavedKind::Baseball, DIAMOND_M), &[])?;
+    let diamond = joins(&mut session, "baseball")?;
+    let heard = [
+        NoiseKind::BatCracks,
+        NoiseKind::MittPops,
+        NoiseKind::UmpireCalls,
+    ];
+    heard_in(&session, &heard)?;
+    frames += session.frames;
     let report = SportReport {
         struck: seen.struck,
         points: seen.points,
         shots: hoops.shots,
         made: hoops.made,
+        kicked: field.kicked,
+        goals: field.goals,
+        hits: diamond.hits,
+        outs: diamond.outs,
         frames,
     };
     expect(report.struck.1 >= 4 && report.points >= 2, || {
@@ -169,6 +217,12 @@ pub fn check_sport(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SportRe
     })?;
     expect(report.shots.1 >= 3 && report.made.0 >= 1, || {
         format!("there was no basketball to speak of: {report:?}")
+    })?;
+    expect(report.kicked.1 >= 2 && report.goals.0 >= 1, || {
+        format!("there was no soccer to speak of: {report:?}")
+    })?;
+    expect(report.hits.1 >= 1 && report.outs >= 2, || {
+        format!("there was no baseball to speak of: {report:?}")
     })?;
     // The map's volleyball courts are in use too, and have one net each.
     let sand = (PavedKind::Volleyball, SAND_M);
@@ -196,7 +250,7 @@ mod tests {
     use ow_null::NullPhysics;
 
     #[test]
-    fn a_player_plays_tennis_and_shoots_hoops() {
+    fn a_player_plays_tennis_hoops_soccer_and_baseball() {
         let report = check_sport(|| Box::new(NullPhysics::new())).unwrap();
         assert!(report.struck.0 > report.struck.1, "{report:?}");
     }

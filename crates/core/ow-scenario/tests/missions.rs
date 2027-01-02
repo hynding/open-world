@@ -2,8 +2,8 @@
 //! Missions: read from text, looked over and followed to their endings.
 
 use ow_scenario::{
-    Activity, Checkpoint, Effect, Goal, Known, KnownMember, Leaves, Observation, Runner, Scenario,
-    ScenarioEvent,
+    Activity, Checkpoint, Effect, Goal, Known, KnownMember, Leaves, Need, Observation, Past,
+    Runner, Scenario, ScenarioEvent,
 };
 
 const RING: &str = "scenario ring\ntitle The ring\n\
@@ -106,9 +106,9 @@ fn what_was_answered_decides_what_can_be_answered_later() {
     assert_eq!(runner.thing(0), (false, true));
     runner.pick_up(0, 0);
     assert_eq!(runner.observe(&tick(34.002)), [ScenarioEvent::StepDone(1)]);
-    let (member, talk, open) = runner.talk().unwrap();
-    assert_eq!((member, open.as_slice()), (0, [1, 2].as_slice()));
-    assert_eq!(talk.says, ["You found it!"]);
+    let spoken = runner.talk().unwrap();
+    assert_eq!((spoken.member, spoken.answers), (0, vec![1, 2]));
+    assert_eq!(spoken.says, ["You found it!"]);
     assert!(runner.answer(0).is_empty(), "it needs what was not said");
     let events = runner.answer(1);
     assert_eq!(
@@ -372,4 +372,120 @@ fn a_server_leaves_out_what_is_everybodys() {
     let text = mission.to_text();
     assert!(!text.contains("do pay") && !text.contains("do event") && text.contains("do tell"));
     Scenario::from_player(&text).unwrap();
+}
+
+/// A mission that goes on from [`RING`].
+const TAIL: &str = "scenario tail\ntitle The tail\nstory rings\n\
+    after ring/returned ring/paid\n\
+    supposing ring/greedy\n\
+    cast rosa 34 -118 90 | Rosa Delgado\n\
+    cast vern 34.001 -118 0 | Vern Maddock\n\
+    step call rosa | Answer your phone.\n\
+    say It is Rosa. Somebody follows me!\n\
+    say You were kind to me.\nneed done ring/kind\nneed not-done ring/greedy\n\
+    answer Where are you?\ndo message rosa By the carousel. Hurry!\n\
+    answer I will wait for my forty dollars.\nneed done ring/greedy\nthen unpaid\n\
+    answer Not now.\nthen leave\n\
+    step arrive rosa 34.01 -118 20 | See her home.\nthen home\n\
+    way bought near vern 5 2\nneed done ring/greedy\ndo mark bought\n\
+    end home | She is home.\ndo mark safe\n\
+    end bought | Vern knows what you cost.\n\
+    end unpaid | She rings off.\n";
+
+#[test]
+fn a_mission_goes_on_from_an_earlier_one() {
+    let tail = Scenario::parse(TAIL).unwrap();
+    assert_eq!(Scenario::parse(&tail.to_text()).unwrap(), tail);
+    assert!(tail.is_offered_by_phone() && !ring().is_offered_by_phone());
+    assert_eq!(
+        ow_scenario::story_problems(&[ring(), tail.clone()]),
+        [""; 0]
+    );
+
+    // How the first went is what the second asks about.
+    let mut first = Runner::new(ring());
+    first.know(known(None));
+    first.answer(0);
+    assert!(first.went().is_none(), "it is not over");
+    first.pick_up(0, 0);
+    first.observe(&tick(34.002));
+    first.answer(0);
+    let mut past = Past::default();
+    assert!(!tail.may_follow(&past));
+    past.went("ring", first.went().unwrap());
+    assert!(past.holds("ring/returned") && past.holds("ring/kind"));
+    assert!(tail.may_follow(&past));
+
+    let mut plain = tail.clone();
+    plain.plot.supposing.clear();
+    let mut second = Runner::new(plain);
+    second.remember(past);
+    second.know(known(Some((34.0, -118.0))));
+    let spoken = second.talk().unwrap();
+    assert!(spoken.talk.by_phone);
+    assert_eq!(spoken.says[1], "You were kind to me.");
+    assert_eq!(spoken.answers, [0, 2]);
+    assert!(
+        second.target_for(0).is_none(),
+        "whoever rings is nowhere to go"
+    );
+    let told = second.answer(0);
+    let line = "By the carousel. Hurry!".to_owned();
+    assert_eq!(told[1], ScenarioEvent::Does(Effect::Message(0, line)));
+    // Vern stands there for long, and has nothing to offer somebody who was kind.
+    for _ in 0..20 {
+        assert!(second.observe(&tick(34.0)).is_empty());
+    }
+}
+
+#[test]
+fn what_is_supposed_holds_for_a_mission_that_is_tried() {
+    let mut tail = Runner::new(Scenario::parse(TAIL).unwrap());
+    let spoken = tail.talk().unwrap();
+    assert_eq!((spoken.says.len(), spoken.answers), (1, vec![0, 1, 2]));
+    tail.know(known(Some((34.0, -118.0))));
+    tail.answer(0);
+    let ends = (0..20).flat_map(|_| tail.observe(&tick(34.0))).last();
+    assert_eq!(ends, Some(ScenarioEvent::Ended(1)));
+    let went = tail.went().unwrap();
+    assert!(went.ending == "bought" && went.notes.contains("bought"));
+}
+
+#[test]
+fn a_way_through_says_what_it_supposes() {
+    let mut tail = Scenario::parse(TAIL).unwrap();
+    tail.plot.supposing.clear();
+    let routes = tail.routes();
+    assert_eq!(tail.supposed_on(&routes[&2]), ["ring/greedy"]);
+    assert!(tail.supposed_on(&routes[&0]).is_empty());
+}
+
+#[test]
+fn mistakes_about_earlier_missions_are_told() {
+    for (from, to, reason) in [
+        ("after ring/returned ring/paid", "after", "earlier mission"),
+        ("after ring/returned", "after ring/", "is not a mission"),
+        ("after ring/returned", "after tail", "how it went itself"),
+        (
+            "say It is Rosa",
+            "need money 5\nsay It is Rosa",
+            "needs something",
+        ),
+        (
+            "need done ring/kind",
+            "need money 500",
+            "only what was noted",
+        ),
+        ("message rosa By", "message ana By", "ana"),
+    ] {
+        let error = Scenario::parse(&TAIL.replacen(from, to, 1)).unwrap_err();
+        assert!(error.reason.contains(reason), "{to}: {}", error.reason);
+    }
+    let first = "say It is Rosa. Somebody follows me!\n";
+    let unsure = TAIL.replace(first, &format!("{first}need done ring/kind\n"));
+    let error = Scenario::parse(&unsure).unwrap_err();
+    assert!(error.reason.contains("nothing said"), "{}", error.reason);
+    let tail = Scenario::parse(TAIL).unwrap();
+    assert!(tail.asked_of_before().contains("ring/greedy"));
+    assert!(Need::Done(String::new()).is_noted());
 }

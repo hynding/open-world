@@ -1,7 +1,8 @@
 //! What is in a mission that is being made, in words for a list.
 
 use ow_scenario::{
-    Effect, Goal, Happening, MissionDraft, Need, Next, Part, Pose, StuntKind, Subject, minutes,
+    Effect, Goal, Happening, MissionDraft, Need, Next, Part, Pose, Scenario, StuntKind, Subject,
+    minutes,
 };
 
 /// The models that an object of a mission can have, by their words in the model library, and
@@ -70,6 +71,43 @@ pub(super) const ITEMS: [(&str, &str); 31] = [
 const KMH: f64 = 3.6;
 /// Cents in a dollar.
 const CENTS: f64 = 100.0;
+
+/// Something that an earlier mission can leave behind, for this one to ask about.
+#[derive(Debug, Clone, PartialEq)]
+pub(in super::super) struct Earlier {
+    /// The fact, as a mission asks for it.
+    pub(super) fact: String,
+    /// What it is called in a list.
+    pub(super) words: String,
+    /// The word of the story that mission is a part of, or its own if it is of none.
+    pub(super) story: String,
+}
+
+/// Everything that missions can leave behind: that each was done, how it ended, and what was
+/// noted in it.
+pub(in super::super) fn earlier_of<'a>(
+    missions: impl Iterator<Item = &'a Scenario>,
+) -> Vec<Earlier> {
+    let all = missions.filter(|it| it.is_mission()).flat_map(|it| {
+        let (id, title) = (&it.id, &it.title);
+        let story = Some(&it.plot.story).filter(|it| !it.is_empty());
+        let story = story.unwrap_or(id).clone();
+        let ended = it.plot.endings.iter();
+        let ended = ended.map(|end| (format!("{id}/{}", end.id), format!("{title}: {}", end.text)));
+        let noted = it.noted().into_iter();
+        let noted = noted.map(|word| (format!("{id}/{word}"), format!("{title}: {word}")));
+        let all: Vec<(String, String)> = std::iter::once((id.clone(), title.clone()))
+            .chain(ended)
+            .chain(noted)
+            .collect();
+        all.into_iter().map(move |(fact, words)| Earlier {
+            fact,
+            words,
+            story: story.clone(),
+        })
+    });
+    all.collect()
+}
 
 /// What an item is called.
 pub(super) fn item_words(item: &str) -> &str {
@@ -226,6 +264,7 @@ pub(super) fn effect_words(draft: &MissionDraft, effect: &Effect) -> String {
         Effect::Wrong(person) => format!("{} holds it against them", of(person)),
         Effect::Mark(word) => format!("Noted: {word}"),
         Effect::Tell(line) => line.clone(),
+        Effect::Message(person, line) => format!("{} writes: {line}", of(person)),
         Effect::Weather(Some(kind)) => format!("The weather: {}", kind.words()),
         Effect::Weather(None) => "The weather goes its own way".to_owned(),
         Effect::Hour(hour) => format!("It is {}", clock(*hour)),
@@ -237,12 +276,19 @@ pub(super) fn effect_words(draft: &MissionDraft, effect: &Effect) -> String {
     }
 }
 
-pub(super) fn need_words(need: &Need) -> String {
+/// What a need is, where `before` has what the facts about earlier missions are called.
+pub(super) fn need_words(need: &Need, before: &[Earlier]) -> String {
+    let earlier = |fact: &String| {
+        let known = before.iter().find(|it| it.fact == *fact);
+        known.map_or_else(|| fact.clone(), |it| it.words.clone())
+    };
     match need {
         Need::Money(cents) => format!("with {} in hand", dollars(*cents)),
         Need::Item(item, _) => format!("with this in hand: {}", item_words(item)),
         Need::Mark(word) => format!("if noted: {word}"),
         Need::NoMark(word) => format!("if not noted: {word}"),
+        Need::Done(fact) => format!("after this: {}", earlier(fact)),
+        Need::NotDone(fact) => format!("without this before: {}", earlier(fact)),
     }
 }
 

@@ -14,7 +14,7 @@ use super::{tile_seed, works};
 use ow_geo::{LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng};
 use ow_traffic::{JourneyRules, NO_WAY, RoadClass, RoadNet, Step};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 
 /// The edge of the cubes that the beginnings of lanes are sorted into, in metres.
 const CUBE_M: f64 = 25.0;
@@ -34,6 +34,8 @@ const TOO_NEAR_M: f64 = 120.0;
 /// to turn left anywhere else, and to turn right, in milliseconds.
 const ACROSS_MS: u32 = 9_000;
 const LEFT_MS: u32 = 4_000;
+/// The same where they have a lane and a green arrow for it.
+const BY_ARROW_MS: u32 = 6_000;
 const RIGHT_MS: u32 = 2_000;
 /// How long it takes to get over into the lane beside, in milliseconds.
 const LANE_OVER_MS: u32 = 4_000;
@@ -140,6 +142,7 @@ fn turn_ms(way: Way, stop: Option<Stop>) -> u32 {
     match way {
         Way::On => 0,
         Way::Right => RIGHT_MS,
+        Way::Left if stop.is_some_and(|stop| stop.lit.has_arrow) => BY_ARROW_MS,
         Way::Left if stop.is_some() => ACROSS_MS,
         Way::Left => LEFT_MS,
     }
@@ -175,7 +178,13 @@ impl Journeys {
             .collect();
         self.keys = all().map(|(key, _)| key).collect();
         let list: Vec<&Lane> = all().map(|(_, lane)| lane).collect();
-        let mut begin: BTreeMap<[i64; 3], Vec<u32>> = BTreeMap::new();
+        // Only looked up, never gone through, so what order it is in makes no difference.
+        let mut begin: HashMap<[i64; 3], Vec<u32>> = HashMap::with_capacity(list.len());
+        let heights_m: Vec<(f64, f64)> = list
+            .iter()
+            .map(|lane| (lane.entry_height_m(), lane.exit_height_m()))
+            .collect();
+        let height_m = |number: usize| heights_m.get(number).copied().unwrap_or_default();
         for (number, lane) in list.iter().enumerate() {
             let (one, other) = (cube(lane.start), cube(lane.begins));
             begin.entry(one).or_default().push(number as u32);
@@ -185,21 +194,20 @@ impl Journeys {
         }
         self.after.clear();
         self.onward.clear();
+        let mut near: Vec<u32> = Vec::new();
         for (number, lane) in list.iter().enumerate() {
-            let mut near: Vec<u32> = cubes_by(lane.end, JOIN_WITHIN_M)
+            let exit_m = height_m(number).1;
+            let around = cubes_by(lane.end, JOIN_WITHIN_M)
                 .chain(cubes_by(lane.ends, JOIN_RING_M))
-                .filter_map(|cube| begin.get(&cube))
-                .flatten()
-                .copied()
-                .filter(|other| *other as usize != number)
-                .collect();
+                .filter_map(|cube| begin.get(&cube));
+            near.clear();
+            near.extend(around.flatten().filter(|other| **other as usize != number));
             near.sort_unstable();
             near.dedup();
             near.retain(|other| {
-                list.get(*other as usize).is_some_and(|other| {
-                    lane.leads_to(other)
-                        && (other.entry_height_m() - lane.exit_height_m()).abs() <= LEVELS_APART_M
-                })
+                let entry_m = height_m(*other as usize).0;
+                (entry_m - exit_m).abs() <= LEVELS_APART_M
+                    && (list.get(*other as usize)).is_some_and(|other| lane.leads_to(other))
             });
             self.onward.push(self.ways_on(lane, &near, &list));
             let keys = near
@@ -387,7 +395,7 @@ impl Lane {
     /// beside it.
     pub(super) fn may_turn(&self, way: Way) -> bool {
         match way {
-            Way::On => true,
+            Way::On => !self.is_for_lefts,
             Way::Left => self.index == 0,
             Way::Right => self.index + 1 == self.of,
         }

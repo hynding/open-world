@@ -244,7 +244,11 @@ mod tests {
         let truck = CarKind::CarCarrier.rules(&made);
         let half_m = truck.length_m as f32 * 0.5;
         let from_m = half_m * (CARRIER_BED_FROM * 2.0 - 1.0);
-        for kind in CarKind::ALL.into_iter().filter(|kind| kind.can_be_lifted()) {
+        for kind in CarKind::ALL
+            .iter()
+            .copied()
+            .filter(|kind| kind.can_be_lifted())
+        {
             let car = kind.rules(&made);
             for by_tail in [false, true] {
                 let ahead = (CarKind::CarCarrier, &truck);

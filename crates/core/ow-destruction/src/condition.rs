@@ -1,8 +1,9 @@
 //! The state things are in, and the record of it.
 
+use crate::changes::{DamageChanges, read_tile};
 use ow_geo::TileId;
 use ow_wire::{ByteReader, ByteWriter, WireError};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
 /// The version of the damage record's bytes.
@@ -63,6 +64,8 @@ const DESTROYED_BELOW: f32 = 0.01;
 const LEAST_OBJECT_BYTES: usize = 2;
 /// The least bytes one tile's record takes.
 const LEAST_TILE_BYTES: usize = 4;
+/// How many changes a book keeps in mind, for those who hold the rest of it.
+const LATE_CHANGES: usize = 4_096;
 
 /// What sort of thing in a tile a record is about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -260,6 +263,13 @@ impl Condition {
         }
     }
 
+    /// Undoes [`Condition::lose_wall`] for a section of a wall, or of a stand of goods.
+    pub fn give_back(&mut self, section: u32) {
+        if section < FRONT_DOOR {
+            self.lost_walls &= !(1 << section);
+        }
+    }
+
     /// Has the front door of a building stand open, with this many steps up
     /// to it from where it was, at most [`MOST_DOOR_STEPS`], and the rooms
     /// behind it this many metres less deep than others, at most
@@ -348,14 +358,14 @@ impl Condition {
         is_section(section) && self.lost_walls & (1 << section) != 0
     }
 
-    fn write(&self, to: &mut ByteWriter) {
+    pub(crate) fn write(&self, to: &mut ByteWriter) {
         to.f32(self.integrity);
         to.f32(self.burnt);
         to.bool(self.burning);
         to.varint(self.lost_walls);
     }
 
-    fn read(from: &mut ByteReader<'_>) -> Result<Self, DamageError> {
+    pub(crate) fn read(from: &mut ByteReader<'_>) -> Result<Self, DamageError> {
         let integrity = from.f32()?;
         let burnt = from.f32()?;
         let burning = from.bool()?;
@@ -500,6 +510,8 @@ impl TileDamage {
 pub struct DamageBook {
     tiles: BTreeMap<TileId, TileDamage>,
     revision: u64,
+    /// What changed last, the newest at the end: one for each of the newest revisions.
+    late: VecDeque<(TileId, ObjectKey)>,
 }
 
 impl PartialEq for DamageBook {
@@ -537,6 +549,27 @@ impl DamageBook {
             self.tiles.remove(&tile);
         }
         self.revision += 1;
+        if self.late.len() >= LATE_CHANGES {
+            self.late.pop_front();
+        }
+        self.late.push_back((tile, key));
+    }
+
+    /// What has changed since the book had changed `revision` times, each thing as it is now.
+    /// `None` where that is so long ago that the book does not know any more, or where the whole
+    /// book is shorter.
+    pub fn changes_since(&self, revision: u64) -> Option<DamageChanges> {
+        let since = usize::try_from(self.revision.checked_sub(revision)?).ok()?;
+        let first = self.late.len().checked_sub(since)?;
+        let changes = DamageChanges::of(self, self.late.iter().skip(first).copied());
+        (changes.len() <= self.len().max(1)).then_some(changes)
+    }
+
+    /// Takes in what has changed.
+    pub fn take_in(&mut self, changes: &DamageChanges) {
+        for (tile, key, condition) in changes.iter() {
+            self.set(tile, key, condition);
+        }
     }
 
     /// How many times the book has changed since it was made or read.
@@ -570,6 +603,7 @@ impl DamageBook {
     pub fn clear(&mut self) {
         if !self.tiles.is_empty() {
             self.tiles.clear();
+            self.late.clear();
             self.revision += 1;
         }
     }
@@ -620,24 +654,16 @@ impl DamageBook {
         let count = from.count(LEAST_TILE_BYTES)?;
         let mut tiles = BTreeMap::new();
         for _ in 0..count {
-            let level = from.u8()?;
-            if level > TileId::MAX_LEVEL {
-                return Err(DamageError::BadValue("a tile finer than the finest level"));
-            }
-            let x = u32::try_from(from.varint()?).ok();
-            let y = u32::try_from(from.varint()?).ok();
-            let (Some(x), Some(y)) = (x, y) else {
-                return Err(DamageError::BadValue("a tile off the edge of the map"));
-            };
-            if x >= TileId::columns(level) || y >= TileId::rows(level) {
-                return Err(DamageError::BadValue("a tile off the edge of the map"));
-            }
+            let tile = read_tile(from)?;
             let damage = TileDamage::read(from)?;
             if !damage.is_empty() {
-                tiles.insert(TileId { level, x, y }, damage);
+                tiles.insert(tile, damage);
             }
         }
-        Ok(Self { tiles, revision: 0 })
+        Ok(Self {
+            tiles,
+            ..Self::default()
+        })
     }
 }
 

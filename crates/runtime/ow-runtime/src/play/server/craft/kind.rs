@@ -3,14 +3,14 @@
 use super::machine::Worked;
 use super::rules::GearRules;
 use crate::play::server::parts::Wear;
-use ow_entity::Entity;
+use ow_entity::{Entity, World};
 use ow_flight::{Canopy, Flyer, Freefall, Helicopter, HelicopterMake, Jetpack, PlaneMake, Rigging};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_scenario::PropKind;
-use ow_session::{NetId, PlayerActivity};
+use ow_session::{Appearance, NetId, PlayerActivity};
 use ow_terrain::Ground;
 use ow_vehicles::{
     Bike, Boat, Dinghy, Flight, FuelRules, JetSki, Leap, MachineKind, Paddleboard, Sub, Windsurfer,
@@ -467,6 +467,16 @@ impl Craft {
         }
     }
 
+    /// One like it that lies at a place on the sea and faces so. Only a boat or a jet ski is
+    /// asked for.
+    pub(in crate::play::server) fn moored_anew(self, place: Geodetic, heading_rad: f64) -> Self {
+        let up = DVec3::new(0.0, place.height_m, 0.0);
+        match self {
+            Self::JetSki(_) => Self::JetSki(JetSki::new(up, heading_rad)),
+            _ => Self::Boat(Boat::new(up, heading_rad)),
+        }
+    }
+
     /// Leaves the engine idling, for what keeps its throttle where it is
     /// put.
     pub(super) fn close_throttle(&mut self) {
@@ -503,6 +513,12 @@ pub(in crate::play::server) struct CraftUnit {
     pub(in crate::play::server) wear: Wear,
     /// The second of play at which somebody last got on, if anyone has.
     pub(in crate::play::server) used_s: Option<f64>,
+    /// What colour it was before a fire blackened it.
+    pub(in crate::play::server) painted: Option<[f32; 4]>,
+    /// How deep it has gone down, in metres, if it is a burnt boat that does.
+    pub(in crate::play::server) sunk_m: Option<f64>,
+    /// Where it was put out and the compass direction it faced there, in radians.
+    pub(in crate::play::server) moored: (Geodetic, f64),
 }
 
 impl CraftUnit {
@@ -525,6 +541,15 @@ impl CraftUnit {
         }
         if let Craft::Plane { rigging, .. } = &mut self.craft {
             *rigging = Rigging::default();
+        }
+    }
+
+    /// Gives it back the paint a fire took.
+    pub(in crate::play::server) fn repaint(&mut self, world: &mut World) {
+        if let Some(paint) = self.painted.take()
+            && let Some(Appearance::Figure { color, .. }) = world.get_mut::<Appearance>(self.entity)
+        {
+            *color = paint;
         }
     }
 

@@ -50,7 +50,7 @@ use ow_sound::{EarRules, NoiseKind, Recipe};
 const OWN_WITHIN_M: f64 = 2.5;
 
 /// What goes on longer than its sound is long: it is said anew before that ends.
-const GO_ON: [NoiseKind; 9] = [
+const GO_ON: &[NoiseKind] = &[
     NoiseKind::Saws,
     NoiseKind::Winch,
     NoiseKind::Pump,
@@ -60,6 +60,8 @@ const GO_ON: [NoiseKind; 9] = [
     NoiseKind::CoastSiren,
     NoiseKind::Leaks,
     NoiseKind::Washes,
+    NoiseKind::HullSinks,
+    NoiseKind::FireWarning,
 ];
 
 /// How much louder it is to put down a building than something small, in decibels, and how fast

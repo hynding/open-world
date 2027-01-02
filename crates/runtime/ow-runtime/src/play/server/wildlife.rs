@@ -13,6 +13,7 @@ use super::beast::{Downed, Hurt, beast_body, beast_transform, in_its_way};
 use super::weather::wind_of;
 use crate::play::GroundTiles;
 use crate::{ServerContext, spawn_replicated};
+use errands::{Mood, minds_m};
 use ow_bodies::BodyPlan;
 use ow_entity::{Entity, World};
 use ow_flight::hits_person;
@@ -23,10 +24,11 @@ use ow_port_physics::{BodyId, PhysicsPort};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
 use ow_sound::NoiseKind;
-use ow_wildlife::{Group, Habitat, Species, TerritoryRules, WildlifeRules};
+use ow_wildlife::{Errand, Group, Habitat, Species, TerritoryRules, WildlifeRules};
 use rivals::Told;
 use std::collections::BTreeMap;
 
+mod errands;
 mod inspected;
 mod rivals;
 
@@ -54,6 +56,9 @@ const LOOK_EVERY_TICKS: u64 = 60;
 const SOLID_WITHIN_M: f64 = 120.0;
 /// A vehicle slower than this frightens no animal, in metres per second.
 const FAST_M_S: f64 = 4.0;
+/// How near somebody is when what swims makes way for them instead of being solid, in metres
+/// from its nose or its tail.
+const SWIMMERS_GIVE_WAY_M: f64 = 2.5;
 /// How far ahead a bird or a dolphin looks, in seconds of its way.
 const LOOKS_AHEAD_S: f64 = 1.2;
 /// How far ahead an animal on foot looks, in metres.
@@ -92,8 +97,18 @@ const SMELLS_WITHIN_M: f64 = 170.0;
 /// in metres.
 const HUNTS_WITHIN_M: f64 = 24.0;
 const FLEES_HUNTER_M: f64 = 13.0;
+/// A bird that stands has its nose up by this, in radians, which tells whoever draws it that
+/// it does: no other bird that goes so slowly has.
+const STANDS_PITCH_RAD: f64 = 0.4;
 /// How deep the sea must be for a bird to plunge into it, in metres.
 const PLUNGE_DEPTH_M: f64 = 1.2;
+/// How long before the end of a shoal those leave that came for it, in seconds.
+const SHOAL_ENDS_S: f64 = 8.0;
+/// Birds come to a shoal when at least so many of their kind are about, 0 to 1.
+const CALLED_SHARE: f64 = 0.25;
+/// How many looks there are before groups come from afar: what is there when the first player
+/// comes has been there.
+const LOOKS_AT_FIRST: u32 = 4;
 /// How many patches small animals may have in a cell.
 const PATCHES: u8 = 3;
 
@@ -113,6 +128,8 @@ struct GroupUnit {
     surface_m: f64,
     /// The animals as they are in the world, in the group's order.
     beasts: Vec<Beast>,
+    /// What it has on its mind.
+    mood: Mood,
 }
 
 /// One animal in the world.
@@ -148,6 +165,13 @@ pub(super) struct Wildlife {
     /// who strays.
     driven_off: u32,
     asked: u64,
+    /// How often the cells have been looked over.
+    looks: u32,
+    /// Where somebody has eaten out of doors lately, and until when that draws birds, in
+    /// seconds.
+    food: Vec<(DVec3, f64)>,
+    /// How many times a group has gone along with a boat or looked at somebody who swims.
+    company: u32,
 }
 
 /// How the animals of a session are, kept as a resource of the server's
@@ -169,6 +193,14 @@ pub struct WildlifeWatch {
     pub chases: u32,
     /// How many times one has set off after a rival that was on its ground.
     pub driven_off: u32,
+    /// How many birds stand on the ground.
+    pub standing: usize,
+    /// How many animals are at a shoal of fish.
+    pub feeding: usize,
+    /// How many are on their way off, for their time is over.
+    pub leaving: usize,
+    /// How many times some have gone along with a boat or round somebody who swims.
+    pub company: u32,
 }
 
 /// The parts of an animal of a species that is so large against a grown one.
@@ -215,6 +247,17 @@ fn middle_m(species: Species) -> f64 {
 }
 
 impl GroupUnit {
+    /// Shows every animal where it has been put.
+    fn shows(&mut self, world: &mut World) {
+        for (animal, beast) in self.group.animals.iter().zip(&mut self.beasts) {
+            beast.place = place_in(&self.frame, animal.position);
+            beast.place.height_m = self.surface_m + animal.position.y;
+            if let Some(shown) = world.get_mut::<Transform>(beast.entity) {
+                *shown = beast_transform(beast.place, animal.heading_rad(), 0.0);
+            }
+        }
+    }
+
     /// Takes every animal of the group out of the world.
     fn vanish(&mut self, physics: &mut dyn PhysicsPort, world: &mut World) {
         for beast in &mut self.beasts {
@@ -226,6 +269,74 @@ impl GroupUnit {
             }
             world.despawn(beast.entity);
         }
+    }
+}
+
+/// Puts a group out at its home, whose height is that of the ground or the sea there. `young` is
+/// how large those of it are that are young, if it has any.
+fn put_out(
+    cell: Haunt,
+    mut group: Group,
+    home: Geodetic,
+    young: Option<f64>,
+    physics: &dyn PhysicsPort,
+    world: &mut World,
+) -> GroupUnit {
+    let species = group.species;
+    let surface_m = home.height_m;
+    let frame = LocalFrame::at(home);
+    if species.flies() {
+        // Not inside a building: over whatever roof is there.
+        for animal in &mut group.animals {
+            let mut over = place_in(&frame, animal.position);
+            over.height_m = surface_m + LOOK_FROM_M;
+            let down = (frame.up * -1.0).as_vec3();
+            if let Some(roof) = physics.raycast(over.to_ecef(), down, LOOK_FROM_M, None) {
+                let roof_m = LOOK_FROM_M - roof.distance_m + OVER_ROOFS_M;
+                animal.position.y = animal.position.y.max(roof_m);
+            }
+        }
+    }
+    // Some of a herd are young, but never the first of it.
+    let mut looks = cell_rng(cell).fork(2);
+    let beasts = group
+        .animals
+        .iter()
+        .enumerate()
+        .map(|(index, animal)| {
+            let color = species.color_of_one(looks.next_f64());
+            let is_young = index % YOUNG_EVERY == YOUNG_EVERY - 1;
+            let grown = young.filter(|_| is_young).unwrap_or(1.0) as f32;
+            let mut place = place_in(&frame, animal.position);
+            place.height_m = surface_m + animal.position.y;
+            let (entity, _) = spawn_replicated(
+                world,
+                beast_transform(place, animal.heading_rad(), 0.0),
+                Appearance::Figure {
+                    kind: figure_of(species),
+                    size: size_of(species) * grown,
+                    color,
+                    ground_drop: 0.0,
+                    dents: ow_session::Dents::NONE,
+                },
+            );
+            Beast {
+                entity,
+                grown,
+                color,
+                place,
+                body: None,
+                down: None,
+            }
+        })
+        .collect();
+    GroupUnit {
+        cell,
+        group,
+        frame,
+        surface_m,
+        beasts,
+        mood: Mood::default(),
     }
 }
 
@@ -243,11 +354,18 @@ impl Wildlife {
             chases: 0,
             driven_off: 0,
             asked: 0,
+            looks: 0,
+            food: Vec::new(),
+            company: 0,
         }
     }
 
     fn watch(&self) -> WildlifeWatch {
         let beasts = || self.groups.iter().flat_map(|unit| &unit.beasts);
+        let about = |is_so: &dyn Fn(&GroupUnit) -> bool| -> usize {
+            let units = self.groups.iter().filter(|unit| is_so(unit));
+            units.map(|unit| unit.beasts.len()).sum()
+        };
         WildlifeWatch {
             animals: self
                 .groups
@@ -268,6 +386,10 @@ impl Wildlife {
             plunges: self.plunges,
             chases: self.chases,
             driven_off: self.driven_off,
+            standing: self.groups.iter().map(|unit| unit.group.settled()).sum(),
+            feeding: about(&|unit| matches!(unit.group.errand(), Errand::Feeds(_))),
+            leaving: about(&|unit| unit.group.is_going()),
+            company: self.company,
         }
     }
 
@@ -539,7 +661,8 @@ impl PlayServer {
         let days = self.world_time(seconds).unix_seconds / SECONDS_PER_DAY;
         let day_of_year = days.rem_euclid(YEAR_DAYS);
         let plenty: BTreeMap<Species, f64> = Species::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .map(|species| {
                 let there_are = self.plenty_of(species) * species.in_season(day_of_year);
                 (species, there_are)
@@ -551,15 +674,28 @@ impl PlayServer {
             share < species.presence(hour, weather.rain_mm_h, weather.wind_speed_m_s()) * there_are
         };
 
-        // Take away the groups that are far off or whose time is over.
+        let shoals = self.shoals(&players, seconds);
+        let called = self.called_to_shoals(&shoals, &players);
+
+        // Take away the groups that are far off, and send off those whose time is over.
         let world = &mut *context.world;
         let physics = context.ports.physics.as_mut();
         self.wildlife.groups.retain_mut(|unit| {
             let mut rng = cell_rng(unit.cell);
             let _spot = spot_of(unit.cell, &mut rng);
             let share = rng.next_f64();
-            let stays = nearest(unit.frame.origin) <= VANISH_BEYOND_M
-                && out(unit.group.species, share, unit.frame.origin);
+            let is_near = nearest(unit.frame.origin) <= VANISH_BEYOND_M;
+            let has_time = if unit.is_for_a_shoal() {
+                let mut cells = shoals.iter().map(|(shoal, _)| shoal);
+                let is_there = cells.any(|shoal| {
+                    (shoal.seed & 0xffff_ffff) as i64 == unit.cell.0 && shoal.left_s > SHOAL_ENDS_S
+                });
+                is_there && out(unit.group.species, CALLED_SHARE, unit.frame.origin)
+            } else {
+                out(unit.group.species, share, unit.frame.origin)
+            };
+            let is_over = unit.group.is_going() || !has_time;
+            let stays = is_near && !(is_over && unit.goes_off(&players, seconds));
             if !stays {
                 unit.vanish(physics, world);
             }
@@ -621,7 +757,7 @@ impl PlayServer {
             if species.walks() && habitat == Habitat::Town && is_roofed(physics, spot, surface_m) {
                 continue;
             }
-            let mut group = Group::new(species, rng.next_u64());
+            let group = Group::new(species, rng.next_u64());
             let count = |only_small: bool| -> usize {
                 let groups = self.wildlife.groups.iter().map(|unit| &unit.group);
                 groups
@@ -648,61 +784,54 @@ impl PlayServer {
                     ),
                 );
             }
-            let frame = LocalFrame::at(home);
-            if species.flies() {
-                // Not inside a building: over whatever roof is there.
-                for animal in &mut group.animals {
-                    let mut over = place_in(&frame, animal.position);
-                    over.height_m = surface_m + LOOK_FROM_M;
-                    let down = (frame.up * -1.0).as_vec3();
-                    if let Some(roof) = physics.raycast(over.to_ecef(), down, LOOK_FROM_M, None) {
-                        let roof_m = LOOK_FROM_M - roof.distance_m + OVER_ROOFS_M;
-                        animal.position.y = animal.position.y.max(roof_m);
-                    }
-                }
-            }
-            // Some of a herd are young, but never the first of it.
-            let young = species.young(day_of_year);
-            let mut looks = cell_rng(cell).fork(2);
-            let beasts = group
-                .animals
-                .iter()
-                .enumerate()
-                .map(|(index, animal)| {
-                    let color = species.color_of_one(looks.next_f64());
-                    let is_young = index % YOUNG_EVERY == YOUNG_EVERY - 1;
-                    let grown = young.filter(|_| is_young).unwrap_or(1.0) as f32;
-                    let mut place = place_in(&frame, animal.position);
-                    place.height_m = surface_m + animal.position.y;
-                    let (entity, _) = spawn_replicated(
-                        world,
-                        beast_transform(place, animal.heading_rad(), 0.0),
-                        Appearance::Figure {
-                            kind: figure_of(species),
-                            size: size_of(species) * grown,
-                            color,
-                            ground_drop: 0.0,
-                            dents: ow_session::Dents::NONE,
-                        },
-                    );
-                    Beast {
-                        entity,
-                        grown,
-                        color,
-                        place,
-                        body: None,
-                        down: None,
-                    }
-                })
-                .collect();
-            self.wildlife.groups.push(GroupUnit {
+            let mut unit = put_out(
                 cell,
                 group,
-                frame,
-                surface_m,
-                beasts,
-            });
+                home,
+                species.young(day_of_year),
+                physics,
+                world,
+            );
+            if self.wildlife.looks > LOOKS_AT_FIRST {
+                unit.comes_from_afar(&players);
+            }
+            unit.shows(world);
+            self.wildlife.groups.push(unit);
         }
+
+        // Birds from farther off come to a shoal.
+        for (species, cell, place) in called {
+            // At night they sleep, whatever there is to eat.
+            if !out(species, CALLED_SHARE, place.to_ecef()) {
+                continue;
+            }
+            let group = Group::new(species, cell_rng(cell).next_u64());
+            let there_are: usize = (self.wildlife.groups.iter())
+                .map(|unit| unit.group.animals.len())
+                .sum();
+            if there_are + group.animals.len() > most {
+                continue;
+            }
+            let home = Geodetic {
+                height_m: sea_m,
+                ..place
+            };
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "{}s come to a shoal of fish {:.0} m from a player",
+                    species.name(),
+                    nearest(home.to_ecef())
+                ),
+            );
+            let mut unit = put_out(cell, group, home, None, physics, world);
+            unit.comes_from_afar(&players);
+            unit.shows(world);
+            self.wildlife.groups.push(unit);
+        }
+        self.wildlife.looks = self.wildlife.looks.saturating_add(1);
+        self.send_on_errands(seconds, &shoals, context.ports.physics.as_ref());
 
         let words = self.wildlife.words();
         if words != self.wildlife.told {
@@ -729,26 +858,14 @@ impl PlayServer {
         let rules = self.wildlife.rules;
         let conflict = self.town.conflict;
         let vehicles = self.oncoming(context.ports.physics.as_ref());
-        let players: Vec<(DVec3, bool, f64, bool)> = self
-            .players
-            .values()
-            .map(|player| {
-                let on_foot = player.driving.is_none() && player.riding.is_none();
-                let shy = if player.character.is_crouched() {
-                    rules.crouched_share.clamp(0.0, 1.0)
-                } else {
-                    1.0
-                };
-                let treats = self.smells_of_treats(player);
-                (player.place.to_ecef(), on_foot, shy, treats)
-            })
-            .collect();
+        let players = self.somebodies();
+        let bows = self.bows();
         let mut room = self.may_go_limp();
         let solid = context.ports.physics.capabilities().shape_casts;
         let mut hit: Vec<(PeerId, Species)> = Vec::new();
         // Those that hunt and those they hunt, as they are now.
         let is_afoot = |species: Species| {
-            let others = Species::ALL.into_iter();
+            let others = Species::ALL.iter().copied();
             others
                 .clone()
                 .any(|other| species.hunts(other) || other.hunts(species))
@@ -764,7 +881,7 @@ impl PlayServer {
                 beasts.map(move |beast| (species, beast.place.to_ecef()))
             })
             .collect();
-        let watchers: Vec<DVec3> = players.iter().map(|(at, ..)| *at).collect();
+        let watchers: Vec<DVec3> = players.iter().map(|who| who.at).collect();
         let seconds = context.clock.simulated_seconds();
         for told in self.wildlife.hold_ground(dt, &watchers, seconds) {
             let words = match told {
@@ -794,19 +911,32 @@ impl PlayServer {
             let wind = wind_of(skies.at(unit.frame.origin), ((low + high) * 0.5).max(1.0));
             let grown_plan = plan_of(species, 1.0);
 
+            if let Some(words) = unit.keeps_company(&bows, &players, now) {
+                self.wildlife.company += 1;
+                context.ports.telemetry.log(Severity::Info, "play", words);
+            }
+
             // What frightens them.
+            let begs = unit.begs();
+            let stood = unit.group.settled();
             for (animal, beast) in unit.group.animals.iter_mut().zip(&unit.beasts) {
                 let here = beast.place.to_ecef();
                 let from_vehicle = vehicles
                     .iter()
-                    .filter(|vehicle| vehicle.speed_m_s() >= FAST_M_S)
+                    .filter(|vehicle| vehicle.speed_m_s() >= FAST_M_S && !species.rides_bows())
                     .map(|vehicle| (vehicle.middle, rules.shuns_vehicles_m));
                 let from_people = players
                     .iter()
-                    .filter(|(_, on_foot, ..)| *on_foot)
+                    .filter(|who| who.on_foot)
                     // A cat lets whoever has something good for it come near.
-                    .filter(|(.., treats)| !(*treats && species == Species::Cat))
-                    .map(|(at, _, shy, _)| (*at, species.shy_m() * shy));
+                    .filter(|who| !(who.treats && species == Species::Cat))
+                    .map(|who| {
+                        if animal.is_settled() {
+                            (who.at, minds_m(who, begs))
+                        } else {
+                            (who.at, species.shy_m() * who.shy)
+                        }
+                    });
                 let nearest = from_vehicle
                     .chain(from_people)
                     .filter(|(at, within_m)| at.distance(here) < *within_m)
@@ -814,6 +944,11 @@ impl PlayServer {
                 if let Some((at, _)) = nearest {
                     animal.flee(unit.frame.direction_to_local(here - at));
                 }
+            }
+
+            let is_up = unit.group.animals.iter().any(|it| it.is_fleeing());
+            if stood > 0 && is_up {
+                unit.stays_up(now);
             }
 
             // What runs after them, and what they run after.
@@ -862,7 +997,7 @@ impl PlayServer {
                     unit.group.make_for(at);
                 }
             }
-            if species == Species::Pelican {
+            if species == Species::Pelican || matches!(unit.group.errand(), Errand::Feeds(_)) {
                 for (index, beast) in unit.beasts.iter().enumerate() {
                     let place = beast.place;
                     let ground = self
@@ -875,7 +1010,8 @@ impl PlayServer {
                             Severity::Info,
                             "play",
                             &format!(
-                                "a pelican plunges for a fish at {:.6}, {:.6}",
+                                "a {} plunges for a fish at {:.6}, {:.6}",
+                                species.name(),
                                 place.latitude_deg(),
                                 place.longitude_deg()
                             ),
@@ -886,12 +1022,14 @@ impl PlayServer {
 
             let before = unit.group.animals.clone();
             unit.group.step(dt, wind);
+            let errand = unit.group.errand();
+            let keeps_place = matches!(errand, Errand::Along(..) | Errand::Rests(_));
             for ((animal, was), beast) in unit.group.animals.iter().zip(&before).zip(&unit.beasts) {
                 let at = beast.place.to_ecef();
                 if animal.is_leaping() && !was.is_leaping() && species == Species::GrayWhale {
                     let away_m = players
                         .iter()
-                        .map(|(player, ..)| player.distance(at))
+                        .map(|who| who.at.distance(at))
                         .fold(f64::MAX, f64::min);
                     context.ports.telemetry.log(
                         Severity::Info,
@@ -967,7 +1105,9 @@ impl PlayServer {
                 };
                 let near = players
                     .iter()
-                    .any(|(at, ..)| at.distance(place.to_ecef()) < SOLID_WITHIN_M);
+                    .any(|who| who.at.distance(place.to_ecef()) < SOLID_WITHIN_M);
+                // Birds on the ground and those beside a bow keep to where they mean to be.
+                let solid = solid && !animal.is_settled() && !keeps_place;
 
                 // What is solid is gone round, and nobody walks into the sea.
                 let middle = unit.frame.up * middle_m(species);
@@ -1034,8 +1174,18 @@ impl PlayServer {
                     continue;
                 }
 
-                let transform = beast_transform(place, animal.heading_rad(), animal.pitch_rad());
-                if solid && near && !species.flies() {
+                let pitch_rad = if animal.is_settled() {
+                    STANDS_PITCH_RAD
+                } else {
+                    animal.pitch_rad()
+                };
+                let transform = beast_transform(place, animal.heading_rad(), pitch_rad);
+                // The back of what swims is no floor for whoever goes over the side above it.
+                let gives_way = species.swims() && {
+                    let room_m = f64::from(size.z) * 0.5 + SWIMMERS_GIVE_WAY_M;
+                    (players.iter()).any(|who| who.at.distance(place.to_ecef()) < room_m)
+                };
+                if solid && near && !gives_way && !species.flies() {
                     match beast.body {
                         Some(body) => {
                             let _ = physics.set_body_transform(body, transform);

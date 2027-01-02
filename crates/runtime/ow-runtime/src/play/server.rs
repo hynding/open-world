@@ -64,6 +64,7 @@ mod fire;
 mod fishing;
 mod flowers;
 mod footing;
+mod forget;
 mod friends;
 mod fun_run;
 mod gala;
@@ -73,6 +74,7 @@ mod guessing;
 mod handover;
 mod haul;
 mod haulout;
+mod heard_of;
 mod hitch;
 mod hurt;
 mod hydrants;
@@ -109,6 +111,7 @@ mod replay;
 mod rescue;
 mod rides;
 mod rings;
+mod scenes;
 mod script;
 mod shows;
 mod stage;
@@ -171,6 +174,7 @@ mod stations;
 mod telescopes;
 mod trail;
 mod underfoot;
+mod uses;
 mod volley;
 mod voyages;
 mod warmth;
@@ -179,6 +183,7 @@ mod washing;
 mod water_mains;
 mod waterspouts;
 pub(crate) mod weather;
+mod weigh;
 mod whats_on;
 mod whirls;
 mod wildlife;
@@ -226,6 +231,7 @@ pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, look_of, own_color};
 pub use pier::PierWatch;
 pub use places::PlaceWatch;
+pub use scenes::{ReportScene, SceneKind, SceneWatch};
 pub use stunts::StuntWatch;
 pub use washing::WashWatch;
 pub use yards::{Yard, YardKind, YardWatch};
@@ -290,10 +296,10 @@ pub use town::CampWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, DeliveryWatch,
-    FareWatch, FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom,
-    MissionState, MissionWatch, NightWatch, OpenFlats, QuarrelWatch, RiderWatch, RoundWatch,
-    RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch, SleepWatch, StreetWatch, StrikeWatch,
-    TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
+    FareWatch, FixtureWatch, FlatsWatch, GoodsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch,
+    LookFrom, MissionState, MissionWatch, NightWatch, OpenFlats, QuarrelWatch, RiderWatch,
+    RoundWatch, RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch, SleepWatch, StreetWatch,
+    StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 use town::{Panel, Town};
@@ -302,6 +308,7 @@ pub use trains::TrainWatch;
 pub use trams::TramWatch;
 pub use treetops::TreetopWatch;
 pub(in crate::play) use trial::TrialRows;
+pub use uses::UseWatch;
 pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
 pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
@@ -721,6 +728,8 @@ struct Player {
     picture_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
+    /// When they can use something that stands about again, in seconds of simulation.
+    uses_from_s: f64,
     /// What their lumber goes up as, and the second of play from which they can put up the
     /// next panel.
     builds: ow_carpentry::PieceKind,
@@ -729,6 +738,8 @@ struct Player {
     fighter: town::Fighter,
     /// Which way they look, in radians clockwise from north.
     looks_rad: f64,
+    /// How far up they look, in radians.
+    looks_up_rad: f64,
     /// Whom they have hold of, by the number the town knows them by.
     holds: Option<u64>,
     /// Whether they still ask to keep hold of them.
@@ -842,6 +853,8 @@ struct Player {
     at_pier: Option<pier::AtPier>,
     /// The number of the shop the box of goods is for that they carry.
     brings_goods_to: Option<u64>,
+    /// What they have from the shelves of shops and have not paid for.
+    unpaid: town::goods::Unpaid,
     /// How they hang from a row of rings.
     on_rings: Option<rings::OnRings>,
     /// The swing, slide, seesaw or branch they are on.
@@ -1599,6 +1612,7 @@ pub struct PlayServer {
     gas: gas::GasMains,
     car_fires: car_fires::CarFires,
     cordons: cordon::Cordons,
+    scenes: scenes::Scenes,
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
     bridges: bridges::Bridges,
@@ -1708,6 +1722,7 @@ pub struct PlayServer {
     /// Where nobody can be harmed.
     safety: safety::Safety,
     refresh_watch: refresh::RefreshWatch,
+    use_watch: uses::UseWatch,
     warmth_rules: ow_character::WarmthRules,
     ragdoll_rules: ow_bodies::RagdollRules,
     /// What clients across a network are sent, and how often.
@@ -1815,10 +1830,14 @@ impl PlayServer {
         let bus_lines = config.bus_lines.clone();
         // A mission is offered on the street, and nothing a session is about.
         let mut given_mission = None;
+        let mut given_id = None;
         let mut given_at_once = None;
+        let mut offers_missions = false;
         if !config.scenario.is_mission() && !config.scenario.steps.is_empty() {
             // Nobody calls out to a player who has something else to do.
             config.missions.clear();
+        } else {
+            offers_missions = true;
         }
         if config.scenario.practice.is_some() {
             // Whoever is first is taken there at once, and may ask for it again.
@@ -1828,8 +1847,11 @@ impl PlayServer {
         }
         if config.scenario.is_mission() {
             given_mission = Some(config.scenario.to_text());
-            // One given in a file stands for the one of its name that ships.
-            let given = std::mem::replace(&mut config.scenario, free_play());
+            // One given in a file stands for the one of its name that ships. What it comes after
+            // is taken to have been.
+            let mut given = std::mem::replace(&mut config.scenario, free_play());
+            given.suppose_what_it_follows(&ow_scenario::Past::default());
+            given_id = Some(given.id.clone());
             match config.missions.iter_mut().find(|it| it.id == given.id) {
                 _ if given.offered_by().is_none() && given.start.is_some() => {
                     given_at_once = Some(given);
@@ -1955,6 +1977,7 @@ impl PlayServer {
         let mut night_rules = ow_agents::NightRules::default();
         let mut quarrel_rules = ow_agents::QuarrelRules::default();
         let mut delivery_rules = ow_economy::DeliveryRules::default();
+        let mut goods_rules = ow_economy::GoodsRules::default();
         let mut life_rules = ow_agents::LifeRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
         let mut holiday_rules = ow_agents::HolidayRules::default();
@@ -1985,6 +2008,7 @@ impl PlayServer {
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
         let mut cordon_rules = ow_destruction::CordonRules::default();
+        let mut scene_rules = ow_destruction::SceneRules::default();
         let mut car_fire_rules = ow_destruction::CarFireRules::default();
         let mut bridge_rules = ow_destruction::BridgeRules::default();
         let mut structure_rules = ow_destruction::StructureRules::default();
@@ -2053,6 +2077,8 @@ impl PlayServer {
         let mut gala_rules = ow_agents::GalaRules::default();
         let mut lap_rules = ow_games::LapRules::default();
         let mut basketball_rules = ow_games::BasketballRules::default();
+        let mut soccer_rules = ow_games::SoccerRules::default();
+        let mut baseball_rules = ow_games::BaseballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut bell_rules = ow_assembly::BellRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
@@ -2076,6 +2102,9 @@ impl PlayServer {
         let (mods, mut rules, mod_problems) =
             mods::ready(std::mem::take(&mut config.mods), config.arcade);
         config.mods = mods;
+        if offers_missions {
+            mods::lay_missions(&config.mods, &mut config.missions, given_id.as_deref());
+        }
         let of_mods = rules.clone();
         // Whoever runs the world has the last word, and a scenario is played
         // by its own rules.
@@ -2108,6 +2137,7 @@ impl PlayServer {
             .and_then(|()| night_rules.apply(&rules))
             .and_then(|()| quarrel_rules.apply(&rules))
             .and_then(|()| delivery_rules.apply(&rules))
+            .and_then(|()| goods_rules.apply(&rules))
             .and_then(|()| life_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| holiday_rules.apply(&rules))
@@ -2160,6 +2190,7 @@ impl PlayServer {
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| car_fire_rules.apply(&rules))
             .and_then(|()| cordon_rules.apply(&rules))
+            .and_then(|()| scene_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| bridge_rules.apply(&rules))
@@ -2214,6 +2245,8 @@ impl PlayServer {
             .and_then(|()| gala_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
             .and_then(|()| basketball_rules.apply(&rules))
+            .and_then(|()| soccer_rules.apply(&rules))
+            .and_then(|()| baseball_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| bell_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
@@ -2250,7 +2283,7 @@ impl PlayServer {
         let trains = trains::Trains::new(train_rules, &config.landmarks);
         let sports = sport::Sports::new(
             tennis_rules,
-            basketball_rules,
+            (basketball_rules, soccer_rules, baseball_rules),
             volley_rules,
             config.weather_seed,
         );
@@ -2308,6 +2341,7 @@ impl PlayServer {
             .with_chance(chance)
             .with_halls(hall_rules)
             .with_street_life(night_rules, delivery_rules, quarrel_rules)
+            .with_goods(goods_rules)
             .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
             traffic: {
                 let mut traffic = traffic::Traffic::new(
@@ -2335,6 +2369,7 @@ impl PlayServer {
             gas: gas::GasMains::new(gas_rules),
             car_fires: car_fires::CarFires::new(car_fire_rules),
             cordons: cordon::Cordons::new(cordon_rules),
+            scenes: scenes::Scenes::new(scene_rules),
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
             bridges: bridges::Bridges::new(bridge_rules, kept_bridges),
@@ -2410,7 +2445,7 @@ impl PlayServer {
             households: town::Households::new(visit_rules),
             fixtures: town::Fixtures::default(),
             blocks: town::Blocks::default(),
-            missions: town::Missions::new(mission_rules, &config_at_start),
+            missions: town::Missions::new(mission_rules, &config_at_start, given_id.as_deref()),
             haul: haul::Haul::new(handling_rules),
             lines: lines::Lines::new(line_rules),
             felling: felling_rules,
@@ -2450,6 +2485,7 @@ impl PlayServer {
             crowd_rules,
             safety: safety::Safety::default(),
             refresh_watch: refresh::RefreshWatch::default(),
+            use_watch: uses::UseWatch::default(),
             warmth_rules,
             ragdoll_rules,
             view_rules,
@@ -2553,6 +2589,7 @@ impl PlayServer {
             self.gas.rules.rule_set(),
             self.car_fires.rules.rule_set(),
             self.cordons.rules.rule_set(),
+            self.scenes.rules.rule_set(),
             self.collapses.rules().rule_set(),
             self.mending.rules().rule_set(),
             self.holes.rules.rule_set(),
@@ -2591,6 +2628,8 @@ impl PlayServer {
             self.courts.rules.rule_set(),
             self.sports.tennis.rule_set(),
             self.sports.basketball.rule_set(),
+            self.sports.soccer.rule_set(),
+            self.sports.baseball.rule_set(),
             self.golf.rules.rule_set(),
             self.laps.rules.rule_set(),
             self.occasions.holiday.rule_set(),
@@ -2975,10 +3014,12 @@ impl PlayServer {
                 strike_presses: 0,
                 picture_presses: 0,
                 digs_from_s: 0.0,
+                uses_from_s: 0.0,
                 builds: ow_carpentry::PieceKind::Floor,
                 builds_from_s: 0.0,
                 fighter,
                 looks_rad: self.config.heading_rad,
+                looks_up_rad: 0.0,
                 holds: None,
                 keeps_hold: false,
                 lifts: None,
@@ -3038,6 +3079,7 @@ impl PlayServer {
                 at_chess: None,
                 at_pier: None,
                 brings_goods_to: None,
+                unpaid: town::goods::Unpaid::default(),
                 on_rings: None,
                 at_play: None,
                 bus: None,
@@ -3114,6 +3156,7 @@ impl PlayServer {
         if let Some(ragdoll) = player.ragdoll.take() {
             ragdoll.end(context.ports.physics.as_mut(), context.world);
         }
+        self.forget(peer);
         self.leave_props(peer);
         self.leaves_goods(&mut player, context.world);
         let place = was_at.map_or_else(|| self.kept_place(&player), |(place, _)| place);
@@ -3476,13 +3519,19 @@ impl PlayServer {
     }
 
     /// How far ahead and to the right the car and the loose objects are moved
-    /// together, in metres, to lie on nobody's volleyball court and out of reach of
-    /// the sea.
-    fn clear_of_courts_and_sea(&self, spot: &impl Fn(f64, f64) -> Geodetic) -> (f64, f64) {
+    /// together, in metres, to lie on nobody's volleyball court, in no class on a lawn and out
+    /// of reach of the sea.
+    fn clear_of_courts_and_sea(
+        &self,
+        spot: &impl Fn(f64, f64) -> Geodetic,
+        now_s: f64,
+    ) -> (f64, f64) {
         let is_clear = |(ahead_m, right_m): (f64, f64)| {
             [CAR_PARKED_AT_M, LOOSE_AT_M].into_iter().all(|at| {
                 let place = spot(at.0 + ahead_m, at.1 + right_m);
-                self.is_dry(place) && !self.courts.is_on_one(place, COURT_ROOM_M)
+                self.is_dry(place)
+                    && !self.courts.is_on_one(place, COURT_ROOM_M)
+                    && !self.is_met_on(place, COURT_ROOM_M, now_s)
             })
         };
         (0..COURT_TRIES)
@@ -3583,7 +3632,8 @@ impl PlayServer {
             at.height_m = 0.0;
             at
         };
-        let shift = self.clear_of_courts_and_sea(&spot);
+        self.settle_lawns();
+        let shift = self.clear_of_courts_and_sea(&spot, context.clock.simulated_seconds());
         let spot = |forward_m: f64, right_m: f64| spot(forward_m + shift.0, right_m + shift.1);
         // The car of a session carried on from a save stands where it was
         // left, as it was left.
@@ -4196,6 +4246,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_drink(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.use_thing(peer, uses::Before::Meant, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.use_bench(peer) {
             return;
         }
@@ -4209,6 +4262,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.pick_flower(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_thing(peer, uses::Before::Near, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_friend(peer) {
@@ -4615,6 +4671,10 @@ impl PlayServer {
         if let Some(prompt) = plays {
             return prompt;
         }
+        // While a list is open, as in a talk, E chooses from it and gets into nothing.
+        if player.panel != Panel::Closed {
+            return String::new();
+        }
         let here = player.place.to_ecef();
         let (ground, sea_m) = (&self.ground, self.config.ocean.level_m());
         let reached = self.cars.iter().enumerate().filter(|(_, unit)| {
@@ -4671,11 +4731,13 @@ impl PlayServer {
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
                 .or_else(|| self.drink_prompt(player))
+                .or_else(|| self.usable_prompt(player, uses::Before::Meant))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.wish_prompt(player))
                 .or_else(|| self.fruit_prompt(player, seconds))
                 .or_else(|| self.bed_prompt(peer, player))
                 .or_else(|| self.flower_prompt(peer, player))
+                .or_else(|| self.usable_prompt(player, uses::Before::Near))
                 .or_else(|| self.friend_prompt(peer, player))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(player))
@@ -4932,6 +4994,7 @@ impl PlayServer {
                     }
                     let down = player.composure.is_down();
                     player.looks_rad = f64::from(input.heading_rad);
+                    player.looks_up_rad = f64::from(input.pitch_rad);
                     let intent = Intent {
                         forward: if down { 0.0 } else { input.forward },
                         right: if down { 0.0 } else { input.right },
@@ -5827,6 +5890,7 @@ impl ServerModule for PlayServer {
             self.step_water_mains(context);
             self.step_gas(dt, context);
             self.step_car_fires(dt, context);
+            self.step_scenes(dt, context);
             self.step_cordons(dt, context);
             self.step_blasts(context);
             self.step_hydrants(dt, context);
@@ -5895,6 +5959,7 @@ impl ServerModule for PlayServer {
         self.tell(context.clock.tick().0, context);
         self.after_tick(&inputs, &peers, context);
         self.take_census(context);
+        self.weigh(context);
     }
 }
 

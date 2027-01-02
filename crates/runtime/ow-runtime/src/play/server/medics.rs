@@ -4,7 +4,8 @@
 //! sets out from out of sight, hurries there with its siren on while drivers
 //! pull over, and stops beside them. Its crew of two looks after them until
 //! they are on their feet again, and drives off. A player who gives first aid
-//! first saves the crew most of its work. Nobody dies of any of it.
+//! first saves the crew most of its work. Nobody dies of any of it. Round somebody who lies in
+//! the street the crew puts up tape meanwhile.
 //!
 //! The same ambulances come for whoever a vehicle has hit hard, and for a player who has
 //! no health left: see [`super::hurt`]. A few calls can go on at once.
@@ -131,6 +132,8 @@ struct Call {
     /// How long ago they went down, in seconds.
     since_s: f64,
     first_aid: bool,
+    /// The player who gave it.
+    first_aid_by: Option<PeerId>,
     stage: Stage,
 }
 
@@ -171,6 +174,20 @@ impl Medics {
     /// Whether there is a call for somebody.
     pub(super) fn is_called_for(&self, who: Patient) -> bool {
         self.calls.iter().any(|call| call.who == who)
+    }
+
+    /// The players who lie ill at a place, and who gave somebody there first aid.
+    pub(super) fn helps_at(&self, place: Geodetic) -> Vec<PeerId> {
+        let here = |call: &&Call| apart(call.place, place).0 < AID_WITHIN_M;
+        let patient = |call: &Call| match call.who {
+            Patient::Player(peer) => Some(peer),
+            Patient::Person(_) => None,
+        };
+        let calls = self.calls.iter().filter(here);
+        calls
+            .flat_map(|call| [patient(call), call.first_aid_by])
+            .flatten()
+            .collect()
     }
 
     /// Whether another call can be answered.
@@ -300,6 +317,7 @@ impl PlayServer {
             fell_at: place,
             since_s: 0.0,
             first_aid: false,
+            first_aid_by: None,
             stage: Stage::Rung,
         });
     }
@@ -408,6 +426,13 @@ impl PlayServer {
                                 apart(car.place, call.place).0
                             ),
                         );
+                        let tape = self.cordons.rules;
+                        let is_in_street = self
+                            .traffic
+                            .is_beside_lane(call.place, tape.aid_from_lane_m.max(0.0));
+                        if tape.aid_radius_m > 0.0 && is_in_street {
+                            self.close_off(number, (call.place, tape.aid_radius_m), context);
+                        }
                         call.stage = Stage::Out {
                             ambulance: number,
                             crew,
@@ -476,6 +501,9 @@ impl PlayServer {
                 }
                 let all_there = are_there == crew.len();
                 self.medics.watch.kneeling = if *done { 0 } else { are_there };
+                if *done {
+                    self.open_up(number, context);
+                }
                 if *done && all_there {
                     self.end_call(call, context);
                     return None;
@@ -484,6 +512,7 @@ impl PlayServer {
                     *treated_s += dt;
                     if *treated_s >= treats_s {
                         *done = true;
+                        self.open_up(number, context);
                         self.medics.watch.helped += 1;
                         better(self, context);
                         context.ports.telemetry.log(
@@ -574,6 +603,7 @@ impl PlayServer {
             }
         };
         if let Some(number) = number {
+            self.open_up(number, context);
             self.traffic.dismiss_responder(number);
         }
         self.medics.watch.ambulance = None;
@@ -625,6 +655,7 @@ impl PlayServer {
             return false;
         };
         call.first_aid = true;
+        call.first_aid_by = Some(peer);
         let who = call.who;
         self.medics.watch.first_aid += 1;
         let said = match who {

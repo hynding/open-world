@@ -416,6 +416,8 @@ pub enum Recipe {
     Zip,
     /// Rain on the cloth of a tent, for whoever lies in it.
     RainOnTent,
+    /// Hail that rattles down on the ground all round.
+    Hail,
     /// Storm water that rushes through a drain.
     Culvert,
     /// A firework that is let off: its shell leaves the pipe.
@@ -614,6 +616,124 @@ pub enum Recipe {
     TriesOn,
     /// Jets and brushes on a car that is washed.
     Washes,
+    /// A few bars played on a piano.
+    PianoBars,
+    /// A bottle or a glass that is lifted off a shelf.
+    GlassUp,
+    /// A packet that is taken into a hand.
+    PacketUp,
+    /// A bottle that breaks on a floor.
+    BottleBreaks,
+    /// A pot or a plate that breaks on a floor.
+    CrockeryBreaks,
+    /// Food that bursts on a floor.
+    FoodSplats,
+    /// Furniture that tips until it falls.
+    GoesOver,
+    /// A till as somebody pays at it.
+    TillRings,
+    /// Somebody who shouts after another.
+    HeyThere,
+    /// Water out of a cooler.
+    CoolerGlugs,
+    /// Coffee that is poured into a cup.
+    CupFills,
+    /// A machine that sells something.
+    VendingDrops,
+    /// A few bars played on a pipe organ.
+    OrganBars,
+    /// A hand drawn over the strings of a harp.
+    HarpRuns,
+    /// A few bars played on a cello.
+    CelloBars,
+    /// A few bars of somebody who plays drum, cymbals and mouth organ at once.
+    BandBars,
+    /// A bronze bell rung by its rope.
+    RopeBell,
+    /// A run played on small bells.
+    HandBells,
+    /// Somebody who runs on a belt.
+    BeltRuns,
+    /// A heavy wheel that somebody pedals or rows.
+    FlywheelSpins,
+    /// Plates on a bar that is set down.
+    WeightsClank,
+    /// Fists on a heavy bag.
+    BagThuds,
+    /// Heavy ropes whipped along a floor.
+    RopesSlap,
+    /// A bar that somebody hangs from.
+    BarCreaks,
+    /// A trampoline that throws somebody up.
+    Trampoline,
+    /// A floor full of air that somebody jumps on.
+    SoftBounce,
+    /// The leaves of a book.
+    PagesTurn,
+    /// Hands washed under a tap.
+    HandsWashed,
+    /// A shower that somebody stands under.
+    ShowerRuns,
+    /// Water on hot stones.
+    SaunaHisses,
+    /// A gas heater that lights.
+    HeaterLights,
+    /// Hands rubbed together for warmth.
+    HandsRubbed,
+    /// A scale with somebody on it.
+    ScaleSettles,
+    /// The keys and the slip of a cash machine.
+    CashKeys,
+    /// A copier that copies a sheet.
+    Photocopies,
+    /// A shredder that takes a sheet.
+    Shreds,
+    /// A printer that prints a sheet.
+    Prints,
+    /// A machine that counts coins.
+    CoinsCounted,
+    /// A projector that runs film.
+    ProjectorWhirrs,
+    /// Relays and a reel of a large old computer.
+    OldComputer,
+    /// A wheel turned with a foot.
+    Treadle,
+    /// Ice that falls into a bin.
+    IceTumbles,
+    /// A waltz out of the horn of a gramophone.
+    GreatHorn,
+    /// The wind of a theatre, made with a drum.
+    StageWind,
+    /// A foot that kicks a ball.
+    FootKick,
+    /// A keeper who holds a ball.
+    GlovesHold,
+    /// A ball in the net of a goal.
+    NetCatches,
+    /// A ball that comes down on grass.
+    BallOnGrass,
+    /// Somebody who wants the ball.
+    WantsBall,
+    /// A bat that hits a ball.
+    BatCracks,
+    /// A ball in a leather glove.
+    MittPops,
+    /// An umpire who calls what it was.
+    UmpireCalls,
+    /// A phone that rings for its owner.
+    PhoneRings,
+    /// Somebody who speaks on a phone.
+    PhoneTalk,
+    /// Somebody who asks something on a phone.
+    PhoneAsks,
+    /// A phone that rings at the other end.
+    PhoneDials,
+    /// A line that is shut.
+    CallEnds,
+    /// A hull that fills with water.
+    HullSinks,
+    /// The bell in a cockpit that warns of fire.
+    FireWarning,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -647,7 +767,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 298] = [
+        const PLAIN: &[Recipe] = &[
             StepPaving,
             StepSand,
             StepGrass,
@@ -843,6 +963,7 @@ impl Recipe {
             TentUp,
             Zip,
             RainOnTent,
+            Hail,
             Culvert,
             Mortar,
             Crackle,
@@ -942,13 +1063,73 @@ impl Recipe {
             HairDryer,
             TriesOn,
             Washes,
+            PianoBars,
+            GlassUp,
+            PacketUp,
+            BottleBreaks,
+            CrockeryBreaks,
+            FoodSplats,
+            GoesOver,
+            TillRings,
+            HeyThere,
+            CoolerGlugs,
+            CupFills,
+            VendingDrops,
+            OrganBars,
+            HarpRuns,
+            CelloBars,
+            BandBars,
+            RopeBell,
+            HandBells,
+            BeltRuns,
+            FlywheelSpins,
+            WeightsClank,
+            BagThuds,
+            RopesSlap,
+            BarCreaks,
+            Trampoline,
+            SoftBounce,
+            PagesTurn,
+            HandsWashed,
+            ShowerRuns,
+            SaunaHisses,
+            HeaterLights,
+            HandsRubbed,
+            ScaleSettles,
+            CashKeys,
+            Photocopies,
+            Shreds,
+            Prints,
+            CoinsCounted,
+            ProjectorWhirrs,
+            OldComputer,
+            Treadle,
+            IceTumbles,
+            GreatHorn,
+            StageWind,
+            FootKick,
+            GlovesHold,
+            NetCatches,
+            BallOnGrass,
+            WantsBall,
+            BatCracks,
+            MittPops,
+            UmpireCalls,
+            PhoneRings,
+            PhoneTalk,
+            PhoneAsks,
+            PhoneDials,
+            CallEnds,
+            HullSinks,
+            FireWarning,
             Tick,
             Open,
             Coins,
             Notice,
         ];
         PLAIN
-            .into_iter()
+            .iter()
+            .copied()
             .chain(Material::ALL.map(Struck))
             .chain(Material::ALL.map(Broken))
     }
@@ -1039,6 +1220,7 @@ impl Recipe {
                 | SeasideTune
                 | HarvestTune
                 | RainOnTent
+                | Hail
                 | Culvert
                 | Sizzle
                 | Jets
@@ -1285,6 +1467,7 @@ impl Recipe {
             TentUp => 70.0,
             Zip => 62.0,
             RainOnTent => 64.0,
+            Hail => 68.0,
             Culvert => 75.0,
             Mortar => 118.0,
             Crackle => 132.0,
@@ -1384,6 +1567,65 @@ impl Recipe {
             HairDryer => 78.0,
             TriesOn => 58.0,
             Washes => 86.0,
+            PianoBars => 74.0,
+            GlassUp => 62.0,
+            PacketUp => 58.0,
+            BottleBreaks => 86.0,
+            CrockeryBreaks => 84.0,
+            FoodSplats => 68.0,
+            GoesOver => 78.0,
+            TillRings => 68.0,
+            HeyThere => 82.0,
+            CoolerGlugs => 60.0,
+            CupFills => 58.0,
+            VendingDrops => 70.0,
+            OrganBars => 82.0,
+            HarpRuns => 72.0,
+            CelloBars => 74.0,
+            BandBars => 80.0,
+            RopeBell => 94.0,
+            HandBells => 78.0,
+            BeltRuns => 74.0,
+            FlywheelSpins => 68.0,
+            WeightsClank => 82.0,
+            BagThuds => 76.0,
+            RopesSlap => 76.0,
+            BarCreaks => 64.0,
+            Trampoline => 78.0,
+            SoftBounce => 70.0,
+            PagesTurn => 54.0,
+            HandsWashed => 64.0,
+            ShowerRuns => 70.0,
+            SaunaHisses => 72.0,
+            HeaterLights => 64.0,
+            HandsRubbed => 54.0,
+            ScaleSettles => 60.0,
+            CashKeys => 60.0,
+            Photocopies => 66.0,
+            Shreds => 72.0,
+            Prints => 64.0,
+            CoinsCounted => 74.0,
+            ProjectorWhirrs => 68.0,
+            OldComputer => 66.0,
+            Treadle => 64.0,
+            IceTumbles => 78.0,
+            GreatHorn => 72.0,
+            StageWind => 78.0,
+            FootKick => 82.0,
+            GlovesHold => 76.0,
+            NetCatches => 72.0,
+            BallOnGrass => 66.0,
+            WantsBall => 84.0,
+            BatCracks => 100.0,
+            MittPops => 84.0,
+            UmpireCalls => 90.0,
+            PhoneRings => 70.0,
+            PhoneTalk => 66.0,
+            PhoneAsks => 66.0,
+            PhoneDials => 62.0,
+            CallEnds => 62.0,
+            HullSinks => 80.0,
+            FireWarning => 88.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1746,6 +1988,7 @@ impl Recipe {
             TentUp => like((1.5, 3.0), (700.0, 3_000.0), (0.0, 0.7)),
             Zip => like((0.5, 1.5), (1_800.0, 5_000.0), (0.0, 0.7)),
             RainOnTent => like((3.0, 8.0), (400.0, 2_500.0), (0.0, 0.8)),
+            Hail => like((3.0, 8.0), (1_500.0, 7_000.0), (0.0, 0.8)),
             Culvert => like((4.0, 8.0), (120.0, 900.0), (0.0, 0.7)),
             Mortar => like((0.2, 0.7), (80.0, 700.0), (0.0, 0.6)),
             Crackle => like((1.5, 3.0), (1_800.0, 5_500.0), (0.1, 0.9)),
@@ -1843,6 +2086,65 @@ impl Recipe {
             HairDryer => like((3.8, 6.5), (2_500.0, 8_300.0), (0.3, 0.8)),
             TriesOn => like((1.2, 2.0), (1_700.0, 5_900.0), (0.4, 0.9)),
             Washes => like((1.0, 1.7), (1_900.0, 6_500.0), (0.5, 1.0)),
+            PianoBars => like((2.0, 4.0), (200.0, 1_200.0), (0.0, 0.3)),
+            GlassUp => like((0.4, 0.7), (1_000.0, 3_400.0), (0.0, 0.3)),
+            PacketUp => like((0.5, 0.8), (2_100.0, 7_100.0), (0.3, 0.8)),
+            BottleBreaks => like((1.0, 1.7), (2_200.0, 7_300.0), (0.0, 0.3)),
+            CrockeryBreaks => like((0.8, 1.4), (1_000.0, 3_500.0), (0.0, 0.3)),
+            FoodSplats => like((0.4, 0.8), (810.0, 2_700.0), (0.0, 0.4)),
+            GoesOver => like((1.0, 1.8), (110.0, 380.0), (0.0, 0.3)),
+            TillRings => like((1.3, 2.3), (1_000.0, 3_500.0), (0.0, 0.3)),
+            HeyThere => like((0.7, 1.1), (160.0, 530.0), (0.0, 0.3)),
+            CoolerGlugs => like((1.4, 2.5), (160.0, 550.0), (0.0, 0.3)),
+            CupFills => like((1.6, 2.7), (700.0, 2_400.0), (0.0, 0.4)),
+            VendingDrops => like((1.9, 3.2), (160.0, 530.0), (0.0, 0.3)),
+            OrganBars => like((3.2, 5.5), (180.0, 610.0), (0.0, 0.3)),
+            HarpRuns => like((2.4, 4.2), (290.0, 970.0), (0.0, 0.3)),
+            CelloBars => like((3.0, 5.2), (120.0, 400.0), (0.0, 0.3)),
+            BandBars => like((2.3, 4.0), (360.0, 1_200.0), (0.0, 0.3)),
+            RopeBell => like((3.2, 5.5), (340.0, 1_200.0), (0.0, 0.3)),
+            HandBells => like((2.2, 3.8), (540.0, 1_800.0), (0.0, 0.3)),
+            BeltRuns => like((2.7, 4.7), (150.0, 510.0), (0.0, 0.3)),
+            FlywheelSpins => like((2.4, 4.2), (290.0, 970.0), (0.0, 0.4)),
+            WeightsClank => like((1.9, 3.2), (280.0, 940.0), (0.0, 0.3)),
+            BagThuds => like((1.4, 2.5), (360.0, 1_200.0), (0.0, 0.5)),
+            RopesSlap => like((1.8, 3.1), (790.0, 2_700.0), (0.1, 0.6)),
+            BarCreaks => like((1.7, 2.9), (260.0, 880.0), (0.0, 0.3)),
+            Trampoline => like((0.7, 1.2), (64.0, 220.0), (0.0, 0.3)),
+            SoftBounce => like((0.6, 1.0), (370.0, 1_300.0), (0.0, 0.5)),
+            PagesTurn => like((1.0, 1.8), (2_200.0, 7_500.0), (0.3, 0.8)),
+            HandsWashed => like((2.2, 3.8), (2_000.0, 6_800.0), (0.6, 1.0)),
+            ShowerRuns => like((2.5, 4.4), (2_600.0, 8_900.0), (0.7, 1.0)),
+            SaunaHisses => like((2.2, 3.8), (2_400.0, 8_200.0), (0.5, 1.0)),
+            HeaterLights => like((2.1, 3.6), (540.0, 1_800.0), (0.1, 0.6)),
+            HandsRubbed => like((1.5, 2.6), (1_800.0, 6_000.0), (0.5, 1.0)),
+            ScaleSettles => like((1.2, 2.1), (330.0, 1_100.0), (0.0, 0.3)),
+            CashKeys => like((1.9, 3.2), (730.0, 2_500.0), (0.0, 0.5)),
+            Photocopies => like((2.2, 3.8), (340.0, 1_100.0), (0.0, 0.5)),
+            Shreds => like((1.7, 3.0), (350.0, 1_200.0), (0.1, 0.6)),
+            Prints => like((2.3, 4.0), (320.0, 1_100.0), (0.0, 0.4)),
+            CoinsCounted => like((2.0, 3.4), (1_200.0, 4_200.0), (0.0, 0.3)),
+            ProjectorWhirrs => like((2.2, 3.9), (450.0, 1_500.0), (0.0, 0.4)),
+            OldComputer => like((2.2, 3.9), (380.0, 1_300.0), (0.0, 0.3)),
+            Treadle => like((2.5, 4.3), (250.0, 850.0), (0.0, 0.3)),
+            IceTumbles => like((1.2, 2.1), (1_200.0, 4_100.0), (0.0, 0.3)),
+            GreatHorn => like((3.4, 6.0), (430.0, 1_400.0), (0.0, 0.3)),
+            StageWind => like((2.5, 4.4), (560.0, 1_900.0), (0.0, 0.4)),
+            FootKick => like((0.2, 0.3), (77.0, 260.0), (0.0, 0.3)),
+            GlovesHold => like((0.5, 0.9), (290.0, 980.0), (0.2, 0.7)),
+            NetCatches => like((0.6, 1.1), (1_600.0, 5_200.0), (0.0, 0.5)),
+            BallOnGrass => like((0.2, 0.3), (670.0, 2_300.0), (0.0, 0.5)),
+            WantsBall => like((0.6, 1.1), (180.0, 620.0), (0.0, 0.3)),
+            BatCracks => like((0.4, 0.7), (640.0, 2_200.0), (0.0, 0.3)),
+            MittPops => like((0.2, 0.3), (960.0, 3_200.0), (0.0, 0.5)),
+            UmpireCalls => like((0.8, 1.4), (190.0, 640.0), (0.0, 0.3)),
+            PhoneRings => like((1.5, 2.5), (640.0, 2_200.0), (0.0, 0.3)),
+            PhoneTalk => like((1.1, 1.9), (310.0, 1_000.0), (0.0, 0.3)),
+            PhoneAsks => like((0.7, 1.3), (340.0, 1_100.0), (0.0, 0.3)),
+            PhoneDials => like((1.6, 2.7), (260.0, 870.0), (0.0, 0.3)),
+            CallEnds => like((0.8, 1.3), (230.0, 780.0), (0.0, 0.3)),
+            HullSinks => like((1.0, 1.8), (170.0, 580.0), (0.0, 0.3)),
+            FireWarning => like((0.9, 1.6), (900.0, 3_000.0), (0.0, 0.3)),
             Clucks => like((5.0, 10.0), (450.0, 1_800.0), (0.0, 0.4)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -1895,6 +2197,45 @@ impl Recipe {
             Screams => "screams from the ride",
             Cheer => "cheering",
             Whistle | WhistlePips => "whistle",
+            PianoBars => "a piano",
+            BottleBreaks => "glass shattering",
+            CrockeryBreaks => "crockery breaking",
+            FoodSplats => "something splattering",
+            GoesOver => "furniture toppling",
+            TillRings => "a till",
+            HeyThere => "a shopkeeper shouting",
+            VendingDrops => "a vending machine",
+            OrganBars => "an organ",
+            HarpRuns => "a harp",
+            CelloBars => "a cello",
+            BandBars => "a one-man band",
+            RopeBell => "a bell tolling",
+            HandBells => "handbells",
+            BeltRuns => "a treadmill",
+            WeightsClank => "weights clanking",
+            BagThuds => "fists on a bag",
+            RopesSlap => "ropes slapping the floor",
+            Trampoline => "a trampoline",
+            ShowerRuns => "a shower",
+            SaunaHisses => "water hissing on hot stones",
+            HeaterLights => "a heater lighting",
+            CashKeys => "a cash machine",
+            Photocopies => "a photocopier",
+            Shreds => "a shredder",
+            Prints => "a printer",
+            CoinsCounted => "coins rattling",
+            ProjectorWhirrs => "a film projector",
+            OldComputer => "an old computer",
+            IceTumbles => "ice tumbling",
+            GreatHorn => "a gramophone",
+            StageWind => "a wind machine",
+            NetCatches => "a ball in the net",
+            WantsBall => "a player calling for the ball",
+            BatCracks => "the crack of a bat",
+            UmpireCalls => "an umpire calling",
+            PhoneRings => "a phone ringing",
+            HullSinks => "a boat going down",
+            FireWarning => "a fire warning",
             Beep => "beep",
             Punch => "a blow",
             Broken(Material::Glass) => "glass breaking",
@@ -1958,7 +2299,7 @@ impl Recipe {
             SpanFalls => "part of a bridge coming down",
             FuelRuns => "fuel running out",
             Smoulders => "something smouldering",
-            CarBurns => "a car burning",
+            CarBurns => "something burning",
             FlamesCatch => "flames catching",
             Quenched => "a fire hissing out",
             TapeTears => "tape tearing",
@@ -2027,6 +2368,7 @@ impl Recipe {
 mod tests {
     use super::*;
     use crate::{Measured, RATE_HZ, read_wav};
+    use std::collections::HashSet;
 
     #[test]
     fn every_sound_measures_like_what_it_is() {
@@ -2132,6 +2474,7 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 254 + 28 + 38);
+        let once: HashSet<Recipe> = Recipe::all().collect();
+        assert_eq!(once.len(), Recipe::all().count(), "a recipe stands twice");
     }
 }

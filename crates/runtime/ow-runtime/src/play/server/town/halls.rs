@@ -9,8 +9,8 @@ use super::super::damage::StandingKey;
 use super::sleep::Bed;
 use super::tables::Dining;
 use super::{
-    KEEPER_COLOR, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, guises, identity,
-    on_the_street,
+    KEEPER_COLOR, NOWHERE, PANEL_REACH_M, Panel, REACH_HEIGHT_M, Town, apart, given, guises,
+    identity, on_the_street,
 };
 use crate::play::server::offered::{PERSON_M, Sight};
 use crate::play::server::quake::on_map;
@@ -23,7 +23,7 @@ use ow_economy::HallRules;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, TileId};
 use ow_inventory::money_text;
-use ow_math::{SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
@@ -156,7 +156,8 @@ impl Seated {
         for (index, seat) in self.seats.iter().enumerate() {
             let id = rng.next_u64();
             let sits = rng.next_f64() < rules.seats_taken;
-            if !sits || self.taken.len() >= most || players.contains(&seat.key) {
+            let is_gone = seat.foot == NOWHERE;
+            if !sits || is_gone || self.taken.len() >= most || players.contains(&seat.key) {
                 continue;
             }
             let mut figure = on_the_street(id, size);
@@ -176,6 +177,17 @@ impl Seated {
             world.despawn(entity);
         }
         self.taken.clear();
+    }
+
+    /// Has nobody sit any more on what stood at a place, this near to it in metres.
+    fn lose(&mut self, foot: Geodetic, within_m: f64) {
+        for seat in &mut self.seats {
+            let (away_m, up_m) = apart(foot, seat.foot);
+            if away_m < within_m && up_m.abs() < REACH_HEIGHT_M {
+                seat.foot = NOWHERE;
+                seat.way = BenchWay::Chair { beside: NOWHERE };
+            }
+        }
     }
 
     fn has(&self, key: StandingKey) -> bool {
@@ -313,6 +325,26 @@ impl Halls {
         let open = self.open.get(&key).filter(|open| open.works)?;
         let (stands, ..) = open.desk?;
         Some((&open.who, &open.name, open.inside.hall, stands))
+    }
+
+    /// The halls that are open to look at, and where the door of each is.
+    pub(super) fn doors(&self) -> impl Iterator<Item = (HallKey, DVec3)> + '_ {
+        self.open.iter().map(|(key, open)| (*key, open.inside.door))
+    }
+
+    /// Whether somebody from the town sits this near to a place in a hall, in metres.
+    pub(super) fn is_sat_on(&self, key: HallKey, foot: Geodetic, within_m: f64) -> bool {
+        self.room(key).is_some_and(|room| {
+            let mut sit = room.occupied();
+            sit.any(|at| apart(foot, at).0 < within_m && apart(foot, at).1.abs() < REACH_HEIGHT_M)
+        })
+    }
+
+    /// Has nobody sit any more on what stood at a place in a hall.
+    pub(super) fn lose_seats(&mut self, key: HallKey, foot: Geodetic, within_m: f64) {
+        if let Some(open) = self.open.get_mut(&key) {
+            open.seated.lose(foot, within_m);
+        }
     }
 
     /// Which hall it is, if it is one and not a place to eat.
@@ -498,7 +530,8 @@ impl PlayServer {
                     && !self.town.halls.open.contains_key(&key)
                     && !self.ground.is_down_at(key, on_map(door.at), DEEP_M)
                 {
-                    found = hall_inside(tile, door.building, &|_| 0).map(|inside| (key, inside));
+                    let lost = |number| self.damage.room_record(key.0, number);
+                    found = hall_inside(tile, door.building, &lost).map(|inside| (key, inside));
                 }
             }
         }

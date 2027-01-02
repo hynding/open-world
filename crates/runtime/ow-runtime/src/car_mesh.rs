@@ -13,16 +13,23 @@ use ow_math::Vec3;
 use ow_port_render::MeshData;
 use ow_vehicles::{CarKind, car_part};
 
+mod cab;
 mod cabin;
+mod windows;
+pub(crate) use cab::{driver_at, has_cab, push_cab};
 pub(crate) use cabin::{DRIVER_M, driver_in, push_inside, take_panes};
+pub(crate) use windows::{open_windows, push_pane};
 
 pub(crate) const GLASS: [f32; 4] = [0.05, 0.07, 0.09, 1.0];
 /// The top of a window, where the sky is seen in it.
 const GLASS_HIGH: [f32; 4] = [0.15, 0.2, 0.25, 1.0];
 
-/// Whether a colour is that of a car's windows.
+/// The windows of buses, trucks and other working vehicles.
+pub(crate) const CAB_GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
+
+/// Whether a colour is that of a vehicle's windows.
 pub(crate) fn is_glass(color: [f32; 4]) -> bool {
-    color == GLASS || color == GLASS_HIGH
+    [GLASS, GLASS_HIGH, CAB_GLASS].contains(&color)
 }
 
 const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
@@ -1411,7 +1418,7 @@ mod tests {
 
     #[test]
     fn a_car_stays_within_its_size_but_for_its_mirrors() {
-        for kind in CarKind::ALL {
+        for kind in CarKind::ALL.iter().copied() {
             let size = kind.size_m(Vec3::new(1.8, 1.45, 4.4));
             let works = matches!(kind, CarKind::TowTruck | CarKind::CarCarrier);
             let reach = if kind.is_large() || works { 0.26 } else { 0.16 };

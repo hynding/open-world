@@ -13175,7 +13175,7 @@ made-of stone
 prop bunch-of-radishes 0 0 0 0.62 0.06 0.12
 end model
 
-# Tall tins of a drink with a lightning flash
+# Tall tins of an energy drink
 model energy-drinks
 made-of steel
 prop energy-drinks 0 0 0 0.08 0.1 0.12

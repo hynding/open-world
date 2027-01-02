@@ -49,10 +49,73 @@ rule_struct! {
         spreads_within_m: 1.2,
         /// How likely that is in a minute, 0 to 1.
         spreads_a_minute: 0.3,
+        /// 1 has motorcycles, boats and aircraft burn as cars do; 0 has none of them do.
+        crafts: 1.0,
+        /// How likely a hard blow lights an aircraft that has little of its strength left,
+        /// 0 to 1.
+        aircraft_lights_a_blow: 0.6,
+        /// How long a boat that is burnt out takes to go down, in seconds.
+        sinks_s: 20.0,
         /// How long a crew holds its water on a car until it is out, in seconds.
         douses_s: 18.0,
         /// How far people run from it when its tank gives way, in metres.
         frightens_m: 30.0,
+    }
+}
+
+/// Where the flames of a kind of vehicle are, how high they get, and what it is called.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Flaming {
+    /// What it is called in a log.
+    pub called: &'static str,
+    /// Which way one gets off it: out or off.
+    pub off: &'static str,
+    /// How far its engine is towards its front, as a share of half its length, and how much
+    /// higher over the ground than a car's, in metres.
+    pub engine: (f64, f64),
+    /// How much higher its flames stand than those of a car, as a multiple.
+    pub high: f64,
+    /// Whether it flies.
+    pub flies: bool,
+}
+
+impl Flaming {
+    /// A car.
+    pub const CAR: Self = Self::of("a car", "out", (0.55, 0.0), 1.0, false);
+    /// A motorcycle, whose engine sits low between its wheels.
+    pub const MOTORCYCLE: Self = Self::of("a motorcycle", "off", (0.1, -0.45), 0.45, false);
+    /// A speedboat, with its engine at the stern.
+    pub const BOAT: Self = Self::of("a boat", "off", (-0.6, 0.1), 0.9, false);
+    /// A jet ski.
+    pub const JET_SKI: Self = Self::of("a jet ski", "off", (-0.1, -0.3), 0.5, false);
+    /// A light aeroplane, with its engine in the nose.
+    pub const AEROPLANE: Self = Self::of("an aeroplane", "out", (0.7, 0.3), 1.0, true);
+    /// A jet, with its engines beside the tail.
+    pub const JET: Self = Self::of("a jet", "out", (-0.5, 1.0), 1.5, true);
+    /// A light helicopter, with its engine behind the cabin.
+    pub const HELICOPTER: Self = Self::of("a helicopter", "out", (0.0, 0.9), 1.0, true);
+    /// A heavy helicopter.
+    pub const HEAVY_HELICOPTER: Self = Self::of("a heavy helicopter", "out", (0.0, 2.0), 1.5, true);
+
+    const fn of(
+        called: &'static str,
+        off: &'static str,
+        engine: (f64, f64),
+        high: f64,
+        flies: bool,
+    ) -> Self {
+        Self {
+            called,
+            off,
+            engine,
+            high,
+            flies,
+        }
+    }
+
+    /// What it is called without an article.
+    pub fn name(&self) -> &'static str {
+        self.called.split_once(' ').map_or(self.called, |it| it.1)
     }
 }
 

@@ -286,7 +286,9 @@ pub fn check_missions(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Miss
     let save = resource::<SaveGame>(&session);
     expect(
         save.missions.on.is_none()
-            && save.missions.done == [("bag".to_owned(), "kind".to_owned())]
+            && (save.missions.done.iter())
+                .map(|it| (it.id.as_str(), it.ending.as_str()))
+                .eq([("bag", "kind")])
             && save
                 .regard
                 .iter()

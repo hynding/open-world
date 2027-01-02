@@ -33,7 +33,7 @@ pub use rescue::RescueRules;
 pub use rip::{Drift, RipRules};
 pub use stream::StreamRules;
 pub use surf::{Ride, SurfRules};
-pub use surface::{GRAVITY_M_S2, Ocean, Wave};
+pub use surface::{GRAVITY_M_S2, Ocean, SeaRound, Wave};
 pub use surge::{Surge, SurgeRules};
 pub use swash::{Strand, Swash, SwashNow};
 pub use swell::{SeaRules, SwellTrain, room_for_waves_m, swell};

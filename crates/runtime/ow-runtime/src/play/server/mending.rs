@@ -9,7 +9,7 @@
 use super::PlayServer;
 use crate::ServerContext;
 use crate::play::ground::BuiltWork;
-use ow_built::BuiltTile;
+use ow_built::{BuiltTile, room_thing};
 use ow_destruction::{Condition, DamageBook, MendingRules, ObjectKey, ObjectKind};
 use ow_geo::{Geodetic, TileId};
 use ow_port_telemetry::Severity;
@@ -70,6 +70,14 @@ fn thing_of(key: ObjectKey) -> ObjectKey {
     })
 }
 
+/// The thing that says where one stands: for what is in a room, its building.
+fn stands_with(key: ObjectKey) -> ObjectKey {
+    let room = (key.kind == ObjectKind::Prop).then(|| room_thing(key.index));
+    room.flatten().map_or(key, |(building, _)| {
+        ObjectKey::new(ObjectKind::Building, building)
+    })
+}
+
 /// Where the things of a tile stand, by their kind and number, in radians.
 fn places_in(tile: &BuiltTile, worked: &BuiltWork) -> Places {
     let trees = (0_u32..).zip(&tile.trees).map(|(number, tree)| {
@@ -112,6 +120,11 @@ fn apart_m(one: (f64, f64), other: (f64, f64)) -> f64 {
 
 /// The thing of a kind that stands where one with this number stood.
 fn found_again(key: ObjectKey, stood: (f64, f64), places: &Places) -> Option<ObjectKey> {
+    let with = stands_with(key);
+    if with != key {
+        // The goods of a shop that has another number are on its shelves again.
+        return (found_again(with, stood, places)? == with).then_some(key);
+    }
     let within_m = if key.kind == ObjectKind::Building {
         SAME_BUILDING_WITHIN_M
     } else {
@@ -225,9 +238,17 @@ impl Mending {
                 }
             }
         }
+        // The marks of one tile come one after the other.
+        let mut there: (Option<TileId>, BTreeSet<ObjectKey>) = (None, BTreeSet::new());
         self.marks.retain(|(tile, thing), _| {
-            let damage = book.tile(*tile);
-            damage.is_some_and(|damage| damage.iter().any(|(key, _)| thing_of(key) == *thing))
+            if there.0 != Some(*tile) {
+                let damage = book
+                    .tile(*tile)
+                    .into_iter()
+                    .flat_map(|damage| damage.iter());
+                there = (Some(*tile), damage.map(|(key, _)| thing_of(key)).collect());
+            }
+            there.1.contains(thing)
         });
         self.before = book.clone();
     }
@@ -345,7 +366,12 @@ impl PlayServer {
         let lasts_s = |(tile, key): &Thing| {
             let condition = book.condition(*tile, *key);
             let has_lost_limbs = key.kind == ObjectKind::Tree && !condition.is_destroyed();
-            let lasts_s = rules.lasts_s(key.kind)?;
+            let in_a_room = key.kind == ObjectKind::Prop && room_thing(key.index).is_some();
+            let lasts_s = if in_a_room {
+                rules.in_rooms_lasts_s()
+            } else {
+                rules.lasts_s(key.kind)
+            }?;
             if has_lost_limbs && condition.lost_walls != 0 {
                 return (limbs_days >= 0.0).then_some(limbs_days * DAY_S);
             }
@@ -400,7 +426,7 @@ impl PlayServer {
             for ((of, key), mark) in &mut self.mending.marks {
                 if *of == tile.id && !mark.is_sought {
                     mark.is_sought = true;
-                    mark.stands = places.get(key).copied();
+                    mark.stands = places.get(&stands_with(*key)).copied();
                 }
             }
         }

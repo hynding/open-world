@@ -174,8 +174,8 @@ impl Story {
             Self::Upper => &MORE_ABOVE,
         };
         let rarer: &'static [Piece] = match self {
-            Self::All | Self::Ground => &RARER_BELOW,
-            Self::Upper => &RARER_ABOVE,
+            Self::All | Self::Ground => RARER_BELOW,
+            Self::Upper => RARER_ABOVE,
         };
         let mut rng = SeededRng::new(seed);
         let (from, rarer_from) = (rng.index(more.len()), rng.index(rarer.len()));
@@ -557,7 +557,7 @@ const CLIMBING_WALL_FOR_A_ROOM: [Part; 1] =
     [part((0.0, 1.3), (0.0, 0.725), (0.0, 2.0), [212, 181, 139])];
 
 /// What only some homes have besides, below and upstairs.
-const RARER_BELOW: [Piece; 62] = [
+const RARER_BELOW: &[Piece] = &[
     boxed(
         Prop::Sideboard,
         (1.5, 0.44),
@@ -817,7 +817,7 @@ const RARER_BELOW: [Piece; 62] = [
         &[],
     ),
 ];
-const RARER_ABOVE: [Piece; 50] = [
+const RARER_ABOVE: &[Piece] = &[
     boxed(
         Prop::DressingTable,
         (1.0, 0.65),
@@ -1437,7 +1437,7 @@ mod tests {
 
     fn every_piece() -> impl Iterator<Item = &'static Piece> {
         let more = MORE_BELOW.iter().chain(&MORE_ABOVE);
-        let rarer = RARER_BELOW.iter().chain(&RARER_ABOVE);
+        let rarer = RARER_BELOW.iter().chain(RARER_ABOVE);
         PIECES.iter().chain(more).chain(rarer)
     }
 

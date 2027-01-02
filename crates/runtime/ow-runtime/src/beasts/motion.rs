@@ -28,6 +28,15 @@ const SITS_FROM_SHARE: f32 = 0.45;
 /// An animal that stands with its nose up by more than this has been told to sit, in radians:
 /// no slope they are put on leans them.
 const TOLD_TO_SIT_RAD: f32 = 0.3;
+/// The fastest a bird walks that is on its feet, in metres per second; how long it is from one
+/// bout of picking at the ground to the next, in seconds, the share of that time it does, how
+/// often it goes down in one, how quickly, in seconds, and how far, in radians.
+const WALKS_UP_TO_M_S: f32 = 1.0;
+const PICKS_EVERY_S: f32 = 7.0;
+const PICKS_SHARE: f32 = 0.3;
+const PICKS_HZ: f32 = 0.9;
+const PICKS_S: f32 = 0.07;
+const DIPS_RAD: f32 = 0.75;
 /// How far to either side it looks about, and how far round it can turn its head, in radians.
 const LOOKS_RAD: f32 = 0.45;
 const TURNS_RAD: f32 = 1.2;
@@ -120,16 +129,34 @@ impl Motion {
             0.0
         };
         if kind == StandIn::Bird {
-            let perched = f32::from(u8::from(told_rad > 0.0 && self.speed_m_s < STANDS_M_S));
-            self.perched = eased(self.perched, perched, dt, BEATS_S);
+            let stands = told_rad > 0.0 && speed_m_s < WALKS_UP_TO_M_S;
+            self.perched = eased(self.perched, f32::from(u8::from(stands)), dt, BEATS_S);
+            if stands {
+                self.told_rad = told_rad;
+                // It picks at the ground in bouts, and more as it walks about.
+                let bout = (self.clock_s / PICKS_EVERY_S).fract() < PICKS_SHARE;
+                let picks = bout && self.perched > 0.9;
+                let down = if picks {
+                    (self.clock_s * PICKS_HZ * TAU).sin().max(0.0)
+                } else {
+                    0.0
+                };
+                self.lowered = eased(self.lowered, down, dt, PICKS_S);
+            } else {
+                self.lowered = eased(self.lowered, 0.0, dt, PICKS_S);
+            }
             let turned = {
                 let ahead = |at: &Transform| at.rotation.rotate(-Vec3::Z);
                 ahead(from).cross(ahead(to)).dot(up) / dt
             };
             let sort = Sort::of(size, color);
-            if sort.build().is_on_foot() {
+            if sort.build().is_on_foot() || sort.build().is_standing(self) {
                 let long_m = sort.build().stride_m(size);
                 self.strides = (self.strides + went.length() / long_m).rem_euclid(1.0);
+                // Its wings lie on its back.
+                self.folded = eased(self.folded, 1.0, dt, BEATS_S);
+                self.beats = eased(self.beats, 0.0, dt, BEATS_S);
+                self.leans_rad = eased(self.leans_rad, 0.0, dt, LEANS_S);
             } else {
                 self.fly(sort, went.dot(up) / dt, turned, dt);
             }
@@ -208,6 +235,11 @@ impl Motion {
         self.leans_rad = eased(self.leans_rad, leans, dt, LEANS_S);
     }
 
+    /// How far a bird that stands has bent down to the ground, in radians.
+    pub(super) fn dips_rad(&self) -> f32 {
+        self.lowered * self.perched * DIPS_RAD
+    }
+
     /// How a bird leans over: what goes to the left has its right wing up.
     pub(super) fn leaning(&self) -> Transform {
         Transform::IDENTITY.with_rotation(Quat::from_rotation_z(self.leans_rad))
@@ -274,6 +306,35 @@ mod tests {
             }
             assert!((least..=most).contains(&motion.sat), "{motion:?}");
         }
+    }
+
+    #[test]
+    fn a_gull_that_comes_down_stands_on_its_legs_and_picks_at_the_ground() {
+        let size = GULL.1;
+        let build = Sort::of(size, GULL.2).build();
+        let mut gull = Motion::new(NetId(4));
+        let mut from = at(0.0, 0.0);
+        for _ in 0..60 {
+            let mut to = from;
+            to.translation.z -= 0.15;
+            gull.go(GULL, (&from, &to), 1.0 / 60.0, None);
+            from = to;
+        }
+        assert!(!build.is_standing(&gull) && gull.dips_rad() == 0.0);
+        let stands = from.with_rotation(Quat::from_rotation_x(0.4));
+        let mut lowest = 0.0_f32;
+        for _ in 0..600 {
+            gull.go(GULL, (&stands, &stands), 1.0 / 60.0, None);
+            lowest = lowest.max(gull.dips_rad());
+        }
+        assert!(build.is_standing(&gull) && lowest > 0.4, "{gull:?}");
+        // It stands level on the ground, as high as its legs are long.
+        gull.lowered = 0.0;
+        let posed = build.posed(size, &gull);
+        let nose = (stands.rotation * posed.rotation).rotate(-Vec3::Z);
+        assert!(nose.y.abs() < 0.02, "{nose:?}");
+        let up = stands.rotation.rotate(posed.translation.as_vec3());
+        assert!(up.y > 0.08 && up.x.hypot(up.z) < 0.01, "{up:?}");
     }
 
     #[test]

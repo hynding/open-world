@@ -390,6 +390,36 @@ pub struct Flight {
     pub strike: Strike,
 }
 
+worded! {
+    /// What something that breaks is made of.
+    Brittle {
+        /// Glass, or something with a screen or a mirror in it: it shatters.
+        Glass = "glass",
+        /// Plates, pots and mugs: they shatter too.
+        Pottery = "pottery",
+        /// A casing with works in it.
+        Plastic = "plastic",
+        /// Thin wood.
+        Wood = "wood",
+        /// Something to eat with no wrapping: it is a mess afterwards.
+        Food = "food",
+    }
+}
+
+impl Brittle {
+    /// How fast something made of this must come down on something hard to break, in metres per
+    /// second. What falls off a shelf comes down at 3 to 6.
+    pub fn breaks_at_m_s(self) -> f64 {
+        match self {
+            Self::Glass => 3.0,
+            Self::Pottery => 3.5,
+            Self::Food => 5.0,
+            Self::Plastic => 7.0,
+            Self::Wood => 8.0,
+        }
+    }
+}
+
 /// Something that fires other things.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Launcher {
@@ -430,6 +460,8 @@ pub struct Item {
     pub flight: Option<Flight>,
     /// What it fires, if it fires anything.
     pub launcher: Option<Launcher>,
+    /// What it breaks as when it comes down hard, if it does.
+    pub breaks: Option<Brittle>,
 }
 
 /// Why a catalogue could not be read.
@@ -449,7 +481,11 @@ impl fmt::Display for CatalogueError {
 
 impl std::error::Error for CatalogueError {}
 
-/// The items that come with the framework.
+/// The things that stand on the shelves of shops and are taken from there. The identifier of each
+/// is the word of its model. No list of a shop has them, so they say no kind of shop.
+pub const SHELF_ITEMS: &str = include_str!("goods.items");
+
+/// The items that come with the framework, without [`SHELF_ITEMS`].
 pub const BUILT_IN_ITEMS: &str = "\
 item water
 name Bottle of water
@@ -1800,7 +1836,8 @@ impl Catalogue {
     /// head|body|legs SHARE_GUARDED`, `swing HARM_TIMES REACH_METRES
     /// WAIT_TIMES`, `flies RADIUS_METRES DRAG BOUNCE` followed by `strikes
     /// smart HARM_TIMES|paint|hold SECONDS`, and `fires ITEM SPEED_M_S
-    /// EVERY_SECONDS`.
+    /// EVERY_SECONDS`. `breaks glass|pottery|plastic|wood|food` says what it breaks as when it
+    /// comes down hard.
     ///
     /// Blank lines and lines starting with `#` are ignored. An item
     /// without a name, a mass or a price is an error, as is an identifier
@@ -1863,6 +1900,7 @@ impl Catalogue {
                         swing: Swing::BARE,
                         flight: None,
                         launcher: None,
+                        breaks: None,
                     },
                     [false; 3],
                 ));
@@ -1912,6 +1950,13 @@ impl Catalogue {
                     }
                 }
                 "fires" => item.launcher = Some(launcher(rest).map_err(problem)?),
+                "breaks" => {
+                    item.breaks = Some(Brittle::from_word(rest).ok_or_else(|| {
+                        let words = Brittle::ALL.iter().map(|it| it.word());
+                        let words = words.collect::<Vec<_>>().join(", ");
+                        problem(format!("something breaks as one of {words}, not {rest:?}"))
+                    })?);
+                }
                 "sold-by" => {
                     item.sold_by = rest.split_whitespace().map(str::to_owned).collect();
                 }
@@ -1924,8 +1969,10 @@ impl Catalogue {
 
     /// The items that come with the framework.
     pub fn built_in() -> Self {
-        // The text is a constant checked by a test, so it always reads.
-        Self::parse(BUILT_IN_ITEMS).unwrap_or_default()
+        // The texts are constants checked by a test, so they always read.
+        let mut items = Self::parse(BUILT_IN_ITEMS).unwrap_or_default();
+        items.extend(Self::parse(SHELF_ITEMS).unwrap_or_default());
+        items
     }
 
     /// Lays another catalogue over this one: its items are added, and
@@ -1942,6 +1989,19 @@ impl Catalogue {
     /// The item with this identifier.
     pub fn get(&self, id: &str) -> Option<&Item> {
         self.items.get(id)
+    }
+
+    /// The item that a model on a shelf is.
+    pub fn good(&self, prop: Prop) -> Option<&Item> {
+        self.get(prop.word())
+    }
+
+    /// The model on a shelf that an item is, if it is one.
+    pub fn good_of(&self, item: &Item) -> Option<Prop> {
+        match item.look?.shape {
+            LookShape::Model(prop) if prop.word() == item.id => Some(prop),
+            _ => None,
+        }
     }
 
     /// Every item, in order of identifier.
@@ -1974,7 +2034,9 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 134);
+        let written = BUILT_IN_ITEMS.lines();
+        let written = written.filter(|line| line.starts_with("item ")).count();
+        assert_eq!(catalogue.len(), written);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1994,7 +2056,14 @@ mod tests {
         );
         assert!(catalogue.sold_by("cafe").any(|item| item.id == "coffee"));
         assert!(!catalogue.sold_by("cafe").any(|item| item.id == "jetpack"));
-        assert_eq!(Catalogue::built_in(), catalogue);
+        let goods = Catalogue::parse(SHELF_ITEMS).unwrap();
+        assert_eq!(Catalogue::built_in().len(), catalogue.len() + goods.len());
+        for item in goods.items() {
+            let thrown = item.held && item.look.is_some() && item.flight.is_some();
+            assert!(thrown && item.sold_by.is_empty(), "{}", item.id);
+            let prop = Prop::from_word(&item.id).unwrap();
+            assert_eq!(goods.good(prop), Some(item));
+        }
     }
 
     #[test]
@@ -2049,6 +2118,7 @@ mod tests {
             ("item a\nfires b", 2, "speed"),
             ("item a\nheld tight", 2, "too many"),
             ("item a\npack 0", 2, "from 1"),
+            ("item a\nbreaks air", 2, "glass"),
             (
                 "item a\nname A\nmass 1\nprice 1\ncolour red",
                 5,
@@ -2069,12 +2139,13 @@ mod tests {
     #[test]
     fn a_later_catalogue_adds_and_replaces() {
         let mut catalogue = Catalogue::built_in();
+        let before = catalogue.len();
         let more =
-            Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
+            Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem box-kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 135);
+        assert_eq!(catalogue.len(), before + 1);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
-        assert!(catalogue.get("kite").is_some());
+        assert!(catalogue.get("box-kite").is_some());
     }
 }

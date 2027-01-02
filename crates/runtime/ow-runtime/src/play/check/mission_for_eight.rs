@@ -183,12 +183,17 @@ pub struct MissionTogether {
 /// set of server adapters, for at most `most_s` seconds of play. They begin side by side.
 pub fn attempt_mission_together(
     server_ports: ServerPorts,
-    config: PlayConfig,
+    mut config: PlayConfig,
     ending: &str,
     players: usize,
     most_s: f64,
 ) -> Result<MissionTogether, String> {
     let mission = config.scenario.clone();
+    let number = mission.plot.endings.iter().position(|it| it.id == ending);
+    if let Some(route) = number.and_then(|number| mission.routes().remove(&number)) {
+        // What came before went as this way needs it to have gone.
+        config.scenario.plot.supposing = mission.supposed_on(&route);
+    }
     let start = mission.start.ok_or("the mission has no start of its own")?;
     let at = Geodetic::from_degrees(start.latitude_deg, start.longitude_deg, 0.0);
     let mut two = Two {

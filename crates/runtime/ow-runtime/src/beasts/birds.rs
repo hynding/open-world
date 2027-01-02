@@ -9,6 +9,10 @@ use ow_port_render::MeshData;
 use ow_wildlife::{PetKind, Species};
 use std::f32::consts::TAU;
 
+/// From how far on with folding its wings a bird that comes down lets its legs be seen, 0 to 1,
+/// and how far aside each is, as a share of its length.
+const LEGS_FROM: f32 = 0.35;
+const STANDS_ASIDE: f32 = 0.05;
 /// How many corners the body has round it.
 const SIDES: usize = 10;
 /// How much of half its span a wing reaches to the wrist.
@@ -119,6 +123,9 @@ pub(super) struct Build {
     pub(super) glides_share: f32,
     /// How long the legs of one that goes on foot are, or 0 for one on the wing.
     leg: f32,
+    /// How long those of one on the wing are, which it lets down to stand on the ground, or 0
+    /// for one that is never seen to.
+    stands: f32,
     /// What stands up from its head.
     plume: &'static [Ring],
 }
@@ -167,6 +174,7 @@ const GULL: Build = Build {
     bout_s: 7.0,
     glides_share: 0.55,
     leg: 0.0,
+    stands: 0.17,
     plume: &[],
 };
 
@@ -210,6 +218,7 @@ const PELICAN: Build = Build {
     bout_s: 11.0,
     glides_share: 0.62,
     leg: 0.0,
+    stands: 0.0,
     plume: &[],
 };
 
@@ -251,6 +260,7 @@ const CROW: Build = Build {
     bout_s: 13.0,
     glides_share: 0.12,
     leg: 0.0,
+    stands: 0.0,
     plume: &[],
 };
 
@@ -292,6 +302,7 @@ const HAWK: Build = Build {
     bout_s: 26.0,
     glides_share: 0.9,
     leg: 0.0,
+    stands: 0.0,
     plume: &[],
 };
 
@@ -329,6 +340,7 @@ const OWL: Build = Build {
     bout_s: 8.0,
     glides_share: 0.45,
     leg: 0.0,
+    stands: 0.0,
     plume: &[],
 };
 
@@ -373,6 +385,7 @@ const VULTURE: Build = Build {
     bout_s: 40.0,
     glides_share: 0.95,
     leg: 0.0,
+    stands: 0.0,
     plume: &[],
 };
 
@@ -415,6 +428,7 @@ const PARAKEET: Build = Build {
     bout_s: 3.0,
     glides_share: 0.08,
     leg: 0.0,
+    stands: 0.0,
     plume: &[],
 };
 
@@ -490,6 +504,7 @@ const QUAIL: Build = Build {
     bout_s: 1.0,
     glides_share: 1.0,
     leg: 0.24,
+    stands: 0.0,
     // A drop that nods forward.
     plume: &[
         (0.84, -0.31, 0.008, 0.008),
@@ -617,22 +632,42 @@ impl Build {
         self.leg > 0.0
     }
 
+    /// Whether it is standing on legs it has let down.
+    pub(super) fn is_standing(&self, motion: &Motion) -> bool {
+        self.stands > 0.0 && motion.perched > LEGS_FROM
+    }
+
+    /// Where the whole of one of `size` metres on the wing is, from where it is said to be: it
+    /// leans into its turns, and raised on its legs it stands level and bends to the ground.
+    pub(super) fn posed(&self, size: Vec3, motion: &Motion) -> Transform {
+        if self.stands <= 0.0 || motion.perched <= 0.0 {
+            return motion.leaning();
+        }
+        // That its nose is up was only to tell that it stands.
+        let level = Quat::from_rotation_x(-motion.told_rad * motion.perched);
+        let up = level.rotate(Vec3::Y * (self.stands * size.z * motion.perched));
+        let dips = Quat::from_rotation_x(-motion.dips_rad());
+        let leans = motion.leaning().rotation;
+        Transform::from_translation(up.as_dvec3()).with_rotation(level * dips * leans)
+    }
+
     /// How far one of `size` metres that goes on foot goes in a stride, in metres.
     pub(super) fn stride_m(&self, size: Vec3) -> f32 {
-        (4.0 * self.leg * SHANK_SWINGS_RAD.sin() * size.z).max(1e-3)
+        (4.0 * self.leg.max(self.stands) * SHANK_SWINGS_RAD.sin() * size.z).max(1e-3)
     }
 
     /// A leg of one that goes on foot, hanging from the origin, as shares of its length.
     pub(super) fn shank(&self) -> MeshData {
+        let leg = self.leg.max(self.stands);
         let mut mesh = MeshData::default();
         let rings = [
             (0.06, 0.0, SHANK * 2.2, SHANK * 2.6),
-            (-self.leg * 0.4, 0.0, SHANK, SHANK),
-            (-self.leg, 0.0, SHANK * 0.8, SHANK * 0.8),
+            (-leg * 0.4, 0.0, SHANK, SHANK),
+            (-leg, 0.0, SHANK * 0.8, SHANK * 0.8),
         ];
         let toes = [
-            (-self.leg, 0.03, SHANK, SHANK * 0.6),
-            (-self.leg, -TOES, SHANK * 1.6, SHANK * 0.4),
+            (-leg, 0.03, SHANK, SHANK * 0.6),
+            (-leg, -TOES, SHANK * 1.6, SHANK * 0.4),
         ];
         for rings in [&rings[..], &toes[..]] {
             let tube = Tube {
@@ -652,10 +687,17 @@ impl Build {
             let turn = (motion.strides + later) * TAU;
             let goes = (motion.speed_m_s / 0.3).min(1.0);
             let swung = Quat::from_rotation_x(turn.cos() * SHANK_SWINGS_RAD * goes);
-            let hip = Vec3::new(SHANKS_ASIDE * side, self.leg, 0.0) * size.z;
+            let (leg, aside) = if self.is_on_foot() {
+                (self.leg, SHANKS_ASIDE)
+            } else {
+                // Its body has been raised by them.
+                (0.0, STANDS_ASIDE)
+            };
+            let hip = Vec3::new(aside * side, leg, 0.0) * size.z;
             let at = Transform {
                 translation: hip.as_dvec3(),
-                rotation: swung,
+                // They stay upright as it bends down.
+                rotation: Quat::from_rotation_x(motion.dips_rad()) * swung,
                 scale: Vec3::new(size.z, size.z, size.z),
             };
             (is_right, at)
@@ -832,7 +874,10 @@ mod tests {
     fn each_species_that_flies_has_a_sort_of_its_own_and_its_span() {
         let mut motion = Motion::new(NetId(1));
         motion.beats = 0.0;
-        let birds = Species::ALL.into_iter().filter(|species| species.flies());
+        let birds = Species::ALL
+            .iter()
+            .copied()
+            .filter(|species| species.flies());
         for species in birds {
             let size = size_of(species);
             let sort = Sort::of(size, species.color());

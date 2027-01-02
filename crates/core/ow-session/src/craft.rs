@@ -117,7 +117,8 @@ mod tests {
             read_crafts(&mut ByteReader::new(&w.into_bytes())).unwrap()
         };
         let all: Vec<KeptCraft> = RideKind::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .map(|kind| KeptCraft {
                 kind,
                 height_m: (!kind.floats()).then_some(3.0),

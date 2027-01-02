@@ -63,7 +63,7 @@ const NUMBERS: u32 = 7;
 
 impl CarKind {
     /// Every kind.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: &'static [Self] = &[
         Self::Saloon,
         Self::Hatchback,
         Self::Estate,

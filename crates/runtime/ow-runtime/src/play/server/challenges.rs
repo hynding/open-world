@@ -276,6 +276,15 @@ impl PlayServer {
         if !is_here {
             return Err("The challenge begins too far from here".to_owned());
         }
+        if scenario.is_mission() {
+            let past = player.jobs.past();
+            if number.is_some() && !scenario.may_follow(past) {
+                return Err("Another mission comes before this one".to_owned());
+            }
+            // What is played again from a recording has all it asks about with it.
+            scenario.suppose_what_it_follows(past);
+            scenario.suppose_all_of(past);
+        }
         let place = self.free_beside(peer, place, start.heading_deg.to_radians());
         let heading_rad = start.heading_deg.to_radians();
         let was_at = self.ends_practice(peer).map(|(place, _)| place);

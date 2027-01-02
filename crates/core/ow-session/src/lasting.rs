@@ -239,8 +239,11 @@ pub(crate) fn write_players(to: &mut ByteWriter, players: &[KeptPlayer]) {
     }
 }
 
-/// Reads one of them.
-fn read_player(from: &mut ByteReader<'_>) -> Result<Option<KeptPlayer>, WireError> {
+/// Reads one of them, with what was noted in their missions if the save `has_notes`.
+fn read_player(
+    from: &mut ByteReader<'_>,
+    has_notes: bool,
+) -> Result<Option<KeptPlayer>, WireError> {
     let mut player = KeptPlayer {
         token: from.u64()?,
         latitude_rad: from.f64()?,
@@ -291,7 +294,7 @@ fn read_player(from: &mut ByteReader<'_>) -> Result<Option<KeptPlayer>, WireErro
         return Ok(None);
     };
     player.company = company;
-    let Some(missions) = read_missions(from)? else {
+    let Some(missions) = read_missions(from, has_notes)? else {
         return Ok(None);
     };
     player.missions = missions;
@@ -302,12 +305,13 @@ fn read_player(from: &mut ByteReader<'_>) -> Result<Option<KeptPlayer>, WireErro
 /// Reads everyone besides the player a save is of: `None` inside when one of them cannot be.
 pub(crate) fn read_players(
     from: &mut ByteReader<'_>,
+    has_notes: bool,
 ) -> Result<Option<Vec<KeptPlayer>>, WireError> {
     let count = from.count(LEAST_PLAYER_BYTES)?;
     if count > MAX_KEPT_PLAYERS {
         return Ok(None);
     }
-    (0..count).map(|_| read_player(from)).collect()
+    (0..count).map(|_| read_player(from, has_notes)).collect()
 }
 
 /// Writes the animals that are somebody's.

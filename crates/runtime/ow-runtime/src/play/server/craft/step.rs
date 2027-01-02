@@ -7,6 +7,7 @@ use super::rules::GearRules;
 use super::{LIGHT_KG, frame_under, place_of};
 use super::{astride, helicopter, plane};
 use crate::play::lead::{Wheels, run_dry};
+use crate::play::server::car_fires::Which;
 use crate::play::server::decks::{craft_body, is_solid, solid_at};
 use crate::play::server::parts::{Shed, show_parts};
 use crate::play::server::{Air, Around, PlayServer};
@@ -268,8 +269,12 @@ impl PlayServer {
                 continue;
             };
             for (towards, share) in toll.blows {
+                let had = unit.wear.health;
                 unit.wear
                     .crashed(towards, share, &gear.parts, &mut toll.off);
+                let which = Which::Craft(unit.net_id);
+                let (cost, left) = (had - unit.wear.health, unit.wear.health);
+                self.car_fires.struck(which, towards, cost, left);
             }
             if let Some(fixings) = &mut unit.wear.fixings {
                 toll.off

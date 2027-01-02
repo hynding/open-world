@@ -50,6 +50,16 @@ rule_struct! {
         knock_from_m_s: 4.0,
         /// How much more than that takes all their heart, in metres per second.
         knock_all_m_s: 22.0,
+        /// How long a player has to be on nothing before somebody rings them up with the next
+        /// part of a story, in seconds.
+        rings_after_s: 45.0,
+        /// How long a phone rings before whoever rings gives up, in seconds.
+        rings_for_s: 25.0,
+        /// How long they wait before they ring again if nobody answered, in seconds.
+        rings_again_s: 240.0,
+        /// The same for somebody who rings in the middle of a mission, which waits for it, in
+        /// seconds.
+        rings_back_s: 12.0,
         /// Who may have a mission that a player made change the weather and the hour and have
         /// things happen on a server, which everybody there shares: 0 nobody, 1 moderators,
         /// 2 everybody. In one's own world it always does.

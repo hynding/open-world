@@ -13,7 +13,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 54;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 29;
 /// The bit of a building's style, as written, that says that its courts follow.
 const WITH_COURTS: u8 = 128;
 /// The bit that says that what it stands on does, after them.
@@ -36,7 +36,7 @@ const ON_STILTS: u8 = 64;
 /// before 21 nothing that stands in yards, in parks and on building sites, and versions before 23
 /// nothing of what stands on beaches and quays, nor more than a few statues and no carts, and versions before 24
 /// no more kinds of things than one byte can number, and versions before 26 no fruit trees but
-/// those of oranges, and versions before 46 no courts of buildings nor steps.
+/// those of oranges, and versions before 28 no courts of buildings nor steps.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;

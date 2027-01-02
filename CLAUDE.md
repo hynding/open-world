@@ -35,6 +35,12 @@ Steve's instruction. Do not skip or weaken a failing test.
   `tests/` as it needs them.
 - A file or function that holds several things is cut by what they are, into a
   folder beside it: `craft.rs` with `craft/plane.rs`, `craft/afloat.rs`.
+- A list that grows is a slice with one entry on each line, never an array with
+  its length in the type, and no check counts it. Take a whole module in
+  (`use ow_built::*`) rather than a long list of names.
+- A new check of play is added once, to `play/check/on_engines.rs` in the order
+  of the names, and then runs on every physics engine.
+- Decision records have no table: `ci/records.sh` lists them and finds doubles.
 - Local frames are right-handed with Y up; cameras and vehicles face -Z.
 - World positions are 64-bit (`DVec3`, `Transform::translation`). Narrow to 32
   bits only after subtracting a nearby origin.

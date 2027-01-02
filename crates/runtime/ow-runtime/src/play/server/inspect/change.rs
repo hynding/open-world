@@ -412,6 +412,7 @@ impl PlayServer {
         match action {
             Action::Mend => {
                 unit.mend();
+                unit.repaint(context.world);
                 let fixings = unit.wear.fixings.as_ref();
                 if let Some(parts) = fixings.map(|it| it.parts()) {
                     crate::play::server::parts::show_parts(context.world, unit.entity, parts);

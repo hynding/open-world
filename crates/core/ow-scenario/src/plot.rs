@@ -79,8 +79,22 @@
 //! then there
 //! way turned-back disheartened rosa
 //! ```
+//!
+//! Somebody can also ring the player up. A talk that is a `step call` is held on the phone,
+//! wherever the player is; a mission that begins with one is offered by ringing, and nobody
+//! stands in the street for it. `do message` has somebody write to them.
+//!
+//! ```text
+//! step call rosa | Answer your phone.
+//! say It is Rosa. Can you come to the pier?
+//! answer I am on my way.
+//! do message rosa By the carousel. Hurry!
+//! ```
+//!
+//! How a mission goes on from an earlier one is told of at [`crate::past`].
 
-use crate::{Goal, Scenario, Step};
+use crate::past::{Supposed, halves};
+use crate::{Goal, Past, Scenario, Step};
 use ow_weather::WeatherKind;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -363,6 +377,8 @@ pub enum Effect {
     Mark(String),
     /// The player is told a line for a few seconds.
     Tell(String),
+    /// A member of the cast writes this to the player's phone, wherever either of them is.
+    Message(usize, String),
     /// The weather is of this kind until the mission is over, or with `None` what it would be.
     Weather(Option<WeatherKind>),
     /// The clock goes forward to this hour of the local day, 0 to 24.
@@ -390,12 +406,17 @@ pub enum Need {
     Mark(String),
     /// Nothing that was noted under a word.
     NoMark(String),
+    /// That something holds of earlier missions: a fact as [`crate::past`] has them.
+    Done(String),
+    /// That it does not.
+    NotDone(String),
 }
 
 impl Need {
-    /// Whether it asks about what was noted, and nothing that anybody carries.
+    /// Whether it asks about what was noted, in the mission or in one before it, and nothing
+    /// that anybody carries.
     pub fn is_noted(&self) -> bool {
-        matches!(self, Self::Mark(_) | Self::NoMark(_))
+        !matches!(self, Self::Money(_) | Self::Item(..))
     }
 }
 
@@ -408,6 +429,8 @@ pub struct Way {
     pub function: String,
     /// Where it leads.
     pub next: Next,
+    /// What has to have been noted, or not, for it to lead there.
+    pub needs: Vec<Need>,
     /// What it does.
     pub effects: Vec<Effect>,
 }
@@ -440,13 +463,77 @@ pub struct Answer {
     pub effects: Vec<Effect>,
 }
 
+/// Something that is said in a talk.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Line {
+    /// The words.
+    pub text: String,
+    /// What has to have been noted, or not, for it to be said.
+    pub needs: Vec<Need>,
+}
+
+impl Line {
+    /// A line that is said whatever came before.
+    pub fn always(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            needs: Vec::new(),
+        }
+    }
+}
+
 /// What somebody says, and what can be answered.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Talk {
+    /// Whether it is held on the phone: they ring the player up, and need not be there.
+    pub by_phone: bool,
     /// What they say, a line on the screen each.
-    pub says: Vec<String>,
+    pub says: Vec<Line>,
     /// What can be answered; at least one of them needs nothing.
     pub answers: Vec<Answer>,
+}
+
+/// The most facts and notes that the lines of one talk may ask about for every way they can go
+/// together to be looked at.
+const MOST_ASKED: usize = 10;
+
+impl Talk {
+    /// The fewest lines that are said, and the most that are said and can be answered, whatever
+    /// came before.
+    pub(crate) fn lines(&self) -> (usize, usize) {
+        let needs = || {
+            let said = self.says.iter().flat_map(|it| &it.needs);
+            said.chain(self.answers.iter().flat_map(|it| &it.needs))
+        };
+        // What is asked about, and whether a need is that it is so.
+        let asked = |need: &Need| match need {
+            Need::Mark(word) => Some((format!(" {word}"), true)),
+            Need::NoMark(word) => Some((format!(" {word}"), false)),
+            Need::Done(fact) => Some((fact.clone(), true)),
+            Need::NotDone(fact) => Some((fact.clone(), false)),
+            Need::Money(_) | Need::Item(..) => None,
+        };
+        let all: BTreeSet<String> = needs().filter_map(asked).map(|(it, _)| it).collect();
+        let all: Vec<String> = all.into_iter().collect();
+        if all.len() > MOST_ASKED {
+            let always = self.says.iter().filter(|it| it.needs.is_empty()).count();
+            return (always, self.says.len() + self.answers.len());
+        }
+        let counts = (0..1_u32 << all.len()).map(|so| {
+            let holds = |needs: &[Need]| {
+                needs.iter().filter_map(asked).all(|(word, is_so)| {
+                    let at = all.iter().position(|it| *it == word).unwrap_or(0);
+                    (so >> at & 1 == 1) == is_so
+                })
+            };
+            let said = self.says.iter().filter(|it| holds(&it.needs)).count();
+            let answers = self.answers.iter().filter(|it| holds(&it.needs)).count();
+            (said, said + answers)
+        });
+        counts.fold((usize::MAX, 0), |(fewest, most), (said, all)| {
+            (fewest.min(said), most.max(all))
+        })
+    }
 }
 
 /// How a mission can end.
@@ -472,6 +559,13 @@ pub struct Failure {
 /// What a scenario has besides its steps if it is a mission.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Plot {
+    /// The story it is a part of, by a word; empty for none. Whoever goes by the same word in
+    /// two missions of one story is the same person.
+    pub story: String,
+    /// What has to have been done before it is offered: of each of these any one.
+    pub after: Vec<Vec<String>>,
+    /// What is taken to be so of earlier missions while it is tried, beside what is.
+    pub supposing: Vec<String>,
     /// Who has a part in it. Whoever its first step is a talk with offers it.
     pub cast: Vec<Member>,
     /// What there is to find.
@@ -496,7 +590,7 @@ pub struct Plot {
 }
 
 /// How a step is left on a way through a mission.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Leaves {
     /// By doing what it asks.
     Done,
@@ -508,15 +602,41 @@ pub enum Leaves {
     When(usize),
 }
 
+/// What came before a mission as it is looked over: what did, or anything that goes together.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Before<'a> {
+    Anything,
+    This(&'a Past),
+}
+
 /// Where somebody can come to in a mission.
 #[derive(Debug, Default)]
-struct Walked {
+pub(crate) struct Walked {
+    /// Every ending and all that can have been noted by then.
+    pub(crate) outcomes: BTreeSet<(usize, BTreeSet<String>)>,
+    /// Every way a step can be left.
+    pub(crate) exits: BTreeSet<(usize, Leaves)>,
     /// The shortest way to each ending.
     routes: BTreeMap<usize, Vec<(usize, Leaves)>>,
-    steps: BTreeSet<usize>,
-    failures: BTreeSet<usize>,
+    /// The steps that are come to.
+    pub(crate) steps: BTreeSet<usize>,
+    /// Every line that is said, by its step and its place in the talk.
+    pub(crate) said: BTreeSet<(usize, usize)>,
+    /// The ways to go wrong that are come to.
+    pub(crate) failures: BTreeSet<usize>,
     /// The way to the step that was sought.
     to_step: Option<Vec<(usize, Leaves)>>,
+}
+
+impl Walked {
+    /// Takes in what was seen of the same mission on other walks.
+    pub(crate) fn take_in(&mut self, other: Self) {
+        self.outcomes.extend(other.outcomes);
+        self.exits.extend(other.exits);
+        self.steps.extend(other.steps);
+        self.said.extend(other.said);
+        self.failures.extend(other.failures);
+    }
 }
 
 /// A way out of a step: how it is left, where that leads, what it needs and what it does.
@@ -545,6 +665,74 @@ impl Scenario {
             Goal::Talk(member) if self.is_mission() => Some(member),
             _ => None,
         }
+    }
+
+    /// Whether whoever offers the mission does so by ringing up.
+    pub fn is_offered_by_phone(&self) -> bool {
+        let talk = self.steps.first().and_then(|step| step.talk.as_ref());
+        self.offered_by().is_some() && talk.is_some_and(|talk| talk.by_phone)
+    }
+
+    /// Whether the mission can be offered to somebody with this past, given what it supposes.
+    pub fn may_follow(&self, past: &Past) -> bool {
+        let supposed = Past::supposing(&self.plot.supposing);
+        let mut after = self.plot.after.iter();
+        after.all(|any| {
+            any.iter()
+                .any(|fact| past.holds(fact) || supposed.holds(fact))
+        })
+    }
+
+    /// Has the mission suppose what it comes after, for somebody with this past to be on it
+    /// whatever that is: where nothing of an `after` line holds, the first fact of it.
+    pub fn suppose_what_it_follows(&mut self, past: &Past) {
+        let mut all = past.clone().with(Past::supposing(&self.plot.supposing));
+        for any in &self.plot.after {
+            if !any.iter().any(|fact| all.holds(fact)) {
+                all = all.with(Past::supposing(any.first()));
+                self.plot.supposing.extend(any.first().cloned());
+            }
+        }
+    }
+
+    /// Has the mission suppose everything it asks about that holds of a past, so that it goes
+    /// the same wherever it is taken up again.
+    pub fn suppose_all_of(&mut self, past: &Past) {
+        let asked = self.asked_of_before().into_iter();
+        let held: Vec<String> = asked
+            .filter(|fact| past.holds(fact) && !self.plot.supposing.iter().any(|it| it == fact))
+            .map(str::to_owned)
+            .collect();
+        self.plot.supposing.extend(held);
+    }
+
+    /// What has to be so of earlier missions for a way through this one: facts that hold.
+    pub fn supposed_on(&self, route: &[(usize, Leaves)]) -> Vec<String> {
+        let mut supposed = self.supposed();
+        for (step, leaves) in route {
+            let exits = self.exits(*step);
+            let exit = exits.iter().find(|(by, ..)| by == leaves);
+            for need in exit.map_or(&[][..], |(_, _, needs, _)| needs) {
+                if let Need::Done(fact) = need {
+                    supposed.suppose(fact, true);
+                }
+            }
+        }
+        supposed.holds.into_iter().collect()
+    }
+
+    /// What is known of earlier missions before anything is asked: what it comes after.
+    fn supposed(&self) -> Supposed {
+        let mut supposed = Supposed::default();
+        for any in &self.plot.after {
+            if let [only] = any.as_slice() {
+                supposed.suppose(only, true);
+            }
+        }
+        for fact in &self.plot.supposing {
+            supposed.suppose(fact, true);
+        }
+        supposed
     }
 
     /// Where a step goes on if nothing says so.
@@ -579,11 +767,10 @@ impl Scenario {
             )),
         }
         exits.extend(step.ways.iter().enumerate().map(|(number, way)| {
-            let none: &[Need] = &[];
             (
                 Leaves::Way(number),
                 way.next,
-                none,
+                way.needs.as_slice(),
                 way.effects.iter().collect(),
             )
         }));
@@ -603,8 +790,8 @@ impl Scenario {
     /// taken to be there. Of things the mission is to have given the player
     /// what it takes, unless the ending cannot be come to in that way.
     pub fn routes(&self) -> BTreeMap<usize, Vec<(usize, Leaves)>> {
-        let mut routes = self.walk(false, None).routes;
-        for (ending, route) in self.walk(true, None).routes {
+        let mut routes = self.walk(false, None, Before::Anything).routes;
+        for (ending, route) in self.walk(true, None, Before::Anything).routes {
             routes.entry(ending).or_insert(route);
         }
         routes
@@ -615,7 +802,7 @@ impl Scenario {
     pub fn route_to(&self, step: usize) -> Option<Vec<(usize, Leaves)>> {
         [false, true]
             .into_iter()
-            .find_map(|brought| self.walk(brought, Some(step)).to_step)
+            .find_map(|brought| self.walk(brought, Some(step), Before::Anything).to_step)
     }
 
     /// What is done on a way through the mission, in order.
@@ -630,38 +817,69 @@ impl Scenario {
     }
 
     /// Where a player can come to who has `brought` along what a mission may ask for, or one
-    /// with empty hands. Stops early at the step `sought`.
-    fn walk(&self, brought: bool, sought: Option<usize>) -> Walked {
+    /// with empty hands, after what came `before`. Stops early at the step `sought`.
+    pub(crate) fn walk(&self, brought: bool, sought: Option<usize>, before: Before<'_>) -> Walked {
         // The marks are kept as they are, and things with this before them.
         const HAS: &str = "item ";
-        type State = (usize, BTreeSet<String>);
+        type State = (usize, BTreeSet<String>, Supposed);
         let mut walked = Walked::default();
         if self.steps.is_empty() {
             return walked;
         }
-        let begin: State = (0, BTreeSet::new());
+        let supposed = match before {
+            Before::Anything => self.supposed(),
+            Before::This(_) => Supposed::default(),
+        };
+        let begin: State = (0, BTreeSet::new(), supposed);
         let mut seen: BTreeSet<State> = BTreeSet::from([begin.clone()]);
         let mut open: VecDeque<(State, Vec<(usize, Leaves)>)> = VecDeque::from([(begin, vec![])]);
-        while let Some(((index, marks), route)) = open.pop_front() {
+        while let Some(((index, marks, supposed), route)) = open.pop_front() {
             walked.steps.insert(index);
             if sought == Some(index) {
                 walked.to_step = Some(route);
                 return walked;
             }
-            for (leaves, next, needs, effects) in self.exits(index) {
+            // Whether all that is needed is there, and what that says of earlier missions.
+            let may = |needs: &[Need]| {
+                let mut supposed = supposed.clone();
+                let mut so = |fact: &str, holds: bool| match before {
+                    Before::Anything => supposed.suppose(fact, holds),
+                    Before::This(past) => past.holds(fact) == holds,
+                };
                 let may = needs.iter().all(|need| match need {
+                    Need::Done(fact) => so(fact, true),
+                    Need::NotDone(fact) => so(fact, false),
                     Need::Mark(word) => marks.contains(word),
                     Need::NoMark(word) => !marks.contains(word),
                     Need::Money(_) => true,
                     Need::Item(item, _) => brought || marks.contains(&format!("{HAS}{item}")),
                 });
-                if !may {
-                    continue;
+                may.then_some(supposed)
+            };
+            let talk = self.steps.get(index).and_then(|step| step.talk.as_ref());
+            for (line, says) in talk.iter().flat_map(|talk| talk.says.iter().enumerate()) {
+                if may(&says.needs).is_some() {
+                    walked.said.insert((index, line));
                 }
+            }
+            for (leaves, next, needs, effects) in self.exits(index) {
+                let Some(supposed) = may(needs) else {
+                    continue;
+                };
                 let mut route = route.clone();
                 route.push((index, leaves));
+                walked.exits.insert((index, leaves));
                 match next {
                     Next::End(ending) => {
+                        let ends = self.plot.endings.get(ending);
+                        let noted = (effects.into_iter())
+                            .chain(ends.into_iter().flat_map(|it| &it.effects))
+                            .filter_map(|effect| match effect {
+                                Effect::Mark(word) => Some(word.clone()),
+                                _ => None,
+                            });
+                        let had = marks.iter().filter(|it| !it.starts_with(HAS)).cloned();
+                        walked.outcomes.insert((ending, had.chain(noted).collect()));
                         walked.routes.entry(ending).or_insert(route);
                     }
                     Next::Fail(failure) => {
@@ -678,7 +896,7 @@ impl Scenario {
                                 _ => false,
                             };
                         }
-                        let state = (to, marks);
+                        let state = (to, marks, supposed);
                         if seen.len() < MAX_STATES && seen.insert(state.clone()) {
                             open.push_back((state, route));
                         }
@@ -692,7 +910,7 @@ impl Scenario {
     /// Whether anything leads to each step, each ending and each way to go wrong, for a player
     /// who has with them what the mission may ask for.
     pub fn reached(&self) -> Reached {
-        let walked = self.walk(true, None);
+        let walked = self.walk(true, None, Before::Anything);
         Reached {
             steps: (0..self.steps.len())
                 .map(|step| walked.steps.contains(&step))
@@ -727,6 +945,9 @@ impl Scenario {
                 && plot.hail.is_empty()
                 && plot.whens.is_empty()
                 && plot.taken_up.is_none()
+                && plot.story.is_empty()
+                && plot.after.is_empty()
+                && plot.supposing.is_empty()
                 && !self.steps.iter().any(has_plot);
             if is_plain && self.practice.is_some() {
                 return self.goals_problem();
@@ -742,7 +963,7 @@ impl Scenario {
             return Some("a mission has no rules and no script of its own".to_owned());
         }
         let offers = self.offered_by().and_then(|at| self.plot.cast.get(at));
-        if offers.is_some_and(|member| member.later) {
+        if offers.is_some_and(|member| member.later) && !self.is_offered_by_phone() {
             return Some("whoever offers a mission has to be there from the start".to_owned());
         }
         for when in &self.plot.whens {
@@ -756,8 +977,19 @@ impl Scenario {
         if let Some(problem) = self.goals_problem() {
             return Some(problem);
         }
+        if self
+            .asked_of_before()
+            .iter()
+            .any(|fact| halves(fact).0 == self.id)
+        {
+            return Some("a mission cannot ask how it went itself".to_owned());
+        }
         for (index, step) in self.steps.iter().enumerate() {
             let text = &step.text;
+            let mut ways = step.ways.iter();
+            if ways.any(|way| way.needs.iter().any(|need| !need.is_noted())) {
+                return Some("a `way` needs only what was noted".to_owned());
+            }
             if let Some(talk) = &step.talk {
                 if !matches!(step.goal, Goal::Talk(_)) {
                     return Some(format!("the step {text:?} has a `say` and is no talk"));
@@ -767,16 +999,31 @@ impl Scenario {
                         "the talk {text:?} needs an answer that anybody can give"
                     ));
                 }
-                if talk.says.len() + talk.answers.len() > MAX_TALK_LINES {
+                if talk
+                    .says
+                    .iter()
+                    .any(|line| line.needs.iter().any(|it| !it.is_noted()))
+                {
+                    return Some("what is said needs only what was noted".to_owned());
+                }
+                let (fewest, most) = talk.lines();
+                if fewest == 0 {
+                    return Some(format!("there may be nothing said in the talk {text:?}"));
+                }
+                if most > MAX_TALK_LINES {
                     return Some(format!(
                         "the talk {text:?} has more than {MAX_TALK_LINES} lines"
                     ));
                 }
-                let mut lines = (talk.says.iter()).chain(talk.answers.iter().map(|it| &it.text));
+                let mut lines = (talk.says.iter().map(|it| &it.text))
+                    .chain(talk.answers.iter().map(|it| &it.text));
                 if let Some(line) = lines.find(|line| line.chars().count() > MAX_TALK_CHARS) {
                     return Some(format!(
                         "the line {line:?} is longer than {MAX_TALK_CHARS} characters"
                     ));
+                }
+                if talk.answers.is_empty() {
+                    return Some(format!("nothing can be answered in the talk {text:?}"));
                 }
             } else if matches!(step.goal, Goal::Talk(_)) {
                 return Some(format!("nothing is said in the talk {text:?}"));
@@ -819,8 +1066,39 @@ impl Scenario {
         of_steps.chain(whens.map(|it| (it.goal, it.function.as_str())))
     }
 
+    /// Everything the mission asks about earlier ones, each fact once: what it comes after and
+    /// what anything in it needs.
+    pub fn asked_of_before(&self) -> BTreeSet<&str> {
+        let of_steps = self.steps.iter().flat_map(|step| {
+            let talk = step.talk.iter();
+            let said = talk.clone().flat_map(|talk| &talk.says);
+            let answers = talk.flat_map(|talk| &talk.answers);
+            (said.flat_map(|it| &it.needs))
+                .chain(answers.flat_map(|it| &it.needs))
+                .chain(step.ways.iter().flat_map(|it| &it.needs))
+                .chain(step.tasks.iter().flat_map(|it| &it.needs))
+        });
+        let needs = of_steps.chain(self.plot.whens.iter().flat_map(|it| &it.needs));
+        let asked = needs.filter_map(|need| match need {
+            Need::Done(fact) | Need::NotDone(fact) => Some(fact.as_str()),
+            _ => None,
+        });
+        asked
+            .chain(self.plot.after.iter().flatten().map(String::as_str))
+            .collect()
+    }
+
+    /// Everything that can be noted in the mission, each word once.
+    pub fn noted(&self) -> BTreeSet<&str> {
+        let marks = self.effects().filter_map(|effect| match effect {
+            Effect::Mark(word) => Some(word.as_str()),
+            _ => None,
+        });
+        marks.collect()
+    }
+
     /// Everything the mission does, wherever it does it.
-    pub(crate) fn effects(&self) -> impl Iterator<Item = &Effect> {
+    pub fn effects(&self) -> impl Iterator<Item = &Effect> {
         let of_steps = self.steps.iter().flat_map(|step| {
             let answers = step.talk.iter().flat_map(|talk| &talk.answers);
             (step.effects.iter())

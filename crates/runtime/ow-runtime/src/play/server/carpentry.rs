@@ -184,7 +184,7 @@ struct Plan {
 }
 
 /// How far a place is from a box, in metres, and the nearest place of the box.
-fn from_box_m(at: DVec3, lies: &Transform, size_m: Vec3) -> (f64, DVec3) {
+pub(super) fn from_box_m(at: DVec3, lies: &Transform, size_m: Vec3) -> (f64, DVec3) {
     let on_box = (lies.rotation.inverse() * (at - lies.translation).as_vec3()).to_array();
     let half = (size_m * 0.5).to_array();
     let mut nearest = on_box;
