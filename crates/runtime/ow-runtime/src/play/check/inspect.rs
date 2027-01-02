@@ -298,8 +298,12 @@ fn alone(
         .ok_or("the session kept no recording")?;
     let read = Recording::decode(&recording.encode())
         .map_err(|error| format!("the recording does not read back: {error}"))?;
-    let coast = Coast::with_town()?;
-    let outcome = replay(&read, &coast, physics(), Box::new(NullScript::new()))?;
+    let outcome = replay(
+        &read,
+        &session.coast,
+        physics(),
+        Box::new(NullScript::new()),
+    )?;
     expect(outcome.matched() && outcome.compared > 10, || {
         format!("the replay did not match the recording: {outcome:?}")
     })?;
