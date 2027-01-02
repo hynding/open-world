@@ -44,7 +44,7 @@ const WHIRLS_OVER_M_S: f64 = 22.0;
 /// The most it is carried along with such air, as a share of the way to its speed each second,
 /// and turned round and tipped over, in radians per second. It is never tipped further than
 /// this, in radians.
-const WHIRLED_PER_S: f64 = 0.42;
+const WHIRLED_PER_S: f64 = 0.54;
 const SPUN_RAD_S: f64 = 1.5;
 const TIPPED_RAD_S: f64 = 1.6;
 const TIPPED_MOST_RAD: f64 = 1.1;

@@ -23,3 +23,5 @@ in air that whirls at 38 m/s, hung there as if it were a calm day.
   waterspout plays out otherwise than it did.
 - A check of play flies one in, has it thrown about and flies it out, on every engine.
 - Aeroplanes, parachutes and wings are borne by the air and need nothing of this.
+- On 2027-01-02 helicopters came to lean further to hold their place, and the air carries them along
+  by 0.54 of the way each second in place of 0.42, or a pilot could hold against it.
