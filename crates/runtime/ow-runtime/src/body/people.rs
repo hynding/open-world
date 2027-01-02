@@ -287,7 +287,9 @@ impl People {
 
     /// The places where the ground has to be known for the feet of everybody drawn limb by limb.
     pub(crate) fn asks_ground(&self, all: &mut Vec<GroundAsked>) {
-        for (id, drawn) in &self.drawn {
+        // From far off nobody sees what their feet are on.
+        let near = (self.drawn.iter()).filter(|(_, drawn)| drawn.fineness != Fineness::Far);
+        for (id, drawn) in near {
             let toes_m = TOES_M * size_of(&drawn.body);
             drawn.steps.feet.asks(*id, toes_m, all);
         }
