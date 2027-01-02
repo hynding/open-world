@@ -79,7 +79,7 @@ impl PlayServer {
         let facing_rad = player.character.facing_rad;
         let Some(index) = self
             .town
-            .in_front(player.place, facing_rad, seen)
+            .in_front(peer, player.place, facing_rad, seen)
             .filter(|index| {
                 // Not out of the hands of somebody else.
                 let id = self.town.people.get(*index).map(|person| person.id);

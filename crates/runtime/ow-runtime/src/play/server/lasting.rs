@@ -160,6 +160,7 @@ impl PlayServer {
             missions: self.kept_missions(player, false),
             work: player.work.kept(seconds),
             last_here_s: self.world_time(seconds).unix_seconds,
+            group: None,
         }
     }
 
@@ -185,6 +186,7 @@ impl PlayServer {
             missions: parked.missions.clone(),
             work: parked.work.kept(seconds),
             last_here_s: parked.last_here_s,
+            group: None,
         }
     }
 
@@ -252,6 +254,10 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let tokens = players.iter().map(|player| player.token).collect();
         context.world.insert_resource(crate::KnownDevices(tokens));
+        let groups = players.iter();
+        let groups = groups.filter_map(|player| Some((player.token, player.group.clone()?)));
+        let groups = crate::KeptGroups(groups.collect());
+        context.world.insert_resource(groups);
         for player in players {
             self.park_kept(player, seconds);
         }
@@ -277,6 +283,7 @@ impl PlayServer {
     /// nobody in it.
     pub(super) fn game_as_kept(&self, context: &ServerContext<'_>) -> Option<SaveGame> {
         let seconds = context.clock.simulated_seconds();
+        let groups = context.world.resource::<crate::Groups>();
         let is_a_servers = self.config.lasting == Lasting::ForAll;
         let one = if is_a_servers {
             None
@@ -303,14 +310,20 @@ impl PlayServer {
                     continue;
                 }
                 if let Some(token) = self.kept_under(*peer, context).filter(|token| *token != 0) {
-                    players.push(self.kept_player(*peer, player, token, seconds));
+                    players.push(KeptPlayer {
+                        group: groups.and_then(|groups| groups.handed(*peer)),
+                        ..self.kept_player(*peer, player, token, seconds)
+                    });
                 }
             }
         }
         let away = self.parked.iter();
         players.extend(
             away.filter(|(_, parked)| parked.until_s == f64::INFINITY)
-                .map(|(token, parked)| self.kept_parked(parked, *token, seconds)),
+                .map(|(token, parked)| KeptPlayer {
+                    group: groups.and_then(|groups| groups.handed_of_gone(*token)),
+                    ..self.kept_parked(parked, *token, seconds)
+                }),
         );
         let (car, other_cars) = self.cars_as_kept(is_a_servers);
         Some(SaveGame {

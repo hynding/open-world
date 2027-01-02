@@ -44,6 +44,14 @@ pub const SECRETS_KEPT: usize = 64;
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct KnownDevices(pub Vec<u64>);
 
+/// The groups that players of a world were in when it was kept, by the number of their device, as
+/// a resource of the server's world: whoever comes back soon is with their friends again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KeptGroups(pub Vec<(u64, HandedGroup)>);
+
+/// How long after a server is back somebody is taken into the group they were in, in seconds.
+pub(crate) const BACK_WITHIN_S: f64 = 1_800.0;
+
 /// The invitation of the session itself, as a resource of the server's world:
 /// everyone who comes with it is in one group. The host puts it in for a session
 /// among friends.
@@ -60,6 +68,17 @@ struct Own {
     mark: Option<(GroupPlace, f64)>,
     /// Who asked them into their group, and until when that holds, in seconds.
     asked_by: Vec<(PeerId, f64)>,
+}
+
+impl Own {
+    /// The group as another server can know it again.
+    fn handed(&self) -> Option<HandedGroup> {
+        (self.group >= SHARED_FROM).then(|| HandedGroup {
+            number: self.group,
+            invitation: self.invitation.clone(),
+            hides: self.hides,
+        })
+    }
 }
 
 /// Who is together with whom, as a resource of the server's world.
@@ -258,14 +277,12 @@ impl Groups {
 
     /// What a neighbouring server is told of a member's group as it takes them over.
     pub fn handed(&self, peer: PeerId) -> Option<HandedGroup> {
-        self.of
-            .get(&peer)
-            .filter(|own| own.group >= SHARED_FROM)
-            .map(|own| HandedGroup {
-                number: own.group,
-                invitation: own.invitation.clone(),
-                hides: own.hides,
-            })
+        self.of.get(&peer).and_then(Own::handed)
+    }
+
+    /// The same of somebody who left not long ago, by the number of their device.
+    pub fn handed_of_gone(&self, token: u64) -> Option<HandedGroup> {
+        self.gone.get(&token).and_then(|(own, _)| own.handed())
     }
 
     /// Whom a member who has just joined is to start beside, once.

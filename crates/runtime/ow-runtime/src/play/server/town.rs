@@ -109,7 +109,7 @@ pub(super) use knock::{Limp, stumble};
 pub use law::{LawWatch, LookFrom, Seek, SeenFrom};
 pub(in crate::play) use mail::mail_on_foot;
 pub(super) use missions::{Jobs, Missions};
-pub use missions::{MissionState, MissionWatch};
+pub use missions::{MissionState, MissionWatch, Unseen};
 pub use nights::NightWatch;
 pub use parties::GroupWatch;
 pub use property::HouseWatch;
@@ -719,6 +719,8 @@ struct Person {
     foe: Option<PeerId>,
     /// Whom they go along with, if they are hired.
     hired: Option<Hired>,
+    /// What a mission has made of them.
+    share: missions::Share,
     /// Where they were at each of the last ticks, for judging what a
     /// player across a network saw.
     trail: Trail,
@@ -1686,6 +1688,7 @@ impl Town {
                         fighter: Fighter::default(),
                         foe: None,
                         hired: None,
+                        share: missions::Share::default(),
                         trail: Trail::default(),
                         entity,
                     });
@@ -1886,6 +1889,7 @@ impl Town {
     ) -> impl Iterator<Item = Entity> + 'a {
         self.people
             .iter()
+            .filter(|person| !person.is_double())
             .filter(|person| {
                 let at = person.place.to_ecef();
                 viewers
@@ -1916,11 +1920,25 @@ impl Town {
     /// Earth-centred metres: everyone on their feet, if the rules have
     /// people solid. Whoever is held goes where they are taken.
     pub(super) fn people_standing(&self) -> Vec<DVec3> {
+        self.standing_but_for(None)
+    }
+
+    /// The same for the players for whom somebody is not there, each without those.
+    pub(super) fn people_standing_by(&self) -> BTreeMap<PeerId, Vec<DVec3>> {
+        let hidden = self.people.iter().flat_map(Person::hidden_from);
+        let peers: BTreeSet<PeerId> = hidden.copied().collect();
+        let each = peers.into_iter();
+        each.map(|peer| (peer, self.standing_but_for(Some(peer))))
+            .collect()
+    }
+
+    fn standing_but_for(&self, peer: Option<PeerId>) -> Vec<DVec3> {
         if self.conflict.solid < 0.5 {
             return Vec::new();
         }
         self.people
             .iter()
+            .filter(|person| peer.is_none_or(|peer| !person.is_hidden_from(peer)))
             .filter(|person| {
                 // Whoever is along steps aside for whom they go with.
                 !person.composure.is_down()
@@ -2191,10 +2209,11 @@ impl Town {
     }
 
     /// The person on the street nearest a place and within reach who is not
-    /// along with a player.
-    fn person_near(&self, place: Geodetic, reach_m: f64) -> Option<&Person> {
+    /// along with a player, but for those who are not there for `peer`.
+    fn person_near(&self, place: Geodetic, reach_m: f64, peer: Option<PeerId>) -> Option<&Person> {
         self.people
             .iter()
+            .filter(|person| peer.is_none_or(|peer| !person.is_hidden_from(peer)))
             .filter(|person| person.hired.is_none() && !person.is_asleep())
             .filter_map(|person| Some((person, apart_within(place, person.place, reach_m)?)))
             .filter(|(_, (_, up))| up.abs() <= REACH_HEIGHT_M)
@@ -2203,6 +2222,12 @@ impl Town {
                 b.plays().cmp(&a.plays()).then(a_m.total_cmp(b_m))
             })
             .map(|(person, _)| person)
+    }
+
+    /// Whether somebody with a number is in the world.
+    fn is_about(&self, id: u64) -> bool {
+        self.people.iter().any(|person| person.id == id)
+            || self.passengers.iter().any(|along| along.is(id))
     }
 
     /// Somebody of the town as a client is shown them.
@@ -3413,7 +3438,7 @@ impl PlayServer {
     /// Whoever a player would talk to, unless a free seat is at hand and nearer: they may sit
     /// down, though somebody goes by with boxes.
     fn person_before(&self, player: &Player) -> Option<&Person> {
-        let person = self.town.person_near(player.place, TALK_REACH_M)?;
+        let person = (self.town).person_near(player.place, TALK_REACH_M, Some(player.peer))?;
         let away_m = (person.place.to_ecef()).distance(player.place.to_ecef());
         let is_nearest = self
             .seat_away_m(player)

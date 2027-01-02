@@ -40,9 +40,13 @@ const BOAT_NEEDS_M: f64 = 0.8;
 /// as the scenario begins again, in metres.
 const IN_PLACE_M: f64 = 1.0;
 /// How much room a player's own vehicle needs to any other, in metres, and how many places
-/// beside its own are tried for it.
+/// beside its own are tried for it, in each of so many rows that lie so far apart, in metres.
 const VEHICLE_ROOM_M: f64 = 3.5;
 const VEHICLE_PLACES: u32 = 9;
+const VEHICLE_ROWS: u32 = 3;
+const VEHICLE_ROW_M: f64 = 8.0;
+/// How much higher or lower than its own place one beside it may be, in metres.
+const VEHICLE_LEVEL_M: f64 = 1.5;
 
 /// The vehicle that was made for a prop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,6 +90,8 @@ struct Marker {
     /// Latitude and longitude, in degrees.
     at_deg: (f64, f64),
     entity: Entity,
+    /// Those who are asked to go there.
+    of: Vec<PeerId>,
 }
 
 /// What the session's scenario has put into the world.
@@ -149,6 +155,17 @@ impl Stage {
     pub(super) fn put_out_for(&self, owner: PeerId) -> Vec<NetId> {
         let own = self.props.iter();
         own.filter(|placed| placed.owner == Some(owner) && !placed.going)
+            .filter_map(|placed| match placed.made? {
+                Made::Craft(id) | Made::Car(id) => Some(id),
+            })
+            .collect()
+    }
+
+    /// The identifiers of the vehicles that are out for somebody who is not one of `ours`.
+    pub(super) fn put_out_for_others(&self, ours: impl Fn(PeerId) -> bool) -> Vec<NetId> {
+        let others = self.props.iter();
+        others
+            .filter(|placed| placed.owner.is_some_and(|owner| !ours(owner)))
             .filter_map(|placed| match placed.made? {
                 Made::Craft(id) | Made::Car(id) => Some(id),
             })
@@ -303,9 +320,10 @@ impl PlayServer {
         deck_under(physics, place_of(prop), deck_m, ground_m)
     }
 
-    /// Where a player's own vehicle can stand: in its place, or beside it where another
-    /// vehicle is there already, such as the same one of somebody who tries the same.
-    fn clear_of_vehicles(&self, prop: Prop) -> Prop {
+    /// Where a player's own vehicle can stand: in its place, where the ground is at `ground_m`, or
+    /// beside it where another vehicle is there already, such as the same one of another group
+    /// on the same mission.
+    fn clear_of_vehicles(&self, prop: Prop, ground_m: f64, sea_m: f64) -> Prop {
         let frame = LocalFrame::at(place_of(&prop));
         let near = |place: Geodetic| {
             let at = frame.to_local(place.to_ecef());
@@ -318,18 +336,28 @@ impl PlayServer {
             .collect();
         let ahead = ow_character::heading_vector(prop.heading_deg.to_radians());
         let right = DVec3::new(-ahead.z, 0.0, ahead.x);
-        let beside = (0..VEHICLE_PLACES).map(|number| {
-            let out_m = f64::from(number.div_ceil(2)) * VEHICLE_ROOM_M;
-            right * if number % 2 == 0 { -out_m } else { out_m }
-        });
-        let is_clear = |at: &DVec3| {
-            others
-                .iter()
-                .all(|other| other.distance(*at) >= VEHICLE_ROOM_M * 0.9)
+        // Out to either side, then the same a row behind and a row ahead.
+        let places = (0..VEHICLE_ROWS).flat_map(|row| (0..VEHICLE_PLACES).map(move |at| (row, at)));
+        let out_m = |number: u32, each_m: f64| {
+            let out_m = f64::from(number.div_ceil(2)) * each_m;
+            if number.is_multiple_of(2) {
+                -out_m
+            } else {
+                out_m
+            }
         };
-        match beside.into_iter().find(is_clear) {
+        let mut beside = places
+            .map(|(row, at)| right * out_m(at, VEHICLE_ROOM_M) - ahead * out_m(row, VEHICLE_ROW_M));
+        let at = |shift: DVec3| Geodetic::from_ecef(frame.to_world(shift));
+        let is_clear = |shift: &DVec3| {
+            let has_room = others
+                .iter()
+                .all(|other| other.distance(*shift) >= VEHICLE_ROOM_M * 0.9);
+            has_room && (*shift == DVec3::ZERO || self.suits(&prop, at(*shift), ground_m, sea_m))
+        };
+        match beside.find(is_clear) {
             Some(shift) if shift != DVec3::ZERO => {
-                let place = Geodetic::from_ecef(frame.to_world(shift));
+                let place = at(shift);
                 Prop {
                     latitude_deg: place.latitude_rad.to_degrees(),
                     longitude_deg: place.longitude_rad.to_degrees(),
@@ -338,6 +366,23 @@ impl PlayServer {
             }
             _ => prop,
         }
+    }
+
+    /// Whether a vehicle whose own place has the ground at `ground_m` can as well stand at
+    /// another: what floats where it is deep enough, and the rest about as high up.
+    fn suits(&self, prop: &Prop, at: Geodetic, ground_m: f64, sea_m: f64) -> bool {
+        // What stands on a deck finds out there.
+        if prop.deck_m.is_some() && !floats(prop.kind) {
+            return true;
+        }
+        let there_m = (self.ground).surface_m(at.latitude_rad, at.longitude_rad, f64::MAX / 4.0);
+        there_m.is_some_and(|there_m| {
+            if floats(prop.kind) {
+                sea_m - there_m >= BOAT_NEEDS_M
+            } else {
+                (there_m - ground_m).abs() <= VEHICLE_LEVEL_M
+            }
+        })
     }
 
     /// Is done with the vehicles that were put out for a player: each goes as soon as nobody
@@ -407,7 +452,7 @@ impl PlayServer {
                 continue;
             };
             let prop = if owner.is_some() {
-                self.clear_of_vehicles(prop)
+                self.clear_of_vehicles(prop, ground_m, sea_m)
             } else {
                 prop
             };
@@ -551,25 +596,28 @@ impl PlayServer {
     /// Stands a marker at every place a player is asked to go to, and
     /// takes away those nobody is.
     fn mark_targets(&mut self, sea_m: f64, context: &mut ServerContext<'_>) {
-        let mut wanted: Vec<((f64, f64), f64)> = Vec::new();
+        let mut wanted: Vec<((f64, f64), f64, Vec<PeerId>)> = Vec::new();
         let seconds = context.clock.simulated_seconds();
         for (peer, player) in &self.players {
             let work = self.work_told(*peer, player, seconds);
             if let Some((latitude, longitude)) =
                 player.marked(self.on_mission(player), work.as_ref(), &self.missions)
-                && !wanted.iter().any(|(at, _)| *at == (latitude, longitude))
             {
-                wanted.push(((latitude, longitude), player.place.height_m));
+                let at = (latitude, longitude);
+                match wanted.iter_mut().find(|(it, ..)| *it == at) {
+                    Some((.., of)) => of.push(*peer),
+                    None => wanted.push((at, player.place.height_m, vec![*peer])),
+                }
             }
         }
         self.stage.markers.retain(|marker| {
-            let kept = wanted.iter().any(|(at, _)| *at == marker.at_deg);
+            let kept = wanted.iter().any(|(at, ..)| *at == marker.at_deg);
             if !kept {
                 context.world.despawn(marker.entity);
             }
             kept
         });
-        for (at_deg, near_m) in wanted {
+        for (at_deg, near_m, of) in wanted {
             let at = Geodetic::from_degrees(at_deg.0, at_deg.1, 0.0);
             // Until the ground there is known it stands as high as the
             // player does.
@@ -590,10 +638,11 @@ impl PlayServer {
             let standing = self
                 .stage
                 .markers
-                .iter()
+                .iter_mut()
                 .find(|marker| marker.at_deg == at_deg);
             match standing {
                 Some(marker) => {
+                    marker.of = of;
                     if let Some(held) = context.world.get_mut::<Transform>(marker.entity) {
                         *held = transform;
                     }
@@ -606,10 +655,24 @@ impl PlayServer {
                         color: MARKER_COLOR,
                     };
                     let (entity, _) = spawn_replicated(context.world, transform, look);
-                    self.stage.markers.push(Marker { at_deg, entity });
+                    self.stage.markers.push(Marker { at_deg, entity, of });
                 }
             }
         }
+    }
+
+    /// The markers that not everybody is shown, and who is not: whoever is asked to go there
+    /// sees it, and their friends.
+    pub(super) fn markers_hidden(&self) -> Vec<(Entity, Vec<PeerId>)> {
+        let markers = self.stage.markers.iter();
+        let hidden = markers.map(|marker| {
+            let peers = self.players.keys().copied();
+            let others = peers.filter(|peer| {
+                !(marker.of.iter()).any(|of| of == peer || self.friends.are(*peer, *of))
+            });
+            (marker.entity, others.collect::<Vec<_>>())
+        });
+        hidden.filter(|(_, from)| !from.is_empty()).collect()
     }
 
     /// How a player's attempt stands, for them to be told; nothing where

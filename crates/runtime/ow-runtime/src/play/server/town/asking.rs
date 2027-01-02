@@ -832,7 +832,7 @@ impl PlayServer {
     /// Who sits next to a player who sits: at the same table, on the same bench or beside them.
     pub(in crate::play::server) fn neighbour(&self, player: &Player) -> Option<(Whom, Identity)> {
         let on_the_street = || {
-            let person = self.town.person_near(player.place, SITS_BY_M)?;
+            let person = (self.town).person_near(player.place, SITS_BY_M, Some(player.peer))?;
             Some((Whom::Street(person.id), person.identity.clone()))
         };
         self.sitter_by(player).or_else(on_the_street)

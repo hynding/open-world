@@ -116,7 +116,7 @@ impl PlayServer {
             let lets_out = |at: &DVec3| leaf.away_m(*at).is_some() && leaf.is_behind(*at);
             let is_blocked = leaf.open > 0.0
                 && (on_foot.iter().any(|at| leaf.would_hit(*at))
-                    || self.town.person_near(here, NEAR_DOOR_M).is_some());
+                    || self.town.person_near(here, NEAR_DOOR_M, None).is_some());
             leaf.wanted = if is_shut && !is_blocked && !on_foot.iter().any(lets_out) {
                 0.0
             } else {

@@ -299,7 +299,7 @@ pub use town::{
     FareWatch, FixtureWatch, FlatsWatch, GoodsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch,
     LookFrom, MissionState, MissionWatch, NightWatch, OpenFlats, QuarrelWatch, RiderWatch,
     RoundWatch, RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch, SleepWatch, StreetWatch,
-    StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
+    StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, Unseen, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 use town::{Panel, Town};
@@ -683,6 +683,8 @@ fn free_play() -> Scenario {
 }
 
 struct Player {
+    /// The number of their connection.
+    peer: PeerId,
     entity: Entity,
     net_id: NetId,
     character: Character,
@@ -2988,6 +2990,7 @@ impl PlayServer {
         self.players.insert(
             peer,
             Player {
+                peer,
                 entity,
                 net_id,
                 character,
@@ -3142,12 +3145,9 @@ impl PlayServer {
             .map(|player| self.kept_missions(player, true))
             .unwrap_or_default();
         self.give_back_lent(peer);
-        // Whoever goes over to a neighbouring server takes it along.
-        if keep {
-            self.leave_mission(peer, context);
-        } else {
-            self.free_mission(peer, context);
-        }
+        // Whoever goes over to a neighbouring server takes it along, and their friends go on with
+        // it here as well.
+        self.leave_mission(peer, context);
         // It counts where they were before they practised.
         let was_at = self.ends_practice(peer);
         let Some(mut player) = self.players.remove(&peer) else {
@@ -4617,9 +4617,7 @@ impl PlayServer {
         if let Some(prompt) = self.lift_prompt(player) {
             return prompt;
         }
-        if let Some(prompt) =
-            (self.mission_prompt(player)).or_else(|| self.offer_prompt(peer, player))
-        {
+        if let Some(prompt) = (self.mission_prompt(player)).or_else(|| self.offer_prompt(player)) {
             return prompt;
         }
         if let Some(prompt) = self.film_prompt(player, seconds) {
@@ -4777,7 +4775,8 @@ impl PlayServer {
         let grid = self.grid();
         let conflict = self.town.conflict;
         let strike = self.town.strike;
-        let people_in_the_way = self.town.people_standing();
+        let everybody_in_the_way = self.town.people_standing();
+        let in_the_way_by = self.town.people_standing_by();
         let surf_rules = self.surf.rules;
         let surf_map = self.surf_map();
         let hulls = self.empty_hulls();
@@ -4855,6 +4854,7 @@ impl PlayServer {
                     rules.swim_speed_m_s *= times;
                     rules.swim_sprint_speed_m_s *= times;
                 }
+                let people_in_the_way = in_the_way_by.get(&peer).unwrap_or(&everybody_in_the_way);
                 // Nobody climbs with their hands full, nor up somebody else.
                 let here = player.place.to_ecef();
                 let others = || {
@@ -4892,7 +4892,7 @@ impl PlayServer {
                     seconds,
                     ignore: player.body,
                     rules: &rules,
-                    people: &people_in_the_way,
+                    people: people_in_the_way,
                     ladders: self.ladders.all(),
                     stems: &stems,
                     escalators: (self.ladders.escalators(), escalators_m_s),
@@ -5957,6 +5957,7 @@ impl ServerModule for PlayServer {
         self.undo_harm();
         self.hand_over(context);
         self.show_across(context.clock.tick().0, context);
+        self.note_unseen(context);
         self.tell(context.clock.tick().0, context);
         self.after_tick(&inputs, &peers, context);
         self.take_census(context);

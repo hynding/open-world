@@ -13,7 +13,7 @@ use crate::lasting::{
     write_marks, write_pets, write_players, write_stunts,
 };
 use crate::look::CarLook;
-use crate::mission::{KeptMissions, read_missions, write_missions};
+use crate::mission::{KeptMissions, Written, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
 use crate::stow::{KeptThing, read_stolen, read_stowed, write_stolen, write_stowed};
 use crate::structure::{KeptStructure, read_structures, write_structures};
@@ -25,13 +25,15 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 25;
+pub const SAVE_FORMAT_VERSION: u32 = 67;
 /// The first version that says which bridges are down.
 const BRIDGES_SINCE: u32 = 24;
 /// The first version that says what is stolen and what lies in the boots of cars.
 const STOWED_SINCE: u32 = 24;
 /// The first version that says what was noted in the missions somebody has been through.
 const NOTES_SINCE: u32 = 25;
+/// The first version that says which going through a mission somebody is on, and their group.
+const RUNS_SINCE: u32 = 67;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -445,8 +447,12 @@ impl SaveGame {
                 }
             }
         }
+        let written = Written {
+            has_notes: version >= NOTES_SINCE,
+            has_runs: version >= RUNS_SINCE,
+        };
         let missions = if version >= 11 {
-            read_missions(&mut from, version >= NOTES_SINCE)?
+            read_missions(&mut from, written)?
                 .ok_or(SaveError::BadValue("a mission that cannot be"))?
         } else {
             KeptMissions::default()
@@ -464,7 +470,7 @@ impl SaveGame {
         if version >= 13 {
             is_a_servers = from.bool()?;
             bearing = read_bearing(&mut from)?.ok_or(SaveError::BadValue("hurt that cannot be"))?;
-            players = read_players(&mut from, version >= NOTES_SINCE)?
+            players = read_players(&mut from, written)?
                 .ok_or(SaveError::BadValue("a player who cannot be"))?;
             let kept = if version >= 16 {
                 read_pets(&mut from)?
@@ -822,9 +828,24 @@ mod tests {
         assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
     }
 
+    /// A save without the group of the one other player in it, who is in none, as it was before
+    /// version 67.
+    fn without_group(save: &SaveGame) -> Vec<u8> {
+        let mut bytes = save.encode();
+        let mut grouped = save.clone();
+        if let Some(player) = grouped.players.first_mut() {
+            assert_eq!(player.group.take(), None);
+            player.group = of_a_server().players[0].group.clone();
+            let grouped = grouped.encode();
+            let at = (8..).find(|at| bytes[*at] != grouped[*at]).unwrap();
+            bytes.remove(at);
+        }
+        bytes
+    }
+
     /// A save without the dirt of its cars, which came with version 23, and the bridges after it.
     fn without_dirt(save: &SaveGame) -> Vec<u8> {
-        let mut bytes = save.encode();
+        let mut bytes = without_group(save);
         let cars = usize::from(save.car.is_some()) + save.other_cars.len();
         let mut spans = ByteWriter::new();
         write_spans(&mut spans, &save.bridges);
@@ -955,6 +976,11 @@ mod tests {
             missions: crate::mission::example(),
             work: crate::trade::example(),
             last_here_s: 1_707_110_000.0,
+            group: Some(crate::HandedGroup {
+                number: 7 << 70 | 5,
+                invitation: "ABCD-EFGH".to_owned(),
+                hides: true,
+            }),
         }];
         (save.life, save.ended_lives) = (3, vec![1, 2]);
         save.faults = crate::supply::example();
@@ -994,7 +1020,8 @@ mod tests {
         before.faults.clear();
         before.bridges.clear();
         // Nor of what was noted in missions that are over: see the tests of those.
-        before.players[0].missions.done.clear();
+        before.players[0].missions = KeptMissions::default();
+        before.players[0].group = None;
         let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - FAULTS_BYTES - GARDEN_BYTES);
         bytes[4..8].copy_from_slice(&19_u32.to_le_bytes());
@@ -1103,6 +1130,16 @@ mod tests {
 
     /// What nothing stolen and nothing in any boot takes, which came with version 24.
     const STOW_BYTES: usize = 3;
+
+    #[test]
+    fn a_save_from_before_groups_were_kept_still_reads() {
+        let mut save = of_a_server();
+        save.players[0].missions.on = None;
+        save.players[0].group = None;
+        let mut bytes = without_group(&save);
+        bytes[4..8].copy_from_slice(&25_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save));
+    }
 
     #[test]
     fn what_is_stolen_and_what_lies_in_boots_is_kept() {

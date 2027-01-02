@@ -462,13 +462,19 @@ impl Town {
     /// facing `heading_rad`, within reach of a push, as things stood at the
     /// tick `seen`, or now when it is 0. Where somebody whom it is no offence to stop is among
     /// them it is them, so that nobody knocks over the one they walk beside instead.
-    pub(super) fn in_front(&self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<usize> {
+    pub(super) fn in_front(
+        &self,
+        peer: PeerId,
+        from: Geodetic,
+        heading_rad: f64,
+        seen: u64,
+    ) -> Option<usize> {
         let rules = self.conflict;
         let (ahead_east, ahead_north) = heading_rad.sin_cos();
         self.people
             .iter()
             .enumerate()
-            .filter(|(_, person)| person.composure.can_be_knocked())
+            .filter(|(_, person)| person.composure.can_be_knocked() && !person.is_hidden_from(peer))
             .filter_map(|(index, person)| {
                 let stood = person.trail.at(seen).unwrap_or(person.place);
                 let (over_m, up_m) = apart(from, stood);
@@ -490,9 +496,15 @@ impl Town {
     /// Pushes over whoever stands nearest in front of someone at
     /// `from` facing `heading_rad`, as things stood at the tick `seen`, or
     /// now when it is 0. Returns where that person stands and their number.
-    fn push(&mut self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<(Geodetic, u64)> {
+    fn push(
+        &mut self,
+        peer: PeerId,
+        from: Geodetic,
+        heading_rad: f64,
+        seen: u64,
+    ) -> Option<(Geodetic, u64)> {
         let rules = self.conflict;
-        let index = self.in_front(from, heading_rad, seen)?;
+        let index = self.in_front(peer, from, heading_rad, seen)?;
         let person = self.people.get_mut(index)?;
         person
             .is_pushed_over(heading_rad, &rules)
@@ -588,7 +600,7 @@ impl PlayServer {
         if !on_foot || self.is_kept_from_harming(peer, context.clock.simulated_seconds()) {
             return;
         }
-        let Some((at, id)) = self.town.push(place, facing_rad, seen_tick) else {
+        let Some((at, id)) = self.town.push(peer, place, facing_rad, seen_tick) else {
             return;
         };
         self.note_deed(peer, id, Deed::Harmed);

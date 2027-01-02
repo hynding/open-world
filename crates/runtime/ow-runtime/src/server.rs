@@ -448,8 +448,10 @@ impl Server {
             let span = ports.telemetry.begin_span("views");
             let snapshot = build_snapshot(world, tick.0);
             let eyes = world.resource::<Eyes>();
+            let unseen = world.resource::<crate::play::Unseen>();
             for (peer, _) in &due {
                 let view = views.entry(*peer).or_default();
+                view.set_hidden(unseen.map_or(&[], |unseen| unseen.of(*peer)));
                 view.set_own(eyes.and_then(|eyes| eyes.figure_of(*peer)));
                 if capabilities.remote && lines.agrees(*peer, view.agreement()) {
                     ports.telemetry.log(

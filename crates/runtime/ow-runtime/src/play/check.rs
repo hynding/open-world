@@ -166,6 +166,7 @@ mod mission_escort;
 mod mission_for_eight;
 mod mission_together;
 mod missions;
+mod missions_side_by_side;
 mod mods;
 mod nature;
 mod newest_together;
@@ -424,6 +425,7 @@ pub use mission_for_eight::{
 };
 pub use mission_together::{MissionTogetherReport, check_mission_together};
 pub use missions::{MissionReport, check_missions};
+pub use missions_side_by_side::{MissionsSideBySideReport, check_missions_side_by_side};
 pub use mods::{ModsReport, check_mods};
 pub use nature::{AfloatReport, NatureReport, check_nature};
 pub use newest_together::{NewestTogetherReport, check_newest_together};

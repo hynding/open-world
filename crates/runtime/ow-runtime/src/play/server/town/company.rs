@@ -161,6 +161,11 @@ impl Passenger {
         &self.person
     }
 
+    /// The same, to change them.
+    pub(super) fn person_mut(&mut self) -> &mut Person {
+        &mut self.person
+    }
+
     /// Whoever they sit beside.
     pub(super) fn by(&self) -> PeerId {
         self.by
@@ -587,6 +592,7 @@ impl Town {
             fighter: Fighter::default(),
             foe: None,
             hired: None,
+            share: super::missions::Share::default(),
             trail: super::Trail::default(),
             entity,
         }
@@ -600,7 +606,7 @@ impl PlayServer {
         if self.town.is_thief(id) {
             return;
         }
-        let who = self.missions.own_of(id);
+        let who = self.own_of(id);
         if let Some(player) = self.players.get_mut(&peer) {
             player.regard.note(who, deed, &self.town.regard);
         }
@@ -621,9 +627,7 @@ impl PlayServer {
 
     /// How someone takes a player.
     pub(super) fn stance(&self, player: &Player, id: u64) -> Stance {
-        player
-            .regard
-            .stance(self.missions.own_of(id), &self.town.regard)
+        player.regard.stance(self.own_of(id), &self.town.regard)
     }
 
     /// The line of a talk that asks someone along, if anyone may be.
