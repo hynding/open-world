@@ -315,6 +315,8 @@ fn city_block(id: TileId) -> BuiltTile {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         }],
         roads: vec![Road {
             points: vec![

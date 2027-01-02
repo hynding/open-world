@@ -250,6 +250,12 @@ impl MakerLayer {
         let _ = self.do_all(deeds, context);
     }
 
+    /// Takes the player to the start of a scenario that the world has for them.
+    pub(super) fn take_to(&mut self, scenario: &str, context: &mut ClientContext<'_>) {
+        let deeds = self.workshop.take_to(scenario);
+        let _ = self.do_all(deeds, context);
+    }
+
     /// Has the player leave the challenge they began.
     pub(super) fn leave(&mut self, context: &mut ClientContext<'_>) {
         let deeds = self.workshop.leave();

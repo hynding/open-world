@@ -6,6 +6,7 @@
 
 use crate::bike_lane::{GREEN, GREEN_M, bicycle, bicycles_at, bike_lane_m};
 use crate::bridge::add_drawn_bridges;
+use crate::car_park::add_deck_bays;
 use crate::corners::{Corners, add_corners, corners};
 use crate::holes::{add_holes, potholes_of};
 use crate::lights::within_of_stretch;
@@ -13,6 +14,7 @@ use crate::mesh::{
     BALLAST_COLOR, BuiltMesh, ROAD_LIFT_M, linear, road_color, roads_mesh, variation,
 };
 use crate::rings::add_rings;
+use crate::steps::add_flights;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, Road, RoadKind, Roof};
 use crate::verge::{add_pits, add_verge, verge_beside_m};
 use crate::worn::{ROUND_COVER_M, covers_along, gutters, seed_of, worn};
@@ -1003,6 +1005,8 @@ pub fn streets_mesh(tile: &BuiltTile, marks: &[RoadMark]) -> BuiltMesh {
     add_drawn_bridges(&mut mesh, tile);
     add_paint(&mut mesh, tile, marks);
     add_boards(&mut mesh, tile);
+    add_deck_bays(&mut mesh, tile);
+    add_flights(&mut mesh, tile);
     if !mesh.uvs.is_empty() {
         mesh.uvs.resize(mesh.positions.len(), [0.0; 2]);
     }
@@ -1127,6 +1131,10 @@ fn add_paint(mesh: &mut BuiltMesh, tile: &BuiltTile, marks: &[RoadMark]) {
         let Some(laid) = laid.as_ref().filter(|_| road.round.is_none()) else {
             continue;
         };
+        // Steps are made by themselves.
+        if road.steps {
+            continue;
+        }
         let half_m = f64::from(road.width_m) * 0.5;
         if let Some(rank) = rank(road.kind) {
             let surface = Strip::slab(half_m, -half_m, 0.0, road_color(road.kind));
@@ -1730,6 +1738,8 @@ mod tests {
             purpose: crate::Purpose::Other,
             style: crate::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         });
         let inside = |at: &&Plan| (-39.0..-21.0).contains(&at.0) && at.1 < 0.0;
         assert_eq!(

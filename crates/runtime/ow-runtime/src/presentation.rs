@@ -1037,6 +1037,15 @@ impl Presenter {
                     | StandIn::GoingDown
                     | StandIn::Struggling
                     | StandIn::Floating
+                    | StandIn::YogaReaching
+                    | StandIn::YogaTree
+                    | StandIn::YogaWarrior
+                    | StandIn::YogaDownDog
+                    | StandIn::YogaSeated
+                    | StandIn::StarJumping
+                    | StandIn::Squatting
+                    | StandIn::PushingUp
+                    | StandIn::SideBending
                     | StandIn::Kneeling
                     | StandIn::Hosing
                     | StandIn::Swimming),

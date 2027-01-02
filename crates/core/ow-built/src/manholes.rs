@@ -6,12 +6,42 @@
 use crate::holes::is_on_bridge;
 use crate::mesh::ROAD_LIFT_M;
 use crate::paint::{covers_on, streets_of};
-use crate::tile::{BuiltTile, GeoPoint};
+use crate::tile::{BuiltTile, GeoPoint, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 
 /// How far a cover reaches from its middle, in metres.
 pub const MANHOLE_M: f64 = crate::worn::COVER_M;
+
+/// What lies under an iron cover.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Pipe {
+    /// A storm drain, which the rain runs off through.
+    #[default]
+    Drain,
+    /// A sewer main, which takes what comes out of the houses.
+    Sewer,
+}
+
+impl Pipe {
+    /// What lies under the covers of a road: the mains that are large enough for somebody to
+    /// walk through run under the larger streets, and under the others are storm drains.
+    pub fn under(kind: RoadKind) -> Self {
+        match kind {
+            RoadKind::Major | RoadKind::Minor => Self::Sewer,
+            _ => Self::Drain,
+        }
+    }
+
+    /// How deep the floor of a chamber of this kind lies under its cover, and at the most where
+    /// the ground dips between two, in metres. Sewers go under the storm drains.
+    pub fn deep_m(self) -> (f64, f64) {
+        match self {
+            Self::Drain => (4.2, 9.0),
+            Self::Sewer => (6.6, 11.4),
+        }
+    }
+}
 
 /// An iron cover in a street.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -26,6 +56,8 @@ pub struct Manhole {
     pub along_m: f64,
     /// The compass direction the road runs in there, in radians.
     pub heading_rad: f64,
+    /// What lies under it.
+    pub pipe: Pipe,
 }
 
 /// How long the drain between two covers is at the most, in metres, and how far apart in the
@@ -37,9 +69,9 @@ pub const MOST_LINKS: usize = 3;
 /// How near the ends of two roads are that meet, in metres.
 const MEET_M: f64 = 2.0;
 
-/// Which covers have a drain from one to the other that somebody can walk through, by their
+/// Which covers have a drain or a sewer from one to the other that somebody can walk through, by their
 /// places in `covers`, as [`manholes`] found them: each and the next along its road, and where
-/// roads meet, the last of the one and the first of the other.
+/// roads meet, the last of the one and the first of the other. No drain leads into a sewer.
 pub fn drains_between(tile: &BuiltTile, covers: &[Manhole]) -> Vec<(usize, usize)> {
     let frame = LocalFrame::at(tile.id.bounds().center());
     let plan = |point: GeoPoint| {
@@ -54,7 +86,8 @@ pub fn drains_between(tile: &BuiltTile, covers: &[Manhole]) -> Vec<(usize, usize
             return;
         };
         let far_m = (a.0 - b.0).hypot(a.1 - b.1);
-        if far_m <= LINK_M && from != to {
+        let pipe = |cover: usize| covers.get(cover).map(|cover| cover.pipe);
+        if far_m <= LINK_M && from != to && pipe(from) == pipe(to) {
             wanted.push((far_m + aside_m, from.min(to), from.max(to)));
         }
     };
@@ -138,6 +171,7 @@ pub fn manholes(tile: &BuiltTile) -> Vec<Manhole> {
                 along_m,
                 // Left of a road that runs north is west.
                 heading_rad: here.left.1.atan2(-here.left.0),
+                pipe: Pipe::under(road.kind),
             });
         }
     }
@@ -200,6 +234,15 @@ mod tests {
         for cover in 0..covers.len() {
             let met = links.iter().filter(|(a, b)| *a == cover || *b == cover);
             assert!(met.count() <= MOST_LINKS);
+        }
+        // Under a larger street there is a sewer, and no storm drain leads into it.
+        tile.roads[1].kind = RoadKind::Major;
+        let covers = manholes(&tile);
+        let links = drains_between(&tile, &covers);
+        assert!(links.iter().any(|(a, _)| covers[*a].pipe == Pipe::Sewer));
+        assert!(links.iter().any(|(a, _)| covers[*a].pipe == Pipe::Drain));
+        for (a, b) in links {
+            assert_eq!(covers[a].pipe, covers[b].pipe);
         }
     }
 }

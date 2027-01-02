@@ -126,8 +126,7 @@ pub fn check_deck(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DeckRepo
 
     let (on_m, save) = stand(&|config| config.deck_m = Some(DECK_M))?;
     near("someone who starts on the deck", on_m, want_m)?;
-    let car_m = save
-        .car
+    let car_m = (save.car.as_ref())
         .and_then(|car| car.height_m)
         .ok_or("the save does not say how high the car is")?;
     near("their car", car_m, want_m)?;

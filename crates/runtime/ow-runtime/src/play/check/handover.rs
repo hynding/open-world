@@ -970,6 +970,7 @@ pub fn check_handover(
         health: 1.0,
         money_cents: 99_999,
         belongings: Vec::new(),
+        stolen: Vec::new(),
         in_use: Vec::new(),
         errand: None,
         work: ow_session::KeptWork::default(),

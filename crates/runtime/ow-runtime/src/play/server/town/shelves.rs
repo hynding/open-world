@@ -5,7 +5,7 @@
 //! page when there is another, and 9 turns buying into selling, or using
 //! into putting down.
 
-use super::{AtCounter, Panel, given};
+use super::{AtCounter, BagUse, Panel, given};
 use crate::ServerContext;
 use crate::play::server::haul::ROPE;
 use crate::play::server::{PlayServer, Player};
@@ -15,7 +15,7 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 
 /// How many things a page lists.
-pub(super) const PER_PAGE: usize = 7;
+pub(in crate::play::server) const PER_PAGE: usize = 7;
 /// The line, counted from 0, that turns the page.
 pub(in crate::play::server) const NEXT_PAGE: usize = 7;
 /// The line, counted from 0, that turns the list to its other use.
@@ -23,7 +23,7 @@ pub(super) const OTHER_USE: usize = 8;
 
 /// The page after `page` of a list of `count` things, back to the first
 /// after the last.
-pub(super) fn page_after(page: usize, count: usize) -> usize {
+pub(in crate::play::server) fn page_after(page: usize, count: usize) -> usize {
     if (page + 1) * PER_PAGE < count {
         page + 1
     } else {
@@ -33,7 +33,7 @@ pub(super) fn page_after(page: usize, count: usize) -> usize {
 
 /// The page `page` of a list, each line with the digit that chooses it,
 /// and the line that turns the page when there is more than one.
-pub(super) fn page_of(names: &[String], page: usize) -> Vec<String> {
+pub(in crate::play::server) fn page_of(names: &[String], page: usize) -> Vec<String> {
     let mut lines: Vec<String> = names
         .iter()
         .skip(page * PER_PAGE)
@@ -50,6 +50,14 @@ pub(super) fn page_of(names: &[String], page: usize) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// What becomes of what a player with their bag open chooses.
+fn how_of(player: &Player) -> BagUse {
+    match player.panel {
+        Panel::Bag { how, .. } => how,
+        _ => BagUse::Using,
+    }
 }
 
 impl PlayServer {
@@ -161,7 +169,7 @@ impl PlayServer {
         else {
             return;
         };
-        let is_lent = player.jobs.lent(item) >= player.inventory.count(item);
+        let is_lent = player.lent(item) >= player.inventory.count(item);
         let sold = if is_lent {
             Err(TradeError::NotWanted(item.to_owned()))
         } else {
@@ -294,23 +302,27 @@ impl PlayServer {
         line: usize,
         context: &mut ServerContext<'_>,
     ) {
-        let Some(player) = self.players.get_mut(&peer) else {
+        let Some(player) = self.players.get(&peer) else {
             return;
         };
-        let carried = player.inventory.stacks().len();
-        let Panel::Bag {
-            page, putting_down, ..
-        } = &mut player.panel
-        else {
+        let next = self.next_bag_use(player, how_of(player));
+        let &Panel::Bag { page, how, .. } = &player.panel else {
             return;
+        };
+        let carried = match how {
+            BagUse::TakingOut => self.boot_by(player).map_or(0, |boot| boot.stacks().len()),
+            _ => player.inventory.stacks().len(),
         };
         match line {
-            NEXT_PAGE if carried > PER_PAGE => *page = page_after(*page, carried),
-            OTHER_USE => (*page, *putting_down) = (0, !*putting_down),
+            NEXT_PAGE if carried > PER_PAGE => self.turn_bag(peer, page_after(page, carried), how),
+            OTHER_USE => self.turn_bag(peer, 0, next),
             line if line < PER_PAGE => {
-                let (page, putting_down) = (*page, *putting_down);
                 let chosen = page * PER_PAGE + line;
-                if !putting_down {
+                if matches!(how, BagUse::Stowing | BagUse::TakingOut) {
+                    self.stow(peer, (chosen, page, how), context);
+                    return;
+                }
+                if how == BagUse::Using {
                     self.use_carried(peer, page, chosen, context);
                     return;
                 }
@@ -322,11 +334,18 @@ impl PlayServer {
                     player.panel = Panel::Bag {
                         said,
                         page: if page * PER_PAGE < left { page } else { 0 },
-                        putting_down: true,
+                        how: BagUse::PuttingDown,
                     };
                 }
             }
             _ => {}
+        }
+    }
+
+    fn turn_bag(&mut self, peer: PeerId, page: usize, how: BagUse) {
+        if let Some(player) = self.players.get_mut(&peer) {
+            let said = String::new();
+            player.panel = Panel::Bag { said, page, how };
         }
     }
 
@@ -465,9 +484,10 @@ impl PlayServer {
         player: &Player,
         said: &str,
         page: usize,
-        putting_down: bool,
+        how: BagUse,
     ) -> Vec<String> {
-        let inventory = &player.inventory;
+        let boot = (how == BagUse::TakingOut).then(|| self.boot_by(player));
+        let inventory = boot.flatten().unwrap_or(&player.inventory);
         let names: Vec<String> = inventory
             .stacks()
             .iter()
@@ -485,26 +505,35 @@ impl PlayServer {
             })
             .collect();
         let mut lines = vec![
-            format!(
-                "You carry {:.1} of {:.0} kg and have {}.",
-                inventory.mass_kg(&self.town.catalogue),
-                inventory.capacity_kg,
-                money_text(inventory.money_cents)
-            ),
-            if said.is_empty() && putting_down {
-                "What will you put down?".to_owned()
-            } else if said.is_empty() {
-                Self::way_home(player).unwrap_or_default()
+            if how == BagUse::TakingOut {
+                format!(
+                    "The boot holds {:.1} of {:.0} kg.",
+                    inventory.mass_kg(&self.town.catalogue),
+                    inventory.capacity_kg
+                )
             } else {
-                said.to_owned()
+                format!(
+                    "You carry {:.1} of {:.0} kg and have {}.",
+                    inventory.mass_kg(&self.town.catalogue),
+                    inventory.capacity_kg,
+                    money_text(inventory.money_cents)
+                )
+            },
+            match how {
+                _ if !said.is_empty() => said.to_owned(),
+                BagUse::Using => Self::way_home(player).unwrap_or_default(),
+                BagUse::PuttingDown => "What will you put down?".to_owned(),
+                BagUse::Stowing => "What goes into the boot?".to_owned(),
+                BagUse::TakingOut => "What will you take out?".to_owned(),
             },
         ];
         lines.extend(page_of(&names, page));
         lines.push(
-            if putting_down {
-                "9 Use something"
-            } else {
-                "9 Put something down"
+            match self.next_bag_use(player, how) {
+                BagUse::Using => "9 Use something",
+                BagUse::PuttingDown => "9 Put something down",
+                BagUse::Stowing => "9 Put something into the boot of this car",
+                BagUse::TakingOut => "9 Take something out of the boot",
             }
             .to_owned(),
         );

@@ -1,9 +1,10 @@
 //! Following a player through a scenario.
 
+mod escort;
 mod tasks;
 
 use crate::timing::minutes;
-use crate::{Effect, Goal, Leaves, Need, Next, Outcome, Scenario, Subject, Talk};
+use crate::{Effect, Goal, Leaves, Need, Next, Outcome, PropKind, Scenario, Subject, Talk};
 use ow_games::StuntKind;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -80,6 +81,9 @@ pub struct Observation {
     pub script_done: bool,
     /// A stunt that ended, and how large it was, in metres, or turns for flips.
     pub stunt: Option<(StuntKind, f64)>,
+    /// What the player drives, rides, steers or flies, if it is of a kind a scenario puts
+    /// out.
+    pub vehicle: Option<PropKind>,
 }
 
 /// Something the runner has to tell.
@@ -155,8 +159,12 @@ pub struct Checkpoint {
     pub scores: Vec<i64>,
     /// Who of its cast was after which object.
     pub raids: BTreeMap<usize, usize>,
+    /// Who of it was after which other of them.
+    pub menaces: BTreeMap<usize, usize>,
     /// Who of those had given up.
     pub routed: BTreeSet<usize>,
+    /// How much heart everybody had left who had not all of it, from 0 to 1.
+    pub hearts: BTreeMap<usize, f64>,
 }
 
 /// What something that came about and how long a mission was on are kept under among the words
@@ -168,7 +176,9 @@ const KEPT_TASK: &str = "task:";
 const KEPT_OBJECT: &str = "object:";
 const KEPT_SCORE: &str = "score:";
 const KEPT_RAID: &str = "raid:";
+const KEPT_MENACE: &str = "menace:";
 const KEPT_ROUTED: &str = "routed:";
+const KEPT_HEART: &str = "heart:";
 
 /// Two numbers with a colon between them, such as `3:0.5`.
 fn pair<T: std::str::FromStr>(words: &str) -> Option<(usize, T)> {
@@ -188,6 +198,10 @@ impl Checkpoint {
         let scores = scores.map(|(team, points)| format!("{KEPT_SCORE}{team}:{points}"));
         let raids = self.raids.iter();
         let raids = raids.map(|(who, object)| format!("{KEPT_RAID}{who}:{object}"));
+        let menaces = self.menaces.iter();
+        let menaces = menaces.map(|(who, whom)| format!("{KEPT_MENACE}{who}:{whom}"));
+        let hearts = self.hearts.iter();
+        let hearts = hearts.map(|(who, heart)| format!("{KEPT_HEART}{who}:{heart:.3}"));
         let routed = self.routed.iter().map(|who| format!("{KEPT_ROUTED}{who}"));
         (self.marks.iter().cloned())
             .chain(whens)
@@ -196,7 +210,9 @@ impl Checkpoint {
             .chain(objects)
             .chain(scores)
             .chain(raids)
+            .chain(menaces)
             .chain(routed)
+            .chain(hearts)
             .collect()
     }
 
@@ -225,6 +241,11 @@ impl Checkpoint {
                     .extend(pair::<i64>(score).map(|(_, points)| points));
             } else if let Some(raid) = word.strip_prefix(KEPT_RAID) {
                 checkpoint.raids.extend(pair::<usize>(raid));
+            } else if let Some(menace) = word.strip_prefix(KEPT_MENACE) {
+                checkpoint.menaces.extend(pair::<usize>(menace));
+            } else if let Some(heart) = word.strip_prefix(KEPT_HEART) {
+                let heart = pair::<f64>(heart).filter(|(_, it)| it.is_finite());
+                checkpoint.hearts.extend(heart);
             } else if let Some(who) = word.strip_prefix(KEPT_ROUTED) {
                 checkpoint.routed.extend(who.parse::<usize>());
             } else {
@@ -282,7 +303,11 @@ pub struct Runner {
     objects: Vec<f64>,
     scores: Vec<i64>,
     raids: BTreeMap<usize, usize>,
+    /// Who of the cast is after which other of them, and who has given up.
+    menaces: BTreeMap<usize, usize>,
     routed: BTreeSet<usize>,
+    /// How much heart everybody has left who has not all of it.
+    hearts: BTreeMap<usize, f64>,
     /// What was done since the last tick that only the world can tell.
     deeds: tasks::Deeds,
 }
@@ -349,7 +374,9 @@ impl Runner {
             objects: Vec::new(),
             scores: Vec::new(),
             raids: BTreeMap::new(),
+            menaces: BTreeMap::new(),
             routed: BTreeSet::new(),
+            hearts: BTreeMap::new(),
             deeds: tasks::Deeds::default(),
         };
         runner.objects = runner.objects_at(&Checkpoint::default());
@@ -430,7 +457,9 @@ impl Runner {
             objects: self.changed_objects(),
             scores: self.scores.clone(),
             raids: self.raids.clone(),
+            menaces: self.menaces.clone(),
             routed: self.routed.clone(),
+            hearts: self.hearts.clone(),
         }
     }
 
@@ -578,7 +607,9 @@ impl Runner {
         self.objects = self.objects_at(&self.checkpoint);
         self.scores.clone_from(&self.checkpoint.scores);
         self.raids.clone_from(&self.checkpoint.raids);
+        self.menaces.clone_from(&self.checkpoint.menaces);
         self.routed.clone_from(&self.checkpoint.routed);
+        self.hearts = Self::hearts_at(&self.checkpoint);
         self.ending = None;
         self.ended_for_s = 0.0;
         for member in &mut self.known.cast {
@@ -665,6 +696,12 @@ impl Runner {
                 ..
             } => Some((latitude_deg, longitude_deg, within_m)),
             Goal::Arrive {
+                member,
+                latitude_deg,
+                longitude_deg,
+                within_m,
+            }
+            | Goal::Escort {
                 member,
                 latitude_deg,
                 longitude_deg,
@@ -863,7 +900,7 @@ impl Runner {
             return if self.is_finished() { 1.0 } else { 0.0 };
         };
         let needed = match step.goal {
-            Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) => m,
+            Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) | Goal::Ride(_, m) => m,
             Goal::Sprint(s) | Goal::Wait(s) => s,
             Goal::Jump(n) => n,
             Goal::Look(rad) => rad,
@@ -875,12 +912,15 @@ impl Runner {
             Goal::Score(points) => points,
             Goal::Tasks(_) => return self.tasks_share(),
             Goal::Enter
+            | Goal::Try
             | Goal::Exit
             | Goal::Reach { .. }
             | Goal::Script
             | Goal::Stunt(..)
             | Goal::Talk(_)
             | Goal::Arrive { .. }
+            | Goal::Escort { .. }
+            | Goal::Disheartened(_)
             | Goal::Far { .. }
             | Goal::Harm(_)
             | Goal::Photo(_)
@@ -1020,6 +1060,7 @@ impl Runner {
         if done {
             let (next, effects, goal) = (step.next, step.effects.clone(), step.goal);
             let by = self.done_by(goal, seen.0);
+            self.is_safe(goal);
             return self.go_on(next, effects, by);
         }
         let mut ways = std::mem::take(&mut self.ways);
@@ -1048,7 +1089,9 @@ impl Runner {
                 (_, true) => Some(format!("You left {} behind.", member.name)),
                 _ => None,
             });
-        let reason = reason.or_else(|| self.lost_object());
+        let reason = reason
+            .or_else(|| self.lost_object())
+            .or_else(|| self.lost_heart());
         self.ways = ways;
         reason
             .and_then(|reason| self.fail(&reason))
@@ -1089,6 +1132,8 @@ impl Runner {
             ),
             Goal::Swim(m) => counts(seen.activity == Activity::Swimming, moved, m),
             Goal::Drive(m) => counts(seen.activity == Activity::Driving, moved, m),
+            Goal::Ride(kind, m) => counts(seen.vehicle == Some(kind), moved, m),
+            Goal::Try => self.deeds.tried.contains(item),
             Goal::Sprint(s) => counts(seen.sprinting, dt, s),
             Goal::Wait(s) => counts(true, dt, s),
             Goal::Jump(n) => counts(seen.jumped, 1.0, n),
@@ -1127,6 +1172,17 @@ impl Runner {
                 within_m,
             } => (member(who).at)
                 .is_some_and(|at| distance_m(at, (latitude_deg, longitude_deg)) <= within_m),
+            Goal::Escort {
+                member: who,
+                latitude_deg,
+                longitude_deg,
+                within_m,
+            } => {
+                let is_there = (member(who).at)
+                    .is_some_and(|at| distance_m(at, (latitude_deg, longitude_deg)) <= within_m);
+                is_there && self.heart(who) > 0.0
+            }
+            Goal::Disheartened(who) => self.heart(who) <= 0.0,
             Goal::Near {
                 member: who,
                 within_m,

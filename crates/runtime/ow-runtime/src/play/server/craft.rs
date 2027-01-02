@@ -1759,6 +1759,7 @@ impl PlayServer {
                     longitude_deg: player.place.longitude_rad.to_degrees(),
                     script_done: player.script_done,
                     stunt: None,
+                    vehicle: unit.craft.prop_kind(),
                 });
                 continue;
             }
@@ -1979,6 +1980,7 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
                 stunt: None,
+                vehicle: None,
             });
         }
     }

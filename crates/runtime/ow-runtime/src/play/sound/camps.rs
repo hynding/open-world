@@ -112,7 +112,7 @@ impl Camps {
         }
         self.comes_and_goes(scene, mixer);
         self.hands(scene, mixer);
-        if scene.status.activity == PlayerActivity::InDrain {
+        if scene.status.activity.is_under_street() {
             self.in_drain(scene, mixer);
         }
         self.tents(scene, mixer);
@@ -168,8 +168,10 @@ impl Camps {
         };
         let by_shaft = |at: DVec3| {
             figures().any(|(entity, kind)| {
-                matches!(kind, StandIn::DrainChamber | StandIn::OpenManhole)
-                    && entity.transform.translation.distance(at) < SHAFT_M
+                matches!(
+                    kind,
+                    StandIn::DrainChamber | StandIn::SewerChamber | StandIn::OpenManhole
+                ) && entity.transform.translation.distance(at) < SHAFT_M
             })
         };
         for (entity, kind) in figures() {

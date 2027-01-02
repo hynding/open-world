@@ -20,10 +20,12 @@ mod bridge;
 mod burials;
 mod car_park;
 mod car_park_gate;
+mod car_ramps;
 mod changes;
 mod cladding;
 mod collection;
 mod corners;
+mod court;
 mod covering;
 mod display;
 mod dock_things;
@@ -46,12 +48,14 @@ mod grounds;
 mod grove;
 mod hall;
 mod hedge;
+mod hillside;
 mod holes;
 mod home;
 mod house_number;
 mod household;
 mod interior;
 mod ladder;
+mod lawns;
 mod leaves;
 mod lettering;
 mod letting;
@@ -83,8 +87,10 @@ mod shopfront;
 mod solar;
 mod solar_tables;
 mod solid;
+mod span;
 mod species;
 mod speed_sign;
+mod steps;
 mod stock;
 mod street_room;
 mod street_sign;
@@ -117,6 +123,7 @@ pub use bridge::{bridges_mesh, deck_half_width_m, deck_height_m};
 pub use burials::{BURIAL_SQUARE_M, BurialSquare, Burials, Headstone};
 pub use car_park::{AircraftStand, aircraft_stands, paved_areas};
 pub use car_park_gate::{CarParkGate, car_park_gates};
+pub use car_ramps::lay_car_ramps;
 pub use changes::{
     Added, BadChanges, Changed, Changes, Inside, Listed, MOST_CORNERS, MOST_INSIDE, MapThing,
     OUTLINE_REACHES_M, Shell, Taken, TakenKind,
@@ -125,6 +132,7 @@ pub use cladding::{CladdingPicture, cladding_picture};
 pub use collection::{
     BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before, kerb_bins_in,
 };
+pub use court::{Court, Planned, SEAM_M, stand_round};
 pub use display::{Goods, Sells, add_displays};
 pub use dock_things::{DockThing, dock_things, floats};
 pub use docks::{
@@ -166,11 +174,13 @@ pub use hall::{
     hall_room_m, halls,
 };
 pub use hedge::{blossoms, hedges_mesh};
+pub use hillside::{Stilts, stand_on_stilts};
 pub use holes::{Pothole, add_puddles, potholes};
 pub use home::{HomeRoom, InnerWall, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
 pub use household::{HomeInside, HomeSpot, HomeSpotKind, home_inside};
 pub use ladder::{Ladder, ladders};
+pub use lawns::{Lawn, MEETS_IN_M, lawns};
 pub use leaves::{LeafPicture, leaf_picture};
 pub use lettering::{add_shop_names, sign_letters};
 pub use letting::{Held, Lets, Letting, Stage, Terms};
@@ -179,14 +189,14 @@ pub use lights::{
     street_lights_in, street_lights_meshes,
 };
 pub use machines::{Machine, machines};
-pub use manholes::{MANHOLE_M, MOST_LINKS, Manhole, drains_between, manholes};
+pub use manholes::{MANHOLE_M, MOST_LINKS, Manhole, Pipe, drains_between, manholes};
 pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
     EIGHT_STEPS_UP, LESS_DEEP, OPEN_DOOR, ROAD_LIFT_M, ROOM_HEIGHT_M, SHOP_GLASS, TreeLook,
-    WALL_SECTIONS, add_buildings_part, breach_of, buildings_look_as, buildings_mesh,
-    buildings_mesh_as, buildings_solid, door_of, roads_mesh, solid_as, trees_look_as, trees_mesh,
-    trees_mesh_as, trunk_of, wall_section_near,
+    WALL_SECTIONS, add_buildings_part, add_trees_look, breach_of, buildings_look_as,
+    buildings_mesh, buildings_mesh_as, buildings_solid, door_of, roads_mesh, solid_as,
+    trees_look_as, trees_mesh, trees_mesh_as, trunk_of, wall_section_near,
 };
 pub use nearby::Nearby;
 pub use notices::add_shop_notices;
@@ -215,8 +225,10 @@ pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_
 pub use runoff::runoff_mesh;
 pub use shop_doors::shop_door_things;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
+pub use span::{BridgePart, bridge_parts};
 pub use species::{Dress, Fruit, TreeSpecies};
 pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
+pub use steps::step_height_m;
 pub use stock::{Stocking, add_next_stand, add_stock};
 pub use street_room::StreetRoom;
 pub use street_sign::{StreetSign, add_street_signs, street_signs, street_signs_in};

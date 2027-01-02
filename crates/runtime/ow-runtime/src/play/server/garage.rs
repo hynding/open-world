@@ -47,6 +47,7 @@ pub(super) struct Garage {
     pub(super) washes: super::washing::WashWatch,
     pub(super) tune: TuneRules,
     pub(super) ground: GroundRules,
+    pub(super) boot: ow_vehicles::BootRules,
     /// How the charging of cars goes.
     pub(super) charging: super::charging::ChargingWatch,
 }
@@ -116,6 +117,7 @@ impl PlayServer {
             health: unit.health.clamp(0.0, 1.0) as f32,
             look: Some(unit.look),
             fit: unit.fit(),
+            boot: super::boots::kept_boot(&unit.boot),
         }
     }
 
@@ -167,6 +169,7 @@ impl PlayServer {
                 self.paint_car(index, look.now_rgb, context);
             }
             self.fit_car(index, car.fit);
+            self.fill_boot(index, &car.boot);
             if let Some(unit) = self.cars.get_mut(index) {
                 // It is somebody's, and is kept wherever it stands.
                 unit.used_s = Some(0.0);
@@ -616,6 +619,10 @@ impl PlayServer {
                 let Some(unit) = self.cars.get(index) else {
                     return;
                 };
+                // The fire would undo what was paid for.
+                if self.car_fires.is_alight(unit.net_id) {
+                    return;
+                }
                 let price = self.mending_cents(unit);
                 let (Some(player), Some(unit)) =
                     (self.players.get_mut(&peer), self.cars.get_mut(index))
@@ -627,6 +634,7 @@ impl PlayServer {
                 }
                 if player.inventory.pay(price).is_ok() {
                     unit.mending = true;
+                    self.car_fires.closes_tank(unit.net_id);
                     context.ports.telemetry.log(
                         Severity::Info,
                         "play",
@@ -661,7 +669,9 @@ impl PlayServer {
                 (unit.health * 100.0).floor()
             )
         };
-        let mend = if unit.mending {
+        let mend = if self.car_fires.is_alight(unit.net_id) {
+            "2 It is on fire: put it out before it is mended".to_owned()
+        } else if unit.mending {
             "2 It is being mended: stand clear".to_owned()
         } else if unit.is_sound() {
             "2 It is as good as new".to_owned()

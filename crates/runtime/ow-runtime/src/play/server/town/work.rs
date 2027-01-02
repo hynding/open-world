@@ -57,7 +57,7 @@ impl Errand {
 
 /// The way from one place to another: how far in metres, and its compass
 /// direction in words.
-pub(super) fn way(from: Geodetic, to: Geodetic) -> (f64, &'static str) {
+pub(in crate::play::server) fn way(from: Geodetic, to: Geodetic) -> (f64, &'static str) {
     let local = LocalFrame::at(from).to_local(to.to_ecef());
     (
         hypot(local.x, local.z),

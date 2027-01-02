@@ -172,6 +172,13 @@ fn effect(plot: &Plot, rest: &str) -> Result<Effect, String> {
             Effect::Score(points.map_err(|_| format!("{word:?} is not how many points"))?)
         }
         "raid" => Effect::Raid(member(plot, words.next())?, object(plot, words.next())?),
+        "menace" => {
+            let (who, whom) = (member(plot, words.next())?, member(plot, words.next())?);
+            if who == whom {
+                return Err("nobody is after themselves".to_owned());
+            }
+            Effect::Menace(who, whom)
+        }
         "break" => Effect::Break(object(plot, words.next())?),
         other => return Err(format!("nothing is known of doing {other:?}")),
     };
@@ -658,6 +665,7 @@ impl Scenario {
             Effect::Score(points) => format!("score {points}"),
             Effect::Raid(member, object) => format!("raid {} {}", who(member), what(object)),
             Effect::Break(object) => format!("break {}", what(object)),
+            Effect::Menace(member, whom) => format!("menace {} {}", who(member), who(whom)),
         }
     }
 

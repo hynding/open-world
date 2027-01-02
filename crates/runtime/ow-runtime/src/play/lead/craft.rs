@@ -11,7 +11,7 @@
 //! acted on again.
 
 use crate::play::server::craft::{GRIP_HEIGHT_M, GearRules, attitude, frame_under};
-use crate::play::server::weather::wind_of;
+use crate::play::server::weather::{whirl_of, wind_of};
 use ow_character::Rope;
 use ow_flight::{
     Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Helicopter,
@@ -358,6 +358,8 @@ type Turned = (f64, f64, f64);
 struct Surroundings {
     /// The air's velocity, in metres per second.
     wind: DVec3,
+    /// The part of it that whirls round a waterspout, in metres per second.
+    whirl: DVec3,
     /// The height an aeroplane's balance point is at with its wheels on
     /// the ground, in metres, when they are.
     rest_m: Option<f64>,
@@ -686,6 +688,9 @@ impl Shadow {
                     &aloft,
                     around.rest_m,
                 );
+                if around.rest_m.is_none() {
+                    craft.whirled(dt, around.whirl);
+                }
             }
             Self::Wingsuit(suit) => {
                 let controls = wingsuit_controls(input);
@@ -1112,6 +1117,7 @@ impl CraftLead {
             .unwrap_or(0.0);
         Surroundings {
             wind: wind_of(&status.weather, above_m.max(0.0)),
+            whirl: whirl_of(&status.weather),
             rest_m: (above_m < WHEELS_DOWN_M).then_some(position.y),
             sea_m: match status.activity {
                 PlayerActivity::Submerged => position.y - above_m,

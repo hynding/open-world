@@ -10,10 +10,10 @@ use crate::outdoors::OutdoorKind;
 use crate::tile::{
     Barrier, BarrierKind, BuiltTile, GeoPoint, Pole, PoleKind, Road, RoadKind, RoadPoint, Standing,
 };
-use crate::works::{Plan, distance_to_line};
+use crate::works::Plan;
 use ow_geo::Quarter;
 use ow_math::polygon::holds_point;
-use ow_math::{SeededRng, hypot};
+use ow_math::{SeededRng, hypot, length_2d};
 
 /// What a quarter is supplied with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -212,14 +212,21 @@ impl Shape {
     fn off_m(&self, at: Place, is_ring: bool) -> f64 {
         let ends = self.line.iter().zip(self.line.iter().skip(1));
         let last = self.line.last().zip(self.line.first()).filter(|_| is_ring);
-        ends.chain(last)
-            .map(|(a, b)| distance_to_line(at, *a, *b))
-            .fold(f64::INFINITY, f64::min)
+        // Squares do to tell which is nearest, and one root at the end.
+        let squares = ends.chain(last).map(|(a, b)| {
+            let (east, north) = (b.0 - a.0, b.1 - a.1);
+            let (right, up) = (at.0 - a.0, at.1 - a.1);
+            let long = (east * east + north * north).max(f64::MIN_POSITIVE);
+            let share = ((right * east + up * north) / long).clamp(0.0, 1.0);
+            let (right, up) = (right - east * share, up - north * share);
+            right * right + up * up
+        });
+        squares.fold(f64::INFINITY, f64::min).sqrt()
     }
 }
 
 fn apart_m(a: Place, b: Place) -> f64 {
-    hypot(b.0 - a.0, b.1 - a.1)
+    length_2d(b.0 - a.0, b.1 - a.1)
 }
 
 /// What is in the way in a tile, in metres east and north of its middle.
@@ -288,10 +295,14 @@ impl Ground {
         if middle.0.abs() > self.half_m.0 - inside_m || middle.1.abs() > self.half_m.1 - inside_m {
             return None;
         }
+        // Most are far off, which their shorter sides tell sooner than how far they are.
         let is_by = |places: &[Place], room_m: f64| {
-            places
-                .iter()
-                .any(|at| apart_m(*at, middle) < reach_m + room_m)
+            let within_m = reach_m + room_m;
+            places.iter().any(|at| {
+                (at.0 - middle.0).abs() < within_m
+                    && (at.1 - middle.1).abs() < within_m
+                    && apart_m(*at, middle) < within_m
+            })
         };
         if is_by(&self.trees, OFF_TREES_M)
             || (self.things.iter()).any(|(at, wide)| is_by(&[*at], *wide + OFF_TREES_M))
@@ -308,9 +319,6 @@ impl Ground {
             } else {
                 road.reaches_m() + OFF_PAVEMENT_M * 0.5
             };
-            if lot.places().any(|at| shape.off_m(at, false) < keeps_m) {
-                return None;
-            }
             // A bridge says nothing of the ground under it.
             let is_level = |(at, point): (&Place, &RoadPoint)| {
                 let off_m = apart_m(*at, middle);
@@ -320,12 +328,24 @@ impl Ground {
             if !shape.line.iter().zip(&road.points).all(is_level) {
                 return None;
             }
+            if shape.may_be_within(middle, reach_m + keeps_m)
+                && shape.off_m(middle, false) < reach_m + keeps_m
+                && lot.places().any(|at| shape.off_m(at, false) < keeps_m)
+            {
+                return None;
+            }
         }
         let crosses = |shape: &Shape, room_m: f64, is_ring: bool| {
-            shape.may_be_within(middle, reach_m + room_m)
-                && lot.places().any(|at| {
-                    shape.off_m(at, is_ring) < room_m || (is_ring && holds_point(&shape.line, at))
-                })
+            if !shape.may_be_within(middle, reach_m + room_m) {
+                return false;
+            }
+            // With its edge out of reach, all of the lot is inside of it or none.
+            if shape.off_m(middle, is_ring) >= reach_m + room_m {
+                return is_ring && holds_point(&shape.line, middle);
+            }
+            lot.places().any(|at| {
+                shape.off_m(at, is_ring) < room_m || (is_ring && holds_point(&shape.line, at))
+            })
         };
         if self
             .fences
@@ -750,6 +770,8 @@ mod tests {
                     purpose: crate::Purpose::House,
                     style: crate::Style::Plain,
                     ground_m: Vec::new(),
+                    courts: Vec::new(),
+                    stilts: None,
                 });
             }
         }

@@ -43,6 +43,8 @@ fn start(physics: Box<dyn PhysicsPort>, enabled: f64, stands_s: f64) -> Result<S
             // Only hoses that come off: what else there is has a check of its own.
             ("breakdown.empty_share", 0.0),
             ("breakdown.tyre_share", 0.0),
+            // And none that ends in flames.
+            ("car_fire.breakdown_lights", 0.0),
             ("refuel.enabled", 0.0),
             ("conflict.enabled", 0.0),
             ("time.fixed_hour", 12.0),

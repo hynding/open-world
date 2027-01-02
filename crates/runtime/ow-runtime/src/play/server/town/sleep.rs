@@ -39,7 +39,7 @@ pub(super) enum Until {
 /// What somebody may dream of, by what they did that day.
 const DREAMS: [(&[PlayerActivity], &str); 14] = [
     (
-        &[PlayerActivity::InDrain],
+        &[PlayerActivity::InDrain, PlayerActivity::InSewer],
         "You dreamt of a tunnel that came out on the moon.",
     ),
     (

@@ -1,6 +1,7 @@
 //! Streaming the built layer: buildings, roads, trees and place names.
 
 mod own;
+mod planting;
 
 use super::footing::shade_material;
 use crate::Cleared;
@@ -36,8 +37,8 @@ use ow_built::{
     barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
     dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
     hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
-    is_large, is_of_a_line, kerb_bins_in, lay_supplies, lit_billboards, lost_piles, parasols,
-    paved_areas, paved_ways, potholes, shop_awnings, shop_door_things, speed_signs_in,
+    is_large, is_of_a_line, kerb_bins_in, lay_car_ramps, lay_supplies, lit_billboards, lost_piles,
+    parasols, paved_areas, paved_ways, potholes, shop_awnings, shop_door_things, speed_signs_in,
     standing_cranes, standing_parts, street_lights_in, street_lights_meshes, street_signs_in,
     street_tables_in, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
     wings_down,
@@ -57,6 +58,7 @@ use ow_props::Prop;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use ow_world::{QualitySettings, View};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 /// The name of the layer that holds buildings, roads, trees and names.
@@ -325,6 +327,8 @@ pub(crate) struct DrawnBuilt {
     breached: Breached,
     /// The same as they are to be drawn next, when that has changed since.
     wanted: Option<Breached>,
+    /// Whether its trees are to be drawn again.
+    replant: bool,
     /// What is left of the buildings that have come down.
     ruins: Ruins,
     labels: Vec<Label>,
@@ -597,27 +601,51 @@ fn wall_between<'a>(
         }
         let corners: Vec<(f64, f64)> = building.footprint.iter().map(|at| flat.of(*at)).collect();
         let next = corners.iter().cycle().skip(1);
-        for (a, b) in corners.iter().zip(next) {
+        let mut meet_wall = |a: (f64, f64), b: (f64, f64), heights_m: RangeInclusive<f64>| {
             let (along_e, along_n) = (b.0 - a.0, b.1 - a.1);
             let across = east * along_n - north * along_e;
             if across == 0.0 {
-                continue;
+                return;
             }
             let share = (a.0 * along_n - a.1 * along_e) / across;
             let on_wall = (a.0 * north - a.1 * east) / across;
-            if (0.0..=1.0).contains(&on_wall)
-                && (base_m..=top_m).contains(&(from.height_m + up * share))
-            {
+            if (0.0..=1.0).contains(&on_wall) && heights_m.contains(&(from.height_m + up * share)) {
                 meet(share);
             }
+        };
+        for (wall, (a, b)) in corners.iter().zip(next).enumerate() {
+            let over_base_m = if building.courts.is_empty() {
+                building.height_m.into()
+            } else {
+                building.wall_top_m(wall)
+            };
+            meet_wall(*a, *b, base_m..=base_m + over_base_m);
+        }
+        // It goes on over the ways into its courts.
+        let over_ways: Vec<([(f64, f64); 4], f64)> = building
+            .over_ways()
+            .map(|(corners, over_m)| (corners.map(|at| flat.of(at)), base_m + f64::from(over_m)))
+            .collect();
+        for ([a, b, c, d], low_m) in &over_ways {
+            meet_wall(*a, *d, *low_m..=top_m);
+            meet_wall(*c, *b, *low_m..=top_m);
         }
         if up != 0.0 {
             // Under a deck there is room, and its planks are a ceiling.
-            let ceiling_m = is_deck.then_some(base_m);
+            // So there is under a house on stilts.
+            let ceiling_m = (is_deck || building.stilts.is_some()).then_some(base_m);
             for level_m in std::iter::once(top_m).chain(ceiling_m) {
                 let share = (level_m - from.height_m) / up;
                 if inside_footprint(&corners, (east * share, north * share)) {
                     meet(share);
+                }
+            }
+            for (corners, low_m) in &over_ways {
+                for level_m in [*low_m, top_m] {
+                    let share = (level_m - from.height_m) / up;
+                    if inside_footprint(corners, (east * share, north * share)) {
+                        meet(share);
+                    }
                 }
             }
         }
@@ -1718,10 +1746,9 @@ impl DrawnBuilt {
         let has_changed = self.wanted.is_some();
         let breached = self.wanted.clone().unwrap_or_else(|| was.clone());
         let is_replanted = near != self.near;
+        let standing_by = Arc::clone(&buildings);
         let sites = self.changed.rebuilt.sites.clone();
-        Box::new(move || {
-            let trees =
-                is_replanted.then(|| trees_of(id, (&trees, &buildings), &felled, (near, day)));
+        let make = move |trees: Option<BuiltMesh>, felled| {
             let buildings = with_ruins(&buildings, &breached);
             let mut tile = tile_of(id, buildings, &places, &roads, &standing, &areas);
             tile.changed.rebuilt.sites = sites;
@@ -1740,6 +1767,13 @@ impl DrawnBuilt {
                 fresh: has_changed.then(Fresh::default),
             };
             look.build(tile, 0, packer)
+        };
+        Box::new(move || {
+            if !is_replanted {
+                return make(None, felled);
+            }
+            let grown = planting::grow(id, (trees, standing_by), felled.clone(), (near, day));
+            grown.then(move |trees| make(Some(trees), felled))
         })
     }
 }
@@ -2566,6 +2600,7 @@ fn begin(
         return Err("the tile's own address does not match its file".to_owned());
     }
     begin_sites(&mut tile);
+    lay_car_ramps(&mut tile);
     let _ = lay_supplies(&mut tile);
     make_room(&mut tile, cleared);
     tile.change(changes);
@@ -2825,6 +2860,7 @@ fn made_of(making: Making) -> MadeBuilt {
             changed: tile.changed,
             ruins: Ruins::of(&tile.buildings, &breached),
             wanted: None,
+            replant: false,
             trees: Arc::new(tile.trees),
             mapped_trees: None,
             grown: 0,
@@ -3110,6 +3146,8 @@ pub struct BuiltLayer {
     stocking: Option<(TileId, usize, ShownGoods, TaskId)>,
     /// The tile whose street furniture is being drawn again, and the job that makes it.
     modelling: Option<(TileId, TaskId)>,
+    /// The tile whose trees are being drawn again, and the job that makes them.
+    planting: Option<(TileId, TaskId)>,
     /// The parts of buildings that are on their way down.
     falling: Falling,
     /// Whether the changes of the map are others since the tiles were looked through for them.
@@ -3134,6 +3172,7 @@ impl BuiltLayer {
             looking: None,
             stocking: None,
             modelling: None,
+            planting: None,
             falling: Falling::default(),
             has_new_changes: false,
             renewals: BTreeMap::new(),
@@ -3203,6 +3242,7 @@ impl BuiltLayer {
             self.looking.take_if(|(of, _)| of == id);
             self.stocking.take_if(|(of, ..)| of == id);
             self.modelling.take_if(|(of, _)| of == id);
+            self.planting.take_if(|(of, _)| of == id);
         }
         if !self.has_new_changes && placed.is_empty() {
             return;
@@ -3307,15 +3347,15 @@ impl BuiltLayer {
             .rework(|content, id, drawn, _| content.note_ruins(id, &drawn.buildings));
         let mut redrawn = 0;
         self.tiles.rework(|content, id, drawn, shown| {
-            let before = (drawn.felled.clone(), drawn.lights_down.clone());
-            let _ = content.redraw_trees(render, id, drawn, shown);
+            let before = drawn.lights_down.clone();
+            // Trees take long as well: see `plant_again`.
+            let has_felled = felled_in(&content.damage, id) != drawn.felled;
+            drawn.replant |= has_felled;
             let _ = content.redraw_lights(render, id, drawn, shown);
             // Buildings take long, so a job makes them: see `detail_near`.
             let breached = content.breached(id, &drawn.buildings);
             drawn.wanted = (breached != drawn.breached).then_some(breached);
-            if drawn.wanted.is_some()
-                || (&drawn.felled, &drawn.lights_down) != (&before.0, &before.1)
-            {
+            if drawn.wanted.is_some() || has_felled || drawn.lights_down != before {
                 redrawn += 1;
             }
         });
@@ -3323,15 +3363,11 @@ impl BuiltLayer {
     }
 
     /// Has the trees be as large as a grove says, and those stand that were planted. `count` goes
-    /// up with each that is new, from 1. One tile is drawn again at a time. Returns whether one
-    /// was.
-    pub fn show_grove(
-        &mut self,
-        render: &mut dyn RenderPort,
-        (grove, count): (&Grove, u64),
-    ) -> bool {
+    /// up with each that is new, from 1. One tile is looked at again at a time. Returns whether one
+    /// is to be drawn again.
+    pub fn show_grove(&mut self, (grove, count): (&Grove, u64)) -> bool {
         let mut redrawn = None;
-        self.tiles.rework(|content, id, drawn, shown| {
+        self.tiles.rework(|_, id, drawn, _| {
             if redrawn.is_some() || drawn.grown == count {
                 return;
             }
@@ -3348,9 +3384,7 @@ impl BuiltLayer {
             }
             redrawn = Some(id);
             drawn.trees = Arc::new(now);
-            let near = (drawn.near, drawn.day);
-            let trees = trees_of(id, (&drawn.trees, &drawn.buildings), &drawn.felled, near);
-            let _ = content.redraw_part(render, Part::Trees, trees, drawn, shown);
+            drawn.replant = true;
         });
         // What is being made of it has the trees of before.
         self.looking.take_if(|(of, _)| redrawn == Some(*of));
@@ -3391,9 +3425,7 @@ impl BuiltLayer {
                 let hedges = hedges_mesh(&tile, day_of_year);
                 let _ = content.redraw_part(render, Part::Hedges, hedges, drawn, shown);
             }
-            let near = (drawn.near, drawn.day);
-            let trees = trees_of(id, (&drawn.trees, &drawn.buildings), &drawn.felled, near);
-            let _ = content.redraw_part(render, Part::Trees, trees, drawn, shown);
+            drawn.replant = true;
         });
     }
 
@@ -4564,6 +4596,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         };
         let along =
             |house: &Building, from, to| wall_between(std::slice::from_ref(house), from, to);
@@ -4605,6 +4639,49 @@ mod tests {
         assert!(planks.is_some_and(|m| (m - 1.5).abs() < 0.01), "{planks:?}");
         let edge = along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0));
         assert!(edge.is_some_and(|m| (m - 2.0).abs() < 0.01), "{edge:?}");
+        // Under a house on stilts neither.
+        house.roof = Roof::Flat;
+        house.stilts = Some(ow_built::Stilts {
+            under_m: vec![0.0, 0.0, 4.0, 4.0],
+            deck: None,
+        });
+        let over = along(&house, at(5.0, 8.0, 18.5), at(5.0, 8.0, 21.0));
+        assert!(over.is_some_and(|m| (m - 1.5).abs() < 0.01), "{over:?}");
+        house.stilts = None;
+        // A court from 3 to 7 m both ways, with a way in from the south from 4 to 6 m along that
+        // is 2.5 m high.
+        let bay = [
+            (4.0, 0.0),
+            (4.0, 3.0),
+            (3.0, 3.0),
+            (3.0, 7.0),
+            (7.0, 7.0),
+            (7.0, 3.0),
+            (6.0, 3.0),
+            (6.0, 0.0),
+        ];
+        house
+            .footprint
+            .splice(1..1, bay.map(|(east, north)| corner(east, north)));
+        house.courts = vec![ow_built::Court {
+            into: 1,
+            out: 7,
+            way_m: 2.5,
+        }];
+        let in_it = along(&house, at(5.0, -2.0, 21.0), at(5.0, 12.0, 21.0));
+        assert!(in_it.is_some_and(|m| (m - 9.0).abs() < 0.01), "{in_it:?}");
+        let over_it = along(&house, at(5.0, -2.0, 24.0), at(5.0, 12.0, 24.0));
+        assert!(
+            over_it.is_some_and(|m| (m - 2.0).abs() < 0.01),
+            "{over_it:?}"
+        );
+        let ceiling = along(&house, at(5.0, 1.5, 21.0), at(5.0, 1.5, 24.0));
+        assert!(
+            ceiling.is_some_and(|m| (m - 1.5).abs() < 0.01),
+            "{ceiling:?}"
+        );
+        let sky = along(&house, at(5.0, 5.0, 21.0), at(5.0, 5.0, 40.0));
+        assert_eq!(sky, None);
     }
 
     /// Makes and places a tile, as the layer does.
@@ -4677,6 +4754,7 @@ mod tests {
                 facing_rad: 0.0,
             }],
             lets: None,
+            ..Changes::default()
         };
         let made = |errand_sent| {
             let made = make(
@@ -4733,6 +4811,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         };
         let under = |east: f64, feet_m: f64| {
             flat_top_under(
@@ -4772,6 +4852,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         };
         let mut tile = BuiltTile::empty(id);
         tile.buildings = vec![house(0.0), house(20.0), house(40.0)];
@@ -5137,6 +5219,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         });
         let id = tile.id;
         let mut ports = ClientPorts::null();
@@ -5222,6 +5306,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         }
     }
 
@@ -5284,9 +5370,9 @@ mod tests {
         assert_eq!(content.breached(above, &[house]), Breached::default());
     }
 
-    #[test]
-    fn what_a_look_meets_is_taken_away_and_put_elsewhere_while_it_is_drawn() {
-        use ow_built::{Added, Taken, TakenKind};
+    /// Three trees in a row in a tile of their own, and a layer that is to draw it for an eye right
+    /// over the first.
+    fn trees_from_above() -> (BuiltTile, BuiltLayer, ClientPorts, TileInbox, View) {
         use ow_port_geodata::TileAddress;
         use ow_world::{QualityTier, TilesetIndex};
         let (north, east) = (34.0_f64, -118.5_f64);
@@ -5314,7 +5400,7 @@ mod tests {
         geodata.insert_tile(address, tile.encode());
         let mut ports = ClientPorts::null();
         ports.geodata = Box::new(geodata);
-        let mut layer = BuiltLayer::new("base", QualityTier::High.settings(false));
+        let layer = BuiltLayer::new("base", QualityTier::High.settings(false));
         let at = Geodetic::new(middle.latitude_rad, middle.longitude_rad, 30.0);
         let frame = ow_geo::LocalFrame::at(at);
         let view = View {
@@ -5325,7 +5411,64 @@ mod tests {
             aspect_ratio: 1.8,
             viewport_height_px: 720.0,
         };
-        let mut inbox = TileInbox::new();
+
+        (tile, layer, ports, TileInbox::new(), view)
+    }
+
+    #[test]
+    fn trees_are_drawn_again_by_a_job_and_look_as_those_made_at_once() {
+        let (tile, mut layer, mut ports, mut inbox, view) = trees_from_above();
+        let id = tile.id;
+        let mut pass = |layer: &mut BuiltLayer| {
+            for _ in 0..200 {
+                inbox.collect(&mut ports, 0.1);
+                layer.update(&mut ports, &mut inbox, &view, 1.0);
+                layer.detail_near(&mut ports, &mut inbox, view.position);
+                layer.plant_again(&mut ports, &mut inbox, view.position);
+            }
+        };
+        let drawn = |layer: &BuiltLayer| {
+            let held = layer.tiles.held().find(|(held, _, _)| *held == id);
+            let (_, drawn, _) = held.unwrap();
+            let trees = drawn.parts.iter().filter(|it| it.part == Part::Trees);
+            let meshes: Vec<_> = trees.map(|it| it.mesh).collect();
+            (drawn.felled.clone(), drawn.replant, meshes)
+        };
+        pass(&mut layer);
+        let (felled, replant, before) = drawn(&layer);
+        assert!(felled.is_empty() && !replant && before.len() == 1);
+
+        let mut down = Condition::AS_BUILT;
+        down.hit(1.0);
+        let mut damage = DamageBook::new();
+        damage.set(id, ObjectKey::new(ObjectKind::Tree, 1), down);
+        let mut render = ow_null::NullRender::new();
+        assert_eq!(layer.show_damage(&mut render, &damage), 1);
+        // The old ones stay until the new ones are made.
+        assert_eq!(drawn(&layer), (Vec::new(), true, before.clone()));
+        pass(&mut layer);
+        let (felled, replant, after) = drawn(&layer);
+        assert_eq!(felled, [(1, TreeLook::Stump)]);
+        assert!(!replant && after.len() == 1 && after != before);
+
+        // Made in steps they are as they are when they are made at once.
+        let trees: Arc<Vec<Tree>> = Arc::new(tile.trees.repeat(40));
+        let houses = Arc::new(Vec::new());
+        for near in [true, false] {
+            let at_once = trees_of(id, (&trees, &houses), &felled, (near, 200.0));
+            let from = (Arc::clone(&trees), Arc::clone(&houses));
+            let in_steps = planting::grow(id, from, felled.clone(), (near, 200.0));
+            assert!(in_steps.finish() == at_once);
+        }
+    }
+
+    #[test]
+    fn what_a_look_meets_is_taken_away_and_put_elsewhere_while_it_is_drawn() {
+        use ow_built::{Added, Taken, TakenKind};
+        let (tile, mut layer, mut ports, mut inbox, view) = trees_from_above();
+        let id = tile.id;
+        let at = Geodetic::from_ecef(view.position);
+        let frame = ow_geo::LocalFrame::at(at);
         let mut pass = |layer: &mut BuiltLayer| {
             for _ in 0..200 {
                 inbox.collect(&mut ports, 0.1);
@@ -5360,6 +5503,7 @@ mod tests {
             }],
             added: vec![added.clone()],
             lets: None,
+            ..Changes::default()
         });
         assert!(!layer.is_settled() && !layer.has_added(&added));
         pass(&mut layer);

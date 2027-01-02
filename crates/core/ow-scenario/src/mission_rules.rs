@@ -33,6 +33,23 @@ rule_struct! {
         mends_in_s: 8.0,
         /// How long it takes one person to break something that is whole, in seconds.
         breaks_in_s: 45.0,
+        /// How near somebody of a mission who is after another has to be to frighten them, in
+        /// metres.
+        frightens_within_m: 2.2,
+        /// How long it takes one of them to frighten somebody out of all their heart, in
+        /// seconds.
+        frightens_in_s: 22.0,
+        /// How long somebody whom nobody is near takes to have all their heart again, in
+        /// seconds.
+        takes_heart_in_s: 60.0,
+        /// How fast those who are after somebody walk, in metres per second: a little slower
+        /// than whoever takes them away at a brisk walk.
+        menaces_walk_m_s: 2.0,
+        /// How much faster or slower a vehicle has to become at once for those who ride along
+        /// to be frightened, in metres per second.
+        knock_from_m_s: 4.0,
+        /// How much more than that takes all their heart, in metres per second.
+        knock_all_m_s: 22.0,
         /// Who may have a mission that a player made change the weather and the hour and have
         /// things happen on a server, which everybody there shares: 0 nobody, 1 moderators,
         /// 2 everybody. In one's own world it always does.

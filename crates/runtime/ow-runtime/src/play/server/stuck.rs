@@ -321,7 +321,7 @@ impl PlayServer {
 
     /// Dry, level room near a place but not at it, clear of people and cars: the
     /// nearest of what is found from all sides.
-    fn open_ground_by(&self, place: Geodetic) -> Room {
+    pub(super) fn open_ground_by(&self, place: Geodetic) -> Room {
         let frame = LocalFrame::at(place);
         let dry_m = self.config.ocean.level_m() + SEA_REACHES_M;
         let mut nearest: Option<(f64, Geodetic)> = None;

@@ -337,7 +337,7 @@ impl Inflow {
 /// Whether there is water before a place as far as [`OPEN_FOR_M`], with the sea at `level_m`.
 /// `toward` is the way the waves run, as shares of a metre east and north, and `bed_m` how high
 /// the ground is at a latitude and longitude in radians, in metres, where that is known.
-fn lies_open(
+pub(crate) fn lies_open(
     place: Geodetic,
     (east, north): (f64, f64),
     level_m: f64,

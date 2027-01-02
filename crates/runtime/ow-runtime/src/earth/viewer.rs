@@ -28,6 +28,7 @@ use crate::earth::docks::DockLayer;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal, somebody_comes};
 use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
+use crate::earth::eelgrass::{EelgrassBed, EelgrassLayer};
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
@@ -86,6 +87,7 @@ use crate::earth::studio::{Ask, Studio};
 use crate::earth::surprises::SurpriseLayer;
 use crate::earth::survey::{self, Survey, Surveyed};
 use crate::earth::swash::SwashLayer;
+use crate::earth::swimmers::{Swimmers, Water};
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::tide_pools::TidePoolLife;
@@ -155,6 +157,10 @@ const BESIDE_MAST_RAD: f64 = 1.9;
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
 const BONNET: (f32, f32) = (0.3, 0.33);
+/// How many times as high as its radius a burning car's flames stand, and how high over the
+/// road they begin, in metres.
+const CAR_FLAMES: f32 = 3.0;
+const ENGINE_UP_M: f64 = 0.8;
 /// How far off what somebody has put down hums, in metres.
 const MACHINES_HEARD_M: f64 = 20.0;
 /// How far off fountains are seen and heard, in metres.
@@ -319,6 +325,8 @@ pub struct EarthViewerConfig {
     /// What the weather is like there, and where the land ends. When playing, the server must
     /// be given the same.
     pub climate: Climate,
+    /// Where eelgrass grows on the floor of the sea.
+    pub eelgrass: Vec<EelgrassBed>,
     /// World seconds that pass per real second: 1 is real time and 0 holds
     /// the moment still.
     pub time_rate: f64,
@@ -382,6 +390,7 @@ impl EarthViewerConfig {
             start,
             start_time,
             climate: Climate::sample(),
+            eelgrass: Vec::new(),
             time_rate: 1.0,
             tier: None,
             adaptive_detail: true,
@@ -437,6 +446,8 @@ pub struct EarthViewer {
     friends: FriendLayer,
     /// Receiving the player, if they have just come.
     welcome: Welcome,
+    /// Whether the player asked to be taken to the place to practise in, and is not yet.
+    wants_practice: bool,
     /// What the player does, until it is put with what they have done before.
     tally: Tally,
     /// Whether the menu was open in the frame before.
@@ -515,8 +526,10 @@ pub struct EarthViewer {
     kelp: KelpLayer,
     rips: RipLayer,
     seabed: SeabedLife,
+    eelgrass: EelgrassLayer,
     bay: BayLife,
     bathers: Bathers,
+    swimmers: Swimmers,
     kites: KiteLayer,
     sparks: SparkLayer,
     rainbow: Rainbow,
@@ -992,6 +1005,7 @@ impl EarthViewer {
             menu: None,
             hints: Hints::default(),
             welcome: Welcome::default(),
+            wants_practice: false,
             tally: Tally::default(),
             reads_menu: false,
             credits_aside: false,
@@ -1046,6 +1060,7 @@ impl EarthViewer {
             kelp: KelpLayer::default(),
             rips: RipLayer::default(),
             seabed: SeabedLife::default(),
+            eelgrass: EelgrassLayer::new(config.eelgrass.clone()),
             bay: BayLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
@@ -1061,6 +1076,7 @@ impl EarthViewer {
             cross: (Cross::default(), None),
             eyes_shut: 0.0,
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
+            swimmers: Swimmers::default(),
             kites: KiteLayer::default(),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
@@ -1874,7 +1890,7 @@ impl EarthViewer {
         }
         let terrain = self.terrain.as_ref();
         let drains = &self.drains;
-        let is_below = status.activity == PlayerActivity::InDrain;
+        let is_below = status.activity.is_under_street();
         // To whoever is in a tunnel its roadway is the ground, and not the hill above.
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             let near_m = place.height_m;
@@ -3520,7 +3536,8 @@ impl EarthViewer {
                     asked @ (Pressed::StepIn(_)
                     | Pressed::ShowRound(_)
                     | Pressed::LeaveOut
-                    | Pressed::Outing(_)) => {
+                    | Pressed::Outing(_)
+                    | Pressed::Practise(_)) => {
                         self.menu = None;
                         self.receive(context, asked);
                         break;
@@ -3535,6 +3552,7 @@ impl EarthViewer {
             }
         } else if !busy && self.welcome.is_due(context, &self.config.newcomers) {
             let mut at = whereabouts(context, self.play.is_some());
+            at.todo.practice = self.config.newcomers.practice_stands(context);
             at.saved = self.saved_words(context);
             if let Some((_, words)) = at.saved.first_mut() {
                 *words = go_on_line(words);
@@ -3575,6 +3593,15 @@ impl EarthViewer {
             Pressed::ShowRound(true) => self.welcome.begin(context),
             Pressed::ShowRound(false) => context.settings.first_steps.stop(),
             Pressed::LeaveOut => self.welcome.leave_out(context),
+            Pressed::Practise(true) => {
+                // The server takes them there once they are in the world.
+                self.wants_practice = true;
+                if self.play.is_none() {
+                    context.settings.first_steps.stop();
+                    self.step_in(context);
+                }
+            }
+            Pressed::Practise(false) => self.maker.leave(context),
             Pressed::Outing(place) => {
                 if let (Some(play), Some(outing)) = (&mut self.play, self.welcome.offered(place)) {
                     play.lead_to(outing.words, outing.at);
@@ -3754,6 +3781,12 @@ impl EarthViewer {
         let runs_busy = busy || self.maker.is_up() || self.maker.is_making();
         if let Some(words) = self.runs.step(context, runs_busy, can_begin_again) {
             self.tell(words);
+        }
+        if self.wants_practice && context.status.is_some() {
+            self.wants_practice = false;
+            if let Some(place) = &self.config.newcomers.practice {
+                self.maker.take_to(place, context);
+            }
         }
         match self.runs.take_asked() {
             Some(RunsAsk::Again) => self.maker.begin_again(context),
@@ -4626,10 +4659,7 @@ impl ClientModule for EarthViewer {
                 }
             }
             let session = context.session;
-            let _ = built.show_grove(
-                context.ports.render.as_mut(),
-                (&session.grove, session.grove_count),
-            );
+            let _ = built.show_grove((&session.grove, session.grove_count));
             context.ports.timed("client.built", |ports| {
                 built.update(ports, &mut self.inbox, &view, error_scale);
             });
@@ -4815,6 +4845,12 @@ impl ClientModule for EarthViewer {
                     .is_some_and(|status| !status.panel.is_empty());
             self.credits_aside =
                 list_open && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
+            if let Some(play) = &mut self.play
+                && (context.status).is_some_and(|told| told.activity == PlayerActivity::Driving)
+            {
+                let names = context.names_that_differ([Key::Comma, Key::Period]);
+                play.sound.call_dial_keys(names);
+            }
             let (mut widgets, mut own) = self.interface(
                 &view,
                 context.viewport,
@@ -4869,6 +4905,11 @@ impl ClientModule for EarthViewer {
             }
             Hud::clear_talk(&mut own, wide_px);
             Hud::clear_task(&mut own, wide_px);
+            if !context.on_screen.is_empty() {
+                let mirrored = context.settings.touch.left_handed.then_some(wide_px);
+                let buttons = taken_by(context.on_screen, mirrored);
+                Hud::clear_top_buttons(&mut own, &buttons, wide_px);
+            }
             // On a touch screen it goes by the hand, for the buttons are in the way.
             let turned_round = if context.on_screen.is_empty() {
                 context.settings.language.is_from_the_right()
@@ -5036,6 +5077,9 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.rip_signs", signs as f64);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
+            let stream = laws.stream.runs(&tide);
+            self.eelgrass
+                .update(context.ports, eye, now, stream, &ground_m);
             let season = self.flora.day_of_year();
             let divers = bay::divers(context.snapshot, eye);
             self.bay
@@ -5076,6 +5120,19 @@ impl ClientModule for EarthViewer {
                 };
                 self.bathers.make_room(context.snapshot);
                 self.bathers.update(context.ports, eye, day, built, &fine_m);
+                let water = Water {
+                    sea: &sea,
+                    level_m: self.sea_level_m,
+                    surf: &context.session.sea.surf,
+                };
+                self.swimmers.update(
+                    context.ports,
+                    context.snapshot,
+                    eye,
+                    (day, water),
+                    built,
+                    &fine_m,
+                );
                 self.kites.update(
                     context.ports,
                     eye,
@@ -5086,10 +5143,15 @@ impl ClientModule for EarthViewer {
             }
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("beach.groups", self.bathers.count() as f64);
+            let (swimmers, surfers) = self.swimmers.count();
+            telemetry.gauge("sea.swimmers", (swimmers - surfers) as f64);
+            telemetry.gauge("sea.surfers", surfers as f64);
+            telemetry.gauge("sea.surfers_riding", self.swimmers.riding() as f64);
             telemetry.gauge("beach.kites", self.kites.count() as f64);
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.wrack", self.wrack.count() as f64);
             telemetry.gauge("sea.swash", self.swash.count() as f64);
+            telemetry.gauge("sea.eelgrass", self.eelgrass.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.crawlers", self.crawlers.count() as f64);
             telemetry.gauge("sea.on_rocks", self.tide_pools.count() as f64);
@@ -5147,6 +5209,18 @@ impl ClientModule for EarthViewer {
                 burns: match kind {
                     StandIn::GasLeak => Burns::Unlit,
                     StandIn::GasFlame => Burns::Gas,
+                    StandIn::CarFire => {
+                        // Over the engine, and out of the cabin behind it once it has grown.
+                        let radius_m = size.y / CAR_FLAMES;
+                        let back = Vec3::new(0.0, 0.0, radius_m * 0.8);
+                        let up = LocalFrame::at_ecef(crown).up * ENGINE_UP_M;
+                        crown += up + entity.transform.rotation.rotate(back).as_dvec3();
+                        return Some(Fire {
+                            burns: Burns::Car,
+                            crown,
+                            radius_m,
+                        });
+                    }
                     _ => return None,
                 },
                 crown,
@@ -5227,7 +5301,8 @@ impl ClientModule for EarthViewer {
             }
             let burning = fires.iter().filter_map(|fire| {
                 let reach_m = f64::from(fire.radius_m);
-                matches!(fire.burns, Burns::Tree | Burns::Gas).then_some((fire.crown, reach_m))
+                matches!(fire.burns, Burns::Tree | Burns::Gas | Burns::Car)
+                    .then_some((fire.crown, reach_m))
             });
             self.marks.burn(burning, eye, &ground_m);
             let shore = self
@@ -5424,6 +5499,7 @@ impl ClientModule for EarthViewer {
             context.ports.telemetry.gauge("built.falling", falling);
             built.stock_near(context.ports, &mut self.inbox, eye);
             built.models_near(context.ports, &mut self.inbox, eye);
+            built.plant_again(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);
             self.escalators
                 .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));

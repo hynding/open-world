@@ -299,6 +299,12 @@ impl WorldSound {
         self.radios.turn = by;
     }
 
+    /// Calls what turns the dial down and up by the names it has on the player's device, where
+    /// that is not the usual keyboard.
+    pub(crate) fn call_dial_keys(&mut self, names: Option<[Option<String>; 2]>) {
+        self.radios.call_keys(names);
+    }
+
     /// The player's phone takes a picture.
     pub fn takes_picture(&mut self) {
         self.mixer.exactly_once(own::interface(Recipe::Shutter));

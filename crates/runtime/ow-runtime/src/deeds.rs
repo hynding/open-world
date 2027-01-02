@@ -243,7 +243,10 @@ enum Over {
 /// Where getting about like this counts, if it is the player's own doing.
 fn over(activity: PlayerActivity) -> Option<Over> {
     Some(match activity {
-        PlayerActivity::OnFoot | PlayerActivity::Climbing | PlayerActivity::InDrain => Over::Foot,
+        PlayerActivity::OnFoot
+        | PlayerActivity::Climbing
+        | PlayerActivity::InDrain
+        | PlayerActivity::InSewer => Over::Foot,
         PlayerActivity::Driving | PlayerActivity::Riding => Over::Road,
         PlayerActivity::Swimming
         | PlayerActivity::Diving

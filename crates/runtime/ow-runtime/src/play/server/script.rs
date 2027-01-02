@@ -35,7 +35,7 @@ const MOST_KEPT: usize = 64;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 46] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 48] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -97,6 +97,10 @@ pub const HOST_FUNCTIONS: [(&str, &str); 46] = [
         "starts an earthquake under the player; false if one is going on or they are switched off",
     ),
     (
+        "break_bridge(metres)",
+        "has the nearest part of a bridge within so many metres give way, if one can fall",
+    ),
+    (
         "landslide()",
         "brings a steep bank by a road near the players down; false if the rules have none",
     ),
@@ -140,6 +144,10 @@ pub const HOST_FUNCTIONS: [(&str, &str); 46] = [
     (
         "light_gas()",
         "has gas that leaks catch fire; false if none does",
+    ),
+    (
+        "burn_car()",
+        "has a car near the players catch fire; false if the rules have none",
     ),
     ("power()", "whether the power is on where the player is"),
     (
@@ -521,6 +529,11 @@ impl ScriptHost for Host<'_> {
                 Bool(self.server.quakes.ask(magnitude))
             }
             "landslide" => Bool(self.server.slides.ask()),
+            "break_bridge" => {
+                let within_m = number(arguments, 0)?.clamp(0.0, 300.0);
+                let at = self.player()?.place;
+                Bool(self.server.bridges.ask(at, within_m))
+            }
             "shaking" => Float(self.server.quakes.shaking_m_s()),
             "surge" => {
                 let metres = number(arguments, 0)?;
@@ -557,6 +570,7 @@ impl ScriptHost for Host<'_> {
             "burst_main" => Bool(self.server.water_mains.ask(0.0)),
             "leak_gas" => Bool(self.server.gas.ask(0.0)),
             "light_gas" => Bool(self.server.gas.light()),
+            "burn_car" => Bool(self.server.car_fires.ask()),
             "power" => {
                 let place = self.player().map(|player| player.place);
                 Bool(place.map_or(self.server.power.is_on(), |at| self.server.has_power_at(at)))

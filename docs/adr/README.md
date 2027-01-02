@@ -728,5 +728,23 @@ core crate, and any exception to the engineering standards.
 | [1800](1800-what-lies-below-follows-from-a-geologic-map.md) | What lies below the ground follows from a geologic map and from how the ground lies |
 | [1801](1801-digging-meets-what-lies-below.md) | Digging meets what lies below |
 | [1802](1802-slides-and-roots-depend-on-soil-and-rock.md) | Landslides and roots depend on soil and rock |
+| [1810](1810-a-waterspout-throws-a-helicopter-about.md) | A waterspout throws a helicopter about |
+| [1811](1811-what-stands-for-good-asks-for-little-ground.md) | What stands for good asks for little ground |
+| [1820](1820-ramps-join-the-floors-of-a-garage.md) | Ramps join the floors of a garage |
+| [1821](1821-swimmers-are-drawn-and-not-sent.md) | Swimmers and surfers are worked out by each viewer |
+| [1822](1822-cars-burn-by-a-case-each.md) | Cars that lose fuel and burn |
+| [1823](1823-crews-close-a-place-off.md) | Crews close a place off with tape |
+| [1840](1840-who-crosses-a-junction-together.md) | Cars whose ways do not cross go through a junction together |
+| [1841](1841-drivers-go-somewhere.md) | Drivers go somewhere, by the way that takes the least time |
+| [1850](1850-a-court-is-a-bay-of-the-outline.md) | A court is a bay of a building's outline |
+| [1851](1851-outdoor-steps-climb-with-the-ground.md) | Outdoor steps climb with the ground |
+| [1852](1852-houses-on-hills-have-stilts-or-stepped-foundations.md) | Houses on hills have stilts or stepped foundations |
+| [1860](1860-somebody-is-brought-somewhere-under-protection.md) | Somebody is brought somewhere under protection |
+| [1861](1861-the-badly-hurt-choose-how-they-go-on.md) | The badly hurt choose how they go on |
+| [1862](1862-things-remember-whose-they-are.md) | Things remember whose they are, and the police look for them |
+| [1863](1863-a-place-to-practise-is-a-scenario.md) | A place to practise in is a scenario |
+| [1870](1870-a-part-of-a-bridge-falls-as-a-change-to-the-map.md) | A part of a bridge falls as a change to the map |
+| [1871](1871-the-larger-streets-have-sewers.md) | Under the larger streets lie sewers, and under the others storm drains |
+| [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |
 | [1880](1880-a-material-says-what-it-is-of.md) | A material says what it is of |
 | [1881](1881-cars-near-by-can-be-looked-into.md) | Cars near by can be looked into |
