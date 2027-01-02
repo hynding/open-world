@@ -54,6 +54,10 @@ const COLUMN_CLEAR_M: f64 = 1.0;
 /// away from an end to whatever the bridge is over, and its heights are up to 12 m apart, so that
 /// before the end it lies lower than the road that is drawn there.
 const APPROACH_M: f64 = 15.0;
+/// How much farther it goes down into the ground, and how far down that is, in metres: where the
+/// ground still lies lower than the road, it is a ramp and no step.
+const TAIL_M: f64 = 7.0;
+const TAIL_DOWN_M: f64 = 1.4;
 /// How far from the line of its road the widest deck goes, in metres.
 const WIDEST_HALF_M: f64 = 20.0;
 /// How far apart in height two roads that meet at the end of a bridge may be, in metres.
@@ -253,6 +257,23 @@ fn add_bridges(mesh: &mut BuiltMesh, tile: &BuiltTile, lift_m: f64) {
                 let along = between(&laid, from_m, to_m);
                 add_bar(mesh, &world, &along, &deck, deck_color);
             }
+            let tail = if runs_on {
+                (to_m, (to_m + TAIL_M).min(laid.length_m()))
+            } else {
+                ((from_m - TAIL_M).max(0.0), from_m)
+            };
+            if tail.1 - tail.0 > 0.1 {
+                let mut along = between(&laid, tail.0, tail.1);
+                for point in &mut along {
+                    let gone_m = if runs_on {
+                        point.along_m - to_m
+                    } else {
+                        from_m - point.along_m
+                    };
+                    point.height_m -= gone_m / TAIL_M * TAIL_DOWN_M;
+                }
+                add_bar(mesh, &world, &along, &deck, deck_color);
+            }
         }
         for (first, last) in &road.bridges {
             let (Some(from_m), Some(to_m)) = (
@@ -379,8 +400,9 @@ pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64
         (east, north)
     };
     let mut highest: Option<f64> = None;
-    // Takes a straight piece of deck, and says how long it is.
-    let mut take = |half_m: f64, a: Lies, b: Lies, most_m: f64| {
+    // Takes a straight piece of deck, and says how long it is. Of a slab, it is so many metres
+    // from the end of the bridge that the piece begins.
+    let mut take = |half_m: f64, a: Lies, b: Lies, slab_m: Option<f64>| {
         let (from, to) = (metres(a.0), metres(b.0));
         let along = (to.0 - from.0, to.1 - from.1);
         let length_m = length_2d(along.0, along.1);
@@ -388,13 +410,15 @@ pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64
             return 0.0;
         }
         let share = -(from.0 * along.0 + from.1 * along.1) / (length_m * length_m);
-        if most_m < length_m && share * length_m > most_m {
+        let gone_m = slab_m.map_or(0.0, |slab_m| slab_m + share * length_m);
+        if gone_m > APPROACH_M + TAIL_M {
             // Beyond the far end of a slab.
             return length_m;
         }
         let share = share.clamp(0.0, 1.0);
         let away_m = length_2d(from.0 + along.0 * share, from.1 + along.1 * share);
-        let height_m = f64::from(a.1) + f64::from(b.1 - a.1) * share;
+        let down_m = ((gone_m - APPROACH_M) / TAIL_M).max(0.0) * TAIL_DOWN_M;
+        let height_m = f64::from(a.1) + f64::from(b.1 - a.1) * share - down_m;
         if away_m <= half_m
             && height_m <= below_m
             && highest.is_none_or(|other_m| height_m > other_m)
@@ -410,7 +434,7 @@ pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64
             for pair in points.unwrap_or_default().windows(2) {
                 let [a, b] = pair else { continue };
                 let (a, b) = ((a.point, a.height_m), (b.point, b.height_m));
-                let _ = take(half_m, a, b, f64::INFINITY);
+                let _ = take(half_m, a, b, None);
             }
         }
     }
@@ -418,7 +442,7 @@ pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64
     let near: Vec<Lies> = bridge_ends(&tile.roads)
         .filter(|(end, _)| {
             let (east, north) = metres(*end);
-            length_2d(east, north) < APPROACH_M + WIDEST_HALF_M
+            length_2d(east, north) < APPROACH_M + TAIL_M + WIDEST_HALF_M
         })
         .collect();
     if near.is_empty() {
@@ -427,8 +451,8 @@ pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64
     for road in &tile.roads {
         for (index, runs_on) in approaches(road, &near) {
             let half_m = deck_half_width_m(road);
-            let (mut here, mut left_m) = (index, APPROACH_M);
-            while left_m > 0.0 {
+            let (mut here, mut gone_m) = (index, 0.0);
+            while gone_m < APPROACH_M + TAIL_M {
                 let next = if runs_on {
                     Some(here + 1)
                 } else {
@@ -438,7 +462,7 @@ pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64
                     break;
                 };
                 let Some(from) = lies(road, here) else { break };
-                left_m -= take(half_m, from, to, left_m);
+                gone_m += take(half_m, from, to, Some(gone_m));
                 here = next;
             }
         }
@@ -553,7 +577,10 @@ mod tests {
         // Before the bridge begins a slab leads onto it, and before that there is ground.
         let before = |away: f64| GeoPoint::new(at.longitude_deg - away, at.latitude_deg);
         assert_eq!(deck_height_m(&tile, before(50e-5), 31.0), Some(30.0));
-        assert_eq!(deck_height_m(&tile, before(58e-5), 31.0), None);
+        // The slab goes down into the ground at its far end.
+        let tail_m = deck_height_m(&tile, before(58e-5), 31.0).unwrap();
+        assert!((29.0..29.9).contains(&tail_m), "{tail_m}");
+        assert_eq!(deck_height_m(&tile, before(68e-5), 31.0), None);
     }
 
     #[test]

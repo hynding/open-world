@@ -728,3 +728,5 @@ core crate, and any exception to the engineering standards.
 | [1800](1800-what-lies-below-follows-from-a-geologic-map.md) | What lies below the ground follows from a geologic map and from how the ground lies |
 | [1801](1801-digging-meets-what-lies-below.md) | Digging meets what lies below |
 | [1802](1802-slides-and-roots-depend-on-soil-and-rock.md) | Landslides and roots depend on soil and rock |
+| [1930](1930-a-road-leads-onto-a-bridge-over-a-slab.md) | A road leads onto a bridge over a slab |
+| [1931](1931-a-cab-goes-to-any-of-many-places.md) | A cab goes to any of many places |
