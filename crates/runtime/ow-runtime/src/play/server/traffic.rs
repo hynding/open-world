@@ -64,8 +64,8 @@ pub(super) use inspected::speed_text;
 pub(crate) use junctions::road_marks;
 pub(super) use junctions::{Dark, Stop, stops_of};
 use junctions::{
-    GOES_ON_RAD, Junctions, Light, Order, Ring, Turn, before_corner_m_s, class_of, is_corner,
-    is_first, is_left, light_for, order,
+    GOES_ON_RAD, Junctions, Light, Order, Ring, Roadway, Turn, before_corner_m_s, class_of,
+    is_corner, is_first, is_left, light_for, order,
 };
 use lines::{Serves, Service as LineService};
 use near::Sorted;
@@ -1545,6 +1545,7 @@ impl Traffic {
         let mut lanes = Vec::new();
         let mut lights = Vec::new();
         let stops = stops_of(tile);
+        let streets = Roadway::of(tile);
         for (number, road) in tile.roads.iter().enumerate() {
             let Some(class) = class_of(road.kind) else {
                 continue;
@@ -1579,7 +1580,9 @@ impl Traffic {
                 if (forward || two_way)
                     && let Some(stop) = stops.get(&(number, forward))
                 {
-                    lights.extend(light_for(stop, &frame, &line, length_m, forward, width));
+                    lights.extend(light_for(
+                        stop, &frame, &line, length_m, forward, width, &streets,
+                    ));
                 }
             }
             let shortest_m = if road.round.is_some() {

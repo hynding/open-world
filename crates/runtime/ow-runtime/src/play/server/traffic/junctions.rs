@@ -91,6 +91,10 @@ const LIGHT_SIZE_M: Vec3 = Vec3::new(0.4, 5.6, 0.4);
 /// the stop line, in metres.
 const LIGHT_ASIDE_M: f64 = 0.8;
 const LIGHT_PAST_M: f64 = 1.0;
+/// How far back a light is moved at a time, in metres, and how many times at the most, where it
+/// would stand on another street.
+const LIGHT_BACK_STEP_M: f64 = 2.0;
+const LIGHT_BACK_STEPS: u32 = 7;
 /// How long before the cars have green again people on foot are told to set off no more, in
 /// seconds. A street 12 m wide takes about nine to cross.
 const WALK_ENDS_BEFORE_S: f64 = 10.0;
@@ -448,7 +452,63 @@ pub(crate) fn road_marks(tile: &BuiltTile) -> Vec<RoadMark> {
         .collect()
 }
 
-/// The light for cars coming to `stop` along `line`, if it has one.
+/// Where the streets of a tile are, to ask whether something would stand on one.
+pub(super) struct Roadway {
+    /// Each straight piece: its ends, as longitude and latitude in degrees, and half the width
+    /// of the road, in metres.
+    pieces: Vec<([(f64, f64); 2], f64)>,
+}
+
+impl Roadway {
+    pub(super) fn of(tile: &BuiltTile) -> Self {
+        let roads = tile.roads.iter();
+        let streets = roads.filter(|road| class_of(road.kind).is_some());
+        let pieces = streets.flat_map(|road| {
+            let half_m = f64::from(road.width_m) * 0.5;
+            let at =
+                |point: &ow_built::RoadPoint| (point.point.longitude_deg, point.point.latitude_deg);
+            let pairs = road.points.windows(2);
+            pairs.filter_map(move |pair| match pair {
+                [a, b] => Some(([at(a), at(b)], half_m)),
+                _ => None,
+            })
+        });
+        Self {
+            pieces: pieces.collect(),
+        }
+    }
+
+    /// Whether a place is on one of them.
+    fn has(&self, place: Geodetic) -> bool {
+        let (east, north) = (
+            place.longitude_rad.to_degrees(),
+            place.latitude_rad.to_degrees(),
+        );
+        let north_m = ow_geo::MEAN_RADIUS_M.to_radians();
+        let east_m = north_m * place.latitude_rad.cos();
+        self.pieces.iter().any(|([a, b], half_m)| {
+            let (beyond_east, beyond_north) = (half_m / east_m, half_m / north_m);
+            if east < a.0.min(b.0) - beyond_east
+                || east > a.0.max(b.0) + beyond_east
+                || north < a.1.min(b.1) - beyond_north
+                || north > a.1.max(b.1) + beyond_north
+            {
+                return false;
+            }
+            let metres = |at: &(f64, f64)| ((at.0 - east) * east_m, (at.1 - north) * north_m);
+            let (from, to) = (metres(a), metres(b));
+            let along = (to.0 - from.0, to.1 - from.1);
+            let square = (along.0 * along.0 + along.1 * along.1).max(1e-9);
+            let share = (-(from.0 * along.0 + from.1 * along.1) / square).clamp(0.0, 1.0);
+            let off = (from.0 + along.0 * share, from.1 + along.1 * share);
+            off.0 * off.0 + off.1 * off.1 < half_m * half_m
+        })
+    }
+}
+
+/// The light for cars coming to `stop` along `line`, if it has one. Where roads meet at a
+/// slant the place for it beside its own road may be in the middle of another: then it stands
+/// farther back, or on the left, and there is none where it could only stand on a street.
 pub(super) fn light_for(
     stop: &Stop,
     frame: &LocalFrame,
@@ -456,17 +516,26 @@ pub(super) fn light_for(
     length_m: f64,
     forward: bool,
     width_m: f64,
+    streets: &Roadway,
 ) -> Option<Light> {
     let Control::Lights(group) = stop.control else {
         return None;
     };
-    let left_m = (stop.back_m - LIGHT_PAST_M).clamp(0.0, length_m);
-    let along_m = if forward { length_m - left_m } else { left_m };
-    let ((east, north), heading) = place_on(line, along_m, forward, width_m * 0.5 + LIGHT_ASIDE_M)?;
+    let aside_m = width_m * 0.5 + LIGHT_ASIDE_M;
+    let (place, heading) = [aside_m, -aside_m].into_iter().find_map(|side_m| {
+        (0..=LIGHT_BACK_STEPS).find_map(|step| {
+            let back_m = stop.back_m - LIGHT_PAST_M + f64::from(step) * LIGHT_BACK_STEP_M;
+            let left_m = back_m.clamp(0.0, length_m);
+            let along_m = if forward { length_m - left_m } else { left_m };
+            let ((east, north), heading) = place_on(line, along_m, forward, side_m)?;
+            let place = Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north)));
+            (!streets.has(place)).then_some((place, heading))
+        })
+    })?;
     Some(Light {
         stop: *stop,
         group,
-        place: Geodetic::from_ecef(frame.to_world(DVec3::new(east, 0.0, -north))),
+        place,
         heading_rad: heading + PI,
         shown: None,
     })
@@ -1232,6 +1301,40 @@ mod tests {
             assert!(steps < 200, "{heading_rad}");
             turn.at_m = turn.length_m();
             assert!(turn.place().0.to_ecef().distance(to.to_ecef()) < 0.01);
+        }
+    }
+
+    #[test]
+    fn a_light_stands_beside_its_own_street_and_on_no_other() {
+        let stop = Stop {
+            junction: 77,
+            middle: DVec3::ZERO,
+            quarter: Quarter::at(Geodetic::new(0.0, 0.0, 0.0)),
+            control: Control::Lights(0),
+            back_m: 9.0,
+            ring: None,
+        };
+        let width_m = 10.0;
+        let frame = LocalFrame::at(place(0.0, 0.0));
+        let degrees = |(east_m, north_m): (f64, f64)| {
+            let at = place(east_m, north_m);
+            (at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees())
+        };
+        // One street comes up from the south; the other meets it square, or at a slant from
+        // where the light of the first would be.
+        let own = [(0.0, -60.0), (0.0, 0.0)];
+        for (other, as_usual) in [((60.0, 0.0), true), ((14.0, -28.0), false)] {
+            let pieces = [own, [(0.0, 0.0), other]];
+            let streets = Roadway {
+                pieces: pieces
+                    .map(|ends| (ends.map(degrees), width_m * 0.5))
+                    .to_vec(),
+            };
+            let light = light_for(&stop, &frame, &own, 60.0, true, width_m, &streets).unwrap();
+            assert!(!streets.has(light.place));
+            let usual = place(width_m * 0.5 + LIGHT_ASIDE_M, LIGHT_PAST_M - stop.back_m);
+            let moved_m = usual.to_ecef().distance(light.place.to_ecef());
+            assert_eq!(moved_m < 0.05, as_usual, "{moved_m} m");
         }
     }
 
