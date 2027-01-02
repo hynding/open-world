@@ -52,6 +52,7 @@ mod buskers;
 mod busy_world;
 mod cab;
 mod calls;
+mod calming;
 mod camp;
 mod car_fire;
 mod car_ramps;
@@ -139,6 +140,7 @@ mod kerb;
 mod kinds;
 mod knock;
 mod ladder;
+mod ladder_rescue;
 mod lamp;
 mod landmark;
 mod laps;
@@ -236,6 +238,7 @@ mod stands;
 mod station_bays;
 mod story_shops_together;
 mod street_life;
+mod street_race;
 mod street_trouble;
 mod strike;
 mod stuck;
@@ -306,6 +309,7 @@ pub use buskers::{BuskerReport, check_buskers};
 pub use busy_world::{BusyWorldReport, check_busy_world};
 pub use cab::{CabReport, check_cab};
 pub use calls::{CallsReport, check_calls};
+pub use calming::{CalmReport, check_calming};
 pub use camp::{CampReport, check_camp};
 pub use car_fire::{CarFireReport, check_car_fire};
 pub use car_ramps::{CarRampsReport, check_car_ramps};
@@ -397,6 +401,7 @@ pub use kerb::{KerbReport, check_kerb};
 pub use kinds::{KindDrive, KindsReport, check_car_kinds};
 pub use knock::{KnockReport, check_knock};
 pub use ladder::{LadderReport, check_ladder};
+pub use ladder_rescue::{LadderRescueReport, check_ladder_rescue};
 pub use lamp::{LampReport, check_lamp, check_lamp_shot, check_street_things, check_window_shot};
 pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, check_landmark};
 pub use laps::{LapReport, check_laps};
@@ -489,6 +494,7 @@ pub use stands::{StandsReport, check_stands};
 pub use station_bays::{StationBaysReport, check_station_bays};
 pub use story_shops_together::{StoryShopsTogetherReport, check_story_shops_together};
 pub use street_life::{StreetLifeReport, check_street_life};
+pub use street_race::{StreetRaceReport, check_street_race};
 pub use street_trouble::{StreetTroubleReport, check_street_trouble};
 pub use strike::{StrikeReport, check_strike};
 pub use stuck::{StuckReport, check_stuck};
@@ -859,6 +865,8 @@ pub(super) struct Coast {
     tower_north_m: Option<f64>,
     /// Whether that tower is a block of flats.
     tower_is_flats: bool,
+    /// How high it is, in metres.
+    tower_high_m: f32,
     /// How far north of the start the middle of a building that people walk into stands, in
     /// metres, and what it is.
     hall_north_m: Option<(f64, Hall)>,
@@ -1026,6 +1034,7 @@ impl Coast {
             wash_at_m: None,
             tower_north_m: None,
             tower_is_flats: false,
+            tower_high_m: TOWER_HIGH_M,
             hall_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
@@ -1846,7 +1855,7 @@ impl Coast {
                 corner(-TOWER_HALF_M, TOWER_HALF_M),
             ],
             base_m: coast_height_m(north_m - TOWER_HALF_M) as f32,
-            height_m: TOWER_HIGH_M,
+            height_m: self.tower_high_m,
             ..self.block(0.0, 0.0)
         }
     }
@@ -2083,9 +2092,12 @@ impl Coast {
                 }
                 things.buildings.push(tower);
                 let street = (0.0, north_m - TOWER_HALF_M - STREET_BEFORE_TOWER_M);
-                things
-                    .roads
-                    .push(self.street_like(street, 6.0, RoadKind::Residential));
+                // Where roads meet it stands by one of those.
+                if !self.crossroads {
+                    things
+                        .roads
+                        .push(self.street_like(street, 6.0, RoadKind::Residential));
+                }
             }
         }
         if let Some(north_m) = self.cabin_north_m {
