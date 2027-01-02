@@ -51,7 +51,8 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, Quarter, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, MeshPacker,
-    MeshSender, Relief, RenderError, RenderPort, Slabs, TextureData, TextureFormat, TextureHandle,
+    MeshSender, Relief, RenderError, RenderPort, Rooms, Slabs, TextureData, TextureFormat,
+    TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_props::Prop;
@@ -109,6 +110,15 @@ const WALL_RELIEF: Relief = Relief {
     level: ow_built::WALL_STANDS,
     moves_m: [22.0, 32.0],
     fades_m: [45.0, 70.0],
+    rooms: Some(Rooms {
+        cells: [
+            ow_built::PICTURE_CELLS[0] as f32,
+            ow_built::PICTURE_CELLS[1] as f32,
+        ],
+        deep_m: 4.2,
+        fades_m: [45.0, 75.0],
+        varies: 0.16,
+    }),
 };
 /// The share of the tier's tile memory the built layer may use; the terrain
 /// has its own full share.
@@ -124,9 +134,9 @@ const LIT_BOARD: [f32; 4] = [0.6, 0.58, 0.52, 1.0];
 /// How brightly a street lamp's glass shines, in candela per square metre,
 /// as red, green and blue: a warm white.
 const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
-/// How brightly the ground under a street lamp shines, in candela per
+/// How brightly the ground under a street lamp would shine if its light were not as thin as it is, in candela per
 /// square metre, as red, green and blue.
-const POOL_CD_M2: [f32; 3] = [2.6, 1.8, 0.95];
+const POOL_CD_M2: [f32; 3] = [9.0, 6.2, 3.2];
 /// How far above the top of its doorway a shop's name is shown, in metres: clear of its awning,
 /// which has the name on it too.
 const SIGN_ABOVE_DOOR_M: f64 = 1.5;
@@ -3224,6 +3234,9 @@ pub struct BuiltLayer {
     has_new_changes: bool,
     /// How often each tile has been made anew because the changes were others.
     renewals: BTreeMap<TileId, u32>,
+    /// Whether the lamps are lit after dark, and in which quarters they have no power.
+    shines: bool,
+    dark: BTreeSet<Quarter>,
 }
 
 impl BuiltLayer {
@@ -3246,6 +3259,8 @@ impl BuiltLayer {
             falling: Falling::default(),
             has_new_changes: false,
             renewals: BTreeMap::new(),
+            shines: false,
+            dark: BTreeSet::new(),
         }
     }
 
@@ -3708,6 +3723,8 @@ impl BuiltLayer {
         dark: &BTreeSet<Quarter>,
     ) {
         let mut changed = false;
+        self.shines = on;
+        self.dark.clone_from(dark);
         self.tiles.rework_content(|content| {
             changed = content.lit != on || content.dark != *dark;
             content.lit = on;
@@ -3795,6 +3812,11 @@ impl BuiltLayer {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(most);
         near.into_iter().map(|(_, at)| at).collect()
+    }
+
+    /// Whether the lamps of a quarter shine now.
+    pub(crate) fn shines_in(&self, quarter: Quarter) -> bool {
+        self.shines && !self.dark.contains(&quarter)
     }
 
     /// The fronts of the houses that are drawn.

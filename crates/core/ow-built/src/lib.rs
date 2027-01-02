@@ -82,6 +82,7 @@ mod roof_things;
 mod room;
 mod ruin;
 mod runoff;
+mod shine;
 mod shop_doors;
 mod shopfront;
 mod solar;
@@ -148,7 +149,8 @@ pub use entrance::{
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{
-    BARE_WALL_UV, FACADE_CELLS, FacadePictures, RELIEF_M, WALL_STANDS, facade_pictures,
+    BARE_WALL_UV, FACADE_CELLS, FacadePictures, PICTURE_CELLS, RELIEF_M, WALL_STANDS,
+    facade_pictures,
 };
 pub use fittings::{
     FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fitting_models,
@@ -223,6 +225,7 @@ pub use roof_things::{is_on_roof_of, roof_things};
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use runoff::runoff_mesh;
+pub use shine::{LampFront, shine_mesh};
 pub use shop_doors::shop_door_things;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use span::{BridgePart, bridge_parts};

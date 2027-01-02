@@ -24,6 +24,7 @@ use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan, is_paving_beside, is_street_on_foot};
 use crate::room::{ASIDE_M, DEEP_M};
 use crate::ruin::clear_ruins;
+use crate::shine::{LANTERN_M, LANTERN_SIZE_M, lantern_side};
 use crate::solar_tables::add_solar_tables;
 use crate::tile::{
     Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Purpose, Road, RoadKind, Roof,
@@ -106,6 +107,8 @@ const GARAGE_COLORS: [[u8; 3]; 3] = [[222, 218, 208], [196, 188, 176], [138, 112
 const FRAME_COLOR: [u8; 3] = [238, 236, 230];
 const DARK_FRAME_COLOR: [u8; 3] = [72, 72, 74];
 const GLASS_COLOR: [u8; 3] = [46, 58, 66];
+/// The glass of a lantern beside a door by day, as sRGB.
+const LANTERN_GLASS: [u8; 3] = [196, 190, 172];
 const STEP_COLOR: [u8; 3] = [168, 164, 156];
 
 /// A flat roof has machines on it from this area on, in square metres, one
@@ -1305,6 +1308,29 @@ impl Hung<'_> {
         Some(ground + if kind == Kind::Single { STEP_M } else { 0.0 })
     }
 
+    /// Adds the lantern beside a door whose foot is so high, if the wall has room: its glass,
+    /// dark, between a foot and a lid that are on the wall.
+    fn add_lantern(&self, mesh: &mut BuiltMesh, foot: f64) {
+        // The wall runs to the left of whoever looks out.
+        let left_m = self.wall.length_m - self.middle_m;
+        let Some(side) = lantern_side(self.middle_m, left_m) else {
+            return;
+        };
+        let (middle, up) = (self.middle_m - side * LANTERN_M.0, foot + LANTERN_M.1);
+        let (half, high) = (LANTERN_SIZE_M.0 / 2.0, LANTERN_SIZE_M.1 / 2.0);
+        let out = LANTERN_M.2 + half;
+        let metal = linear(DARK_FRAME_COLOR, 1.0);
+        let parts = [
+            (half, -high, high, out, linear(LANTERN_GLASS, 1.0)),
+            (half + 0.025, high, high + 0.05, out + 0.025, metal),
+            (half + 0.01, -high - 0.03, -high, out + 0.01, metal),
+        ];
+        for (half, low, high, out, color) in parts {
+            let place = (middle - half, middle + half, up + low, up + high);
+            self.block(mesh, place, out, true, color);
+        }
+    }
+
     fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3], open: Option<f64>) {
         let Some(foot) = self.foot_m(kind) else {
             return;
@@ -1383,19 +1409,22 @@ impl Hung<'_> {
             }
         }
         match kind {
-            Kind::Single if open => {}
-            Kind::Single => self.block(
-                mesh,
-                (
-                    start - STEP_ASIDE_M,
-                    end + STEP_ASIDE_M,
-                    foot - STEP_DEEP_M,
-                    foot,
-                ),
-                STEP_OUT_M,
-                false,
-                linear(STEP_COLOR, 1.0),
-            ),
+            Kind::Single if open => self.add_lantern(mesh, foot),
+            Kind::Single => {
+                self.add_lantern(mesh, foot);
+                self.block(
+                    mesh,
+                    (
+                        start - STEP_ASIDE_M,
+                        end + STEP_ASIDE_M,
+                        foot - STEP_DEEP_M,
+                        foot,
+                    ),
+                    STEP_OUT_M,
+                    false,
+                    linear(STEP_COLOR, 1.0),
+                )
+            }
             Kind::Double => self.block(
                 mesh,
                 (
@@ -1714,9 +1743,9 @@ pub(crate) mod tests {
         let plain = buildings_mesh(&tile);
         let looks = buildings_look_as(&tile, &|_| 0);
         let from = plain.positions.len();
-        // A frame and a door, a step of four faces, and a frame and four
-        // boards.
-        assert_eq!(looks.positions.len() - from, (2 + 4 + 5) * 4);
+        // A frame and a door, a step of four faces, a frame and four boards, and a lantern of
+        // three blocks of five faces.
+        assert_eq!(looks.positions.len() - from, (2 + 4 + 5 + 3 * 5) * 4);
         assert_eq!(looks.uvs.len(), looks.positions.len());
         // All of it is on the south side, and none of it looks back in.
         let site = Site::at(tile.buildings[0].footprint[0], 12.5);
