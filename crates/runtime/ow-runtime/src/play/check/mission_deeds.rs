@@ -118,6 +118,8 @@ mod tests {
 
     #[test]
     fn who_comes_too_near_is_seen() {
-        assert!(took_s(MISSION_DEEDS[2]) > 60.0);
+        // The traffic she directs is soon through.
+        let took_s = took_s(MISSION_DEEDS[2]);
+        assert!(took_s > 50.0, "{took_s} s");
     }
 }

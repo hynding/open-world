@@ -360,7 +360,7 @@ impl Journeys {
 
     /// How long it is to a place from the end of a lane, in milliseconds, if its driver stays in
     /// that lane.
-    fn from_end_ms(&self, times: &Times, key: LaneKey) -> Option<u32> {
+    fn left_from_end_ms(&self, times: &Times, key: LaneKey) -> Option<u32> {
         let onward = self.onward.get(self.number(key)? as usize)?;
         let ways = onward.iter().filter_map(|step| {
             let left_ms = time_from(times, step.to)?;
@@ -498,7 +498,7 @@ impl Traffic {
                 journey.goal != here
                     && times
                         .as_ref()
-                        .is_none_or(|times| journeys.from_end_ms(times, here).is_some())
+                        .is_none_or(|times| journeys.left_from_end_ms(times, here).is_some())
             })
         });
         if goes_on {
@@ -523,7 +523,7 @@ impl Traffic {
             }
             let left_ms = times
                 .as_ref()
-                .and_then(|times| journeys.from_end_ms(times, here));
+                .and_then(|times| journeys.left_from_end_ms(times, here));
             let Some(left_ms) = left_ms else {
                 continue;
             };
@@ -602,7 +602,7 @@ impl Traffic {
         let from_ms = |index: usize| {
             let number = (car.lane + index).checked_sub(lane.index)?;
             Some((
-                self.journeys.from_end_ms(times, (car.tile, number))?,
+                self.journeys.left_from_end_ms(times, (car.tile, number))?,
                 number,
             ))
         };
