@@ -40,6 +40,8 @@ const KEPT_TIMES: f64 = 1.5;
 const CHEST_M: f64 = 1.25;
 /// How far beside where somebody looks a thing may be that they take, in metres.
 const BESIDE_LOOK_M: f64 = 0.55;
+/// Who stands right at a shelf still looks at what is on it: from this far back, in metres.
+const STEPS_BACK_M: f64 = 0.45;
 /// Of two things as near to where somebody looks, the nearer: what a metre counts for.
 const FARTHER_COUNTS: f64 = 0.15;
 /// Who turns to the keeper at least so far means them and not a shelf, in radians.
@@ -271,6 +273,7 @@ impl PlayServer {
         let ahead = ow_character::heading_vector(player.looks_rad);
         let (up, level) = player.looks_up_rad.sin_cos();
         let looks = frame.direction_to_world(ahead * level + DVec3::Y * up);
+        let eyes = chest - frame.direction_to_world(ahead) * STEPS_BACK_M;
         let mut best: Option<(f64, Which)> = None;
         for (key, room) in &self.town.goods.rooms {
             let is_near = here.distance(room.door) < rules.near_m * KEPT_TIMES;
@@ -279,11 +282,11 @@ impl PlayServer {
             }
             for (number, stand) in room.stands.iter().enumerate() {
                 for (index, good) in stand.goods.iter().enumerate() {
-                    let way = good.at - chest;
-                    let away_m = way.length();
+                    let away_m = good.at.distance(chest);
                     if away_m > rules.reach_m {
                         continue;
                     }
+                    let way = good.at - eyes;
                     let along_m = way.dot(looks);
                     let beside_m = (way - looks * along_m).length();
                     let score = beside_m + away_m * FARTHER_COUNTS;
@@ -383,6 +386,8 @@ impl PlayServer {
         self.take_off_stand(place);
         self.town.goods.watch.taken += 1;
         self.noise.make(NoiseKind::BoxUp, at, 0.0);
+        let line = format!("a player took something off a shelf: {}", item.id);
+        context.ports.telemetry.log(Severity::Info, "play", &line);
         true
     }
 
