@@ -614,6 +614,11 @@ impl Lane {
         self.road == other.road && self.forward == other.forward && self.index != other.index
     }
 
+    /// Whether this is a lane of the same road that leads the other way.
+    fn leads_back_from(&self, other: &Self) -> bool {
+        self.road == other.road && self.forward != other.forward
+    }
+
     /// How far along the line a car entering the lane starts.
     fn entry_m(&self) -> f64 {
         if self.forward {
@@ -708,14 +713,17 @@ struct Merging {
     to: (TileId, usize),
     /// How far it has left on the lane it comes from, in metres.
     left_m: f64,
+    /// Whether it turns back at the end of the road.
+    turns_back: bool,
 }
 
 impl Merging {
-    /// Whether it goes into a lane before `car`, which comes to the same
-    /// one from the lane beside with `left_m` metres left to go.
-    fn goes_before(&self, car: &TrafficCar, left_m: f64) -> bool {
+    /// Whether it goes before `car`, which comes from the lane beside with
+    /// `left_m` metres left to go: into the same lane, or round at the end of
+    /// the road, where the ways of two that turn `back` side by side cross.
+    fn goes_before(&self, car: &TrafficCar, left_m: f64, back: bool) -> bool {
         self.id != car.id
-            && car.next == Some(self.to)
+            && (car.next == Some(self.to) || (back && self.turns_back))
             && (self.left_m < left_m || (self.left_m == left_m && self.id < car.id))
     }
 }
@@ -2213,9 +2221,19 @@ impl Traffic {
                     from,
                     to,
                     left_m,
+                    turns_back: self.turns_back(from, to),
                 })
             })
             .collect()
+    }
+
+    /// Whether the lane `to` leads back along the road that the lane `from` is of.
+    fn turns_back(&self, from: (TileId, usize), to: (TileId, usize)) -> bool {
+        let lane = |(tile, number): (TileId, usize)| self.lanes.get(&tile)?.get(number);
+        from.0 == to.0
+            && lane(from)
+                .zip(lane(to))
+                .is_some_and(|(from, to)| to.leads_back_from(from))
     }
 
     /// Drives every car for `dt` seconds. Cars stop for anything in
@@ -2967,7 +2985,9 @@ impl Traffic {
                 waits_to_turn = true;
                 nearer(there, false);
             }
-            // Of two lanes that go on into one, a car from each in turn.
+            // Of two lanes that go on into one, or round at the end of the road, a car from each
+            // in turn.
+            let turns_back = (car.next).is_some_and(|to| self.turns_back((car.tile, car.lane), to));
             let gives_way = turn.is_none()
                 && lane.of > 1
                 && lane.class != RoadClass::Motorway
@@ -2976,7 +2996,7 @@ impl Traffic {
                     let from = self.lanes.get(&other.from.0);
                     from.and_then(|list| list.get(other.from.1))
                         .is_some_and(|from| other.from.0 == car.tile && from.is_beside(lane))
-                        && other.goes_before(car, left_m)
+                        && other.goes_before(car, left_m, turns_back)
                 });
             if told == Order::Stop || gives_way {
                 nearer(
