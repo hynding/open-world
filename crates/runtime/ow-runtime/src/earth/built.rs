@@ -4480,6 +4480,14 @@ impl BuiltLayer {
         laid_at_m(self.roads_at(place), &Flat::around(place))
     }
 
+    /// How high the tread of outdoor steps is at a place, in metres above the ellipsoid, if there
+    /// is one no higher than `below_m`.
+    pub(crate) fn tread_m(&self, place: Geodetic, below_m: f64) -> Option<f64> {
+        let (longitude, latitude) = (place.longitude_rad, place.latitude_rad);
+        let at = GeoPoint::new(longitude.to_degrees(), latitude.to_degrees());
+        tread_height_m(self.roads_at(place), at, below_m)
+    }
+
     /// The roads of those tiles being drawn that have a road within an area,
     /// and perhaps some just outside it.
     pub fn roads_around(&self, area: GeoRect) -> impl Iterator<Item = &Road> {

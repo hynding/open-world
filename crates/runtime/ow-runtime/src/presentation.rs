@@ -1,14 +1,18 @@
 //! Turning snapshots into a drawn scene.
 
+mod boarding;
+
+use self::boarding::Boarding;
 use crate::beasts::{self, BeastPart, Motion};
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
 use crate::body::{Body, Fineness, Looks, Mount, People, Stuff};
 use crate::breaker_mesh::breaker_mesh;
 use crate::car_mesh::{self, DRIVER_M, driver_in, is_rubber};
 use crate::carried::{placed_on, torch_light};
+use crate::gait::{GroundAsked, GroundFound};
 use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
 use crate::helicopter_mesh::{hub, rotor_mesh};
-use crate::horse_mesh::{LegPart, horse_legs, horse_stride_m};
+use crate::horse_mesh::{HorsePart, horse_parts, horse_posed};
 use crate::machine_mesh::{self, machine_of, standing_part};
 use crate::primitives::figure_mesh_of;
 use crate::rigging_mesh::{self, Out, RigPart, rig_parts};
@@ -30,7 +34,7 @@ use ow_session::{
     Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Rigged, Snapshot,
     StandIn,
 };
-use ow_vehicles::{CarKind, boom_rad};
+use ow_vehicles::{CarKind, Held, boom_rad};
 use std::collections::{BTreeMap, HashMap};
 
 /// The number of divisions around a primitive sphere.
@@ -52,11 +56,6 @@ const WALKED_M: f64 = 1.5;
 const ROTOR_TURN_RAD: f64 = 0.7;
 /// The same for a heavy one, about 250 turns a minute.
 const HEAVY_ROTOR_TURN_RAD: f64 = 0.44;
-
-/// How long the gait of a horse takes to follow its speed, in seconds, and the fastest it
-/// is taken to go, in metres per second: what is further on has been put there.
-const STEADIES_S: f64 = 0.25;
-const FASTEST_HORSE_M_S: f32 = 20.0;
 
 /// From how far off the windows of a car are dark, in metres, and how much nearer it comes
 /// before it can be looked into again.
@@ -89,14 +88,13 @@ struct Drawn {
     appearance: Appearance,
     /// Whether it is a person under an umbrella.
     is_under_umbrella: bool,
+    /// Which of its parts is a door that somebody gets in or out through just now.
+    door: Option<usize>,
     /// The light it gives, if it is a torch.
     light: Option<LightHandle>,
     /// The parts of it that move by themselves, and where the renderer was last told
     /// they are: the rotor of a helicopter, the sail of a dinghy or the legs of a horse.
     parts: Vec<(InstanceHandle, Transform)>,
-    /// How many strides a horse has gone, and how fast it goes, in metres per second.
-    strides: f32,
-    speed_m_s: f32,
     /// How an animal other than a horse holds itself.
     motion: Motion,
     /// How far out the flaps and the wheels of an aeroplane are, if it is one.
@@ -152,8 +150,8 @@ enum Shape {
     Chessmen([u8; 32], [u8; 2]),
     /// What a screen shows, by its cells and the bits of its size.
     Screen([u8; ow_session::SCREEN_BYTES], [u32; 2]),
-    /// A part of the leg of a horse, by the bits of the colour of its coat.
-    Leg(LegPart, [u32; 4]),
+    /// A part of a horse, by the bits of the colour of its coat.
+    Horse(HorsePart, [u32; 4]),
     /// A part of another animal, by the bits of its colour.
     Beast(BeastPart, [u32; 4]),
     /// The windows of a car that can be looked into, by what tells its figure.
@@ -161,6 +159,12 @@ enum Shape {
         kind: StandIn,
         key: [u32; 8],
         dents: Dents,
+    },
+    /// A door of a car, by what tells its figure and which part of it that is.
+    Door {
+        key: [u32; 8],
+        dents: Dents,
+        part: usize,
     },
 }
 
@@ -268,6 +272,9 @@ fn leave_unpainted(mesh: &mut MeshData) {
     }
 }
 
+/// From how near it is seen that the feet of an animal are on the ground there, in metres.
+const HOOVES_NEAR_M: f64 = 40.0;
+
 impl Drawn {
     /// Sees whether it goes or stands, `since_s` seconds later.
     fn goes_on(&mut self, to: &Transform, since_s: f64) {
@@ -284,37 +291,24 @@ impl Drawn {
         self.went.1.is_some_and(|stood_s| stood_s < SITS_ON_S)
     }
 
+    /// Whether it is an animal that goes on four legs.
+    fn has_four_feet(&self) -> bool {
+        let Appearance::Figure { kind, size, .. } = self.appearance else {
+            return false;
+        };
+        kind == StandIn::Horse || beasts::is_four_legged(kind, size)
+    }
+
     /// Has it step on to where it is `since_s` seconds later, if it goes on legs.
     fn strides_on(&mut self, to: &Transform, since_s: f64, eye: Option<DVec3>) {
         if let Appearance::Figure {
             kind, size, color, ..
         } = self.appearance
-            && beasts::is_beast(kind)
+            && (beasts::is_beast(kind) || kind == StandIn::Horse)
         {
             let animal = (kind, size, color);
             self.motion.go(animal, (&self.transform, to), since_s, eye);
-            return;
         }
-        let is_horse = matches!(
-            self.appearance,
-            Appearance::Figure {
-                kind: StandIn::Horse,
-                ..
-            }
-        );
-        if !is_horse || since_s <= 0.0 {
-            return;
-        }
-        let went_m = self.transform.translation.distance(to.translation);
-        if went_m == 0.0 {
-            self.speed_m_s = 0.0;
-            return;
-        }
-        let speed_m_s = ((went_m / since_s) as f32).min(FASTEST_HORSE_M_S);
-        let share = (since_s / STEADIES_S).min(1.0) as f32;
-        self.speed_m_s += (speed_m_s - self.speed_m_s) * share;
-        let strides = went_m as f32 / horse_stride_m(self.speed_m_s);
-        self.strides = (self.strides + strides).rem_euclid(1.0);
     }
 }
 
@@ -333,6 +327,7 @@ pub struct Presenter {
     /// The people near enough to be drawn limb by limb.
     people: People,
     umbrellas: Umbrellas,
+    boarding: Boarding,
     /// How long it is since the scene was drawn before, in seconds.
     since_s: f64,
     /// Where the scene is looked at from.
@@ -435,6 +430,31 @@ impl Presenter {
         self.people.carry_on(escalators);
     }
 
+    /// The places where the ground has to be known for the feet that are drawn.
+    pub(crate) fn asks_ground(&self) -> Vec<GroundAsked> {
+        let mut all = Vec::new();
+        self.people.asks_ground(&mut all);
+        let Some(eye) = self.eye else {
+            return all;
+        };
+        for (id, drawn) in &self.drawn {
+            if drawn.has_four_feet() && drawn.transform.translation.distance(eye) < HOOVES_NEAR_M {
+                drawn.motion.paces.feet.asks(*id, 0.0, &mut all);
+            }
+        }
+        all
+    }
+
+    /// Takes in what the ground is like there.
+    pub(crate) fn found_ground(&mut self, all: &[GroundFound]) {
+        for found in all {
+            match self.drawn.get_mut(&found.asked.id) {
+                Some(drawn) => drawn.motion.paces.feet.found(found),
+                None => self.people.found_ground(found),
+            }
+        }
+    }
+
     /// The characters of mods that somebody looks like and that are to be made ready, by number.
     pub(crate) fn take_wanted_characters(&mut self) -> std::collections::BTreeSet<u8> {
         self.people.take_wanted()
@@ -533,6 +553,11 @@ impl Presenter {
                 let mut mesh = figure_mesh_of(kind, size, color, drop, of, dents);
                 car_mesh::take_panes(&mut mesh)
             }
+            (Shape::Door { key, dents, part }, _) => {
+                let [w, h, l, red, green, blue, opaque, drop] = key.map(f32::from_bits);
+                let car = (Vec3::new(w, h, l), [red, green, blue, opaque], drop);
+                boarding::door_mesh(car, dents, part)
+            }
             (Shape::Breaker(steps), _) => {
                 let [r, g, b] = steps.map(|step| f32::from(step) / WATER_STEPS);
                 breaker_mesh([r, g, b, 1.0])
@@ -546,7 +571,7 @@ impl Presenter {
             (Shape::Screen(cells, size), _) => {
                 crate::screen_mesh::screen_mesh(&cells, size.map(f32::from_bits))
             }
-            (Shape::Leg(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
+            (Shape::Horse(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Beast(part, coat), _) => part.mesh(coat.map(f32::from_bits)),
             (Shape::Machine(part, paint), _) => mesh_of(part.solid(paint.map(f32::from_bits))),
             (Shape::Rig(length), _) => rig_mesh(f32::from_bits(length)),
@@ -716,10 +741,16 @@ impl Presenter {
 
     /// Where to draw an entity. What someone holds or wears goes where
     /// they are, and nowhere while they are not drawn on their feet.
-    fn placed(entity: &ReplicatedEntity, size: Vec3, snapshot: &Snapshot) -> Option<Transform> {
+    fn placed(
+        &self,
+        entity: &ReplicatedEntity,
+        size: Vec3,
+        snapshot: &Snapshot,
+    ) -> Option<Transform> {
         if let Appearance::Carried { by, at, shape, .. } = &entity.appearance {
             let hangs = matches!(shape, PrimitiveShape::Prop(prop) if prop.hangs());
-            return placed_on(snapshot, *by, *at, (size, hangs));
+            let hand_off_m = |id| self.people.hand_off_m(id);
+            return placed_on(snapshot, *by, *at, (size, hangs), hand_off_m);
         }
         Some(Transform {
             scale: entity.transform.scale.mul_elements(size),
@@ -761,6 +792,9 @@ impl Presenter {
         else {
             return *placed;
         };
+        if kind == StandIn::Horse {
+            return on(placed, &horse_posed(size, &drawn.motion));
+        }
         if !beasts::is_beast(kind) {
             return *placed;
         }
@@ -806,6 +840,7 @@ impl Presenter {
         {
             let panes = Shape::Panes { kind, key, dents };
             return std::iter::once((panes, Transform::IDENTITY))
+                .chain(self.door_of(id, drawn))
                 .chain(self.driver_of(id, drawn))
                 .collect();
         }
@@ -816,8 +851,10 @@ impl Presenter {
         let rotor = Shape::Rotor(size.x.to_bits());
         let coat = color.map(f32::to_bits);
         if *kind == StandIn::Horse {
-            let legs = horse_legs(*size, drawn.strides, drawn.speed_m_s).into_iter();
-            return legs.map(|(leg, at)| (Shape::Leg(leg, coat), at)).collect();
+            let parts = horse_parts(*size, &drawn.motion).into_iter();
+            return parts
+                .map(|(part, at)| (Shape::Horse(part, coat), at))
+                .collect();
         }
         if beasts::is_beast(*kind) {
             let parts = beasts::beast_parts(*kind, *size, *color, &drawn.motion).into_iter();
@@ -872,6 +909,25 @@ impl Presenter {
         part.into_iter().collect()
     }
 
+    /// The door of a car that is drawn apart from it while somebody gets in or out.
+    fn door_of(&self, id: NetId, drawn: &Drawn) -> Option<(Shape, Transform)> {
+        let Shape::Figure { key, .. } = drawn.shape else {
+            return None;
+        };
+        let Appearance::Figure { dents, .. } = drawn.appearance else {
+            return None;
+        };
+        let door = Shape::Door {
+            key,
+            dents,
+            part: drawn.door?,
+        };
+        Some((
+            door,
+            self.boarding.swing_of(id).unwrap_or(Transform::IDENTITY),
+        ))
+    }
+
     /// How fine a car is drawn: whole if it can be looked into.
     fn fineness_of_car(&self, at: DVec3, was: Option<Fineness>) -> Fineness {
         let is_far = was.is_some_and(|was| was != Fineness::Whole);
@@ -896,7 +952,7 @@ impl Presenter {
         else {
             return None;
         };
-        if !drawn.is_driven() && self.umbrellas.own != Some(id) {
+        if self.boarding.is_entered(id) || !drawn.is_driven() && self.umbrellas.own != Some(id) {
             return None;
         }
         let number = id.0 % DRIVERS;
@@ -1003,6 +1059,31 @@ impl Presenter {
         material_of(&mut self.materials, how, glass, render)
     }
 
+    /// Where a rider is: on a horse they go up and down with it.
+    fn in_saddle(&self, entity: &ReplicatedEntity, mounts: &[Mounted]) -> Transform {
+        let rider = entity.transform;
+        let horse = mounted_on(entity, mounts).filter(|(kind, ..)| *kind == StandIn::Horse);
+        let Some((_, at, size, _, id)) = horse else {
+            return rider;
+        };
+        let Some(drawn) = self.drawn.get(id) else {
+            return rider;
+        };
+        let back = at.rotation.inverse();
+        let on_it = Transform {
+            translation: back
+                .rotate((rider.translation - at.translation).as_vec3())
+                .as_dvec3(),
+            rotation: back * rider.rotation,
+            ..Transform::IDENTITY
+        };
+        let posed = on(at, &horse_posed(*size, &drawn.motion));
+        Transform {
+            scale: rider.scale,
+            ..on(&posed, &on_it)
+        }
+    }
+
     /// Draws someone near limb by limb, and says whether it did.
     fn walks(
         &mut self,
@@ -1071,8 +1152,13 @@ impl Presenter {
                 .people
                 .is_near(id, entity.transform.translation, entity.guise) =>
             {
+                let rides = *kind == StandIn::Riding;
                 Body {
-                    at: entity.transform,
+                    at: if rides {
+                        self.in_saddle(entity, mounts)
+                    } else {
+                        entity.transform
+                    },
                     kind: *kind,
                     height_m: size.y,
                     drop_m: *ground_drop,
@@ -1093,12 +1179,23 @@ impl Presenter {
         if self.drawn.contains_key(&id) {
             self.remove(id, render)?;
         }
+        let body = self.boards(id, Some(body)).unwrap_or(body);
+        self.show_body(id, body, render)?;
+        Ok(true)
+    }
+
+    /// Draws somebody limb by limb.
+    fn show_body(
+        &mut self,
+        id: NetId,
+        body: Body,
+        render: &mut dyn RenderPort,
+    ) -> Result<(), RenderError> {
         let materials = &mut self.materials;
         let how = (self.is_ghostly, self.is_ghostly || self.is_plain);
         self.people.show(id, body, render, |stuff, render| {
             material_of(materials, how, stuff, render)
-        })?;
-        Ok(true)
+        })
     }
 
     fn remove(&mut self, id: NetId, render: &mut dyn RenderPort) -> Result<(), RenderError> {
@@ -1157,6 +1254,7 @@ impl Presenter {
             self.remove(id, render)?;
             self.umbrellas.seen.remove(&id);
         }
+        self.board(snapshot);
         // Whoever has something in their hand holds that arm still.
         let holders: BTreeMap<NetId, bool> = snapshot
             .entities
@@ -1173,6 +1271,12 @@ impl Presenter {
         let mounts: Vec<Mounted> = snapshot.entities.iter().filter_map(mounted).collect();
         for entity in &snapshot.entities {
             let holds = holders.get(&entity.id).copied();
+            if entity.appearance == Appearance::Hidden
+                && let Some(body) = self.boards(entity.id, None)
+            {
+                self.show_body(entity.id, body, render)?;
+                continue;
+            }
             let umbrella = self.umbrellas.over(entity, holds.is_some());
             if self.walks(entity, (holds, umbrella), &mounts, render)? {
                 continue;
@@ -1189,11 +1293,18 @@ impl Presenter {
                 _ => self.people.fineness(at, was),
             };
             let look = Self::look(entity, umbrella, fineness, snapshot);
-            let Some((shape, size, color)) = look else {
+            let Some((mut shape, size, color)) = look else {
                 self.remove(entity.id, render)?;
                 continue;
             };
-            let Some(transform) = Self::placed(entity, size, snapshot) else {
+            // A door that swings is drawn apart from its car.
+            let door = (self.boarding.door_of(entity.id))
+                .filter(|_| shape.fineness() == Fineness::Whole)
+                .map(|door| door.part);
+            if let (Some(part), Shape::Figure { dents, .. }) = (door, &mut shape) {
+                *dents = dents.with_parts(dents.parts().with(part, Held::Off));
+            }
+            let Some(transform) = self.placed(entity, size, snapshot) else {
                 self.remove(entity.id, render)?;
                 continue;
             };
@@ -1202,6 +1313,7 @@ impl Presenter {
                     || machine_mesh::is_same(&drawn.appearance, &entity.appearance))
                 && drawn.is_under_umbrella == umbrella
                 && drawn.shape.fineness() == shape.fineness()
+                && drawn.door == door
             {
                 // Most things stand still. A renderer told to move one, even
                 // to where it is, works out its place on screen afresh.
@@ -1250,10 +1362,9 @@ impl Presenter {
                     shape,
                     appearance: entity.appearance.clone(),
                     is_under_umbrella: umbrella,
+                    door,
                     light: None,
                     parts: Vec::new(),
-                    strides: 0.0,
-                    speed_m_s: 0.0,
                     motion: Motion::new(entity.id),
                     out,
                     joints: machine_of(entity).map(|(_, told)| machine_mesh::Drawn::at(told)),
@@ -1292,8 +1403,8 @@ fn on(placed: &Transform, there: &Transform) -> Transform {
 }
 
 /// What has two wheels or four hooves and someone may sit on: what it is, where it is, its size and
-/// how far it reaches below its origin, in metres.
-type Mounted = (StandIn, Transform, Vec3, f32);
+/// how far it reaches below its origin, in metres, and its number.
+type Mounted = (StandIn, Transform, Vec3, f32, NetId);
 
 /// An entity as something to sit on, if it is one.
 fn mounted(entity: &ReplicatedEntity) -> Option<Mounted> {
@@ -1303,9 +1414,16 @@ fn mounted(entity: &ReplicatedEntity) -> Option<Mounted> {
             size,
             ground_drop,
             ..
-        } => Some((*kind, entity.transform, *size, *ground_drop)),
+        } => Some((*kind, entity.transform, *size, *ground_drop, entity.id)),
         _ => None,
     }
+}
+
+/// What of `mounts` somebody sits on, if they ride.
+fn mounted_on<'a>(entity: &ReplicatedEntity, mounts: &'a [Mounted]) -> Option<&'a Mounted> {
+    mounts
+        .iter()
+        .find(|(kind, at, size, drop, _)| sits_on(&entity.transform, at, *kind, *size, *drop))
 }
 
 /// What someone sits on that they steer by its bars.
@@ -1313,24 +1431,21 @@ fn mount_of(entity: &ReplicatedEntity, kind: StandIn, mounts: &[Mounted]) -> Opt
     if kind != StandIn::Riding {
         return None;
     }
-    mounts
-        .iter()
-        .find(|(kind, at, size, drop)| sits_on(&entity.transform, at, *kind, *size, *drop))
-        .map(|(kind, _, size, _)| {
-            if *kind == StandIn::Horse {
-                Mount::Horse
-            } else if size.x >= MOTORCYCLE_FROM_M {
-                Mount::Motorcycle
-            } else if size.x < SKATEBOARD_BELOW_M && size.z < SKATES_BELOW_M {
-                Mount::Skates
-            } else if size.x < SKATEBOARD_BELOW_M {
-                Mount::Skateboard
-            } else if size.x < SCOOTER_BELOW_M {
-                Mount::Scooter
-            } else {
-                Mount::Bicycle
-            }
-        })
+    mounted_on(entity, mounts).map(|(kind, _, size, _, _)| {
+        if *kind == StandIn::Horse {
+            Mount::Horse
+        } else if size.x >= MOTORCYCLE_FROM_M {
+            Mount::Motorcycle
+        } else if size.x < SKATEBOARD_BELOW_M && size.z < SKATES_BELOW_M {
+            Mount::Skates
+        } else if size.x < SKATEBOARD_BELOW_M {
+            Mount::Skateboard
+        } else if size.x < SCOOTER_BELOW_M {
+            Mount::Scooter
+        } else {
+            Mount::Bicycle
+        }
+    })
 }
 
 /// What tells one material from another: the bits of its colour, and its finish.

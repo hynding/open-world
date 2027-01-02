@@ -92,12 +92,14 @@ fn on_figure(
 }
 
 /// Where to draw a thing that `by` has, at its real size: on their figure as
-/// the snapshot has it. `None` while they are not drawn on their feet.
+/// the snapshot has it. `hand_off_m` says how far their hand is from where that of somebody is
+/// who stands still, in metres as they face. `None` while they are not drawn on their feet.
 pub(crate) fn placed_on(
     snapshot: &Snapshot,
     by: NetId,
     at: CarriedAt,
     (thing, hangs): (Vec3, bool),
+    hand_off_m: impl Fn(NetId) -> Vec3,
 ) -> Option<Transform> {
     let index = snapshot
         .entities
@@ -114,7 +116,13 @@ pub(crate) fn placed_on(
         return None;
     };
     let (offset, turned) = on_figure(*kind, *size, at, (thing, hangs))?;
-    let offset = offset - Vec3::new(0.0, *ground_drop, 0.0);
+    let is_in_hand = matches!(at, CarriedAt::Hand | CarriedAt::Down | CarriedAt::Raised);
+    let moved = if is_in_hand {
+        hand_off_m(by)
+    } else {
+        Vec3::ZERO
+    };
+    let offset = offset + moved - Vec3::new(0.0, *ground_drop, 0.0);
     let rotation = holder.transform.rotation;
     Some(Transform {
         translation: holder.transform.translation + rotation.rotate(offset).as_dvec3(),
@@ -220,11 +228,24 @@ mod tests {
             dents: ow_session::Dents::NONE,
         });
         let hat = Vec3::new(0.34, 0.1, 0.34);
-        let placed = placed_on(&figure, NetId(4), CarriedAt::Head, (hat, false)).unwrap();
+        let placed = placed_on(&figure, NetId(4), CarriedAt::Head, (hat, false), |_| {
+            Vec3::ZERO
+        })
+        .unwrap();
         assert!((placed.translation.x - 10.0).abs() < 1e-6 && placed.translation.y > 1.7);
         assert_eq!(placed.scale, hat);
-        assert!(placed_on(&figure, NetId(5), CarriedAt::Head, (hat, false)).is_none());
+        assert!(
+            placed_on(&figure, NetId(5), CarriedAt::Head, (hat, false), |_| {
+                Vec3::ZERO
+            })
+            .is_none()
+        );
         let hidden = holder(Appearance::Hidden);
-        assert!(placed_on(&hidden, NetId(4), CarriedAt::Head, (hat, false)).is_none());
+        assert!(
+            placed_on(&hidden, NetId(4), CarriedAt::Head, (hat, false), |_| {
+                Vec3::ZERO
+            })
+            .is_none()
+        );
     }
 }

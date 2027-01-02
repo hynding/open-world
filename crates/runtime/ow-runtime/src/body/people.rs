@@ -1,6 +1,7 @@
 //! The people near enough to see walk, drawn limb by limb.
 
 use super::coarse::Fineness;
+use super::feet::{Steps, TOES_M, Went, is_afoot};
 use super::figure::{Figure, Fit};
 use super::form::eased;
 use super::hand::Fingers;
@@ -9,11 +10,12 @@ use super::manner::{Arms, Hands, Manner, Stance, waving};
 use super::mesh::{MADE_FOR_M, Part, built};
 use super::pose::{
     Frames, KAYAKS_M, Mount, PADDLES_M, PADDLES_RAD, PEDALS_TURN_M, Pose, SHIMMIES_M, STROKES_M,
-    stride_m,
+    hand_of, raised_hand_of, stride_m,
 };
 use super::worn::Costume;
+use crate::gait::{GroundAsked, GroundFound};
 use ow_built::Escalator;
-use ow_math::{DVec3, Transform, Vec3};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
     Finish, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
     RenderPort, TextureHandle,
@@ -33,6 +35,11 @@ const PEOPLE_AT_MOST: usize = 48;
 /// how quickly they change from one way of standing to another, per second.
 const SPEED_FOLLOWS_PER_S: f32 = 9.0;
 const SETTLES_PER_S: f32 = 7.0;
+/// The same of whoever sits down or stands up, or gets on something to ride.
+const SITS_PER_S: f32 = 1.45;
+/// How far off somebody was at most who goes to where they sit or stand now rather than being
+/// there at once, in metres.
+const GOES_THERE_M: (f64, f64) = (0.03, 2.2);
 /// Someone who is this much further on at the next frame has been put there,
 /// in metres.
 const PUT_THERE_M: f64 = 3.0;
@@ -169,6 +176,13 @@ struct Drawn {
     held: Pose,
     /// How far through a stride they are, in radians.
     turns_rad: f32,
+    /// Where they have put their feet, how far apart their shoulders and hips are, as shares of
+    /// most people's,
+    /// and whether they were on their feet when they last changed how they hold themselves.
+    steps: Steps,
+    shoulders: f32,
+    wide: f32,
+    was_afoot: bool,
     /// Whether they are telling somebody something, and how far through a gesture they are, in
     /// radians.
     tells: bool,
@@ -181,6 +195,10 @@ struct Drawn {
     stance: Stance,
     /// How quickly they change to how they hold themselves now, per second.
     settles_per_s: f32,
+    /// Where they were before they got on or off a seat, seen from where they are now, and
+    /// whether it is the knees that they do so with.
+    came_from: Option<Transform>,
+    bends: bool,
     /// How long they have stood, in seconds.
     stood_s: f32,
     /// Which way their head is turned, to the left and up, in radians.
@@ -258,6 +276,28 @@ impl People {
     /// metres per second.
     pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
         self.escalators = escalators;
+    }
+
+    /// How far the right hand of somebody is from where it is when they stand still, in metres as
+    /// they face: what is in it goes along.
+    pub(crate) fn hand_off_m(&self, id: NetId) -> Vec3 {
+        let drawn = self.drawn.get(&id);
+        drawn.map_or(Vec3::ZERO, Drawn::hand_off_m)
+    }
+
+    /// The places where the ground has to be known for the feet of everybody drawn limb by limb.
+    pub(crate) fn asks_ground(&self, all: &mut Vec<GroundAsked>) {
+        for (id, drawn) in &self.drawn {
+            let toes_m = TOES_M * size_of(&drawn.body);
+            drawn.steps.feet.asks(*id, toes_m, all);
+        }
+    }
+
+    /// Takes in what the ground is like at one of them.
+    pub(crate) fn found_ground(&mut self, found: &GroundFound) {
+        if let Some(drawn) = self.drawn.get_mut(&found.asked.id) {
+            drawn.steps.feet.found(found);
+        }
     }
 
     /// Who there is for somebody: whom they talk with, who stands before somebody who stands, and
@@ -345,6 +385,17 @@ impl People {
     /// How fine to draw somebody at a place in one piece who was drawn as fine as `was`.
     pub(crate) fn fineness(&self, at: DVec3, was: Option<Fineness>) -> Fineness {
         Fineness::seen(self.eye, at, was)
+    }
+
+    /// Somebody who is drawn limb by limb, as they were drawn last.
+    pub(crate) fn body_of(&self, id: NetId) -> Option<Body> {
+        self.drawn.get(&id).map(|drawn| drawn.body)
+    }
+
+    /// Where somebody is drawn, which is on the way to a seat while they sit down.
+    #[cfg(test)]
+    pub(crate) fn seen_at(&self, id: NetId) -> Option<Transform> {
+        self.drawn.get(&id).map(Drawn::seen_at)
     }
 
     /// How many are drawn limb by limb.
@@ -468,6 +519,11 @@ impl People {
         } else {
             looks
         };
+        let wide = if as_character {
+            (1.0, 1.0)
+        } else {
+            built(looks)
+        };
         let holds = |body: &Body| {
             (
                 plays(body),
@@ -510,12 +566,17 @@ impl People {
             (drawn.body.shirt, drawn.body.guise) = (body.shirt, body.guise);
             drawn.fineness = fineness;
             drawn.manner = Manner::of(id.0, &looks);
+            (drawn.shoulders, drawn.wide) = wide;
             self.drawn.insert(id, drawn);
         }
         let carried = self.carried_m_s(&body) * f64::from(dt);
         let character = self.characters.of(body.guise).filter(|_| as_character);
         if let Some(drawn) = self.drawn.get_mut(&id) {
             if drawn.goes(&body, (dt, seconds), carried, (company, stance)) {
+                let body = Body {
+                    at: drawn.seen_at(),
+                    ..body
+                };
                 let places = places(&body, looks, &drawn.pose, as_character);
                 for (part, (_, place)) in drawn.parts.iter().zip(places) {
                     render.set_instance_transform(*part, place)?;
@@ -547,6 +608,10 @@ impl People {
                 settled: 1.0,
                 // Nobody walks in step with whoever is beside them.
                 turns_rad: (id.0 % 7) as f32,
+                steps: Steps::default(),
+                shoulders: wide.0,
+                wide: wide.1,
+                was_afoot: false,
                 speed_m_s: 0.0,
                 sways_rad: (0.0, 0.0),
                 tells: false,
@@ -554,6 +619,8 @@ impl People {
                 manner,
                 stance: Stance::PLAIN,
                 settles_per_s: SETTLES_PER_S,
+                came_from: None,
+                bends: false,
                 stood_s: 0.0,
                 face_rad: (0.0, 0.0),
                 breath_rad: (id.0 % 5) as f32,
@@ -942,6 +1009,68 @@ impl Drawn {
         pose
     }
 
+    /// Where they are drawn: on the way to where they are, if they get on or off a seat.
+    fn seen_at(&self) -> Transform {
+        let Some(from) = self.came_from else {
+            return self.body.at;
+        };
+        let left = 1.0 - eased(self.settled);
+        let at = self.body.at;
+        let off = (from.translation * f64::from(left)).as_vec3();
+        Transform {
+            translation: at.translation + at.rotation.rotate(off).as_dvec3(),
+            rotation: at.rotation * Quat::IDENTITY.slerp(from.rotation, left),
+            ..at
+        }
+    }
+
+    /// How far the right hand is from where that of somebody is who stands still, in metres as
+    /// they face.
+    fn hand_off_m(&self) -> Vec3 {
+        let (kind, height_m) = (self.body.kind, self.body.height_m);
+        let still = if self.body.raises || self.body.umbrella {
+            raised_hand_of(height_m)
+        } else {
+            hand_of(kind, height_m)
+        };
+        Frames::built(&self.pose, (self.shoulders, self.wide)).hand() * size_of(&self.body) - still
+    }
+
+    /// How long a stride of theirs is now, in metres.
+    fn strides_m(&self, body: &Body) -> f32 {
+        let size = size_of(body);
+        let short = if is_afoot(body.kind) {
+            self.steps.shortens()
+        } else {
+            1.0
+        };
+        stride_m(self.speed_m_s / size) * self.manner.long * size * short
+    }
+
+    /// The same pose with their feet on the ground where they put them.
+    fn steps_on(&mut self, body: &Body, pose: Pose, went: DVec3, carried: DVec3, dt: f32) -> Pose {
+        if went.length() >= PUT_THERE_M {
+            self.steps.lift();
+        }
+        let still = standing(body, (0.0, 0.0), &self.manner, self.stance);
+        let size = size_of(body);
+        let went = Went {
+            at: stands_at(body).translation,
+            rotation: body.at.rotation.normalize(),
+            walked_m: if went.length() < PUT_THERE_M {
+                went - carried
+            } else {
+                DVec3::ZERO
+            },
+            carried_m: carried,
+            dt,
+            size,
+            wide: self.wide,
+            stride_m: self.strides_m(body),
+        };
+        self.steps.go(pose, &still, &went, &mut self.turns_rad)
+    }
+
     /// Moves them on to where they are now, `dt` seconds later at a time in seconds, and says
     /// whether anything of them moved. `carried` is how far what they stand on took them
     /// meanwhile, in metres.
@@ -978,10 +1107,15 @@ impl Drawn {
             } else if body.kind == StandIn::Riding {
                 PEDALS_TURN_M
             } else {
-                let size = size_of(body);
-                stride_m(self.speed_m_s / size) * self.manner.long * size
+                self.strides_m(body)
             };
-            let mut turns = along_m / stride * TAU;
+            // Feet step on whichever way their owner goes.
+            let on_m = if is_afoot(body.kind) {
+                along_m.abs()
+            } else {
+                along_m
+            };
+            let mut turns = on_m / stride * TAU;
             if matches!(body.kind, StandIn::Paddling | StandIn::Kayaking) {
                 // Turning a board takes strokes as well.
                 let faced = body.at.rotation.rotate(-Vec3::Z);
@@ -1033,9 +1167,31 @@ impl Drawn {
         } else {
             self.stood_s = 0.0;
         }
+        if body.kind != self.body.kind {
+            let is_sat = |kind| matches!(kind, StandIn::Sitting | StandIn::Riding);
+            self.bends = is_sat(body.kind) != is_sat(self.body.kind)
+                && [body.kind, self.body.kind]
+                    .iter()
+                    .all(|kind| is_sat(*kind) || *kind == StandIn::Person);
+            // Nobody is on a seat all at once.
+            let (least_m, most_m) = GOES_THERE_M;
+            self.came_from = (self.bends && (least_m..most_m).contains(&went_m)).then(|| {
+                let back = body.at.rotation.inverse();
+                let was = self.seen_at();
+                Transform {
+                    translation: back
+                        .rotate((was.translation - body.at.translation).as_vec3())
+                        .as_dvec3(),
+                    rotation: back * was.rotation,
+                    ..Transform::IDENTITY
+                }
+            });
+        }
         if changes || shifts || tells != self.tells {
             let is_quick = changes || !shifts;
-            self.settles_per_s = if is_quick {
+            self.settles_per_s = if body.kind != self.body.kind && self.bends {
+                SITS_PER_S
+            } else if is_quick {
                 SETTLES_PER_S
             } else {
                 SHIFTS_PER_S
@@ -1045,6 +1201,7 @@ impl Drawn {
             self.left = self.held;
             // Whoever has rolled over is the right way up again.
             self.left.tips_rad = ow_math::wrap_angle(f64::from(self.left.tips_rad)) as f32;
+            self.was_afoot = is_afoot(self.body.kind);
             self.settled = 0.0;
         }
         self.settled = (self.settled + self.settles_per_s * dt).min(1.0);
@@ -1060,15 +1217,32 @@ impl Drawn {
         if tells {
             wanted = wanted.telling(self.told_rad);
         }
-        let pose = if self.settled < 1.0 {
-            self.left.toward(&wanted, eased(self.settled))
+        if is_afoot(body.kind) {
+            wanted = self.steps_on(body, wanted, went, carried, dt);
         } else {
+            self.steps.lift();
+        }
+        let pose = if self.settled < 1.0 {
+            let left = if self.was_afoot && is_afoot(body.kind) {
+                // Their feet go on from where they are.
+                self.left.with_legs_of(&wanted)
+            } else {
+                self.left
+            };
+            if self.bends {
+                left.bending_to(&wanted, eased(self.settled), self.wide)
+            } else {
+                left.toward(&wanted, eased(self.settled))
+            }
+        } else {
+            (self.came_from, self.bends) = (None, false);
             wanted
         };
         // What the face and the hands do beside goes on through a change.
         self.held = pose;
         let pose = self.alive(pose, seconds);
         let moved = body.at != self.body.at
+            || self.came_from.is_some()
             || body.height_m != self.body.height_m
             || pose.apart_rad(&self.pose) > STILL_RAD;
         self.body = *body;
@@ -1078,6 +1252,9 @@ impl Drawn {
         moved
     }
 }
+
+#[cfg(test)]
+mod afoot;
 
 #[cfg(test)]
 mod tests {

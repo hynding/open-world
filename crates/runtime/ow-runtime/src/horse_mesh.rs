@@ -1,7 +1,7 @@
 //! Horses, drawn from smooth tubes: a body with a saddle on it, and four legs of two
 //! parts each that step as fast as the horse goes.
 
-use crate::beasts::{Stride, Way, set_down};
+use crate::beasts::{Motion, Stride, Way, hangs, leaps};
 use crate::primitives::{push_box, shade};
 use crate::tube::{self, Ring, Tube};
 use ow_math::{Quat, Transform, Vec3};
@@ -68,9 +68,9 @@ const TAIL: [Ring; 6] = [
     (0.5, 0.98, 0.015, 0.015),
 ];
 
-/// A part of a leg, which hangs from its joint.
+/// A part that moves by itself, hanging from its joint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum LegPart {
+pub(crate) enum HorsePart {
     /// A foreleg from the shoulder to the knee.
     Foreleg,
     /// A foreleg from the knee to the hoof.
@@ -79,6 +79,9 @@ pub(crate) enum LegPart {
     HindLeg,
     /// A hind leg from the hock to the hoof.
     HindCannon,
+    /// The neck with the head, the mane and the bridle on it.
+    Neck,
+    Tail,
 }
 
 /// Where the forelegs and the hind legs hang on the trunk: how high, how far behind the
@@ -89,7 +92,27 @@ const HIP_M: Vec3 = Vec3::new(0.15, 1.16, 0.6);
 const KNEE_M: Vec3 = Vec3::new(0.0, -0.57, 0.0);
 const HOCK_M: Vec3 = Vec3::new(0.0, -0.62, 0.12);
 
-impl LegPart {
+/// Where the neck and the tail turn, in metres.
+const NECK_AT_M: Vec3 = Vec3::new(0.0, 1.36, -0.36);
+const TAIL_AT_M: Vec3 = Vec3::new(0.0, 1.34, 0.82);
+
+/// A horse that goes slower than this hardly moves but its legs, in metres per second.
+const MOVES_FROM_M_S: f32 = 0.8;
+/// How far its body goes up and down with each step at a walk, a trot and a gallop, in metres.
+const BOBS_M: [f32; 3] = [0.012, 0.035, 0.0];
+/// How far a gallop takes it up and down, in metres, and how far its nose goes up and down, in
+/// radians.
+const GALLOPS: (f32, f32) = (0.12, 0.07);
+/// How far its head nods with each step at each, how far down and out the neck is carried, and
+/// how far the tail is, in radians.
+const NODS_RAD: [f32; 3] = [0.055, 0.015, 0.13];
+const STRETCHES_RAD: [f32; 3] = [0.06, 0.02, 0.26];
+const TAIL_RAD: [f32; 3] = [0.05, 0.2, 0.75];
+/// How far its neck goes up and down as it stands and breathes, and its tail from side to side.
+const BREATHES_RAD: f32 = 0.018;
+const SWISHES_RAD: f32 = 0.22;
+
+impl HorsePart {
     /// The part, hanging down from its joint at the origin, on a horse with this coat.
     pub(crate) fn mesh(self, coat: [f32; 4]) -> MeshData {
         let mut mesh = MeshData::default();
@@ -119,6 +142,14 @@ impl LegPart {
                 ],
                 coat,
             ),
+            Self::Neck => {
+                push_neck(&mut mesh, coat);
+                hang(&mut mesh, NECK_AT_M);
+            }
+            Self::Tail => {
+                push_tube(&mut mesh, &TAIL, shade(coat, 0.3));
+                hang(&mut mesh, TAIL_AT_M);
+            }
             Self::ForeCannon | Self::HindCannon => {
                 let long_m = self.reach_m();
                 push_tube(
@@ -155,6 +186,13 @@ impl LegPart {
     }
 }
 
+/// Moves a part so that its joint is at the origin.
+fn hang(mesh: &mut MeshData, from: Vec3) {
+    for [x, y, z] in &mut mesh.positions {
+        (*x, *y, *z) = (*x - from.x, *y - from.y, *z - from.z);
+    }
+}
+
 /// Whether each leg is a hind one, and which side it is on.
 const LEGS: [(bool, f32); 4] = [(true, -1.0), (false, -1.0), (true, 1.0), (false, 1.0)];
 
@@ -168,55 +206,100 @@ pub(crate) fn horse_stride_m(speed_m_s: f32) -> f32 {
     stride(speed_m_s).long_m
 }
 
-/// Where the parts of the legs of a horse of `size` are, from the ground under its
-/// middle, `strides` into its way at `speed_m_s`.
-pub(crate) fn horse_legs(size: Vec3, strides: f32, speed_m_s: f32) -> [(LegPart, Transform); 8] {
-    let stride = stride(speed_m_s);
-    let scale = Vec3::new(
+fn scale_of(size: Vec3) -> Vec3 {
+    Vec3::new(
         size.x / MADE_AT_M.x,
         size.y / MADE_AT_M.y,
         size.z / MADE_AT_M.z,
-    );
-    let mut legs = [(LegPart::Foreleg, Transform::IDENTITY); 8];
-    let steps = LEGS.into_iter().zip(set_down(Way::Gallops));
-    for (((is_hind, side), set_down), parts) in steps.zip(legs.chunks_mut(2)) {
-        let turn = (strides - stride.at(set_down)) * TAU;
-        // Forward when it is set down, and coming forward again in the second half.
-        let swung_rad = stride.swing_rad * turn.cos();
-        let bent_rad = stride.bend_rad * (-turn.sin()).max(0.0);
-        let (joint, down, upper, lower) = if is_hind {
-            (HIP_M, HOCK_M, LegPart::HindLeg, LegPart::HindCannon)
+    )
+}
+
+/// How long the legs of a horse of `size` are, and where its feet are as it stands, from the
+/// ground under its middle: the hind and the fore one of the left side, then those of the right,
+/// in metres.
+pub(crate) fn horse_feet(size: Vec3) -> (f32, [Vec3; 4]) {
+    let scale = scale_of(size);
+    let homes = LEGS.map(|(is_hind, side)| {
+        let (joint, bend) = if is_hind {
+            (HIP_M, HOCK_M)
         } else {
-            (SHOULDER_M, KNEE_M, LegPart::Foreleg, LegPart::ForeCannon)
+            (SHOULDER_M, KNEE_M)
+        };
+        Vec3::new(joint.x * side, 0.0, joint.z + bend.z).mul_elements(scale)
+    });
+    (HIP_M.y * scale.y, homes)
+}
+
+/// Where the whole of a horse is, from where it is said to be: over its feet, up and down with
+/// its steps, and its nose up and down in a gallop.
+pub(crate) fn horse_posed(size: Vec3, motion: &Motion) -> Transform {
+    let stride = stride(motion.speed_m_s);
+    let (leg_m, _) = horse_feet(size);
+    let moves = (motion.speed_m_s / MOVES_FROM_M_S).min(1.0);
+    let (leaps, tips) = leaps(Way::Gallops, motion.strides);
+    let bobs = (motion.strides * 2.0 * TAU).cos() * stride.at(BOBS_M);
+    let up_m = (leaps - 0.5) * GALLOPS.0 * stride.gallops + bobs * moves;
+    let lower_m = motion.paces.lowers_m(Way::Gallops, &stride, leg_m);
+    let tips_rad = tips * GALLOPS.1 * stride.gallops;
+    motion.paces.rides(up_m - lower_m, tips_rad)
+}
+
+/// Where the parts of a horse of `size` are that move by themselves, on its body.
+pub(crate) fn horse_parts(size: Vec3, motion: &Motion) -> [(HorsePart, Transform); 10] {
+    let stride = stride(motion.speed_m_s);
+    let scale = scale_of(size);
+    let placed = |at: Vec3, rotation: Quat| Transform {
+        translation: at.mul_elements(scale).as_dvec3(),
+        rotation,
+        scale,
+    };
+    let moves = (motion.speed_m_s / MOVES_FROM_M_S).min(1.0);
+    // The head goes down with each step of a walk, hardly at a trot, and with the body at a
+    // gallop.
+    let walks = (motion.strides * 2.0 * TAU).cos() * moves * stride.at(NODS_RAD);
+    let gallops = leaps(Way::Gallops, motion.strides).1 * stride.gallops * NODS_RAD[2];
+    let nods = walks * (1.0 - stride.gallops) - gallops + BREATHES_RAD * motion.wave(0.21);
+    // It carries its neck lower and further out the faster it goes.
+    let neck = Quat::from_rotation_x(nods - stride.at(STRETCHES_RAD) * moves);
+    let swishes = Quat::from_rotation_y(SWISHES_RAD * motion.wave(0.31).powi(3))
+        * Quat::from_rotation_z(SWISHES_RAD * 0.5 * (motion.strides * TAU).sin() * moves);
+    let tail = swishes * Quat::from_rotation_x(-stride.at(TAIL_RAD) * moves);
+    let mut parts = [(HorsePart::Foreleg, Transform::IDENTITY); 10];
+    parts[8] = (HorsePart::Neck, placed(NECK_AT_M, neck));
+    parts[9] = (HorsePart::Tail, placed(TAIL_AT_M, tail));
+    let rides = horse_posed(size, motion);
+    let (leg_m, homes) = horse_feet(size);
+    for ((index, (is_hind, side)), parts) in LEGS.into_iter().enumerate().zip(parts.chunks_mut(2)) {
+        let (joint, down, upper, lower) = if is_hind {
+            (HIP_M, HOCK_M, HorsePart::HindLeg, HorsePart::HindCannon)
+        } else {
+            (
+                SHOULDER_M,
+                KNEE_M,
+                HorsePart::Foreleg,
+                HorsePart::ForeCannon,
+            )
         };
         let joint = Vec3::new(joint.x * side, joint.y, joint.z);
-        // A turn about X takes what hangs down towards -Z, which is ahead.
-        let upper_turned = Quat::from_rotation_x(swung_rad + bent_rad * 0.4);
-        let lower_turned = Quat::from_rotation_x(swung_rad - bent_rad * 0.8);
+        let sole = motion.paces.sole(index, &rides, leg_m, &stride, 0.0);
+        let sole = sole.unwrap_or(homes[index]);
+        let sole = Vec3::new(sole.x / scale.x, sole.y / scale.y, sole.z / scale.z);
+        let lower_m = joint.y + down.y;
+        let (upper_turned, lower_turned) = hangs(sole - joint, (-down.y, down.z), lower_m, is_hind);
         let knee = joint + upper_turned.rotate(down);
-        let placed = |at: Vec3, rotation: Quat| Transform {
-            translation: at.mul_elements(scale).as_dvec3(),
-            rotation,
-            scale,
-        };
         if let [first, second] = parts {
             *first = (upper, placed(joint, upper_turned));
             *second = (lower, placed(knee, lower_turned));
         }
     }
-    legs
+    parts
 }
 
-/// Adds the body of a horse of `size` that stands on the ground at `floor`, with its
-/// saddle and bridle and without its legs.
-pub(crate) fn push_horse(mesh: &mut MeshData, size: Vec3, floor: f32, coat: [f32; 4]) {
-    let from = mesh.positions.len();
-    let dark = shade(coat, 0.3);
-    push_tube(mesh, &TRUNK, coat);
+/// Adds the neck and the head, with the bridle, at the size they are made at.
+fn push_neck(mesh: &mut MeshData, coat: [f32; 4]) {
     push_tube(mesh, &NECK, coat);
     push_tube(mesh, &HEAD, coat);
-    push_tube(mesh, &MANE, dark);
-    push_tube(mesh, &TAIL, dark);
+    push_tube(mesh, &MANE, shade(coat, 0.3));
     for side in [-1.0, 1.0] {
         // Ears, eyes and nostrils.
         push_tube(
@@ -245,7 +328,7 @@ pub(crate) fn push_horse(mesh: &mut MeshData, size: Vec3, floor: f32, coat: [f32
             Vec3::new(0.03, 0.03, 0.02),
             EYE,
         );
-        // The cheek strap, a rein to the withers and a stirrup on its leather.
+        // The cheek strap, and a rein to the withers.
         push_box(
             mesh,
             Vec3::new(side * 0.098, 1.79, -1.06),
@@ -257,6 +340,22 @@ pub(crate) fn push_horse(mesh: &mut MeshData, size: Vec3, floor: f32, coat: [f32
             Vec3::new(side * 0.075, 1.62, -1.15),
             Vec3::new(side * 0.13, 1.62, -0.33),
         );
+    }
+    // The noseband.
+    push_tube(
+        mesh,
+        &[(1.7, -1.135, 0.082, 0.1), (1.67, -1.15, 0.078, 0.094)],
+        LEATHER,
+    );
+}
+
+/// Adds the body of a horse of `size` that stands on the ground at `floor`, with its
+/// saddle and without what moves by itself.
+pub(crate) fn push_horse(mesh: &mut MeshData, size: Vec3, floor: f32, coat: [f32; 4]) {
+    let from = mesh.positions.len();
+    push_tube(mesh, &TRUNK, coat);
+    for side in [-1.0, 1.0] {
+        // A stirrup on its leather.
         push_strap(
             mesh,
             Vec3::new(side * 0.29, 1.4, -0.04),
@@ -269,12 +368,7 @@ pub(crate) fn push_horse(mesh: &mut MeshData, size: Vec3, floor: f32, coat: [f32
             LEATHER,
         );
     }
-    // The noseband, the cloth, and the saddle: low in the middle, with a horn before.
-    push_tube(
-        mesh,
-        &[(1.7, -1.135, 0.082, 0.1), (1.67, -1.15, 0.078, 0.094)],
-        LEATHER,
-    );
+    // The cloth, and the saddle: low in the middle, with a horn before.
     push_tube(
         mesh,
         &[
@@ -298,16 +392,12 @@ pub(crate) fn push_horse(mesh: &mut MeshData, size: Vec3, floor: f32, coat: [f32
     );
     push_box(
         mesh,
-        Vec3::new(0.0, 1.66, -0.24),
+        Vec3::new(0.0, 1.59, -0.18),
         Vec3::new(0.05, 0.12, 0.05),
         LEATHER,
     );
     // Stretched to its size, and set on the ground.
-    let scale = Vec3::new(
-        size.x / MADE_AT_M.x,
-        size.y / MADE_AT_M.y,
-        size.z / MADE_AT_M.z,
-    );
+    let scale = scale_of(size);
     for [x, y, z] in &mut mesh.positions[from..] {
         (*x, *y, *z) = (*x * scale.x, *y * scale.y + floor, *z * scale.z);
     }
@@ -355,6 +445,8 @@ fn push_tube(mesh: &mut MeshData, rings: &[Ring], color: [f32; 4]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::beasts::steps_along;
+    use ow_session::{NetId, StandIn};
 
     /// Checks that the triangles of a mesh face the way its normals do.
     fn faces_out(mesh: &MeshData) {
@@ -379,49 +471,45 @@ mod tests {
         let mut body = MeshData::default();
         push_horse(&mut body, MADE_AT_M, 0.0, [0.3, 0.2, 0.1, 1.0]);
         faces_out(&body);
-        let top = body.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
-        let ahead = body.positions.iter().map(|at| -at[2]).fold(0.0, f32::max);
+        let neck = HorsePart::Neck.mesh([0.3, 0.2, 0.1, 1.0]);
+        let neck = neck.positions.iter();
+        let neck: Vec<Vec3> = neck.map(|at| Vec3::from_array(*at) + NECK_AT_M).collect();
+        let top = neck.iter().map(|at| at.y).fold(0.0, f32::max);
+        let ahead = neck.iter().map(|at| -at.z).fold(0.0, f32::max);
         assert!((top - 2.15).abs() < 0.05, "{top} m high");
         assert!((ahead - 1.25).abs() < 0.05, "{ahead} m ahead");
         for part in [
-            LegPart::Foreleg,
-            LegPart::ForeCannon,
-            LegPart::HindLeg,
-            LegPart::HindCannon,
+            HorsePart::Foreleg,
+            HorsePart::ForeCannon,
+            HorsePart::HindLeg,
+            HorsePart::HindCannon,
+            HorsePart::Neck,
+            HorsePart::Tail,
         ] {
             faces_out(&part.mesh([0.3, 0.2, 0.1, 1.0]));
         }
     }
 
-    /// Where the hooves are, from the ground under the horse.
-    fn hooves(strides: f32, speed_m_s: f32) -> Vec<Vec3> {
-        horse_legs(MADE_AT_M, strides, speed_m_s)
-            .iter()
-            .filter(|(part, _)| matches!(part, LegPart::ForeCannon | LegPart::HindCannon))
-            .map(|(part, at)| {
-                at.translation.as_vec3() + at.rotation.rotate(Vec3::Y * -part.reach_m())
-            })
-            .collect()
-    }
-
     #[test]
     fn it_stands_on_four_hooves_and_steps_with_them_at_every_gait() {
-        for hoof in hooves(0.3, 0.0) {
+        let hooves = |motion: &Motion| {
+            let parts = horse_parts(MADE_AT_M, motion);
+            let hoof = |index: usize| {
+                let (part, at) = parts[index];
+                at.translation.as_vec3() + at.rotation.rotate(Vec3::Y * -part.reach_m())
+            };
+            let body = horse_posed(MADE_AT_M, motion);
+            ([hoof(1), hoof(3), hoof(5), hoof(7)], body)
+        };
+        for hoof in hooves(&Motion::new(NetId(1))).0 {
             assert!(hoof.y.abs() < 0.01, "{hoof:?}");
         }
-        for speed_m_s in [1.7, 3.9, 13.0] {
-            let mut swings_m = [0.0_f32; 4];
-            for step in 0..40 {
-                let now = hooves(step as f32 / 40.0, speed_m_s);
-                let next = hooves(step as f32 / 40.0 + 0.01, speed_m_s);
-                for ((now, next), swings_m) in now.iter().zip(&next).zip(&mut swings_m) {
-                    assert!((-0.02..0.8).contains(&now.y), "{now:?} at {speed_m_s}");
-                    *swings_m = swings_m.max(now.z.abs());
-                    // What goes forward is off the ground.
-                    assert!(next.z > now.z - 0.004 || now.y > 0.01, "{now:?} {next:?}");
-                }
-            }
-            assert!(swings_m.iter().all(|far_m| *far_m > 0.6), "{swings_m:?}");
+        for speed_m_s in [1.5, 3.9, 11.0] {
+            let horse = (StandIn::Horse, MADE_AT_M);
+            let (low_m, high_m, slid) = steps_along(horse, speed_m_s, hooves);
+            assert!(low_m > -0.03 && high_m < 0.8, "{low_m} to {high_m} m");
+            assert!(high_m > 0.05, "{high_m} at {speed_m_s}");
+            assert!(slid < 0.06, "it slides {slid} of its way at {speed_m_s}");
         }
     }
 

@@ -2,7 +2,10 @@
 
 use super::birds::Sort;
 use super::builds;
+use super::paces::{Goes, Paces};
 use super::swimmers::{Body, Swimmer};
+use super::{Stride, Way};
+use crate::horse_mesh::horse_feet;
 use ow_math::{DVec3, Quat, SeededRng, Transform, Vec3};
 use ow_session::{NetId, StandIn};
 use std::f32::consts::TAU;
@@ -56,8 +59,10 @@ const GRAVITY_M_S2: f32 = 9.81;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Motion {
     /// How many strides it has gone, 0 to 1, and how fast it goes, in metres per second.
-    pub(super) strides: f32,
-    pub(super) speed_m_s: f32,
+    pub(crate) strides: f32,
+    pub(crate) speed_m_s: f32,
+    /// Where its feet are, if it goes on four.
+    pub(crate) paces: Paces,
     /// Its own time, in seconds, which is not that of the one beside it.
     pub(super) clock_s: f32,
     /// How far its head is down to feed, 0 to 1, and how far it is turned to the left, in
@@ -91,6 +96,7 @@ impl Motion {
         Self {
             strides: own.next_f64() as f32,
             speed_m_s: 0.0,
+            paces: Paces::default(),
             clock_s: own.range(0.0, 100.0) as f32,
             lowered: 0.0,
             turned_rad: 0.0,
@@ -164,9 +170,12 @@ impl Motion {
             let ahead = |at: &Transform| at.rotation.rotate(-Vec3::Z);
             let turned = ahead(from).cross(ahead(to)).dot(up) / dt;
             self.swim(swimmer.body(), size, turned, dt);
+        } else if kind == StandIn::Horse {
+            let (leg_m, homes) = horse_feet(size);
+            self.paces_on((Way::Gallops, leg_m, homes), (from, to), went.length(), dt);
         } else if let Some(build) = builds::of(kind, size) {
-            let long_m = build.stride(size, self.speed_m_s).long_m.max(1e-3);
-            self.strides = (self.strides + went.length() / long_m).rem_euclid(1.0);
+            let feet = (build.way, build.leg_m(size), build.homes(size));
+            self.paces_on(feet, (from, to), went.length(), dt);
             let seen = eye.map(|eye| {
                 let to_eye = (eye - to.translation).as_vec3();
                 to.rotation.inverse().rotate(to_eye)
@@ -174,6 +183,32 @@ impl Motion {
             self.told_rad = told_rad;
             self.look(build, seen, dt);
         }
+    }
+
+    /// Steps on with four feet, so many metres on from where it was.
+    fn paces_on(
+        &mut self,
+        (way, leg_m, homes): (Way, f32, [Vec3; 4]),
+        (from, to): (&Transform, &Transform),
+        went_m: f32,
+        dt: f32,
+    ) {
+        // One that turns on the spot walks round.
+        let round_m = Paces::turned_m(&homes, from, to);
+        let mut stride = Stride::of(way, leg_m, self.speed_m_s);
+        stride.long_m *= self.paces.shortens(&homes);
+        let strides = (went_m + round_m) / stride.long_m.max(1e-3);
+        self.strides = (self.strides + strides).rem_euclid(1.0);
+        self.paces.go(&Goes {
+            way,
+            leg_m,
+            homes,
+            from,
+            to,
+            dt,
+            stride: &stride,
+            strides: self.strides,
+        });
     }
 
     /// Turns and lowers its head, for somebody at `seen` from it, ahead being -Z.
@@ -246,7 +281,7 @@ impl Motion {
     }
 
     /// A wave of its own time, -1 to 1, so many times a second.
-    pub(super) fn wave(&self, hz: f32) -> f32 {
+    pub(crate) fn wave(&self, hz: f32) -> f32 {
         (self.clock_s * hz * TAU).sin()
     }
 }

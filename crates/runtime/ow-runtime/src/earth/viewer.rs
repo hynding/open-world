@@ -90,7 +90,7 @@ use crate::earth::sparks::SparkLayer;
 use crate::earth::spouts::SpoutLayer;
 use crate::earth::sprinklers::{Morning, running};
 use crate::earth::squirrels::{self, Squirrels};
-use crate::earth::standing::StandsOn;
+use crate::earth::standing::{StandsOn, under_feet};
 use crate::earth::studio::{Ask, Studio};
 use crate::earth::surprises::SurpriseLayer;
 use crate::earth::survey::{self, Survey, Surveyed};
@@ -4831,6 +4831,10 @@ impl ClientModule for EarthViewer {
             let laid_m = |at: DVec3| built.laid_at_m(at);
             let raised_m = self.stands_on.look(context.snapshot, eye, elapsed, laid_m);
             context.raise(raised_m);
+            if let Some(terrain) = self.terrain.as_ref() {
+                let asked = context.take_ground_asked();
+                context.find_ground(under_feet(asked, terrain, built));
+            }
             context
                 .ports
                 .telemetry

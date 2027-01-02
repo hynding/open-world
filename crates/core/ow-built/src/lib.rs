@@ -242,7 +242,7 @@ pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use span::{BridgePart, bridge_parts};
 pub use species::{Dress, Fruit, TreeSpecies};
 pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
-pub use steps::step_height_m;
+pub use steps::{step_height_m, tread_height_m};
 pub use stock::{Stocking, add_next_stand, add_stock};
 pub use street_room::StreetRoom;
 pub use street_sign::{StreetSign, add_street_signs, street_signs, street_signs_in};

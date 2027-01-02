@@ -40,6 +40,7 @@ mod film_set_mesh;
 mod fire_engine_mesh;
 mod fireworks;
 mod first_steps;
+mod gait;
 mod garbage_truck_mesh;
 mod garland_mesh;
 mod golf_cart_mesh;

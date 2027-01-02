@@ -10,10 +10,14 @@ mod birds;
 mod builds;
 mod four_legged;
 mod motion;
+mod paces;
 mod stride;
 mod swimmers;
 
 pub(crate) use motion::Motion;
+#[cfg(test)]
+pub(crate) use paces::tests::steps_along;
+pub(crate) use paces::{hangs, leaps};
 pub(crate) use stride::{Stride, Way, set_down};
 
 use birds::WingPart;
@@ -51,6 +55,11 @@ impl BeastPart {
 /// Whether figures of a kind are drawn from parts that move.
 pub(crate) fn is_beast(kind: StandIn) -> bool {
     kind == StandIn::Bird || Swimmer::of(kind).is_some() || builds::of(kind, Vec3::ONE).is_some()
+}
+
+/// Whether a figure of a kind and a size is an animal on four legs of this sort.
+pub(crate) fn is_four_legged(kind: StandIn, size: Vec3) -> bool {
+    builds::of(kind, size).is_some()
 }
 
 /// Adds what of an animal of `size` metres does not move by itself, over the ground at

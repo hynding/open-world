@@ -972,6 +972,7 @@ mod tests {
     use super::super::four_legged::LimbPart;
     use super::super::{Motion, beast_parts, push_beast};
     use super::*;
+    use crate::beasts::steps_along;
     use ow_port_render::MeshData;
     use ow_session::NetId;
 
@@ -1092,26 +1093,39 @@ mod tests {
     #[test]
     fn a_foot_on_the_ground_stays_where_it_is_set_down() {
         for made in KINDS {
-            let (kind, (build, _)) = (made.0, drawn(made));
-            for speed_m_s in [0.5, 1.2] {
-                let mut motion = Motion::new(NetId(1));
-                motion.speed_m_s = speed_m_s;
-                let long_m = build.stride(build.made_m, speed_m_s).long_m;
-                // How far back the feet go over the half stride they bear the animal.
-                let mut foot = |strides: f32| {
-                    motion.strides = strides;
-                    let parts = build.limbs(build.made_m, &motion);
-                    let (part, at) = parts[3];
-                    assert_eq!(part, LimbPart::HindLower);
-                    let down = Vec3::Y * -(build.hind.joint.y - build.hind.bend.0);
+            let (kind, (build, size)) = (made.0, drawn(made));
+            let leg_m = build.leg_m(size);
+            let soles = |motion: &Motion| {
+                let parts = build.limbs(size, motion);
+                let sole = |index: usize, leg: &super::super::four_legged::Leg| {
+                    let (_, at) = parts[index];
+                    let down = Vec3::Y * -(leg.joint.y - leg.bend.0) * at.scale.y;
                     at.translation.as_vec3() + at.rotation.rotate(down)
                 };
-                let (from, to) = (foot(0.02), foot(0.48));
-                let slips = (to.z - from.z) / (long_m * 0.46);
-                assert!((0.5..1.5).contains(&slips), "{kind:?} slips {slips}");
+                let soles = [
+                    sole(3, &build.hind),
+                    sole(5, &build.fore),
+                    sole(7, &build.hind),
+                    sole(9, &build.fore),
+                ];
+                (soles, build.posed(size, motion))
+            };
+            for as_horse_m_s in [1.3, 4.0, 9.0] {
+                let speed_m_s = as_horse_m_s * (leg_m / 1.16).sqrt();
+                let (low_m, high_m, slid) = steps_along((kind, size), speed_m_s, soles);
+                assert!(
+                    low_m > -0.03 * leg_m,
+                    "{kind:?} goes {low_m} m under the ground"
+                );
+                assert!(high_m > 0.04 * leg_m, "{kind:?} lifts its feet {high_m} m");
+                assert!(
+                    slid < 0.06,
+                    "{kind:?} slides {slid} of its way at {speed_m_s}"
+                );
             }
         }
     }
+
     #[test]
     fn a_cat_sits_on_its_haunches_with_its_front_feet_on_the_ground() {
         let (build, size) = drawn((StandIn::Bobcat, 0.5));

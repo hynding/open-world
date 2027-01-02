@@ -18,6 +18,7 @@ mod tilt;
 mod touch;
 mod words;
 
+use crate::gait::{GroundAsked, GroundFound};
 use crate::play::OWN_WORDS;
 use crate::settings::PadHand;
 use crate::{DoorStands, Settings};
@@ -225,6 +226,9 @@ pub(crate) struct Aside {
     pub(crate) within: bool,
     /// How much higher than it is each thing is drawn that stands on a street, in metres.
     pub(crate) raised_m: BTreeMap<NetId, f32>,
+    /// Where the ground has to be known for the feet of whoever is drawn, and what it is there.
+    pub(crate) ground_asked: Vec<GroundAsked>,
+    pub(crate) ground_found: Vec<GroundFound>,
     /// Keys to be pressed for the player in the next frame, as what they usually mean.
     pub(crate) presses: Vec<Key>,
     /// What to tell the player in the next frame.
