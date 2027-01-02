@@ -302,6 +302,77 @@ fn check_both_sides(port: &mut dyn PhysicsPort, sweeps: bool) -> Result<(), Stri
     Ok(())
 }
 
+/// A box stays where it is in the world, and a ray finds it there, when the origin moves: before
+/// the next step and after it.
+fn check_origin(port: &mut dyn PhysicsPort) -> Result<(), String> {
+    let at = FAR_ORIGIN + DVec3::new(5.0, 0.0, 400.0);
+    let wall = must(
+        port.create_body(BodyDesc::new(
+            BodyKind::Static,
+            Transform::from_translation(at),
+        )),
+        "create",
+    )?;
+    must(port.add_collider(wall, cuboid(1.0, 1.0, 1.0)), "collider")?;
+    port.step(STEP_SECONDS);
+    port.set_origin(FAR_ORIGIN + DVec3::new(2_000.0, 0.0, 0.0));
+    let from = at + DVec3::new(0.0, 10.0, 0.0);
+    let down = Vec3::new(0.0, -1.0, 0.0);
+    let before = port.raycast(from, down, 50.0, None);
+    port.step(STEP_SECONDS);
+    let after = port.raycast(from, down, 50.0, None);
+    let state = port.body_state(wall);
+    must(port.remove_body(wall), "remove")?;
+    port.set_origin(FAR_ORIGIN);
+    let place = must(state, "state")?.transform.translation;
+    ensure(place.approx_eq(at, 1e-3), || {
+        format!("the box went from {at:?} to {place:?}")
+    })?;
+    for (hit, when) in [(before, "before"), (after, "after")] {
+        let hit = hit.ok_or_else(|| format!("the ray missed the box {when} the step"))?;
+        ensure((hit.distance_m - 9.0).abs() < 0.01, || {
+            format!("hit at {} m {when} the step, expected 9", hit.distance_m)
+        })?;
+    }
+    Ok(())
+}
+
+/// Shapes that cannot be are refused.
+fn check_bad_shapes(port: &mut dyn PhysicsPort) -> Result<(), String> {
+    let desc = BodyDesc::new(BodyKind::Static, Transform::from_translation(FAR_ORIGIN));
+    let body = must(port.create_body(desc), "create")?;
+    let corners = || vec![[0.0; 3]; 3];
+    let bad = [
+        Shape::Sphere { radius_m: 0.0 },
+        Shape::Cuboid {
+            half_extents_m: Vec3::new(1.0, f32::NAN, 1.0),
+        },
+        Shape::TriangleMesh {
+            vertices: corners(),
+            indices: vec![0, 1, 7],
+        },
+        Shape::TriangleMesh {
+            vertices: corners(),
+            indices: vec![0, 1],
+        },
+        Shape::HeightField {
+            heights_m: vec![0.0; 4],
+            rows: 2,
+            columns: 2,
+            size_m: [1.0, 1.0],
+        },
+    ];
+    let taken: Vec<usize> = (0..)
+        .zip(bad)
+        .filter_map(|(at, shape)| {
+            let added = port.add_collider(body, ColliderDesc::new(shape));
+            added.is_ok().then_some(at)
+        })
+        .collect();
+    must(port.remove_body(body), "remove")?;
+    ensure(taken.is_empty(), || format!("took bad shapes {taken:?}"))
+}
+
 /// Runs the physics checks against a freshly made adapter with an empty world.
 pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
     let mut report = Report::new("physics");
@@ -358,6 +429,10 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
             port.remove_collider(ColliderId(0xDEAD_BEEF)),
             "remove_collider",
         )
+    });
+
+    report.check("shapes that cannot be are refused", || {
+        check_bad_shapes(port)
     });
 
     report.check("a kinematic body moves by its velocity", || {
@@ -765,6 +840,10 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
                 || check_both_sides(port, capabilities.shape_casts),
             );
         }
+
+        report.check("moving the origin leaves bodies where they are", || {
+            check_origin(port)
+        });
 
         report.check("a ray finds the surface it points at", || {
             let at = FAR_ORIGIN + DVec3::new(0.0, 0.0, -400.0);
