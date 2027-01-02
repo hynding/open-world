@@ -3,9 +3,9 @@
 
 use crate::client::{ClientContext, DoorStands};
 use crate::doable::way_word;
-use crate::earth::flat_distance_m;
+use crate::earth::{ShopSign, flat_distance_m, seek};
 use crate::first_steps::{FirstStep, Seen, Watch};
-use crate::settings::{Elsewhere, OUTINGS_FIRST, Stands, Todo};
+use crate::settings::{Offers, Stands, Todo};
 use ow_geo::Geodetic;
 use ow_scenario::Scenario;
 use ow_session::{PlayerActivity, PlayerStatus};
@@ -24,12 +24,37 @@ const SEA_IN_SIGHT_M: f64 = 250.0;
 /// The shop that is known to be easily walked into is gone to from within this, in metres,
 /// and the nearest one from farther off.
 const SHOP_WITHIN_M: f64 = 1_200.0;
-/// How many of the things nearest by there are to do are offered first, and how many of
-/// those farther off, so that somebody at the beach hears of the horses in the hills too.
-const FARTHER: usize = 1;
-const NEAREST: usize = OUTINGS_FIRST - FARTHER;
 /// Whoever is within this of something, in metres, need not be led there.
 const THERE_M: f64 = 40.0;
+
+/// What sort of thing something to do is, by which the list of them is cut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OutingKind {
+    /// Somebody who needs the player, which begins a mission.
+    Person,
+    /// Something to ride, drive, sail or fly.
+    Vehicle,
+    /// The shore and what is in the sea.
+    Shore,
+    /// Anything else to see, to play or to try.
+    #[default]
+    Sight,
+}
+
+impl OutingKind {
+    /// Every kind, in the order they are listed.
+    pub const ALL: &[Self] = &[Self::Person, Self::Vehicle, Self::Shore, Self::Sight];
+
+    /// What things of the kind are called together.
+    pub fn words(self) -> &'static str {
+        match self {
+            Self::Person => "People who need you",
+            Self::Vehicle => "To ride, drive, sail and fly",
+            Self::Shore => "The shore and the sea",
+            Self::Sight => "Games and sights",
+        }
+    }
+}
 
 /// Something to do in the world, and where.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +63,19 @@ pub struct Outing {
     pub words: String,
     /// Where it is.
     pub at: Geodetic,
+    /// What sort of thing it is.
+    pub kind: OutingKind,
+}
+
+impl Outing {
+    /// Something of no kind in particular.
+    pub fn new(words: &str, at: Geodetic) -> Self {
+        Self {
+            words: words.to_owned(),
+            at,
+            kind: OutingKind::default(),
+        }
+    }
 }
 
 /// A part of a larger world, such as a quarter of a city or a town beside it.
@@ -66,8 +104,11 @@ pub struct Newcomers {
     pub shore: Option<Outing>,
     /// A shop that is easily walked into, with what the place is called.
     pub shop: Option<Outing>,
-    /// What else there is to do. Those that are worth going a long way for come first.
+    /// What else there is to do.
     pub outings: Vec<Outing>,
+    /// Places that can be found from wherever the player is, such as hospitals and stations.
+    /// Shops and halls are found by the map around the player.
+    pub places: Vec<ShopSign>,
     /// The parts of the world that have things to do of their own. A world of one place has
     /// none.
     pub districts: Vec<District>,
@@ -88,7 +129,7 @@ impl Newcomers {
     }
 
     /// Everything there is to do.
-    fn all(&self) -> impl Iterator<Item = &Outing> {
+    pub(super) fn all(&self) -> impl Iterator<Item = &Outing> {
         self.fairground
             .iter()
             .chain(&self.shore)
@@ -131,29 +172,28 @@ impl Newcomers {
         parts
     }
 
-    /// What there is to do from a place: what is nearest, then some of what is farther off, then
-    /// all the others, each with how far off it is in metres.
+    /// What there is to do from a place, the nearest first, each with how far off it is in
+    /// metres. Of the things that are called the same, the nearest is enough.
     fn near(&self, here: Geodetic) -> Vec<(&Outing, f64)> {
-        let mut near: Vec<(&Outing, f64)> = self
-            .all()
+        let all = self.all();
+        let mut all: Vec<(&Outing, f64)> = all
             .map(|outing| (outing, flat_distance_m(here, outing.at)))
             .filter(|(_, far_m)| *far_m > THERE_M)
             .collect();
-        // Of the things that are called the same, the nearest is enough.
-        let all = near.clone();
-        near.retain(|(outing, far_m)| {
-            let nearer = |other: &(&Outing, f64)| other.0.words == outing.words && other.1 < *far_m;
-            !all.iter().any(nearer)
+        all.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let mut told = BTreeSet::new();
+        all.retain(|(outing, _)| told.insert(outing.words.as_str()));
+        all
+    }
+
+    /// Everything that can be found by its name wherever the player is.
+    pub(super) fn by_name(&self) -> impl Iterator<Item = ShopSign> {
+        let outings = self.all().map(|outing| ShopSign {
+            name: outing.words.clone(),
+            at: outing.at,
+            sort: None,
         });
-        let as_given = near.clone();
-        near.sort_by(|a, b| a.1.total_cmp(&b.1));
-        let rest = near.split_off(NEAREST.min(near.len()));
-        // The rides, the sea and the shops are what somebody new is led to anyway.
-        let is_far = |one: &(&Outing, f64)| rest.contains(one) && self.outings.contains(one.0);
-        near.extend(as_given.into_iter().filter(is_far).take(FARTHER));
-        let others: Vec<_> = rest.into_iter().filter(|one| !near.contains(one)).collect();
-        near.extend(others);
-        near
+        outings.chain(self.places.iter().cloned())
     }
 }
 
@@ -203,25 +243,63 @@ impl Welcome {
         is_due
     }
 
-    /// What there is to do near a place, for a list.
-    pub(super) fn todo(
+    /// Offers places to be led to, under what they are called together, and keeps what each
+    /// number in the list means.
+    fn offer(&mut self, words: String, places: impl Iterator<Item = (Outing, String)>) -> Offers {
+        let places = places.map(|(outing, line)| {
+            self.offered.push(outing);
+            (self.offered.len() - 1, line)
+        });
+        Offers {
+            words,
+            places: places.collect(),
+        }
+    }
+
+    /// What was found by a name that was typed, for a list: each place with its line.
+    pub(super) fn found(&mut self, places: impl Iterator<Item = (Outing, String)>) -> Todo {
+        self.offered.clear();
+        let found = self.offer("What was found".to_owned(), places);
+        Todo {
+            found: vec![found],
+            ..Todo::default()
+        }
+    }
+
+    /// What there is to do near a place and which places there are, for the lists of them.
+    /// `signs` are the shops and halls around, and `led_to` is where the player is led now.
+    pub(super) fn todo<'a>(
         &mut self,
         context: &ClientContext<'_>,
-        newcomers: &Newcomers,
+        newcomers: &'a Newcomers,
         here: Option<Geodetic>,
+        signs: impl Iterator<Item = &'a ShopSign>,
+        led_to: Option<String>,
     ) -> Todo {
-        let practice = newcomers.practice_stands(context);
+        self.offered.clear();
         let near = here.map_or(Vec::new(), |here| newcomers.near(here));
-        self.offered = near.iter().map(|(outing, _)| (*outing).clone()).collect();
-        let mut elsewhere = Vec::new();
+        let line = |(outing, far_m): &(&Outing, f64)| {
+            let line = format!("{}: {}", outing.words, far(*far_m));
+            ((*outing).clone(), line)
+        };
+        let mut kinds = Vec::new();
+        for kind in OutingKind::ALL.iter().copied() {
+            let of_kind = near.iter().filter(|(outing, _)| outing.kind == kind);
+            kinds.push(self.offer(kind.words().to_owned(), of_kind.map(line)));
+        }
+        kinds.retain(|kind| !kind.places.is_empty());
+        let mut parts = Vec::new();
         for (district, far_m, there) in here.map_or(Vec::new(), |here| newcomers.elsewhere(here)) {
-            let from = self.offered.len();
-            let words = there.iter().map(|outing| outing.words.clone());
-            elsewhere.push(Elsewhere {
-                words: format!("{}: {}", district.name, far(far_m)),
-                outings: (from..).zip(words).collect(),
-            });
-            self.offered.extend(there.into_iter().cloned());
+            let words = format!("{}: {}", district.name, far(far_m));
+            let there = there.into_iter();
+            parts.push(self.offer(words, there.map(|it| (it.clone(), it.words.clone()))));
+        }
+        let mut places = Vec::new();
+        if let Some(here) = here {
+            for (words, there) in seek::by_sort(signs.chain(&newcomers.places), here) {
+                let lines = there.iter().map(|(outing, far_m)| line(&(outing, *far_m)));
+                places.push(self.offer(words.to_owned(), lines));
+            }
         }
         Todo {
             steps: if context.settings.first_steps.is_on() {
@@ -229,12 +307,13 @@ impl Welcome {
             } else {
                 Stands::Off
             },
-            practice,
-            outings: near
-                .into_iter()
-                .map(|(outing, far_m)| format!("{}: {}", outing.words, far(far_m)))
-                .collect(),
-            elsewhere,
+            practice: newcomers.practice_stands(context),
+            kinds,
+            parts,
+            places,
+            found: Vec::new(),
+            topics: Vec::new(),
+            led_to,
         }
     }
 
@@ -409,7 +488,7 @@ impl Welcome {
 }
 
 /// How far off something is, in words.
-fn far(metres: f64) -> String {
+pub(super) fn far(metres: f64) -> String {
     if metres < 950.0 {
         format!("{:.0} m", (metres / 10.0).round() * 10.0)
     } else {
@@ -422,14 +501,11 @@ mod tests {
     use super::*;
 
     fn outing(words: &str, latitude_deg: f64) -> Outing {
-        Outing {
-            words: words.to_owned(),
-            at: Geodetic::from_degrees(latitude_deg, -118.5, 0.0),
-        }
+        Outing::new(words, Geodetic::from_degrees(latitude_deg, -118.5, 0.0))
     }
 
     #[test]
-    fn what_there_is_to_do_is_told_the_nearest_first_and_some_that_is_far() {
+    fn what_there_is_to_do_is_told_the_nearest_first_and_once() {
         let newcomers = Newcomers {
             fairground: Some(outing("Rides", 34.02)),
             shore: Some(outing("The sea", 34.001)),
@@ -452,15 +528,15 @@ mod tests {
         let words: Vec<&str> = near.iter().map(|(one, _)| one.words.as_str()).collect();
         let expected = [
             "The sea",
-            "Horses",
             "Rides",
             "Chess",
             "Shops",
             "Rings",
             "Aeroplane",
+            "Horses",
         ];
         assert_eq!(words, expected);
-        let told = (far(near[0].1), far(near[2].1));
+        let told = (far(near[0].1), far(near[1].1));
         assert_eq!(told, ("110 m".to_owned(), "2.2 km".to_owned()));
     }
 

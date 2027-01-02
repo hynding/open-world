@@ -75,9 +75,13 @@ pub enum Spelling {
 }
 
 impl Spelling {
-    /// Whether it is written in the player's own language, and not in the letters of the map.
+    /// Whether it may be written in the letters of the player's own language: what there is to
+    /// do and to read is found by what it is called in that.
     pub fn is_in_own_language(self) -> bool {
-        matches!(self, Self::Saying | Self::Seeking | Self::Writing)
+        matches!(
+            self,
+            Self::Finding | Self::Saying | Self::Seeking | Self::Writing
+        )
     }
 }
 

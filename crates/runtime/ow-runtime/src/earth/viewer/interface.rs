@@ -1,6 +1,7 @@
 //! The words, lists and marks over the picture, as one frame of them.
 
 use super::*;
+use crate::earth::hints::map_help;
 use crate::earth::pins::clear_of_told;
 use ow_world::View;
 impl EarthViewer {
@@ -36,12 +37,14 @@ impl EarthViewer {
             let text_scale = context.settings.text_scale(context.viewport);
             play.hud.fit(text_scale, most_px);
             play.hud.set_easy_colors(context.settings.easy_colors);
-            play.hud.set_past(self.studio.is_showing());
+            play.hud.set_past(self.studio.is_showing() || self.map_on);
+            self.map_help = map_help(context.device, &|key| context.name_of(key));
             play.controls
                 .know_arabic(context.settings.language == crate::settings::Language::Arabic);
             play.hud.set_crowded(Hud::is_crowded(
                 !context.on_screen.is_empty(),
                 context.viewport,
+                text_scale,
             ));
         }
         self.credits_aside = false;
@@ -120,7 +123,12 @@ impl EarthViewer {
                     .or_else(|| self.studio.list(context))
                     .or_else(|| self.friends.list(context))
                     .or_else(|| self.survey.is_open().then(|| self.survey.lines(&self.pins)))
-                    .or_else(|| self.roam.almanac().filter(|_| self.play.is_none())),
+                    .or_else(|| self.roam.almanac().filter(|_| self.play.is_none()))
+                    .or_else(|| {
+                        let play = self.play.as_ref()?;
+                        play.controls.typing()?;
+                        Some(self.seek.lines(context.device == Device::Keyboard))
+                    }),
             };
             let settings = list.map(|mut lines| {
                 if let Some(line) = context.at_line.and_then(|line| lines.get_mut(line)) {
@@ -176,7 +184,7 @@ impl EarthViewer {
             let is_spelling =
                 (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
             self.credits_aside = (list_open || is_spelling)
-                && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
+                && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport, text_scale);
             self.fold_credits(context);
             if let Some(play) = &mut self.play
                 && (context.status).is_some_and(|told| told.activity == PlayerActivity::Driving)
@@ -205,6 +213,7 @@ impl EarthViewer {
                 hud.set_crowded(Hud::is_crowded(
                     !context.on_screen.is_empty(),
                     context.viewport,
+                    text_scale,
                 ));
                 own.extend(hud.list_widgets(&lines));
             }

@@ -10,6 +10,7 @@ use crate::earth::falling::Falling;
 use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
+use crate::earth::seek::PlaceSort;
 use crate::earth::small::Host;
 use crate::earth::split_mesh::{
     Cutting, Packing, ReadyPiece, ReadySurfaces, in_pieces, in_pieces_about, rough_m,
@@ -2612,9 +2613,14 @@ fn signs_of(tile: &BuiltTile) -> Vec<ShopSign> {
                 Stage::OpeningSoon => format!("{}, opening soon", name_of(place)?),
                 _ => name_of(place)?,
             };
+            let sort = match place.hall() {
+                Some(hall) => Some(PlaceSort::of_hall(hall)),
+                None => ShopKind::from_index(place.kind).map(PlaceSort::of_shop),
+            };
             let door = door_of(tile, place)?;
             Some(ShopSign {
                 name,
+                sort,
                 at: Geodetic::from_degrees(
                     door.point.latitude_deg,
                     door.point.longitude_deg,

@@ -53,6 +53,11 @@ const ON_FOOT: &[Doing] = &[
 
 /// What can be done whatever else is.
 const ALWAYS: &[Doing] = &[
+    ("Belongings", &[Key::I], Use::Press),
+    ("Phone", &[Key::N], Use::Press),
+    ("Map", &[Key::M], Use::Press),
+    ("Find a place", &[Key::T], Use::Press),
+    ("Take a picture", &[Key::P], Use::Press),
     ("Change the view", &[Key::V], Use::Press),
     ("Speak to those nearby", &[Key::B], Use::Hold),
     ("Write to those nearby", &[Key::Enter], Use::Press),
@@ -64,7 +69,7 @@ const ALWAYS: &[Doing] = &[
 
 fn ways(activity: PlayerActivity) -> Ways {
     let (title, own): (&'static str, &'static [Doing]) = match activity {
-        PlayerActivity::OnFoot | PlayerActivity::Climbing | PlayerActivity::Down => {
+        PlayerActivity::OnFoot | PlayerActivity::Down => {
             return Ways {
                 title: "On foot",
                 own: &[
@@ -73,13 +78,19 @@ fn ways(activity: PlayerActivity) -> Ways {
                     ("Jump or climb", UP, Use::Hold),
                     ("Use what is near", USE, Use::Press),
                     ("Crouch or slide from a run", DOWN, Use::Hold),
-                    ("Roll on landing or hang off an edge", DOWN, Use::Hold),
                     ("Take cover by a wall and look out", COVER, Use::Hold),
-                    ("Leap to another edge while hanging", LEAP, Use::Hold),
                 ],
                 on_foot: true,
             };
         }
+        PlayerActivity::Climbing => (
+            "Climbing",
+            &[
+                ("Climb", MOVE, Use::Hold),
+                ("Roll on landing or hang off an edge", DOWN, Use::Hold),
+                ("Leap to another edge while hanging", LEAP, Use::Hold),
+            ],
+        ),
         PlayerActivity::Swimming | PlayerActivity::Diving => (
             "Swimming",
             &[

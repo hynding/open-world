@@ -70,7 +70,7 @@ use crate::earth::outlines::Outlines;
 use crate::earth::perchers::{self, Perchers, Posts, way_to_sea};
 use crate::earth::photo::{Asked, Photo};
 use crate::earth::pigeons::{self, Pigeons};
-use crate::earth::pins::covers;
+use crate::earth::pins::{Pinned, covers};
 use crate::earth::plans::Plans;
 use crate::earth::puddles::PuddleLayer;
 use crate::earth::rainbow::Rainbow;
@@ -80,6 +80,7 @@ use crate::earth::run_layer::RunLayer;
 use crate::earth::runoff::{self, RunoffLayer};
 use crate::earth::scope::{SCOPE_LENS_RAD, SCOPE_TURNS, ScopeEdge};
 use crate::earth::seabed::SeabedLife;
+use crate::earth::seek::{Among, Goal, Seek};
 use crate::earth::shoals::ShoalLayer;
 use crate::earth::signals::SignalLayer;
 use crate::earth::skins::SkinLayer;
@@ -99,6 +100,7 @@ use crate::earth::swimmers::{Swimmers, Water};
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::tide_pools::TidePoolLife;
+use crate::earth::to_do_map;
 use crate::earth::towers::Towers;
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
@@ -111,10 +113,10 @@ use crate::earth::wrack::WrackLayer;
 use crate::earth::{
     AtlasLayer, BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide,
     LandmarkLayer, LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats,
-    TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs,
-    plan,
+    TileInbox, Tour, WheelLayer, flat_distance_m, place_labels, place_names, place_signs, plan,
 };
 use crate::garbage_truck_mesh::reached_m;
+use crate::handbook::handbook;
 use crate::play::building::Site;
 use crate::play::lamps::shown_by;
 use crate::play::runs::RunsAsk;
@@ -307,7 +309,18 @@ const TAP_ONE: &str = "Tap one to choose it";
 const STEPPED_IN: &str = "You are in the world";
 const MENU: &str = "Menu";
 /// What somebody is told who has taken the last of their first steps.
-const KNOWS_THE_WAY: &str = "You know your way now. The menu has things to do";
+const KNOWS_THE_WAY: &str = "You know your way now. The menu has things to do and how to play";
+/// The list that the search for a place leads to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Sought {
+    /// The ways to find a place, for whoever typed nothing.
+    Places,
+    /// What was found, for whoever has no arrows to choose with while they type.
+    Found,
+    /// A topic of the handbook: its theme, and its place in that.
+    Topic((usize, usize)),
+}
+
 /// The colour of the line drawn along the way to a place.
 const GUIDE_COLORS: [[f32; 4]; 2] = [[0.1, 0.75, 1.0, 1.0], [1.0, 0.68, 0.0, 1.0]];
 /// How far the line along the way is pulled toward the camera, as a
@@ -473,6 +486,9 @@ pub struct EarthViewer {
     friends: FriendLayer,
     /// Receiving the player, if they have just come.
     welcome: Welcome,
+    /// The search for a place by its name while one plays, and the list that it leads to.
+    seek: Seek,
+    sought: Option<Sought>,
     /// Whether the player asked to be taken to the place to practise in, and is not yet.
     wants_practice: bool,
     /// What the player does, until it is put with what they have done before.
@@ -496,6 +512,8 @@ pub struct EarthViewer {
     inbox: TileInbox,
     labels_on: bool,
     map_on: bool,
+    /// What to do in the map, while it is open.
+    map_help: String,
     pins: Pins,
     /// Looking at the world while nobody plays.
     roam: Roam,
@@ -1045,6 +1063,8 @@ impl EarthViewer {
             menu: None,
             hints: Hints::default(),
             welcome: Welcome::default(),
+            seek: Seek::default(),
+            sought: None,
             wants_practice: false,
             tally: Tally::default(),
             reads_menu: false,
@@ -1062,6 +1082,7 @@ impl EarthViewer {
             inbox: TileInbox::new(),
             labels_on: config.labels,
             map_on: false,
+            map_help: String::new(),
             pins: Pins::default(),
             roam: Roam::new(config.start_time, config.style, config.climate.clone()),
             atlas: AtlasLayer::new(&config.state),
@@ -1568,6 +1589,23 @@ impl EarthViewer {
             // it is.
             placed.retain(|name| covers(name).is_none_or(|[_, top, _, _]| top > TOP_LINES_PX));
         }
+        if self.map_on
+            && self.labels_on
+            && !list_open
+            && let Some(play) = &self.play
+        {
+            let outings: Vec<Outing> = self.config.newcomers.all().cloned().collect();
+            let turn = |line: &mut String| self.interpreter.turn(line);
+            let signs = to_do_map::signs(
+                play.followed,
+                &outings,
+                play.guide.as_ref(),
+                view,
+                viewport,
+                &turn,
+            );
+            put_before(&mut placed, signs);
+        }
         if (self.map_on || self.labels_on) && !list_open && !in_room {
             self.pins.write_over(&mut placed, view, viewport);
         }
@@ -1611,9 +1649,16 @@ impl EarthViewer {
         placed.extend(self.credits(viewport));
         if let (Some(play), Some(status)) = (&self.play, status) {
             // News shows for a moment even with a way being followed.
+            // The controls for walking are of no use in a list or in the map.
+            let is_aside = self.map_on || !status.panel.is_empty();
+            let notice = match play.notice.0.as_str() {
+                words if is_aside && self.hints.is_hint(words) => "",
+                words => words,
+            };
             let guidance = match &play.guide {
-                Some(guide) if play.notice.0.is_empty() => guide.words(),
-                _ => play.notice.0.clone(),
+                Some(guide) if notice.is_empty() => guide.words(),
+                None if notice.is_empty() && self.map_on => self.map_help.clone(),
+                _ => notice.to_owned(),
             };
             // What is being typed to say stands where the way does.
             let guidance = match (play.controls.saying(), play.controls.naming()) {
@@ -2293,37 +2338,58 @@ impl EarthViewer {
         {
             guide.target = *target;
         }
-        if let Some(query) = play.controls.take_search() {
-            let mut pins = self.pins.signs();
-            pins.extend(friends.iter().map(|(name, at, _)| ShopSign {
-                name: name.clone(),
-                at: *at,
-            }));
-            let labels = self.built.iter().flat_map(BuiltLayer::labels);
-            let signs = self.built.iter().flat_map(BuiltLayer::signs);
-            let found = find(&query, labels, signs.chain(&pins), place);
+        let entered = play.controls.take_search();
+        if let Some(typed) = entered.as_deref().or(play.controls.typing()) {
+            // The arrows choose among what was found while the letters are typed.
+            for event in context.input {
+                if let InputEvent::Key { key, pressed: true } = event {
+                    self.seek.press(*key);
+                }
+            }
+            if self.seek.is_behind(typed) {
+                let mut signs = self.pins.signs();
+                signs.extend(friends.iter().map(|(name, at, _)| ShopSign {
+                    name: name.clone(),
+                    at: *at,
+                    sort: None,
+                }));
+                signs.extend(self.config.newcomers.by_name());
+                signs.extend(self.built.iter().flat_map(BuiltLayer::signs).cloned());
+                let handbook = handbook(status.activity, &|goes, key| context.name_for(goes, key));
+                let labels = self.built.iter().flat_map(BuiltLayer::labels);
+                let turn = |line: &mut String| self.interpreter.turn(line);
+                self.seek.look(
+                    typed,
+                    place,
+                    Among {
+                        signs,
+                        labels: labels.collect(),
+                        atlas: self.atlas.atlas(),
+                        handbook: &handbook,
+                        turn,
+                    },
+                );
+            }
+        } else if self.sought.is_none() {
+            self.seek.close();
+        }
+        if let Some(query) = entered {
             play.notice = (String::new(), 0.0);
-            match found {
-                Some((name, target)) => {
-                    play.guide = Some(Guide {
-                        name,
-                        target,
-                        line: Vec::new(),
-                        length_m: 0.0,
-                        seconds: 0.0,
-                        by,
-                    });
+            let marks = context.device == Device::Keyboard;
+            let several = !marks && self.seek.answers().len() > 1;
+            match self.seek.chosen().map(|answer| answer.goal.clone()) {
+                _ if query.trim().is_empty() => self.sought = Some(Sought::Places),
+                Some(_) if several => self.sought = Some(Sought::Found),
+                Some(Goal::Topic(topic)) => self.sought = Some(Sought::Topic(topic)),
+                Some(Goal::Place(found)) => {
+                    play.lead_to(found.words, found.at);
                     replan = true;
                 }
                 None => {
-                    play.guide = None;
-                    play.erase_guide(context.ports.render.as_mut());
-                    if !query.trim().is_empty() {
-                        play.notice = (
-                            format!("Nothing called \"{}\" is near here", query.trim()),
-                            NOTICE_S,
-                        );
-                    }
+                    play.notice = (
+                        format!("Nothing called \"{}\" is near here", query.trim()),
+                        NOTICE_S,
+                    );
                 }
             }
         }
@@ -3620,6 +3686,7 @@ impl EarthViewer {
                     | Pressed::ShowRound(_)
                     | Pressed::LeaveOut
                     | Pressed::Outing(_)
+                    | Pressed::NoWay
                     | Pressed::Practise(_)) => {
                         self.menu = None;
                         self.receive(context, asked);
@@ -3641,6 +3708,8 @@ impl EarthViewer {
                 *words = go_on_line(words);
             }
             self.menu = Some(Menu::with_told(context.told.iter()).at_welcome(at));
+        } else if let Some(sought) = self.sought.take() {
+            self.open_sought(context, sought);
         } else if !busy {
             self.open_menu(context);
         }
@@ -3689,6 +3758,12 @@ impl EarthViewer {
             Pressed::Outing(place) => {
                 if let (Some(play), Some(outing)) = (&mut self.play, self.welcome.offered(place)) {
                     play.lead_to(outing.words, outing.at);
+                }
+            }
+            Pressed::NoWay => {
+                if let Some(play) = &mut self.play {
+                    play.guide = None;
+                    play.erase_guide(context.ports.render.as_mut());
                 }
             }
             _ => {}
@@ -3777,10 +3852,7 @@ impl EarthViewer {
             let near = signs.min_by(|a, b| {
                 flat_distance_m(here, a.at).total_cmp(&flat_distance_m(here, b.at))
             })?;
-            Some(Outing {
-                words: near.name.clone(),
-                at: near.at,
-            })
+            Some(Outing::new(&near.name, near.at))
         };
         let leads = self
             .welcome
@@ -3798,6 +3870,46 @@ impl EarthViewer {
             );
             play.lead_to(place.words, place.at);
         }
+    }
+
+    /// What there is to do and to find from where the player is.
+    fn todo(&mut self, context: &ClientContext<'_>) -> crate::settings::Todo {
+        let here = self.play.as_ref().and_then(|play| play.followed);
+        let guide = self.play.as_ref().and_then(|play| play.guide.as_ref());
+        let signs = self.built.iter().flat_map(BuiltLayer::signs);
+        let led_to = guide.map(|guide| guide.name.clone());
+        self.welcome
+            .todo(context, &self.config.newcomers, here, signs, led_to)
+    }
+
+    /// Opens the list that the search for a place led to.
+    fn open_sought(&mut self, context: &ClientContext<'_>, sought: Sought) {
+        let menu = Menu::with_told(context.told.iter());
+        let mut at = whereabouts(context, self.play.is_some());
+        self.menu = Some(match sought {
+            Sought::Places => {
+                at.todo = self.todo(context);
+                menu.at_places(at)
+            }
+            Sought::Found => {
+                let answers = self.seek.answers().iter();
+                let places = answers.filter_map(|answer| match &answer.goal {
+                    Goal::Place(place) => Some((place.clone(), answer.line.clone())),
+                    Goal::Topic(_) => None,
+                });
+                at.todo = self.welcome.found(places);
+                let topics = self.seek.answers().iter();
+                at.todo.topics = topics
+                    .filter_map(|answer| match answer.goal {
+                        Goal::Topic(topic) => Some(topic),
+                        Goal::Place(_) => None,
+                    })
+                    .collect();
+                menu.at_found(at)
+            }
+            Sought::Topic(topic) => menu.at_topic(at, topic),
+        });
+        self.seek.close();
     }
 
     /// Opens the menu, the settings or what can be done, whichever the player asks for.
@@ -3822,8 +3934,7 @@ impl EarthViewer {
         self.menu = Some(if wants_out {
             let mut at = whereabouts(context, plays);
             at.saved = self.saved_words(context);
-            let here = self.play.as_ref().and_then(|play| play.followed);
-            at.todo = self.welcome.todo(context, &self.config.newcomers, here);
+            at.todo = self.todo(context);
             menu.at_game(at)
         } else if asks {
             menu.at_doable(whereabouts(context, plays))
@@ -4115,11 +4226,18 @@ impl EarthViewer {
                 .ground_height_m(latitude_rad, longitude_rad)
         };
         let open = self.map_on && !busy && context.session.board.is_empty();
+        // Who plays is led to what there is to do by a click on it.
+        let plays = self.play.is_some() && self.labels_on;
+        let to_do: Vec<Geodetic> = (self.config.newcomers.all())
+            .filter(|_| plays)
+            .map(|outing| outing.at)
+            .collect();
         let clicked = self.pins.follow(
             context.input,
             open,
             &self.camera.view(context.viewport),
             context.viewport,
+            &to_do,
             &ground_m,
         );
         let here = (Self::pressed(context.input, Key::K) && !busy).then(|| {
@@ -4141,6 +4259,13 @@ impl EarthViewer {
         let Some(came) = clicked.or(here) else {
             return;
         };
+        if let Pinned::There(place) = came {
+            let chosen = self.config.newcomers.all().nth(place).cloned();
+            if let (Some(play), Some(chosen)) = (&mut self.play, chosen) {
+                play.lead_to(chosen.words, chosen.at);
+            }
+            return;
+        }
         let mut words = came.words();
         let measure = self.pins.measure();
         if !measure.is_empty() {

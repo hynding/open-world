@@ -708,6 +708,11 @@ impl ClientContext<'_> {
         let activity = self
             .status
             .map_or(PlayerActivity::OnFoot, |status| status.activity);
+        self.name_for(activity, key)
+    }
+
+    /// The same for whoever goes about in some other way.
+    pub(crate) fn name_for(&self, activity: PlayerActivity, key: Key) -> Option<String> {
         self.devices
             .name_of(key, activity, self.viewport, self.settings)
     }
