@@ -21,6 +21,7 @@ use super::indoors::{PLACES_A_TICK, Rooms, faces};
 use super::knock::PUSHED_HIGH;
 use super::{Town, apart, offset};
 use crate::play::GroundTiles;
+use crate::play::server::damage::Damage;
 use crate::play::server::noise::Hearsay;
 use crate::play::server::ragdoll::Fall;
 use crate::play::server::traffic::{BESIDE_ROAD_M, Responder, Service};
@@ -385,14 +386,15 @@ impl Officer {
         }
     }
 
-    /// Runs towards `target` for `dt` seconds, over the ground and round what is built. One
+    /// Runs towards `target` for `dt` seconds, over the ground and round what is built and what
+    /// large things stand about. One
     /// whom nothing gets any nearer goes through it in the end.
     pub(super) fn runs(
         &mut self,
         target: Geodetic,
         speed_m_s: f64,
         dt: f64,
-        ground: &GroundTiles,
+        (ground, damage): (&GroundTiles, &Damage),
         physics: &dyn PhysicsPort,
         world: &mut World,
     ) {
@@ -421,7 +423,7 @@ impl Officer {
                 let way = frame.direction_to_world(way).as_vec3();
                 let reach_m = FEELS_M.min(left_m);
                 let hit = physics.raycast(frame.to_world(feet), way, reach_m, None);
-                hit.is_none_or(|hit| !ground.is_town(hit.body))
+                hit.is_none_or(|hit| !ground.is_town(hit.body) && !damage.hides(hit.body))
             };
             let side = if self.looks.side == 0.0 {
                 1.0
@@ -1085,7 +1087,7 @@ impl PlayServer {
                 target,
                 rules.officer_m_s,
                 dt,
-                &self.ground,
+                (&self.ground, &self.damage),
                 context.ports.physics.as_ref(),
                 context.world,
             );

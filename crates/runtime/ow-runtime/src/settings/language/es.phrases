@@ -900,7 +900,7 @@ Sledgehammer = Mazo
 {}: you took the {} apart = {}: has desmontado: {}
 {}: stand clear of where the {} was = {}: apártate de donde estaba: {}
 {}: the {} is together again = {}: montado de nuevo: {}
-{}: for a wall = {}: para un muro
+{}: for a wall or something that stands outdoors = {}: para un muro o algo que esté al aire libre
 {}: you are out of breath = {}: te falta el aliento
 {}: there is no more wall here = {}: aquí ya no queda muro
 {}: you knocked through the wall = {}: has abierto un hueco en el muro
@@ -2152,7 +2152,8 @@ It gets no larger than this = No puede ser más grande
 Nobody may build here = Aquí no se puede construir
 Somebody or something is in the way = Alguien o algo estorba
 {}: you knocked it to pieces = {}: lo has hecho pedazos
-{}: one more blow and it is down = {}: un golpe más y cae
+Strike again = Golpea otra vez
+{}: it still stands = {}: sigue en pie
 
 ## Sandcastles
 Bucket and spade = Cubo y pala

@@ -5,6 +5,7 @@
 //! asked a question, which only the null engine is asked to play. In a restaurant they sit down at
 //! a table beside people from the town.
 
+use super::apart::stand_at;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::traversal::walk_to;
@@ -154,16 +155,16 @@ fn sit_at_a_table(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
         .into_iter()
         .min_by(|a, b| away(a).total_cmp(&away(b)))
         .ok_or("no seat is free")?;
-    walk_to(&mut session, "walking to a table", seat, 0.35, 20.0)?;
-    session.run("standing by it", 0.3)?;
+    // At rest: whoever presses the key as they slide past may have left the seat behind.
+    stand_at(&mut session, "walking to a table", seat)?;
     let prompt = session.status().prompt;
     expect(prompt == "Press E to sit down", || {
         format!("nobody may sit down at the table: {prompt:?}")
     })?;
     session.set(|input| input.use_presses += 1);
-    session.run("sitting at the table", 1.0)?;
+    let sat = session.run("sitting at the table", 1.0)?;
     expect(resource::<BenchWatch>(&session).sitting == 1, || {
-        "the player does not sit at the table".to_owned()
+        format!("the player does not sit at the table: {sat:?}")
     })?;
     Ok(session.frames)
 }

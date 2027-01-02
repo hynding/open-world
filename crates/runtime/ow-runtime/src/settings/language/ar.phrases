@@ -809,7 +809,7 @@ Sledgehammer = مطرقة ثقيلة
 {}: you took the {} apart = {}: فككت: {}
 {}: stand clear of where the {} was = {}: ابتعد عن مكان: {}
 {}: the {} is together again = {}: أُعيد تركيبه: {}
-{}: for a wall = {}: لجدار
+{}: for a wall or something that stands outdoors = {}: لجدار أو لشيء قائم في الخارج
 {}: you are out of breath = {}: انقطع نفسك
 {}: there is no more wall here = {}: لم يبق جدار هنا
 {}: you knocked through the wall = {}: فتحت فجوة في الجدار
@@ -2151,7 +2151,8 @@ It gets no larger than this = لا يمكن أن يكبر أكثر من هذا
 Nobody may build here = لا يسمح لأحد بالبناء هنا
 Somebody or something is in the way = شخص أو شيء يعيق البناء
 {}: you knocked it to pieces = {}: حطمته تماما
-{}: one more blow and it is down = {}: ضربة أخرى ويسقط
+Strike again = اضرب مرة أخرى
+{}: it still stands = {}: ما زال قائمًا
 
 ## Sandcastles
 Bucket and spade = دلو ومجرفة

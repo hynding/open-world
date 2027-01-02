@@ -849,6 +849,9 @@ impl PlayServer {
                     if flying.strike.is_some() {
                         let thrown = (flying.mass_kg, velocity);
                         self.room_is_hit((flying.by, world_at), thrown, context);
+                        if let Some(body) = body {
+                            self.thing_is_hit_by((flying.by, body, world_at), thrown, context);
+                        }
                     }
                     if self.shatters(flying, (at, normal), going.length(), context) {
                         return false;

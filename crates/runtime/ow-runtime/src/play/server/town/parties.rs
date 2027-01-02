@@ -11,11 +11,12 @@ use super::{Person, Slot, Town, apart, is_by_a_car, offset};
 use crate::ServerContext;
 use crate::play::GroundTiles;
 use crate::play::server::PlayServer;
+use crate::play::server::damage::solid::Large;
 use ow_agents::{Composure, Group, GroupKind, GroupRules, Lore, company_line};
 use ow_built::RoadKind;
 use ow_entity::World;
 use ow_geo::{Geodetic, LocalFrame};
-use ow_math::hypot;
+use ow_math::{DVec3, hypot};
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -329,6 +330,11 @@ impl Person {
     }
 }
 
+/// Nobody walks beside somebody nearer to a large thing than this, in metres, nor within so many
+/// metres of coming to one.
+const OFF_LARGE_M: f64 = 0.35;
+const LOOKS_ON_M: f64 = 1.5;
+
 impl Town {
     /// Where everybody who walks with somebody is to be, by their number.
     pub(super) fn walked_with(&self) -> BTreeMap<u64, Ahead> {
@@ -363,8 +369,8 @@ impl Town {
     }
 
     /// Has those who walk beside somebody walk behind them where there is a wall beside them
-    /// or the ground falls away.
-    pub(super) fn find_room_beside(&mut self, ground: &GroundTiles) {
+    /// or something large, or the ground falls away.
+    pub(super) fn find_room_beside(&mut self, ground: &GroundTiles, large: &[Large]) {
         for person in &mut self.people {
             if let Some(Music::Beside(with)) = &mut person.music {
                 with.is_behind = false;
@@ -372,7 +378,14 @@ impl Town {
         }
         for (id, ahead) in self.walked_with() {
             let has_room = ahead.stands || is_level(ground, ahead.place, ahead.to);
-            if has_room && !is_in_building(ground, ahead.to) {
+            let to = ahead.to.to_ecef();
+            let (sin, cos) = ahead.faces_rad.sin_cos();
+            let soon = LocalFrame::at(ahead.to).direction_to_world(DVec3::new(sin, 0.0, -cos));
+            let soon = to + soon * LOOKS_ON_M;
+            let mut large = large.iter();
+            let is_shut = !ahead.stands
+                && large.any(|it| it.is_met(to, OFF_LARGE_M) || it.is_met(soon, OFF_LARGE_M));
+            if has_room && !is_shut && !is_in_building(ground, ahead.to) {
                 continue;
             }
             let person = self.people.iter_mut().find(|person| person.id == id);

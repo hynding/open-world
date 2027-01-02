@@ -18,7 +18,7 @@ use crate::trim::from_origin_m;
 use crate::verge::stands_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, SeededRng, Vec3, hypot};
-use ow_props::{Prop, Solid};
+use ow_props::{Bulk, Prop, Solid};
 use std::f64::consts::PI;
 
 /// The number of the first thing in a tile, more than there are street
@@ -60,6 +60,21 @@ pub const FLAGPOLE_M: f64 = 9.0;
 
 /// How far from the middle of a picnic table the middle of a seat of it is, in metres.
 pub const TABLE_SEAT_OUT_M: f64 = 0.68;
+
+/// What is at least so long or wide, in metres, and weighs at least so much, in kilograms, is as
+/// solid as it looks; anything else is a post.
+const BULKY_M: f64 = 0.7;
+const BULKY_KG: f64 = 16.0;
+/// What is lower than this lies flat on the ground, in metres.
+const FLAT_M: f64 = 0.09;
+/// The part of a thing that has to give way for it to come off its fixings, as a share of what it
+/// weighs, and the most of it, in kilograms: a bus shelter is mostly roof and glass on thin posts.
+const FOOT_SHARE: f64 = 0.4;
+const FOOT_MOST_KG: f64 = 70.0;
+/// What is over this weight, in kilograms, stands by its weight too, and so much of that must
+/// give way: a car goes through a hut of 900 kg from about 18 m/s and not through a tank.
+const HEAVY_KG: f64 = 500.0;
+const HEAVY_SHARE: f64 = 0.2;
 
 /// The kinds of thing that stand along a street.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -345,6 +360,38 @@ impl FittingKind {
             | Self::Helipad
             | Self::FlagPole => return None,
         })
+    }
+
+    /// Whether it is large and heavy enough to be as solid as it looks. What is not is a round
+    /// post to whoever comes up against it, or lies flat.
+    pub fn is_large(self) -> bool {
+        let (long_m, wide_m, _) = self.size_m();
+        // Cars go in between the legs of a wash, which are known to the centimetre.
+        !self.lies_flat()
+            && self != Self::Outdoor(OutdoorKind::CarWashArch)
+            && long_m.max(wide_m) >= BULKY_M
+            && self.mass_kg() >= BULKY_KG
+    }
+
+    /// The boxes that are solid of it if it is large, each from the middle of its foot with its
+    /// front towards -Z. Empty for what is all leaves. The first time anybody asks about a model
+    /// it takes some milliseconds to work out.
+    pub fn bulks(self) -> &'static [Bulk] {
+        let model = self.model().filter(|_| self.is_large());
+        model.map_or(&[], Prop::bulks)
+    }
+
+    /// Whether it is so low that feet and wheels go over it, like a star in the pavement.
+    pub fn lies_flat(self) -> bool {
+        let (_, _, high_m) = self.size_m();
+        high_m > 0.0 && high_m < FLAT_M
+    }
+
+    /// The weight of what must give way for it to come down, in kilograms: it stands on bolts
+    /// or thin legs, and the heavier it is the more of it must be broken.
+    pub fn breaking_kg(self) -> f64 {
+        let kg = self.mass_kg();
+        (kg * FOOT_SHARE).min(FOOT_MOST_KG) + (kg - HEAVY_KG).max(0.0) * HEAVY_SHARE
     }
 
     /// How the one with this number in its tile looks from near by, if it has a model: that and
@@ -1442,6 +1489,61 @@ mod tests {
     use crate::lights::tests::street;
     use crate::tile::Standing;
     use ow_math::Vec3;
+
+    /// Whether a place is in one of the boxes that are solid of a thing.
+    fn is_solid_at(kind: OutdoorKind, at: Vec3) -> bool {
+        FittingKind::Outdoor(kind).bulks().iter().any(|bulk| {
+            let off = at - bulk.middle;
+            off.x.abs() < bulk.half.x && off.y.abs() < bulk.half.y && off.z.abs() < bulk.half.z
+        })
+    }
+
+    #[test]
+    fn large_things_are_solid_where_they_are_seen() {
+        let chest = Vec3::Y * 1.2;
+        assert!(is_solid_at(OutdoorKind::TowerOfContainers, chest));
+        assert!(!is_solid_at(
+            OutdoorKind::TowerOfContainers,
+            chest + Vec3::X * 1.5
+        ));
+        // Between the four legs of a hoist there is room, and under an arch.
+        assert!(!is_solid_at(OutdoorKind::BoatHoist, chest));
+        assert!(!is_solid_at(OutdoorKind::ArchSculpture, chest));
+        assert!(
+            !FittingKind::Outdoor(OutdoorKind::BoatHoist)
+                .bulks()
+                .is_empty()
+        );
+        assert!(
+            !FittingKind::Outdoor(OutdoorKind::ArchSculpture)
+                .bulks()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn slim_light_flat_and_leafy_things_are_not() {
+        let star = FittingKind::Outdoor(OutdoorKind::StarInThePavement);
+        assert!(star.lies_flat() && star.bulks().is_empty());
+        for kind in [
+            FittingKind::StopSign,
+            FittingKind::Meter,
+            FittingKind::Outdoor(OutdoorKind::BalloonArch),
+            FittingKind::Outdoor(OutdoorKind::IcePlant),
+            FittingKind::Outdoor(OutdoorKind::CarWashArch),
+        ] {
+            assert!(kind.bulks().is_empty(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_heavy_takes_more_to_bring_down() {
+        let kg = |kind: FittingKind| kind.breaking_kg();
+        assert!(kg(FittingKind::StopSign) < 10.0);
+        assert_eq!(kg(FittingKind::BusShelter), FOOT_MOST_KG);
+        let tower = kg(FittingKind::Outdoor(OutdoorKind::TowerOfContainers));
+        assert!(tower > 1_500.0, "{tower}");
+    }
 
     fn north_m(fitting: &Fitting) -> f64 {
         (fitting.point.latitude_deg - 34.0086) * 110_900.0

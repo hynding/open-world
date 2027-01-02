@@ -155,7 +155,7 @@ use onward::Onward;
 use ow_agents::{
     Composure, ConflictRules, Crossing, DailyRules, Deed, FestivalRules, Group, GroupRules,
     Identity, LawRules, NightRules, QuarrelRules, RegardRules, RunRules, Stance, StreetRules,
-    Thrown, Topic, Walker, going_round, identity, say,
+    Thrown, Topic, Walker, going_round, going_round_large, identity, say,
 };
 use ow_agents::{LifeRules, TheftRules};
 use ow_bodies::StrikeRules;
@@ -251,6 +251,11 @@ const POPULATE_EVERY_TICKS: u64 = 30;
 /// How far from people somebody who runs keeps as they pass, in metres, and how many times as
 /// fast as those who walk they step aside.
 const PASSES_M: f64 = 0.95;
+/// How far from large things those on foot keep as they go round them, and how far off their way
+/// they go for it at most, in metres.
+const ROUND_LARGE_M: (f64, f64) = (0.35, 1.7);
+/// How far from somebody the nearest side of a large thing may be for them to mind it, in metres.
+const LARGE_WITHIN_M: f64 = 6.0;
 /// From how far off people on foot see that a wall somebody built shuts off their way, in metres,
 /// and how far to either side of their middle it does.
 const BOARDS_SEEN_M: f64 = 1.5;
@@ -2136,6 +2141,20 @@ impl Town {
             if round_m.abs() > wanted_m.abs() {
                 wanted_m = round_m;
             }
+            let large: Vec<[(f64, f64); 4]> = (streets.large.iter())
+                .filter(|thing| thing.foot.distance(here) < thing.reach_m + LARGE_WITHIN_M)
+                .flat_map(|thing| &thing.boxes)
+                .map(|corners| {
+                    corners.map(|corner| {
+                        let local = person.frame.to_local(corner);
+                        (local.x, -local.z)
+                    })
+                })
+                .collect();
+            let round_m = going_round_large(position, heading_rad, &large, ROUND_LARGE_M);
+            if round_m.abs() > wanted_m.abs() {
+                wanted_m = round_m;
+            }
             if wanted_m == 0.0 {
                 wanted_m = keeps_in_m;
             }
@@ -2713,6 +2732,7 @@ impl PlayServer {
                 dark,
                 cars: &cars,
                 turns: &far,
+                large: self.damage.large(),
             },
         );
         // With sitting down switched off there is no bench to sit on.
