@@ -703,3 +703,8 @@ core crate, and any exception to the engineering standards.
 | [1691](1691-a-quarter-loses-what-is-broken-in-it.md) | A quarter loses what is broken in it until somebody mends it |
 | [1692](1692-faults-are-kept-with-the-world.md) | Faults of a quarter are kept with the world |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
+| [1890](1890-instruments-play-in-strides.md) | Instruments play in strides and turn in whole numbers |
+| [1891](1891-costly-looks-come-last.md) | What is costly to ask is asked last |
+| [1892](1892-grown-trees-are-drawn-by-a-job.md) | The trees of a tile are drawn again by a job |
+| [1893](1893-detail-is-tried-again-on-a-steady-screen.md) | Detail is tried again on a screen that waits for its next picture |
+| [1894](1894-what-was-sent-is-kept-apart.md) | What each client was sent is kept in boxes of their own |
