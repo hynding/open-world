@@ -4,8 +4,8 @@
 //! gamepad or a touch screen. What is chosen among them comes out as the key
 //! of a keyboard, so that typing goes on as it does for everyone else.
 
-use super::Spelling;
-use crate::play::{key_of, text_width_px, typed_with_shift};
+use super::{Alphabet, Spelling};
+use crate::play::{key_of, text_width_px, typed_in_arabic, typed_with_shift};
 use ow_port_platform::{GamepadButton, Key};
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use std::sync::Arc;
@@ -17,8 +17,56 @@ const LETTERS: [&str; 4] = ["1234567890", "qwertyuiop", "asdfghjkl-", "zxcvbnm,.
 const MARKS_SAID: (char, char) = ('?', '/');
 const MARKS_OF_NAMES: (char, char) = ('-', '?');
 const MARKS_OF_SENTENCES: (char, char) = ('\'', '?');
-/// How many letters wide the board is.
+/// The keys that type something where an Arabic keyboard has its letters, a row to a line. Its
+/// question mark is typed with Shift.
+const ARABIC: [&[Key]; 3] = [
+    &[
+        Key::Q,
+        Key::W,
+        Key::E,
+        Key::R,
+        Key::T,
+        Key::Y,
+        Key::U,
+        Key::I,
+        Key::O,
+        Key::P,
+        Key::BracketLeft,
+        Key::BracketRight,
+    ],
+    &[
+        Key::A,
+        Key::S,
+        Key::D,
+        Key::F,
+        Key::G,
+        Key::H,
+        Key::J,
+        Key::K,
+        Key::L,
+        Key::Semicolon,
+        Key::Quote,
+        Key::Backquote,
+    ],
+    &[
+        Key::Z,
+        Key::X,
+        Key::C,
+        Key::V,
+        Key::B,
+        Key::N,
+        Key::M,
+        Key::Comma,
+        Key::Period,
+        Key::Slash,
+    ],
+];
+/// What it types there with Shift.
+const ARABIC_QUESTION: &str = "؟";
+/// How many letters wide the board is, and where there are Arabic letters to choose, of which
+/// there are more.
 const COLUMNS: usize = 10;
+const WIDE_COLUMNS: usize = 12;
 /// How many rows it has, with the one of long keys under the letters.
 const ROWS: usize = LETTERS.len() + 1;
 /// The largest and the smallest that a letter's key is, from side to side, in
@@ -80,12 +128,22 @@ fn has_capitals(spelling: Spelling) -> bool {
     )
 }
 
+/// How many letters wide the board is.
+fn columns(alphabet: Alphabet) -> usize {
+    match alphabet {
+        Alphabet::LatinAlone => COLUMNS,
+        Alphabet::Latin | Alphabet::Arabic => WIDE_COLUMNS,
+    }
+}
+
 /// What the long keys under the letters are, with how many letters wide each
 /// is.
-fn long_keys(spelling: Spelling) -> Vec<(&'static str, Key, usize)> {
+fn long_keys(spelling: Spelling, alphabet: Alphabet) -> Vec<(&'static str, Key, usize)> {
     let (other, done) = match spelling {
         Spelling::Finding => (Some("To say"), "Find"),
         Spelling::Saying => (Some("To find"), "Say"),
+        // Arabic has no capitals.
+        Spelling::Writing if alphabet == Alphabet::Arabic => (None, "Done"),
         Spelling::Naming | Spelling::Telling | Spelling::Writing => (Some("Aa"), "Done"),
         Spelling::Seeking => (None, "Find"),
         Spelling::Commanding => (Some("Finish"), "Do"),
@@ -101,8 +159,9 @@ fn long_keys(spelling: Spelling) -> Vec<(&'static str, Key, usize)> {
         Key::Tab
     };
     keys.extend(other.map(|other| (other, other_key, 2)));
+    keys.extend(alphabet.other().map(|other| (other, Key::AltLeft, 2)));
     // The last goes on to the end of the row.
-    keys.push((done, Key::Enter, if other.is_some() { 2 } else { 4 }));
+    keys.push((done, Key::Enter, columns(alphabet) - 2 * keys.len()));
     keys
 }
 
@@ -116,14 +175,46 @@ struct Cap {
     columns: (usize, usize),
 }
 
-/// The keys of the board. `capital` is whether the next letter is one.
-fn caps(spelling: Spelling, capital: bool) -> Vec<Cap> {
+/// The Arabic letters, by where they are on a keyboard, and the digits over them.
+fn arabic_letters() -> Vec<Cap> {
+    let cap = |label: &str, stroke, row, column| Cap {
+        label: label.to_owned(),
+        stroke,
+        row,
+        columns: (column, 1),
+    };
+    let digits = LETTERS[0].chars().enumerate();
+    let digits = digits.filter_map(|(column, digit)| {
+        let stroke = stroke_of(digit)?;
+        Some(cap(&digit.to_string(), stroke, 0, column + 1))
+    });
+    let letters = ARABIC.iter().enumerate().flat_map(|(row, keys)| {
+        keys.iter().enumerate().filter_map(move |(column, key)| {
+            let letters = typed_in_arabic(*key)?;
+            Some(cap(letters, Stroke::from(*key), row + 1, column))
+        })
+    });
+    let question = Stroke {
+        key: Key::Slash,
+        shifted: true,
+    };
+    let last = (ARABIC.len(), ARABIC[2].len());
+    digits
+        .chain(letters)
+        .chain([cap(ARABIC_QUESTION, question, last.0, last.1)])
+        .collect()
+}
+
+/// The Latin letters, with the digits over them. `capital` is whether the next letter is one.
+fn latin_letters(spelling: Spelling, capital: bool, alphabet: Alphabet) -> Vec<Cap> {
     let marks = match spelling {
         Spelling::Finding | Spelling::Seeking | Spelling::Commanding => None,
         Spelling::Saying => Some(MARKS_SAID),
         Spelling::Naming => Some(MARKS_OF_NAMES),
         Spelling::Telling | Spelling::Writing => Some(MARKS_OF_SENTENCES),
     };
+    // In the middle of a board that is wider than they are.
+    let aside = (columns(alphabet) - COLUMNS) / 2;
     let letters = LETTERS.iter().enumerate().flat_map(move |(row, letters)| {
         letters
             .chars()
@@ -144,30 +235,39 @@ fn caps(spelling: Spelling, capital: bool) -> Vec<Cap> {
                     label: label.to_string(),
                     stroke,
                     row,
-                    columns: (column, 1),
+                    columns: (aside + column, 1),
                 })
             })
     });
+    letters.collect()
+}
+
+/// The keys of the board. `capital` is whether the next letter is one.
+fn caps(spelling: Spelling, capital: bool, alphabet: Alphabet) -> Vec<Cap> {
+    let mut caps = match alphabet {
+        Alphabet::Arabic => arabic_letters(),
+        Alphabet::Latin | Alphabet::LatinAlone => latin_letters(spelling, capital, alphabet),
+    };
     let mut from = 0;
-    let long = long_keys(spelling).into_iter().map(|(label, key, wide)| {
-        let cap = Cap {
+    for (label, key, wide) in long_keys(spelling, alphabet) {
+        caps.push(Cap {
             label: label.to_owned(),
             stroke: key.into(),
             row: ROWS - 1,
             columns: (from, wide),
-        };
+        });
         from += wide;
-        cap
-    });
-    letters.chain(long).collect()
+    }
+    caps
 }
 
 /// Where a key is on a screen of a width and a height: its left and top edges,
 /// its width and its height, all in logical pixels.
-fn place(cap: &Cap, (width, height): (f32, f32)) -> [f32; 4] {
-    let pitch = ((width - 2.0 * GAP_PX) / COLUMNS as f32).clamp(KEY_PX.1, KEY_PX.0);
+fn place(cap: &Cap, alphabet: Alphabet, (width, height): (f32, f32)) -> [f32; 4] {
+    let columns = columns(alphabet) as f32;
+    let pitch = ((width - 2.0 * GAP_PX) / columns).clamp(KEY_PX.1, KEY_PX.0);
     let tall = (height * TALL.0).min(TALL.1);
-    let left = (width - pitch * COLUMNS as f32) * 0.5;
+    let left = (width - pitch * columns) * 0.5;
     let top = height - UP_PX - (tall + GAP_PX) * ROWS as f32;
     [
         left + pitch * cap.columns.0 as f32,
@@ -184,6 +284,8 @@ pub(super) struct Board {
     column: usize,
     /// Whether the next letter is a capital.
     capital: bool,
+    /// The letters that are on it.
+    alphabet: Alphabet,
     /// How long until the mark moves again with the stick held over, in
     /// seconds. `None` while it is at rest.
     again_s: Option<f64>,
@@ -197,6 +299,15 @@ impl Board {
     pub(super) fn rest(&mut self) {
         (self.row, self.column) = HOME;
         (self.again_s, self.capital) = (None, false);
+    }
+
+    /// Has other letters on it from now on.
+    pub(super) fn have(&mut self, alphabet: Alphabet) {
+        self.alphabet = alphabet;
+    }
+
+    fn caps(&self, spelling: Spelling) -> Vec<Cap> {
+        caps(spelling, self.capital, self.alphabet)
     }
 
     /// Types what a key of the board stands for. The one for capitals types nothing by itself.
@@ -223,7 +334,7 @@ impl Board {
 
     /// Moves the mark so many keys to the right and down, round the edges.
     fn step(&mut self, right: i32, down: i32, spelling: Spelling) {
-        let caps = caps(spelling, self.capital);
+        let caps = self.caps(spelling);
         if right != 0 {
             let in_row: Vec<&Cap> = caps.iter().filter(|cap| cap.row == self.row).collect();
             let at = in_row.iter().position(|cap| self.marked(cap)).unwrap_or(0) as i32;
@@ -233,6 +344,15 @@ impl Board {
             }
         }
         self.row = (self.row as i32 + down).rem_euclid(ROWS as i32) as usize;
+        // Not every row goes as far to the sides as the others.
+        let in_row = caps.iter().filter(|cap| cap.row == self.row);
+        let nearest = in_row.min_by_key(|cap| {
+            let (from, wide) = cap.columns;
+            from.saturating_sub(self.column) + (self.column + 1).saturating_sub(from + wide)
+        });
+        if let Some(cap) = nearest.filter(|cap| !self.marked(cap)) {
+            self.column = cap.columns.0;
+        }
     }
 
     /// What a gamepad's button types, which may move the mark instead.
@@ -243,7 +363,7 @@ impl Board {
             GamepadButton::DpadUp => self.step(0, -1, spelling),
             GamepadButton::DpadDown => self.step(0, 1, spelling),
             GamepadButton::South => {
-                let mut caps = caps(spelling, self.capital).into_iter();
+                let mut caps = self.caps(spelling).into_iter();
                 let cap = caps.find(|cap| self.marked(cap))?;
                 return self.strike(cap.stroke);
             }
@@ -291,8 +411,8 @@ impl Board {
         spelling: Spelling,
     ) -> Option<Stroke> {
         let half = GAP_PX * 0.5;
-        let cap = caps(spelling, self.capital).into_iter().find(|cap| {
-            let [left, top, wide, tall] = place(cap, screen);
+        let cap = self.caps(spelling).into_iter().find(|cap| {
+            let [left, top, wide, tall] = place(cap, self.alphabet, screen);
             (left - half..left + wide + half).contains(&x)
                 && (top - half..top + tall + half).contains(&y)
         })?;
@@ -336,8 +456,8 @@ impl Board {
     /// The board as it is drawn.
     pub(super) fn widgets(&mut self, screen: (f32, f32), spelling: Spelling) -> Vec<PlacedWidget> {
         let mut widgets = Vec::new();
-        for cap in caps(spelling, self.capital) {
-            let [left, top, wide, tall] = place(&cap, screen);
+        for cap in self.caps(spelling) {
+            let [left, top, wide, tall] = place(&cap, self.alphabet, screen);
             let marked = self.marked(&cap);
             // As large as fits: the long keys are narrow on a narrow screen.
             let size_px =
@@ -373,12 +493,20 @@ mod tests {
 
     #[test]
     fn every_key_is_on_the_screen_and_none_lies_over_another() {
-        for screen in [PHONE, (1280.0, 720.0), (640.0, 360.0)] {
-            let places: Vec<[f32; 4]> = caps(Spelling::Saying, false)
+        let boards = [
+            (PHONE, Alphabet::LatinAlone, 45),
+            ((1280.0, 720.0), Alphabet::LatinAlone, 45),
+            ((640.0, 360.0), Alphabet::LatinAlone, 45),
+            (PHONE, Alphabet::Latin, 46),
+            (PHONE, Alphabet::Arabic, 51),
+            ((640.0, 360.0), Alphabet::Arabic, 51),
+        ];
+        for (screen, alphabet, count) in boards {
+            let places: Vec<[f32; 4]> = caps(Spelling::Saying, false, alphabet)
                 .iter()
-                .map(|cap| place(cap, screen))
+                .map(|cap| place(cap, alphabet, screen))
                 .collect();
-            assert_eq!(places.len(), 45);
+            assert_eq!(places.len(), count);
             for (index, [left, top, wide, tall]) in places.iter().enumerate() {
                 assert!(*left >= 0.0 && left + wide <= screen.0);
                 assert!(*top >= 0.0 && top + tall <= screen.1);
@@ -390,6 +518,39 @@ mod tests {
                             || y + h <= top + 0.01
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn every_arabic_letter_is_on_the_board_of_whoever_types_them() {
+        let caps = caps(Spelling::Saying, false, Alphabet::Arabic);
+        for letter in "ابتثجحخدذرزسشصضطظعغفقكلمنهويءئؤةى".chars() {
+            assert!(
+                caps.iter().any(|cap| cap.label == letter.to_string()),
+                "{letter}"
+            );
+        }
+        let question = caps.iter().find(|cap| cap.label == "؟").unwrap();
+        assert!(question.stroke.shifted && question.stroke.key == Key::Slash);
+        // And the way to the Latin ones, and back from them.
+        for (alphabet, other) in [(Alphabet::Arabic, "abc"), (Alphabet::Latin, "أبت")] {
+            let caps = super::caps(Spelling::Saying, false, alphabet);
+            let other = caps.iter().find(|cap| cap.label == other).unwrap();
+            assert_eq!(other.stroke, Key::AltLeft.into());
+        }
+    }
+
+    #[test]
+    fn the_mark_is_always_at_a_key_on_rows_of_any_length() {
+        for alphabet in [Alphabet::LatinAlone, Alphabet::Latin, Alphabet::Arabic] {
+            let mut board = Board::default();
+            board.have(alphabet);
+            board.rest();
+            for (right, down) in [(-1, 0), (0, 1), (1, 0), (0, -1), (-1, 1), (1, 1)].repeat(20) {
+                board.step(right, down, Spelling::Saying);
+                let caps = board.caps(Spelling::Saying);
+                assert_eq!(caps.iter().filter(|cap| board.marked(cap)).count(), 1);
             }
         }
     }
@@ -431,8 +592,8 @@ mod tests {
     #[test]
     fn a_finger_types_the_key_it_lands_on() {
         let mut board = Board::default();
-        for cap in caps(Spelling::Finding, false) {
-            let [left, top, wide, tall] = place(&cap, PHONE);
+        for cap in caps(Spelling::Finding, false, Alphabet::LatinAlone) {
+            let [left, top, wide, tall] = place(&cap, Alphabet::LatinAlone, PHONE);
             let middle = (left + wide * 0.5, top + tall * 0.5);
             let typed = board.touch(middle, PHONE, Spelling::Finding);
             assert_eq!(typed, Some(cap.stroke));
@@ -445,9 +606,9 @@ mod tests {
     fn a_sentence_has_a_capital_and_a_question_mark() {
         let mut board = Board::default();
         let mut tap = |label: &str| {
-            let caps = caps(Spelling::Writing, board.capital);
+            let caps = caps(Spelling::Writing, board.capital, Alphabet::LatinAlone);
             let cap = caps.iter().find(|cap| cap.label == label).unwrap();
-            let [left, top, wide, tall] = place(cap, PHONE);
+            let [left, top, wide, tall] = place(cap, Alphabet::LatinAlone, PHONE);
             let middle = (left + wide * 0.5, top + tall * 0.5);
             board.touch(middle, PHONE, Spelling::Writing)
         };
@@ -461,7 +622,7 @@ mod tests {
         assert_eq!(tap("Aa"), None);
         assert_eq!(tap("!"), stroke(Key::Digit1, true));
         // What is said to the server begins with a stroke.
-        let said = caps(Spelling::Saying, false);
+        let said = caps(Spelling::Saying, false, Alphabet::LatinAlone);
         assert!(said.iter().any(|cap| cap.label == "/"));
         assert!(said.iter().any(|cap| cap.label == "?"));
     }

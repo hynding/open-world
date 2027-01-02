@@ -150,19 +150,19 @@ pub(crate) fn thin_hiss(at: u64) -> f32 {
 }
 
 /// How many samples what dies away is followed for before it is worked out anew.
-const STRIDE: u64 = 64;
+pub(crate) const STRIDE: u64 = 64;
 
 /// What dies to a third every so often, sample after sample. It is worked out at every sample
 /// whose number is a whole number of strides, and multiplied on from there, so that whoever
 /// joins a song late has the same.
-struct Dying {
+pub(crate) struct Dying {
     now: f32,
     each: f32,
 }
 
 impl Dying {
     /// From `age` samples after it began. It dies to a third every `dies_s`.
-    fn from(age: u64, dies_s: f32) -> Self {
+    pub(crate) fn from(age: u64, dies_s: f32) -> Self {
         let over = age % STRIDE;
         let each = (-1.0 / (RATE * dies_s)).exp();
         let worked_out = (-((age - over) as f32 / RATE) / dies_s).exp();
@@ -173,7 +173,7 @@ impl Dying {
     }
 
     /// What is left at this sample, 0 to 1. The next is asked for next.
-    fn next(&mut self) -> f32 {
+    pub(crate) fn next(&mut self) -> f32 {
         let now = self.now;
         self.now *= self.each;
         now

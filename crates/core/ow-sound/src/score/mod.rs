@@ -299,9 +299,17 @@ impl Score {
         self.notes.retain(|note| note.until() > until);
         self.hall.fill(out);
         for sample in out.iter_mut().flatten() {
-            *sample = (*sample * GAIN).tanh();
+            *sample = pressed(*sample * GAIN);
         }
     }
+}
+
+/// As `tanh` has it, which takes many times as long: the same to a hundred thousandth for all
+/// that is not pressed hard, and to a thousandth or two for that.
+fn pressed(loud: f32) -> f32 {
+    let two = loud * loud;
+    let of = loud * (945.0 + two * (105.0 + two));
+    (of / (945.0 + two * (420.0 + two * 15.0))).clamp(-1.0, 1.0)
 }
 
 fn samples(seconds: f64) -> u64 {

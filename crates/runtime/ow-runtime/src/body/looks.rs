@@ -1,7 +1,9 @@
 //! What somebody wears and has with them, as it is drawn, and the colours of it.
 
 use super::hand::{Fingers, Hand};
+use super::mesh::Part;
 use super::worn::Costume;
+use ow_port_render::Finish;
 use ow_session::{
     Bag, Beard, Bottom, Feature, Footwear, Frame, Glasses, Guise, Hair, Hat, Print, Top,
 };
@@ -347,6 +349,21 @@ impl Looks {
             Bottom::Trousers
         } else {
             self.guise.bottom()
+        }
+    }
+
+    /// What is seen from close by of what a part is of.
+    pub(crate) fn finish(&self, part: Part) -> Option<Finish> {
+        let is_of_their_own = !(self.suit || self.uniform || self.is_covered());
+        match part.finish() {
+            Some(Finish::Cloth)
+                if part.cloth() == Cloth::Trousers
+                    && is_of_their_own
+                    && self.guise.is_in_denim() =>
+            {
+                Some(Finish::Denim)
+            }
+            finish => finish,
         }
     }
 

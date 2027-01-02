@@ -6,6 +6,30 @@ use crate::{Component, Entity};
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
+use std::hash::{BuildHasherDefault, Hasher};
+
+/// Takes the number of a type as it is for where to look it up: it is as good as random
+/// already, and something is looked up thousands of times in a tick.
+#[derive(Default)]
+struct AsItIs(u64);
+
+impl Hasher for AsItIs {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(*byte);
+        }
+    }
+
+    fn write_u64(&mut self, number: u64) {
+        self.0 ^= number;
+    }
+}
+
+type ByType<T> = HashMap<TypeId, T, BuildHasherDefault<AsItIs>>;
 
 /// Why an entity operation failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,8 +52,8 @@ impl std::error::Error for EntityError {}
 #[derive(Default)]
 pub struct World {
     entities: Allocator,
-    storages: HashMap<TypeId, Box<dyn AnyStorage>>,
-    resources: HashMap<TypeId, Box<dyn Any + Send + Sync>>,
+    storages: ByType<Box<dyn AnyStorage>>,
+    resources: ByType<Box<dyn Any + Send + Sync>>,
 }
 
 impl fmt::Debug for World {

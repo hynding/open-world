@@ -305,6 +305,9 @@ const CREDIT_TEXT_PX: f32 = 11.0;
 /// The same in a window lower than this, both in logical pixels.
 const CREDIT_SMALL_TEXT_PX: f32 = 9.0;
 const CREDIT_SMALL_BELOW_PX: f32 = 360.0;
+/// A window narrower than the first and lower than the second is a small phone's held upright,
+/// in logical pixels.
+const SMALL_UPRIGHT_PX: [f32; 2] = [480.0, 700.0];
 /// How far apart its lines are, as a share of its height.
 const CREDIT_LINE_SHARE: f32 = 1.2;
 /// The gap between the credit line and the screen's corner, in logical
@@ -1461,7 +1464,8 @@ impl EarthViewer {
             self.hidden.borrow_mut().next_frame();
             let labels = built.labels();
             placed.extend(place_labels(
-                labels.filter(|label| sees(floats_at(label), Some(label.kind))),
+                labels,
+                &|label| sees(floats_at(label), Some(label.kind)),
                 view,
                 viewport,
                 (reach, covered.clone()),
@@ -1625,7 +1629,7 @@ impl EarthViewer {
     /// About how far up a window the credits reach now, in logical pixels.
     fn credits_px(&self, viewport: ow_port_platform::Viewport) -> f32 {
         let credits = self.credits(viewport);
-        credits.map_or(0.0, |credits| credits_high_px(&credits, viewport))
+        credits.map_or(0.0, |credits| credits_high_px(&credits))
     }
 
     /// Whom the map is owed to, which every picture of it shows.
@@ -1637,12 +1641,17 @@ impl EarthViewer {
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
             self.built.as_ref().and_then(BuiltLayer::attribution),
         ]);
+        // Broken here, as what draws the words knows only how wide the window is.
+        let size_px = credit_text_px(viewport);
+        let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
+        let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
+        let lines = crate::play::broken_to(&credits.join(" | "), room_px, size_px);
         (!credits.is_empty()).then(|| PlacedWidget {
             anchor: Anchor::BottomLeft,
             offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
             widget: Widget::Text {
-                text: credits.join(" | "),
-                size_px: credit_text_px(viewport),
+                text: lines.join("\n"),
+                size_px,
                 color: [1.0, 1.0, 1.0, 0.85],
             },
         })
@@ -2547,7 +2556,8 @@ impl EarthViewer {
             .chain(self.landmarks.trains().map(Ride::Train))
             .collect();
         let crabs_off = self.crawlers.take_fled();
-        let small_calls = self.small.take_calls();
+        let mut small_calls = self.small.take_calls();
+        small_calls.extend(self.swimmers.take_calls());
         play.sound.turn_dial(play.controls.take_dial());
         let has_mods = !context.session.mods.mods.is_empty() && film.is_none();
         let scene = SoundScene {
@@ -3576,8 +3586,9 @@ impl EarthViewer {
                 context.take_keys_as_they_are();
             }
         }
-        if let Some(spelling) = self.play.as_ref().and_then(|play| play.controls.spelling()) {
-            context.spell(spelling);
+        let controls = self.play.as_ref().map(|play| &play.controls);
+        if let Some((controls, spelling)) = controls.and_then(|it| Some((it, it.spelling()?))) {
+            context.spell(spelling, controls.alphabet());
         }
         was_open
     }
@@ -4323,6 +4334,9 @@ impl ClientModule for EarthViewer {
             self.map_changes = None;
         }
         self.flora.set_tier(self.tier);
+        if self.tier == QualityTier::Low {
+            context.draw_plainly();
+        }
         self.lawn.set_tier(self.tier);
         if self.config.map {
             self.set_map(true);
@@ -4706,7 +4720,13 @@ impl ClientModule for EarthViewer {
         // for; the scene is still shown.
         let span = context.ports.telemetry.begin_span("client.interface");
         if let Some(play) = &mut self.play {
-            play.hud.fit(context.settings.text_scale(context.viewport));
+            let most_px = if is_small_upright(context.viewport) {
+                crate::play::MAP_UPRIGHT_PX
+            } else {
+                u32::MAX
+            };
+            let text_scale = context.settings.text_scale(context.viewport);
+            play.hud.fit(text_scale, most_px);
             play.hud.set_easy_colors(context.settings.easy_colors);
             play.hud.set_past(self.studio.is_showing());
             play.controls
@@ -4843,8 +4863,11 @@ impl ClientModule for EarthViewer {
                 || context
                     .status
                     .is_some_and(|status| !status.panel.is_empty());
-            self.credits_aside =
-                list_open && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
+            // So does the board of letters, which they would show through.
+            let is_spelling =
+                (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
+            self.credits_aside = (list_open || is_spelling)
+                && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
             if let Some(play) = &mut self.play
                 && (context.status).is_some_and(|told| told.activity == PlayerActivity::Driving)
             {
@@ -4887,29 +4910,35 @@ impl ClientModule for EarthViewer {
                     .as_ref()
                     .or(context.status)
                     .map_or(0, |status| status.panel.len());
+                if !context.on_screen.is_empty() {
+                    Hud::fit_phone(&mut own, wide_px, list_lines > 0);
+                }
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
             Hud::fit_lines(&mut own, (wide_px, high_px));
             Hud::clear_bars(&mut own, wide_px, text_scale);
-            let is_spelling =
-                (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
             if is_spelling && !context.on_screen.is_empty() {
-                Hud::leave_to_board(&mut own);
+                let board_px = taken_by(context.on_screen, None)
+                    .iter()
+                    .map(|[_, top, ..]| *top)
+                    .fold(high_px, f32::min);
+                Hud::leave_to_board(&mut own, board_px);
             }
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
+                Hud::clear_task(&mut own, wide_px);
             } else {
+                // First what is at the sides, which what is in the middle keeps clear of.
                 let mirrored = context.settings.touch.left_handed.then_some(wide_px);
                 let buttons = taken_by(context.on_screen, mirrored);
+                if !is_spelling {
+                    Hud::clear_left(&mut own, &buttons, list_open);
+                }
+                Hud::clear_task(&mut own, wide_px);
+                Hud::clear_top_buttons(&mut own, &buttons, wide_px);
                 Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
             }
             Hud::clear_talk(&mut own, wide_px);
-            Hud::clear_task(&mut own, wide_px);
-            if !context.on_screen.is_empty() {
-                let mirrored = context.settings.touch.left_handed.then_some(wide_px);
-                let buttons = taken_by(context.on_screen, mirrored);
-                Hud::clear_top_buttons(&mut own, &buttons, wide_px);
-            }
             // On a touch screen it goes by the hand, for the buttons are in the way.
             let turned_round = if context.on_screen.is_empty() {
                 context.settings.language.is_from_the_right()
@@ -5078,8 +5107,9 @@ impl ClientModule for EarthViewer {
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
             let stream = laws.stream.runs(&tide);
+            let level_m = self.sea_level_m;
             self.eelgrass
-                .update(context.ports, eye, now, stream, &ground_m);
+                .update(context.ports, eye, level_m, stream, &ground_m);
             let season = self.flora.day_of_year();
             let divers = bay::divers(context.snapshot, eye);
             self.bay
@@ -5686,10 +5716,18 @@ fn taken_by(widgets: &[PlacedWidget], mirrored: Option<f32>) -> Vec<[f32; 4]> {
         .collect()
 }
 
+/// Whether a window is a small phone's held upright, where everything takes many lines.
+fn is_small_upright(viewport: ow_port_platform::Viewport) -> bool {
+    let [wide_px, high_px] = [viewport.width_px, viewport.height_px]
+        .map(|side| side as f32 / viewport.scale_factor.max(0.1));
+    wide_px < SMALL_UPRIGHT_PX[0] && high_px < SMALL_UPRIGHT_PX[1]
+}
+
 /// How high the letters of the credits are in a window, in logical pixels.
 fn credit_text_px(viewport: ow_port_platform::Viewport) -> f32 {
-    let high_px = viewport.height_px as f32 / viewport.scale_factor.max(0.1);
-    if high_px < CREDIT_SMALL_BELOW_PX {
+    let [wide_px, high_px] = [viewport.width_px, viewport.height_px]
+        .map(|side| side as f32 / viewport.scale_factor.max(0.1));
+    if high_px < CREDIT_SMALL_BELOW_PX || wide_px < SMALL_UPRIGHT_PX[0] {
         CREDIT_SMALL_TEXT_PX
     } else {
         CREDIT_TEXT_PX
@@ -5697,14 +5735,11 @@ fn credit_text_px(viewport: ow_port_platform::Viewport) -> f32 {
 }
 
 /// About how far up a window the credits reach, in logical pixels.
-fn credits_high_px(credits: &PlacedWidget, viewport: ow_port_platform::Viewport) -> f32 {
+fn credits_high_px(credits: &PlacedWidget) -> f32 {
     let Widget::Text { text, size_px, .. } = &credits.widget else {
         return 0.0;
     };
-    let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
-    let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
-    let lines = (crate::play::text_width_px(text, *size_px) / room_px).ceil();
-    CREDIT_MARGIN_PX + lines * size_px * CREDIT_LINE_SHARE
+    CREDIT_MARGIN_PX + text.lines().count() as f32 * size_px * CREDIT_LINE_SHARE
 }
 
 /// The credits that are not empty, without one that an earlier one already holds: the ground

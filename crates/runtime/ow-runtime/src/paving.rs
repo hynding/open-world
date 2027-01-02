@@ -13,7 +13,7 @@ const PAVED_ABOUT_M: f64 = 4.0;
 
 /// How far a point is from the line between two others, all in metres east
 /// and north.
-fn from_line_m(point: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
+pub(crate) fn from_line_m(point: (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
     beside_line(point, from, to).0
 }
 
