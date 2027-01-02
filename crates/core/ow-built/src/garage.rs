@@ -582,12 +582,14 @@ pub fn home_parts(tile: &BuiltTile, building: u32, lost: u64, flat: u8) -> Optio
         let (start, end, sill, high) = place.hole;
         let inward = place.inward();
         let steps = |length_m: f64| (length_m / GROUND_EVERY_M).ceil() as u32;
-        let (across, deep) = (steps(end - start), steps(DEEP_M));
+        // As far as its back wall, whose foot is the edge of the floor.
+        let deep_m = DEEP_M - WALL_THICKNESS_M;
+        let (across, deep) = (steps(end - start), steps(deep_m));
         let mut floor = Vec::new();
         for column in 0..=across {
             for row in 0..=deep {
                 let along_m = start + (end - start) * f64::from(column) / f64::from(across);
-                let at = place.at(along_m, DEEP_M * f64::from(row) / f64::from(deep));
+                let at = place.at(along_m, deep_m * f64::from(row) / f64::from(deep));
                 if row == 0 || holds_point(&garage.outline, at) {
                     floor.push(world(at, garage.floor_m));
                 }
@@ -776,14 +778,22 @@ mod tests {
                 solid_as(&tile, &|_| lost, &|_| &[]),
                 buildings_look_as(&tile, &|_| lost),
             ] {
-                let falls_m = |at: DVec3| {
-                    let from = at + up(at) * 0.5;
-                    met(&mesh, from, from - up(at) * 2.0).map(|share| f64::from(share) * 2.0 - 0.5)
+                let falls_m = |at: DVec3, from_m: f64| {
+                    let from = at + up(at) * from_m;
+                    met(&mesh, from, from - up(at) * (from_m + 1.5))
+                        .map(|share| f64::from(share) * (from_m + 1.5) - from_m)
                 };
+                let sill = garage.door.shut.at;
                 // The sill itself is in the thickness of the wall.
                 for at in garage.floor.iter().chain(&garage.ramp[1..3]) {
-                    let off_m = falls_m(*at).unwrap_or(f64::INFINITY);
-                    assert!(off_m.abs() < FLOOR_LIFT_M + 0.02, "{off_m} at {at:?}");
+                    if at.distance(sill) < LEAST_DEEP_M {
+                        let off_m = falls_m(*at, 0.5).unwrap_or(f64::INFINITY);
+                        assert!(off_m.abs() < FLOOR_LIFT_M + 0.02, "{off_m} at {at:?}");
+                    } else {
+                        // Along its back there may be something to fall on.
+                        let off_m = falls_m(*at, 2.1).unwrap_or(f64::INFINITY);
+                        assert!(off_m < FLOOR_LIFT_M + 0.02, "{off_m} at {at:?}");
+                    }
                 }
             }
             let height_m = |parts: &GaragePart| parts.door.shut.at.length();
