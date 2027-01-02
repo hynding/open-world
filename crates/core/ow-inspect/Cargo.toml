@@ -1,0 +1,15 @@
+[package]
+name = "ow-inspect"
+description = "Looking at and changing any one thing of a running world: the commands of the console and what is told of a thing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-rules.workspace = true
+ow-wire.workspace = true
+
+[lints]
+workspace = true

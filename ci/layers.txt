@@ -1,0 +1,39 @@
+# The fixed order of the core crates. A core crate may depend only on core
+# crates listed above it. Adding a crate here, or moving one, needs a decision
+# record in docs/adr/.
+ow-math
+ow-geo
+ow-props
+ow-wire
+ow-terrain
+ow-built
+ow-world
+ow-sky
+ow-rules
+ow-nature
+ow-inspect
+ow-ocean
+ow-assembly
+ow-bodies
+ow-character
+ow-vehicles
+ow-flight
+ow-inventory
+ow-economy
+ow-routes
+ow-viewer
+ow-agents
+ow-weather
+ow-ecology
+ow-traffic
+ow-wildlife
+ow-destruction
+ow-sound
+ow-carpentry
+ow-games
+ow-scenario
+ow-mods
+ow-entity
+ow-time
+ow-speed
+ow-session

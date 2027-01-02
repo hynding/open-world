@@ -1,0 +1,19 @@
+[package]
+name = "ow-tile-store"
+description = "A geodata adapter that reads the project's own tile layout from any storage adapter."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-port-geodata.workspace = true
+ow-port-storage.workspace = true
+
+[dev-dependencies]
+ow-null.workspace = true
+ow-conformance.workspace = true
+
+[lints]
+workspace = true

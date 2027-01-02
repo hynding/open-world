@@ -1,0 +1,16 @@
+[package]
+name = "ow-world"
+description = "World streaming rules: which tiles to show, load and drop, and how detail follows the device."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-geo.workspace = true
+ow-terrain.workspace = true
+
+[lints]
+workspace = true

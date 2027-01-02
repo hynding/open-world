@@ -1,0 +1,13 @@
+[package]
+name = "ow-routes"
+description = "A graph of roads and paths from their centre lines, the quickest way between two points on foot or by car, and finding places by name."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

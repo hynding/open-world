@@ -1,0 +1,13 @@
+[package]
+name = "ow-port-ui"
+description = "The interface port: describing what to draw over the scene and receiving what was pressed."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

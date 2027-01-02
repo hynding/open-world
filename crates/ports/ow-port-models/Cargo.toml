@@ -1,0 +1,15 @@
+[package]
+name = "ow-port-models"
+description = "The model port: decoding glTF files into meshes and materials."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-port-render.workspace = true
+
+[lints]
+workspace = true

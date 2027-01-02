@@ -1,0 +1,16 @@
+[package]
+name = "ow-weather"
+description = "Weather: a region's climate, the seeded weather of any moment, and what it does to grip, light, sight, people and the sea."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-sky.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true

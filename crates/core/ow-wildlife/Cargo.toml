@@ -1,0 +1,15 @@
+[package]
+name = "ow-wildlife"
+description = "Wildlife: which animals live where and when they are about, and how a flock or a pod moves together."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true

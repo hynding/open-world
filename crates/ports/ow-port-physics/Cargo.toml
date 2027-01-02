@@ -1,0 +1,14 @@
+[package]
+name = "ow-port-physics"
+description = "The physics port: rigid bodies, colliders, stepping and ray queries as plain data."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-math.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+[package]
+name = "ow-assembly"
+description = "Things made of parts: how the parts are joined, how a machine moves them, and the big wheel."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+ow-built.workspace = true
+ow-geo.workspace = true
+ow-math.workspace = true
+ow-props.workspace = true
+ow-rules.workspace = true
+
+[lints]
+workspace = true
