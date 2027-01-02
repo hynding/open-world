@@ -93,7 +93,8 @@ impl Newcomers {
         let as_given = near.clone();
         near.sort_by(|a, b| a.1.total_cmp(&b.1));
         let rest = near.split_off(NEAREST.min(near.len()));
-        let is_far = |one: &(&Outing, f64)| rest.contains(one);
+        // The rides, the sea and the shops are what somebody new is led to anyway.
+        let is_far = |one: &(&Outing, f64)| rest.contains(one) && self.outings.contains(one.0);
         near.extend(as_given.into_iter().filter(is_far).take(FARTHER));
         let others: Vec<_> = rest.into_iter().filter(|one| !near.contains(one)).collect();
         near.extend(others);
@@ -372,7 +373,7 @@ mod tests {
             "Aeroplane",
         ];
         assert_eq!(words, expected);
-        let told = (far(near[0].1), far(near[1].1));
+        let told = (far(near[0].1), far(near[2].1));
         assert_eq!(told, ("110 m".to_owned(), "2.2 km".to_owned()));
     }
 }
