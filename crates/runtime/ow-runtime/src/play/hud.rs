@@ -1,6 +1,7 @@
 //! What the player sees over the scene while playing: the task in hand,
 //! health and stamina, speed, a prompt and a small map.
 
+use crate::dates::local_hours;
 use ow_built::{Road, RoadKind};
 use ow_geo::{GeoRect, Geodetic};
 use ow_port_platform::Viewport;
@@ -721,7 +722,7 @@ impl Hud {
 
     /// The hour of the day by the sun at a longitude in degrees, 0 to 24.
     pub fn hour(status: &PlayerStatus, longitude_deg: f64) -> f64 {
-        (status.world_seconds / 3_600.0 + longitude_deg / 15.0).rem_euclid(24.0)
+        local_hours(status.world_seconds, longitude_deg).rem_euclid(24.0)
     }
 
     /// Lines for what a player who cannot hear it would have heard, such as

@@ -109,7 +109,7 @@ fn bare(signature: &str) -> &str {
 
 /// The functions a mod's script may call besides those of a scenario's,
 /// with what each takes and gives.
-pub const MOD_FUNCTIONS: [(&str, &str); 19] = [
+pub const MOD_FUNCTIONS: &[(&str, &str)] = &[
     ("name()", "what the player is called"),
     ("players()", "how many players are in the world"),
     (
@@ -1025,7 +1025,7 @@ mod tests {
             "set_words",
             "show_board",
         ];
-        for (signature, _) in HOST_FUNCTIONS.iter().chain(&MOD_FUNCTIONS) {
+        for (signature, _) in HOST_FUNCTIONS.iter().chain(MOD_FUNCTIONS) {
             let name = signature.split('(').next().unwrap_or_default();
             let ways = [
                 free.contains(&name),

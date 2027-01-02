@@ -451,7 +451,7 @@ mod tests {
 
     #[test]
     fn every_activity_has_something_to_do_and_a_word_of_its_own_kind() {
-        for activity in PlayerActivity::ALL {
+        for activity in PlayerActivity::ALL.iter().copied() {
             let (title, all) = doable(activity, &keyboard);
             assert!(!title.is_empty() && !all.is_empty(), "{activity:?}");
             assert!(!way_word(activity).contains(' '));

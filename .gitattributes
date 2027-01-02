@@ -1,0 +1,3 @@
+# Each line of a book of phrases stands for itself, so a merge keeps the new lines of both
+# sides. A test finds a phrase that is then there twice.
+*.phrases merge=union

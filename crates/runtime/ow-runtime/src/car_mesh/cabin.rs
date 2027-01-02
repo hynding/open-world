@@ -329,7 +329,7 @@ mod tests {
 
     #[test]
     fn a_car_to_look_into_costs_only_so_much_more() {
-        for kind in CarKind::ALL.into_iter().filter(|kind| has_cabin(*kind)) {
+        for kind in CarKind::ALL.iter().copied().filter(|kind| has_cabin(*kind)) {
             let size = kind.size_m(Vec3::new(1.8, 1.45, 4.4));
             let triangles = |rounds: Rounds| {
                 let mut mesh = MeshData::default();
@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn what_is_in_a_car_stays_in_it() {
-        for kind in CarKind::ALL.into_iter().filter(|kind| has_cabin(*kind)) {
+        for kind in CarKind::ALL.iter().copied().filter(|kind| has_cabin(*kind)) {
             let (mesh, size, outside) = car(kind);
             assert_eq!(mesh.validate(), Ok(()));
             let cabin = kind.cabin();
@@ -377,7 +377,7 @@ mod tests {
 
     #[test]
     fn the_windows_of_a_car_come_out_whole_and_the_rest_stays() {
-        for kind in CarKind::ALL {
+        for kind in CarKind::ALL.iter().copied() {
             let (mut mesh, ..) = car(kind);
             let all = mesh.indices.len();
             let panes = take_panes(&mut mesh);

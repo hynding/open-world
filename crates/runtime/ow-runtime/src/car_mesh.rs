@@ -1411,7 +1411,7 @@ mod tests {
 
     #[test]
     fn a_car_stays_within_its_size_but_for_its_mirrors() {
-        for kind in CarKind::ALL {
+        for kind in CarKind::ALL.iter().copied() {
             let size = kind.size_m(Vec3::new(1.8, 1.45, 4.4));
             let works = matches!(kind, CarKind::TowTruck | CarKind::CarCarrier);
             let reach = if kind.is_large() || works { 0.26 } else { 0.16 };

@@ -574,7 +574,7 @@ fn the_menu_and_all_that_can_be_done_are_in_every_book() {
             assert_ne!(language.line(line), line, "{language:?}");
         };
         let name = |key: Key| Some(key.words().to_owned());
-        for activity in PlayerActivity::ALL {
+        for activity in PlayerActivity::ALL.iter().copied() {
             // Without the names of controls, which may be the same everywhere.
             let (title, _) = doable(activity, &name);
             known(title);

@@ -520,7 +520,7 @@ pub enum PlayerActivity {
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 46] = [
+    pub const ALL: &'static [Self] = &[
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -1494,7 +1494,7 @@ mod tests {
 
     #[test]
     fn every_activity_round_trips_and_has_words() {
-        for activity in PlayerActivity::ALL {
+        for activity in PlayerActivity::ALL.iter().copied() {
             let status = PlayerStatus {
                 activity,
                 ..PlayerStatus::default()

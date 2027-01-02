@@ -555,7 +555,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 191] = [
+    pub const ALL: &'static [Self] = &[
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -1379,7 +1379,7 @@ mod tests {
     #[test]
     fn every_vehicle_that_comes_apart_has_a_figure_for_its_parts() {
         let mut seen = 0;
-        for kind in StandIn::ALL {
+        for kind in StandIn::ALL.iter().copied() {
             if let Some(build) = kind.build() {
                 assert_eq!(StandIn::part_of(build).came_off(), Some(build));
                 assert_eq!(kind.came_off(), None);
