@@ -795,6 +795,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         };
         let mut within = 0;
         for at in places() {

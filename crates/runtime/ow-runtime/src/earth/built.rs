@@ -58,6 +58,7 @@ use ow_props::Prop;
 use ow_wire::{ByteReader, ByteWriter, WireError};
 use ow_world::{QualitySettings, View};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 /// The name of the layer that holds buildings, roads, trees and names.
@@ -600,27 +601,51 @@ fn wall_between<'a>(
         }
         let corners: Vec<(f64, f64)> = building.footprint.iter().map(|at| flat.of(*at)).collect();
         let next = corners.iter().cycle().skip(1);
-        for (a, b) in corners.iter().zip(next) {
+        let mut meet_wall = |a: (f64, f64), b: (f64, f64), heights_m: RangeInclusive<f64>| {
             let (along_e, along_n) = (b.0 - a.0, b.1 - a.1);
             let across = east * along_n - north * along_e;
             if across == 0.0 {
-                continue;
+                return;
             }
             let share = (a.0 * along_n - a.1 * along_e) / across;
             let on_wall = (a.0 * north - a.1 * east) / across;
-            if (0.0..=1.0).contains(&on_wall)
-                && (base_m..=top_m).contains(&(from.height_m + up * share))
-            {
+            if (0.0..=1.0).contains(&on_wall) && heights_m.contains(&(from.height_m + up * share)) {
                 meet(share);
             }
+        };
+        for (wall, (a, b)) in corners.iter().zip(next).enumerate() {
+            let over_base_m = if building.courts.is_empty() {
+                building.height_m.into()
+            } else {
+                building.wall_top_m(wall)
+            };
+            meet_wall(*a, *b, base_m..=base_m + over_base_m);
+        }
+        // It goes on over the ways into its courts.
+        let over_ways: Vec<([(f64, f64); 4], f64)> = building
+            .over_ways()
+            .map(|(corners, over_m)| (corners.map(|at| flat.of(at)), base_m + f64::from(over_m)))
+            .collect();
+        for ([a, b, c, d], low_m) in &over_ways {
+            meet_wall(*a, *d, *low_m..=top_m);
+            meet_wall(*c, *b, *low_m..=top_m);
         }
         if up != 0.0 {
             // Under a deck there is room, and its planks are a ceiling.
-            let ceiling_m = is_deck.then_some(base_m);
+            // So there is under a house on stilts.
+            let ceiling_m = (is_deck || building.stilts.is_some()).then_some(base_m);
             for level_m in std::iter::once(top_m).chain(ceiling_m) {
                 let share = (level_m - from.height_m) / up;
                 if inside_footprint(&corners, (east * share, north * share)) {
                     meet(share);
+                }
+            }
+            for (corners, low_m) in &over_ways {
+                for level_m in [*low_m, top_m] {
+                    let share = (level_m - from.height_m) / up;
+                    if inside_footprint(corners, (east * share, north * share)) {
+                        meet(share);
+                    }
                 }
             }
         }
@@ -4571,6 +4596,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         };
         let along =
             |house: &Building, from, to| wall_between(std::slice::from_ref(house), from, to);
@@ -4612,6 +4639,49 @@ mod tests {
         assert!(planks.is_some_and(|m| (m - 1.5).abs() < 0.01), "{planks:?}");
         let edge = along(&house, at(5.0, -2.0, 22.0), at(5.0, 4.0, 22.0));
         assert!(edge.is_some_and(|m| (m - 2.0).abs() < 0.01), "{edge:?}");
+        // Under a house on stilts neither.
+        house.roof = Roof::Flat;
+        house.stilts = Some(ow_built::Stilts {
+            under_m: vec![0.0, 0.0, 4.0, 4.0],
+            deck: None,
+        });
+        let over = along(&house, at(5.0, 8.0, 18.5), at(5.0, 8.0, 21.0));
+        assert!(over.is_some_and(|m| (m - 1.5).abs() < 0.01), "{over:?}");
+        house.stilts = None;
+        // A court from 3 to 7 m both ways, with a way in from the south from 4 to 6 m along that
+        // is 2.5 m high.
+        let bay = [
+            (4.0, 0.0),
+            (4.0, 3.0),
+            (3.0, 3.0),
+            (3.0, 7.0),
+            (7.0, 7.0),
+            (7.0, 3.0),
+            (6.0, 3.0),
+            (6.0, 0.0),
+        ];
+        house
+            .footprint
+            .splice(1..1, bay.map(|(east, north)| corner(east, north)));
+        house.courts = vec![ow_built::Court {
+            into: 1,
+            out: 7,
+            way_m: 2.5,
+        }];
+        let in_it = along(&house, at(5.0, -2.0, 21.0), at(5.0, 12.0, 21.0));
+        assert!(in_it.is_some_and(|m| (m - 9.0).abs() < 0.01), "{in_it:?}");
+        let over_it = along(&house, at(5.0, -2.0, 24.0), at(5.0, 12.0, 24.0));
+        assert!(
+            over_it.is_some_and(|m| (m - 2.0).abs() < 0.01),
+            "{over_it:?}"
+        );
+        let ceiling = along(&house, at(5.0, 1.5, 21.0), at(5.0, 1.5, 24.0));
+        assert!(
+            ceiling.is_some_and(|m| (m - 1.5).abs() < 0.01),
+            "{ceiling:?}"
+        );
+        let sky = along(&house, at(5.0, 5.0, 21.0), at(5.0, 5.0, 40.0));
+        assert_eq!(sky, None);
     }
 
     /// Makes and places a tile, as the layer does.
@@ -4741,6 +4811,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         };
         let under = |east: f64, feet_m: f64| {
             flat_top_under(
@@ -4780,6 +4852,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         };
         let mut tile = BuiltTile::empty(id);
         tile.buildings = vec![house(0.0), house(20.0), house(40.0)];
@@ -5145,6 +5219,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         });
         let id = tile.id;
         let mut ports = ClientPorts::null();
@@ -5230,6 +5306,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         }
     }
 

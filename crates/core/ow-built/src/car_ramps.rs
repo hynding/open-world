@@ -472,6 +472,8 @@ mod tests {
                 purpose: Purpose::Other,
                 style: Style::Plain,
                 ground_m: Vec::new(),
+                courts: Vec::new(),
+                stilts: None,
             });
         }
         tile

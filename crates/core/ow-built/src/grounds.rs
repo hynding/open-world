@@ -349,7 +349,7 @@ impl PavedKind {
         !self.has_bays()
             && !self.is_of_an_airfield()
             && !self.is_afloat()
-            && !matches!(self, Self::Apron | Self::Forecourt)
+            && !matches!(self, Self::Apron | Self::Forecourt | Self::Courtyard)
     }
 }
 

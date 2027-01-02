@@ -1,7 +1,9 @@
 //! The built tile and its file format.
 
 use crate::changes::Changed;
+use crate::court::Court;
 use crate::fittings::FittingKind;
+use crate::hillside::Stilts;
 use crate::letting::Letting;
 use crate::outdoors::{FIRST_CODE, OutdoorKind};
 use crate::species::TreeSpecies;
@@ -11,7 +13,11 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 27;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 28;
+/// The bit of a building's style, as written, that says that its courts follow.
+const WITH_COURTS: u8 = 128;
+/// The bit that says that what it stands on does, after them.
+const ON_STILTS: u8 = 64;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -30,7 +36,7 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 27;
 /// before 21 nothing that stands in yards, in parks and on building sites, and versions before 23
 /// nothing of what stands on beaches and quays, nor more than a few statues and no carts, and versions before 24
 /// no more kinds of things than one byte can number, and versions before 26 no fruit trees but
-/// those of oranges.
+/// those of oranges, and versions before 46 no courts of buildings nor steps.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -144,9 +150,33 @@ pub struct Building {
     /// How high the ground is at each corner of the outline, in metres above the base. Empty
     /// where it is under all windows, or not known.
     pub ground_m: Vec<f32>,
+    /// The courts it stands round, whose outline is then counter-clockwise. Courts that do not
+    /// fit its walls are left out of a file.
+    pub courts: Vec<Court>,
+    /// What it stands on over the open hillside, if its walls do not reach the ground. Its base
+    /// is then where its walls begin.
+    pub stilts: Option<Stilts>,
 }
 
 impl Building {
+    /// It as it would be with walls down to the ground, if it stands on stilts.
+    pub(crate) fn grounded(&self) -> Self {
+        let Some(stilts) = &self.stilts else {
+            return self.clone();
+        };
+        let under_m = stilts.under_m.iter().copied().fold(0.0, f32::max);
+        let ground_m = self.ground_m.iter().zip(&stilts.under_m);
+        Self {
+            base_m: self.base_m - under_m,
+            height_m: self.height_m + under_m,
+            ground_m: ground_m
+                .map(|(over, under)| over + under_m - under)
+                .collect(),
+            stilts: None,
+            ..self.clone()
+        }
+    }
+
     /// How high the ground is where it is highest, in metres above the base.
     pub(crate) fn highest_ground_m(&self) -> f64 {
         f64::from(self.ground_m.iter().copied().fold(0.0, f32::max))
@@ -237,6 +267,9 @@ pub struct Road {
     /// down ([`BridgePart`](crate::BridgePart)): they stay where they were. It is never in a
     /// file.
     pub columns: Option<Vec<f32>>,
+    /// Whether it is a flight of steps, which people on foot alone use. Its surface is the
+    /// plane through the edges of its treads.
+    pub steps: bool,
 }
 
 /// A roundabout: the ring that cars go round on.
@@ -260,6 +293,8 @@ const PASSENGERS: u8 = 8;
 /// that the roundabout it is part of does.
 const CROWNS: u8 = 16;
 const ROUND: u8 = 32;
+/// The bit that says of a way that it goes up in steps.
+const STEPS: u8 = 64;
 /// The steps in which a crown is kept, and the most there is, as metres down for each metre
 /// across.
 const CROWN_STEP: f32 = 0.001;
@@ -562,6 +597,8 @@ pub enum PavedKind {
     SoldiersCemetery,
     /// Grass between the two halves of a wide street, from kerb to kerb.
     Median,
+    /// Slabs in the courtyard of a building.
+    Courtyard,
 }
 
 impl PavedKind {
@@ -648,6 +685,8 @@ pub enum BuiltTileError {
     BadSlope,
     /// A style that nobody knows, or one of a building the tile does not have.
     BadStyle,
+    /// A court of a building the tile does not have, or one that does not fit its walls.
+    BadCourt,
 }
 
 impl fmt::Display for BuiltTileError {
@@ -661,6 +700,7 @@ impl fmt::Display for BuiltTileError {
             Self::BadPurpose => write!(f, "built tile says what a building is for that it has not"),
             Self::BadSlope => write!(f, "built tile says how a building stands that it has not"),
             Self::BadStyle => write!(f, "built tile gives a building a style that is none"),
+            Self::BadCourt => write!(f, "built tile has a court that no building stands round"),
             Self::BadPlace => write!(f, "built tile has a place with no wall to put its door in"),
         }
     }
@@ -792,6 +832,7 @@ coded!(PavedKind {
     Berth = 26, Track = 27, Cemetery = 28, SoldiersCemetery = 29,
     Median = 30,
     CarDeck = 31,
+    Courtyard = 32,
 });
 
 /// Gives the kinds of something a word each, for people to read and write.
@@ -1234,6 +1275,7 @@ impl BuiltTile {
                     || road.trains != Trains::None
                     || !road.crowns.is_empty()
                     || road.round.is_some()
+                    || road.steps
             })
             .collect();
         w.varint(further.len() as u64);
@@ -1251,7 +1293,8 @@ impl BuiltTile {
                 | flag(leans, LEANS)
                 | trains
                 | flag(crowns, CROWNS)
-                | flag(road.round.is_some(), ROUND));
+                | flag(road.round.is_some(), ROUND)
+                | flag(road.steps, STEPS));
             w.varint(road.bridges.len() as u64);
             for (first, last) in &road.bridges {
                 w.varint(u64::from(*first));
@@ -1355,20 +1398,44 @@ impl BuiltTile {
             }
             next = index + 1;
         }
-        // And which are in a style, as what they are for is written.
-        let styled: Vec<(usize, Style)> = self
+        // And which are in a style or stand round courts, as what they are for is written.
+        let has_courts =
+            |building: &Building| !building.courts.is_empty() && building.has_sound_courts();
+        let on_stilts = |building: &Building| {
+            let stilts = building.stilts.as_ref();
+            stilts.is_some_and(|it| it.under_m.len() == building.footprint.len())
+        };
+        let styled: Vec<(usize, &Building)> = self
             .buildings
             .iter()
             .enumerate()
-            .filter(|(_, building)| building.style != Style::Plain)
-            .map(|(index, building)| (index, building.style))
+            .filter(|(_, building)| {
+                building.style != Style::Plain || has_courts(building) || on_stilts(building)
+            })
             .collect();
         w.varint(styled.len() as u64);
         let mut next = 0;
-        for (index, style) in styled {
+        for (index, building) in styled {
             w.varint((index - next) as u64);
-            w.u8(style.code());
             next = index + 1;
+            let stilts = building.stilts.as_ref().filter(|_| on_stilts(building));
+            let with_courts = if has_courts(building) { WITH_COURTS } else { 0 };
+            let with_stilts = stilts.map_or(0, |_| ON_STILTS);
+            w.u8(building.style.code() | with_courts | with_stilts);
+            if with_courts != 0 {
+                w.varint(building.courts.len() as u64);
+                for court in &building.courts {
+                    w.varint(u64::from(court.into));
+                    w.varint(u64::from(court.out));
+                    write_height(&mut w, court.way_m);
+                }
+            }
+            if let Some(stilts) = stilts {
+                w.varint(stilts.deck.map_or(0, |wall| u64::from(wall) + 1));
+                for under_m in &stilts.under_m {
+                    w.u8((under_m / GROUND_STEP_M).round().clamp(0.0, 255.0) as u8);
+                }
+            }
         }
         w.into_bytes()
     }
@@ -1424,6 +1491,8 @@ impl BuiltTile {
                 purpose: Purpose::Other,
                 style: Style::Plain,
                 ground_m: Vec::new(),
+                courts: Vec::new(),
+                stilts: None,
             });
         }
 
@@ -1499,6 +1568,7 @@ impl BuiltTile {
                 let road = roads.get_mut(index).ok_or(BuiltTileError::BadRoad)?;
                 let says = r.u8()?;
                 road.one_way = says & 1 != 0;
+                road.steps = says & STEPS != 0;
                 road.trains = match (says & TRAINS != 0, says & PASSENGERS != 0) {
                     (false, _) => Trains::None,
                     (true, false) => Trains::Freight,
@@ -1642,8 +1712,42 @@ impl BuiltTile {
             let mut rest = buildings.iter_mut();
             for _ in 0..r.count(2)? {
                 let between = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
-                let style = Style::from_code(r.u8()?).ok_or(BuiltTileError::BadStyle)?;
-                rest.nth(between).ok_or(BuiltTileError::BadStyle)?.style = style;
+                let code = r.u8()?;
+                let marks = if version >= 46 {
+                    code & (WITH_COURTS | ON_STILTS)
+                } else {
+                    0
+                };
+                let style = Style::from_code(code & !marks).ok_or(BuiltTileError::BadStyle)?;
+                let building = rest.nth(between).ok_or(BuiltTileError::BadStyle)?;
+                building.style = style;
+                if marks & WITH_COURTS != 0 {
+                    // At least 3 bytes each.
+                    for _ in 0..r.count(3)? {
+                        let wall = |number: u64| {
+                            u16::try_from(number).map_err(|_| BuiltTileError::BadCourt)
+                        };
+                        building.courts.push(Court {
+                            into: wall(r.varint()?)?,
+                            out: wall(r.varint()?)?,
+                            way_m: read_height(&mut r)?,
+                        });
+                    }
+                    if !building.has_sound_courts() {
+                        return Err(BuiltTileError::BadCourt);
+                    }
+                }
+                if marks & ON_STILTS != 0 {
+                    let deck = r.varint()?.checked_sub(1);
+                    let deck = deck
+                        .map(|wall| u16::try_from(wall).map_err(|_| BuiltTileError::BadSlope))
+                        .transpose()?;
+                    let mut under_m = Vec::new();
+                    for _ in 0..building.footprint.len() {
+                        under_m.push(f32::from(r.u8()?) * GROUND_STEP_M);
+                    }
+                    building.stilts = Some(Stilts { under_m, deck });
+                }
             }
         }
         Ok(Self {
@@ -1691,6 +1795,8 @@ pub(crate) mod tests {
                 purpose: Purpose::Other,
                 style: Style::Plain,
                 ground_m: Vec::new(),
+                courts: Vec::new(),
+                stilts: None,
             }],
             roads: vec![Road {
                 points: vec![

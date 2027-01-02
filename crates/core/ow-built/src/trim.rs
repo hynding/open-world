@@ -5,6 +5,7 @@
 //! cornice and the band only show; balconies can be stood on.
 
 use crate::Awning;
+use crate::court::rings_of;
 use crate::covering::{Covering, Eaves, Skin};
 use crate::entrance::add_block;
 use crate::facade::{Front, WallWindows, is_house};
@@ -253,7 +254,6 @@ fn add_trim(
     let draw = f64::from(variation(first));
     let front = Front::of((building.purpose, building.style), height_m, area_m2, draw);
     let tone = tone_of(first);
-    let (out_m, tall_m) = cornice_m(front);
     let color = match front {
         Front::Brick => linear(STONE, tone),
         Front::Glass => linear(METAL, tone),
@@ -269,74 +269,96 @@ fn add_trim(
         Front::Wide => height_m + SLAB_OVER_M + own_m * 0.5,
         _ => height_m + LIP_M.0 + own_m,
     };
-    let (outer, inner) = (widened(&corners, out_m), widened(&corners, -LIP_M.1));
-    let under_m = height_m - tall_m;
-    add_strip(
-        mesh,
-        &site,
-        (&corners, under_m),
-        (&outer, under_m),
-        color,
-        &[],
-    );
-    add_strip(mesh, &site, (&outer, under_m), (&outer, lip_m), color, &[]);
-    let inner_m = if front == Front::Arched {
-        add_clay_top(mesh, &site, (&outer, lip_m), (&inner, lip_m + CLAY_RISE_M));
-        lip_m + CLAY_RISE_M
-    } else {
-        add_strip(mesh, &site, (&outer, lip_m), (&inner, lip_m), color, &[]);
-        lip_m
-    };
-    add_strip(
-        mesh,
-        &site,
-        (&inner, inner_m),
-        (&inner, height_m),
-        color,
-        &[],
-    );
-
     let rises = (floor_of(building, shops.is_empty()), height_m);
-    let Some(windows) = WallWindows::on(front, area_m2.sqrt(), rises, draw, 0) else {
-        return;
+    let windows = WallWindows::on(front, area_m2.sqrt(), rises, draw, 0);
+    if windows.is_some() && front == Front::Deco && !is_damaged {
+        add_ribs(mesh, &site, (building, &corners), (rises, draw), color);
+    }
+    let edges = Edges {
+        front,
+        height_m,
+        lip_m,
+        // Where the band round it goes, if it has one.
+        band_m: windows
+            .map(|windows| (windows.cell_m().1, windows.floor_m()))
+            .filter(|(storey_m, floor_m)| {
+                let has_none = matches!(front, Front::Glass | Front::Arched | Front::Wide);
+                let is_high = height_m - floor_m >= storey_m * BAND_FROM_STOREYS - 0.1;
+                !is_damaged && !has_none && is_high
+            })
+            .map(|(storey_m, floor_m)| floor_m + storey_m),
+        color,
     };
-    let (storey_m, floor_m) = (windows.cell_m().1, windows.floor_m());
-    let over_m = height_m - floor_m;
-    if front == Front::Deco && !is_damaged {
-        add_ribs(mesh, &site, &corners, (rises, draw), color);
+    for ring in rings_of(building, &corners) {
+        edges.add(mesh, &site, &ring.corners, &ring.sides_with(&fronts));
     }
-    let has_none = matches!(front, Front::Glass | Front::Arched | Front::Wide);
-    if is_damaged || has_none || over_m < storey_m * BAND_FROM_STOREYS - 0.1 {
-        return;
+}
+
+/// What goes round the walls of a building and round those of each of its courts.
+struct Edges {
+    front: Front,
+    /// How high the walls are and how high the lip over them, in metres.
+    height_m: f64,
+    lip_m: f64,
+    /// How high the middle of the band over the lowest storey is, in metres.
+    band_m: Option<f64>,
+    color: [f32; 4],
+}
+
+impl Edges {
+    /// Adds it to walls with these corners, with no band on the sides that `fronts` names.
+    fn add(&self, mesh: &mut BuiltMesh, site: &Site, corners: &[Plan], fronts: &[usize]) {
+        let Self {
+            front,
+            height_m,
+            lip_m,
+            color,
+            ..
+        } = *self;
+        let (out_m, tall_m) = cornice_m(front);
+        let (outer, inner) = (widened(corners, out_m), widened(corners, -LIP_M.1));
+        let under_m = height_m - tall_m;
+        add_strip(
+            mesh,
+            site,
+            (corners, under_m),
+            (&outer, under_m),
+            color,
+            &[],
+        );
+        add_strip(mesh, site, (&outer, under_m), (&outer, lip_m), color, &[]);
+        let inner_m = if front == Front::Arched {
+            add_clay_top(mesh, site, (&outer, lip_m), (&inner, lip_m + CLAY_RISE_M));
+            lip_m + CLAY_RISE_M
+        } else {
+            add_strip(mesh, site, (&outer, lip_m), (&inner, lip_m), color, &[]);
+            lip_m
+        };
+        add_strip(
+            mesh,
+            site,
+            (&inner, inner_m),
+            (&inner, height_m),
+            color,
+            &[],
+        );
+        let Some(middle_m) = self.band_m else {
+            return;
+        };
+        let (out_m, tall_m) = BAND_M;
+        let outer = widened(corners, out_m);
+        let (low_m, high_m) = (middle_m - tall_m / 2.0, middle_m + tall_m / 2.0);
+        add_strip(mesh, site, (corners, low_m), (&outer, low_m), color, fronts);
+        add_strip(mesh, site, (&outer, low_m), (&outer, high_m), color, fronts);
+        add_strip(
+            mesh,
+            site,
+            (&outer, high_m),
+            (corners, high_m),
+            color,
+            fronts,
+        );
     }
-    let (out_m, tall_m) = BAND_M;
-    let outer = widened(&corners, out_m);
-    let middle_m = floor_m + storey_m;
-    let (low_m, high_m) = (middle_m - tall_m / 2.0, middle_m + tall_m / 2.0);
-    add_strip(
-        mesh,
-        &site,
-        (&corners, low_m),
-        (&outer, low_m),
-        color,
-        &fronts,
-    );
-    add_strip(
-        mesh,
-        &site,
-        (&outer, low_m),
-        (&outer, high_m),
-        color,
-        &fronts,
-    );
-    add_strip(
-        mesh,
-        &site,
-        (&outer, high_m),
-        (&corners, high_m),
-        color,
-        &fronts,
-    );
 }
 
 /// Adds the tiles of clay on top of a wall, from its outer edge up to the inner one.
@@ -375,12 +397,13 @@ fn add_clay_top(
 fn add_ribs(
     mesh: &mut BuiltMesh,
     site: &Site,
-    corners: &[Plan],
+    (building, corners): (&Building, &[Plan]),
     (rises, draw): ((f64, f64), f64),
     color: [f32; 4],
 ) {
     let ends = corners.iter().zip(corners.iter().cycle().skip(1));
-    for (wall, (from, to)) in ends.enumerate() {
+    let walls = ends.enumerate().filter(|(wall, _)| !building.is_cut(*wall));
+    for (wall, (from, to)) in walls {
         let Some((out, length_m)) = outward(*from, *to).filter(|(_, long)| *long >= RIBBED_WALL_M)
         else {
             continue;
@@ -623,7 +646,8 @@ fn balconies_of(
         let Some((out, length_m)) = outward(*from, *to) else {
             continue;
         };
-        let has_room = length_m >= BALCONY_WALL_M && painted != Some(wall);
+        let is_blind = painted == Some(wall) || building.is_cut(wall);
+        let has_room = length_m >= BALCONY_WALL_M && !is_blind;
         let windows = WallWindows::on(front, length_m, rises, draw, wall);
         let Some(windows) = windows.filter(|_| has_room) else {
             continue;
@@ -737,6 +761,8 @@ mod tests {
                 purpose: crate::Purpose::Other,
                 style: crate::Style::Plain,
                 ground_m: Vec::new(),
+                courts: Vec::new(),
+                stilts: None,
             });
         }
         tile

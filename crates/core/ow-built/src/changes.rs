@@ -4,6 +4,7 @@
 //! ([`BuiltTile::change`]), so that a world with the changes and one without read the same
 //! files. What is left keeps its number, and what is added comes after everything the tile has.
 
+use crate::court::seams_of;
 use crate::dock_things::floating_deck_m;
 use crate::fittings::{Fitting, FittingKind, add_fitting_models, add_fittings};
 use crate::letting::{Lets, Letting};
@@ -249,7 +250,8 @@ impl Shell {
     /// A building of a tile by itself, with where its middle is. `None` for one that has been
     /// taken away or cannot be: a deck holds up what stands on it.
     pub fn of(tile: &[Building], places: &[Place], index: u32) -> Option<(Self, GeoPoint)> {
-        let building = tile.get(index as usize)?;
+        // What has been taken up stands on its own walls wherever it is put down.
+        let building = &tile.get(index as usize)?.grounded();
         if building.roof == Roof::Deck || !(3..=MOST_CORNERS).contains(&building.footprint.len()) {
             return None;
         }
@@ -351,7 +353,7 @@ impl Shell {
         if ground_m.len() != self.outline_m.len() {
             ground_m.clear();
         }
-        Building {
+        let mut building = Building {
             footprint: self.corners(added.at, added.facing_rad),
             base_m: added.base_m as f32,
             height_m: self.height_m,
@@ -362,7 +364,13 @@ impl Shell {
             purpose: self.purpose,
             style: self.style,
             ground_m,
+            courts: seams_of(&self.outline_m),
+            stilts: None,
+        };
+        if !building.has_sound_courts() {
+            building.courts.clear();
         }
+        building
     }
 
     /// Whether it is drawn in the tiles of a level.

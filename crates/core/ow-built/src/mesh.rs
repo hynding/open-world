@@ -1,12 +1,14 @@
 //! Turning a built tile into triangles.
 
 use crate::billboard::add_billboards;
+use crate::court::{add_over_ways, covered, is_seam, rings_of};
 use crate::covering::{Covering, Eaves, Skin};
 use crate::entrance::{Doorway, OpenDoors, add_entrances, add_roof_machines, add_steps, pads_on};
 use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Piece, WallWindows};
 use crate::glass::{HOLLOW_M, Pane, Walls, add_hollow, add_splinters_in};
 use crate::grounds::add_grounds;
+use crate::hillside::{add_deck_doors, add_foundation, add_stilts};
 use crate::home::{Around, add_home};
 use crate::ladder::{add_ladders, is_pier};
 use crate::leaves::SOLID_UV;
@@ -20,6 +22,7 @@ use crate::ruin::{add_bays, add_fallen, clear_ruins, is_fallen};
 use crate::shopfront::{add_shopfronts, broken_windows};
 use crate::solar_tables::add_solar_tables;
 use crate::species::Habit;
+use crate::steps::add_flights;
 use crate::sun_roof::{add_frames, is_sun_roof, piles_of};
 use crate::tree::add_near_tree;
 use crate::trim::add_balconies;
@@ -578,7 +581,13 @@ fn breach_in_wall(corners: &[(f64, f64)], wall_height: f64, section: u32) -> Opt
     let wall = |index: usize| {
         let from = corners.get(index).copied()?;
         let to = corners.get((index + 1) % count).copied()?;
-        Some((from, to, length_2d(to.0 - from.0, to.1 - from.1)))
+        // Nobody knocks a hole in a seam, where no wall is.
+        let length = if is_seam(corners, index) {
+            0.0
+        } else {
+            length_2d(to.0 - from.0, to.1 - from.1)
+        };
+        Some((from, to, length))
     };
     let around: f64 = (0..count)
         .filter_map(wall)
@@ -633,7 +642,7 @@ pub fn wall_section_near(building: &Building, point: GeoPoint) -> Option<(u32, f
         let from = corners.get(index).copied()?;
         let to = corners.get((index + 1) % count).copied()?;
         let length = length_2d(to.0 - from.0, to.1 - from.1);
-        if length < 1e-6 {
+        if length < 1e-6 || is_seam(&corners, index) {
             continue;
         }
         let along = ((to.0 - from.0) / length, (to.1 - from.1) / length);
@@ -1103,7 +1112,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
                 let mix = |a: f64, b: f64| a + (b - a) * share;
                 site.world(mix(from.0, to.0), mix(from.1, to.1), up)
             };
-            let whole = (0.0, length, 0.0, wall_height);
+            let whole = (0.0, length, 0.0, walls.top_m(index));
             mesh.windowed_wall(windows(index), &at, whole, wall);
         }
     } else if doorways.is_empty() {
@@ -1134,7 +1143,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
                     up,
                 )
             };
-            for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
+            for (start, end, low, high) in wall_pieces(length, 0.0, walls.top_m(index), &here) {
                 let outside = |distance: f64, up: f64| at(distance, up, 0.0);
                 mesh.windowed_wall(windows(index), &outside, (start, end, low, high), wall);
             }
@@ -1208,7 +1217,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
                 }
                 add_splinters_in(mesh, &at, pane.hole);
             }
-            for (start, end, low, high) in wall_pieces(length, 0.0, wall_height, &here) {
+            for (start, end, low, high) in wall_pieces(length, 0.0, walls.top_m(index), &here) {
                 let outside = |distance: f64, up: f64| at(distance, up, 0.0);
                 mesh.windowed_wall(windows(index), &outside, (start, end, low, high), wall);
             }
@@ -1277,6 +1286,22 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
         }
     }
 
+    if near.is_some() {
+        add_stilts(mesh, &site, building, &stored);
+        if sees && open.is_none() {
+            add_deck_doors(mesh, &site, building, &stored);
+        }
+    }
+    if near.is_some() && sees && is_among {
+        let holes: Vec<(usize, Hole)> = match &open {
+            Some(open) => open.holes().chain(breaches.iter().copied()).collect(),
+            None => breaches.clone(),
+        };
+        add_foundation(mesh, &site, building, (&corners, reversed), &holes);
+    }
+    add_over_ways(mesh, &site, building, &corners, wall);
+    // What covers the building goes on over the ways into its courts.
+    let roofed = covered(building, &corners);
     let look = building.style.look();
     let rise = f64::from(building.roof_height_m);
     let shaped = rise > 0.0 && building.roof != Roof::Flat;
@@ -1297,7 +1322,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
     };
     if shaped
         && is_ridged
-        && let Some(wings) = Wings::of(&corners)
+        && let Some(wings) = Wings::of(&rings_of(building, &corners))
     {
         let hipped = building.roof == Roof::Hipped;
         wings.add_roofs(mesh, &site, (wall_height, rise), hipped, (&skin, wall));
@@ -1306,6 +1331,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
     if shaped
         && is_ridged
         && count > 4
+        && building.courts.is_empty()
         && add_slopes(mesh, &site, &corners, (wall_height, rise), &skin)
     {
         return;
@@ -1346,7 +1372,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
                 }
             }
         }
-        Roof::Pyramid if shaped => {
+        Roof::Pyramid if shaped && building.courts.is_empty() => {
             let sum = corners
                 .iter()
                 .fold((0.0, 0.0), |sum, c| (sum.0 + c.0, sum.1 + c.1));
@@ -1366,7 +1392,7 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
             }
             let up = site.world(0.0, 0.0, 1.0) - site.world(0.0, 0.0, 0.0);
             mesh.level(
-                &corners,
+                &roofed,
                 up,
                 &|(east, north)| site.world(east, north, wall_height),
                 roof,
@@ -1425,6 +1451,7 @@ fn whole_mesh<'a>(tile: &BuiltTile, lost: Broken<'_, 'a>, with_piles: bool) -> B
     let from_index = mesh.indices.len();
     add_balconies(&mut mesh, tile, lost_walls);
     add_escalators(&mut mesh, tile);
+    add_flights(&mut mesh, tile);
     add_grounds(&mut mesh, tile);
     add_house_sites(&mut mesh, tile);
     add_billboards(&mut mesh, tile, false);

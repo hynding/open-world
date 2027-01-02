@@ -229,6 +229,8 @@ fn roofs_over(laid: &Laid<'_>, frame: &LocalFrame, bays: &[Bay]) -> Vec<Building
                 purpose: Purpose::Other,
                 style: Style::Plain,
                 ground_m: Vec::new(),
+                courts: Vec::new(),
+                stilts: None,
             });
         }
     }

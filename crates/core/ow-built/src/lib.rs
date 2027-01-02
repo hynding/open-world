@@ -25,6 +25,7 @@ mod changes;
 mod cladding;
 mod collection;
 mod corners;
+mod court;
 mod covering;
 mod display;
 mod dock_things;
@@ -47,6 +48,7 @@ mod grounds;
 mod grove;
 mod hall;
 mod hedge;
+mod hillside;
 mod holes;
 mod home;
 mod house_number;
@@ -88,6 +90,7 @@ mod solid;
 mod span;
 mod species;
 mod speed_sign;
+mod steps;
 mod stock;
 mod street_room;
 mod street_sign;
@@ -129,6 +132,7 @@ pub use cladding::{CladdingPicture, cladding_picture};
 pub use collection::{
     BINS_APART_M, KerbBins, WHEELED_BIN_M, kerb_bins, kerb_bins_before, kerb_bins_in,
 };
+pub use court::{Court, Planned, SEAM_M, stand_round};
 pub use display::{Goods, Sells, add_displays};
 pub use dock_things::{DockThing, dock_things, floats};
 pub use docks::{
@@ -170,6 +174,7 @@ pub use hall::{
     hall_room_m, halls,
 };
 pub use hedge::{blossoms, hedges_mesh};
+pub use hillside::{Stilts, stand_on_stilts};
 pub use holes::{Pothole, add_puddles, potholes};
 pub use home::{HomeRoom, InnerWall, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
@@ -223,6 +228,7 @@ pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use span::{BridgePart, bridge_parts};
 pub use species::{Dress, Fruit, TreeSpecies};
 pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
+pub use steps::step_height_m;
 pub use stock::{Stocking, add_next_stand, add_stock};
 pub use street_room::StreetRoom;
 pub use street_sign::{StreetSign, add_street_signs, street_signs, street_signs_in};

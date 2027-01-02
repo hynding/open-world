@@ -118,6 +118,7 @@ mod haulout;
 mod heavy_helicopter;
 mod held;
 mod helicopter;
+mod hillside;
 mod hitch;
 mod home;
 mod horse;
@@ -364,6 +365,7 @@ pub use haulout::{HauloutReport, check_haulout};
 pub use heavy_helicopter::{HeavyHelicopterReport, check_heavy_helicopter};
 pub use held::{HeldReport, check_held};
 pub use helicopter::{HelicopterReport, check_helicopter};
+pub use hillside::{HillsideReport, check_hillside};
 pub use hitch::{HitchReport, check_hitch};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
@@ -1676,6 +1678,8 @@ impl Coast {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         }
     }
 
