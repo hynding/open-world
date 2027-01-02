@@ -25,6 +25,7 @@ use ow_port_render::{
     SeaDesc,
 };
 use ow_session::{Appearance, NetId, Snapshot, StandIn};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -39,6 +40,9 @@ const FINE_WITHIN_M: f64 = 55.0;
 const SETTLED_WITHIN_M: f64 = 60.0;
 /// How many squares are looked over in a frame.
 const LOOKED_OVER: usize = 12;
+/// How many looks that nobody had before are made in a frame. A beach that comes into sight all at
+/// once would make a dozen bodies in one.
+const LOOKS_MADE: usize = 1;
 /// A square is looked over again once the sea stands so much higher or lower, in metres.
 const TIDE_M: f64 = 0.25;
 /// How deep the sea is where somebody stands in it, where somebody swims, and where surfers wait
@@ -607,8 +611,13 @@ impl Swimmers {
             if !is_known {
                 continue;
             }
-            let mut covers = Covers::default();
-            if let Some(built) = built {
+            // What is built there is gone through only where somebody could be in the sea at all:
+            // most squares round a player in the town have none of it.
+            let built_over = || {
+                let mut covers = Covers::default();
+                let Some(built) = built else {
+                    return covers;
+                };
                 let area = GeoRect {
                     west_rad: longitude,
                     south_rad: latitude,
@@ -619,9 +628,12 @@ impl Swimmers {
                 built.built_in(&area, &mut |buildings, roads| {
                     covers.add(&area, buildings, roads);
                 });
-            }
+                covers
+            };
+            let covers = OnceCell::new();
             // Nobody swims among the piles of a pier.
             let is_clear = |at: Geodetic| {
+                let covers: &Covers = covers.get_or_init(built_over);
                 [(0.0, 0.0), (8.0, 0.0), (-8.0, 0.0), (0.0, 8.0), (0.0, -8.0)]
                     .into_iter()
                     .all(|(east_m, north_m)| {
@@ -657,6 +669,7 @@ impl Swimmers {
         let Some(material) = once(&mut self.material, render, cloth) else {
             return;
         };
+        let mut made = 0;
         for (id, square) in &mut self.squares {
             let Some(person) = square.person else {
                 continue;
@@ -685,7 +698,15 @@ impl Swimmers {
             }
             let mesh = match self.meshes.get(&look) {
                 Some(mesh) => *mesh,
+                None if made >= LOOKS_MADE => {
+                    // Until its turn comes, whoever is there goes on in the look they have.
+                    if let Some((_, instance)) = square.drawn {
+                        let _ = render.set_instance_transform(instance, place);
+                    }
+                    continue;
+                }
                 None => {
+                    made += 1;
                     // Whoever cannot be drawn is left out.
                     let Ok(mesh) = render.create_mesh(mesh_of(look)) else {
                         continue;
@@ -695,8 +716,8 @@ impl Swimmers {
                 }
             };
             goes(render, square);
-            let made = render.spawn_instance(InstanceDesc::new(mesh, material, place));
-            square.drawn = made.ok().map(|instance| (look, instance));
+            let spawned = render.spawn_instance(InstanceDesc::new(mesh, material, place));
+            square.drawn = spawned.ok().map(|instance| (look, instance));
         }
         if self.squares.values().all(|square| square.drawn.is_none()) {
             self.forget_looks(render);
@@ -804,14 +825,17 @@ mod tests {
 
     fn there(day: BeachDay) -> (usize, usize) {
         let (mut ports, mut swimmers) = (ClientPorts::null(), Swimmers::default());
-        for frame in 0..60 {
+        for frame in 0..120 {
             let seconds = 100.0 + f64::from(frame) / 30.0;
+            let looks = swimmers.meshes.len();
             look(
                 (&mut ports, &mut swimmers),
                 day,
                 &Snapshot::default(),
                 seconds,
             );
+            // However many come into sight, a frame makes few bodies.
+            assert!(swimmers.meshes.len() <= looks + LOOKS_MADE);
         }
         swimmers.count()
     }

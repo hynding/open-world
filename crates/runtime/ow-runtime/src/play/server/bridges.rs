@@ -52,6 +52,9 @@ const LOSES_MOST: f64 = 0.4;
 const CAR_LOSES: f64 = 0.7;
 /// How much farther out than a person such a car ends up, in metres.
 const CAR_OUT_M: f64 = 1.5;
+/// Whoever asks for a bridge to fall means the street, not the footway that has a bridge of its
+/// own beside it: a footway counts as so much farther off, in metres.
+const FOOTWAY_LATER_M: f64 = 40.0;
 /// How far apart the places are that drivers keep off, in metres, and how far before the edge
 /// the first is.
 const KEEPS_OFF_EVERY_M: f64 = 3.0;
@@ -133,6 +136,14 @@ pub(super) struct Bridges {
     /// Who has been told which are down.
     told: BTreeSet<PeerId>,
     watch: BridgeWatch,
+}
+
+/// How much farther off than it is a bridge counts for whoever asks for the nearest, in metres.
+fn later_m(kind: RoadKind) -> f64 {
+    match kind {
+        RoadKind::Path => FOOTWAY_LATER_M,
+        _ => 0.0,
+    }
 }
 
 impl Bridges {
@@ -383,6 +394,7 @@ impl PlayServer {
             .flat_map(bridge_parts)
             .map(|part| (Line::of(&part).middle().to_ecef().distance(here), part))
             .filter(|(away_m, _)| *away_m <= within_m)
+            .map(|(away_m, part)| (away_m + later_m(part.kind), part))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.into_iter()
@@ -831,3 +843,16 @@ impl PlayServer {
 
 /// How far beside a piece somebody is still hit by it, in metres.
 const PERSON_M_OVER: f64 = 0.4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_street_falls_before_the_footway_beside_it() {
+        let (street, footway) = (RoadKind::Major, RoadKind::Path);
+        assert!(39.5 + later_m(street) < 39.0 + later_m(footway));
+        // One that is alone near the player still does.
+        assert!(5.0 + later_m(footway) < 200.0 + later_m(street));
+    }
+}

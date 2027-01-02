@@ -750,3 +750,4 @@ core crate, and any exception to the engineering standards.
 | [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |
 | [1880](1880-a-material-says-what-it-is-of.md) | A material says what it is of |
 | [1881](1881-cars-near-by-can-be-looked-into.md) | Cars near by can be looked into |
+| [1950](1950-what-is-drawn-in-beds-is-planted-by-the-plot.md) | What is drawn in beds is planted by the plot |
