@@ -136,7 +136,7 @@ impl Side {
     fn deck(&self) -> Option<Plan> {
         let wide_m = (self.long_m - 0.3).min(DECK_WIDE_M.1);
         let middle_m = self.long_m * 0.5;
-        (wide_m >= DECK_WIDE_M.0).then(|| (middle_m - wide_m * 0.5, middle_m + wide_m * 0.5))
+        (wide_m >= DECK_WIDE_M.0).then_some((middle_m - wide_m * 0.5, middle_m + wide_m * 0.5))
     }
 }
 

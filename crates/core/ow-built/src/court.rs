@@ -402,7 +402,7 @@ fn cuts_to(
     for (side, (from, to)) in court.iter().zip(court.iter().cycle().skip(1)).enumerate() {
         let long_m = hypot(to.0 - from.0, to.1 - from.1);
         let free_m = long_m - wide_m - 2.0 * FROM_CORNER_M;
-        if !(free_m >= 0.0) {
+        if free_m.is_nan() || free_m < 0.0 {
             continue;
         }
         let along = ((to.0 - from.0) / long_m, (to.1 - from.1) / long_m);
