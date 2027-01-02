@@ -61,6 +61,8 @@ pub const MAX_ANSWERS: usize = 6;
 pub const MAX_ALL_EFFECTS: usize = 8;
 /// The most that one answer asks for.
 pub const MAX_NEEDS: usize = 3;
+/// The most that one comes after, in facts.
+pub const MAX_FACTS: usize = 12;
 /// The most one pays or costs at once, in cents.
 const MAX_PAY_CENTS: i64 = 100_000;
 /// The most of an item that it gives, takes or asks for at once.
@@ -176,6 +178,10 @@ impl Scenario {
         {
             return Some("There is more in the mission than one from a player may have");
         }
+        let facts = plot.after.iter().flatten().chain(&plot.supposing);
+        if facts.count() > MAX_FACTS {
+            return Some("The mission comes after too many others");
+        }
         let Some(start) = self.start else {
             return Some("The mission does not say where it begins");
         };
@@ -249,7 +255,7 @@ impl Scenario {
                 is_near((*latitude_deg, *longitude_deg))
             }
             Effect::Score(points) => points.abs() <= MAX_POINTS,
-            Effect::Tell(line) => !too_long(line, MAX_TALK_CHARS),
+            Effect::Tell(line) | Effect::Message(_, line) => !too_long(line, MAX_TALK_CHARS),
             _ => true,
         };
         let need_fits = |need: &Need| match need {
@@ -268,7 +274,11 @@ impl Scenario {
                 && (step.tasks.iter()).all(|task| {
                     goal_fits(task.goal) && do_fit(&task.effects) && task.needs.len() <= MAX_NEEDS
                 })
-                && (step.ways.iter()).all(|way| goal_fits(way.goal) && do_fit(&way.effects))
+                && (step.ways.iter()).all(|way| {
+                    goal_fits(way.goal) && do_fit(&way.effects) && way.needs.len() <= MAX_NEEDS
+                })
+                && (step.talk.iter().flat_map(|talk| &talk.says))
+                    .all(|line| line.needs.len() <= MAX_NEEDS)
                 && answers.all(|answer| {
                     do_fit(&answer.effects)
                         && answer.needs.len() <= MAX_NEEDS

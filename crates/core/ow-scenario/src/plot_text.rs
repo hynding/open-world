@@ -1,11 +1,12 @@
 //! Reading and writing the lines of a mission.
 
 use crate::parse::{at_end, deck, deck_words, goal, goal_words, number, positive, spot};
+use crate::past::fact;
 use crate::plot::LEAVE;
 use crate::plot_goals::object;
 use crate::{
-    Answer, Effect, Ending, Failure, Happening, Member, Need, Next, Object, Plot, Pose, Scenario,
-    Sight, Step, Talk, Task, Team, Thing, Way, When,
+    Answer, Effect, Ending, Failure, Happening, Line, Member, Need, Next, Object, Plot, Pose,
+    Scenario, Sight, Step, Talk, Task, Team, Thing, Way, When,
 };
 use ow_weather::WeatherKind;
 
@@ -13,6 +14,7 @@ use ow_weather::WeatherKind;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Last {
     Step(usize),
+    Line(usize, usize),
     Answer(usize, usize),
     Way(usize, usize),
     Task(usize, usize),
@@ -106,6 +108,19 @@ fn whole_line_effect(rest: &str) -> Result<Option<Effect>, String> {
     }))
 }
 
+/// What somebody writes, which takes all of its line after who it is.
+fn message(plot: &Plot, rest: &str) -> Result<Option<Effect>, String> {
+    let Some(("message", rest)) = rest.split_once(char::is_whitespace) else {
+        return Ok(None);
+    };
+    let (who, text) = (rest.trim().split_once(char::is_whitespace))
+        .ok_or("a message needs who it is from and what it says")?;
+    Ok(Some(Effect::Message(
+        member(plot, Some(who))?,
+        text.trim().to_owned(),
+    )))
+}
+
 /// Something that happens around the player, and how strong it is where it can be told.
 pub(crate) fn happening(words: &mut std::str::SplitWhitespace<'_>) -> Result<Happening, String> {
     let word = words.next().ok_or("it does not say what happens")?;
@@ -130,6 +145,9 @@ pub(crate) fn happening(words: &mut std::str::SplitWhitespace<'_>) -> Result<Hap
 
 fn effect(plot: &Plot, rest: &str) -> Result<Effect, String> {
     if let Some(effect) = whole_line_effect(rest)? {
+        return Ok(effect);
+    }
+    if let Some(effect) = message(plot, rest)? {
         return Ok(effect);
     }
     let mut words = rest.split_whitespace();
@@ -196,6 +214,8 @@ fn need(rest: &str) -> Result<Need, String> {
         }
         "mark" => Need::Mark(name(words.next(), "the word it was noted under")?),
         "no" => Need::NoMark(name(words.next(), "the word it was noted under")?),
+        "done" => Need::Done(fact(words.next())?),
+        "not-done" => Need::NotDone(fact(words.next())?),
         other => return Err(format!("nothing is known of needing {other:?}")),
     };
     at_end(&mut words)?;
@@ -286,6 +306,23 @@ impl PlotReader {
                 self.plot.teams.push(Team { id, name: text });
             }
             "hail" => rest.clone_into(&mut self.plot.hail),
+            "story" => {
+                let mut words = rest.split_whitespace();
+                self.plot.story = name(words.next(), "the word the story goes by")?;
+                at_end(&mut words)?;
+            }
+            "after" | "supposing" => {
+                let facts = rest.split_whitespace().map(|word| fact(Some(word)));
+                let facts = facts.collect::<Result<Vec<String>, String>>()?;
+                if facts.is_empty() {
+                    return Err("the earlier mission is missing".to_owned());
+                }
+                if word == "after" {
+                    self.plot.after.push(facts);
+                } else {
+                    self.plot.supposing.extend(facts);
+                }
+            }
             "from" => {
                 let mut words = rest.split_whitespace();
                 let stage = name(words.next(), "the stage it is taken up at")?;
@@ -302,12 +339,14 @@ impl PlotReader {
                 self.stage = Some((stage, line));
             }
             "say" => {
+                let index = steps.len().wrapping_sub(1);
                 let step = self.step_before(steps)?;
                 let talk = step.talk.get_or_insert_with(Talk::default);
                 if !talk.answers.is_empty() || rest.is_empty() {
                     return Err("a talk says something before its answers, not after".to_owned());
                 }
-                talk.says.push(rest.to_owned());
+                talk.says.push(Line::always(rest));
+                self.last = Some(Last::Line(index, talk.says.len() - 1));
             }
             "answer" => {
                 let index = steps.len().wrapping_sub(1);
@@ -340,6 +379,7 @@ impl PlotReader {
                     function,
                     // Until all the names are known.
                     next: Next::Leave,
+                    needs: Vec::new(),
                     effects: Vec::new(),
                 });
                 let last = Last::Way(index, step.ways.len() - 1);
@@ -387,7 +427,12 @@ impl PlotReader {
                 let mut words = rest.split_whitespace();
                 let to = name(words.next(), "where it leads")?;
                 at_end(&mut words)?;
-                match self.last {
+                // What leads on after something is said is the step.
+                let last = match self.last {
+                    Some(Last::Line(step, _)) => Some(Last::Step(step)),
+                    last => last,
+                };
+                match last {
                     Some(last @ (Last::Step(_) | Last::Answer(..) | Last::When(_)))
                         if !self.leads.iter().any(|(other, ..)| *other == last) =>
                     {
@@ -399,7 +444,9 @@ impl PlotReader {
             "do" => {
                 let effect = effect(&self.plot, rest)?;
                 let effects = match self.last {
-                    Some(Last::Step(step)) => steps.get_mut(step).map(|step| &mut step.effects),
+                    Some(Last::Step(step) | Last::Line(step, _)) => {
+                        steps.get_mut(step).map(|step| &mut step.effects)
+                    }
                     Some(Last::Answer(step, answer)) => steps
                         .get_mut(step)
                         .and_then(|step| step.talk.as_mut()?.answers.get_mut(answer))
@@ -438,10 +485,20 @@ impl PlotReader {
                         .get_mut(step)
                         .and_then(|step| step.tasks.get_mut(task))
                         .map(|task| &mut task.needs),
+                    Some(Last::Line(step, line)) => steps
+                        .get_mut(step)
+                        .and_then(|step| step.talk.as_mut()?.says.get_mut(line))
+                        .map(|line| &mut line.needs),
+                    Some(Last::Way(step, way)) => steps
+                        .get_mut(step)
+                        .and_then(|step| step.ways.get_mut(way))
+                        .map(|way| &mut way.needs),
                     _ => None,
                 };
                 needs
-                    .ok_or("only an answer, a `task` or a `when` needs something")?
+                    .ok_or(
+                        "only a `say`, an answer, a `way`, a `task` or a `when` needs something",
+                    )?
                     .push(need);
             }
             "end" | "fail" => {
@@ -603,7 +660,7 @@ impl PlotReader {
                     }
                 }
                 Last::When(when) => led.push((when, next)),
-                Last::End(_) | Last::Task(..) => {}
+                Last::End(_) | Last::Task(..) | Last::Line(..) => {}
             }
         }
         self.plot.taken_up = taken_up;
@@ -653,6 +710,7 @@ impl Scenario {
             Effect::Wrong(member) => format!("wrong {}", who(member)),
             Effect::Mark(word) => format!("mark {word}"),
             Effect::Tell(line) => format!("tell {line}"),
+            Effect::Message(member, text) => format!("message {} {text}", who(member)),
             Effect::Weather(kind) => {
                 format!("weather {}", kind.map_or(ANY_WEATHER, WeatherKind::words))
             }
@@ -677,6 +735,15 @@ impl Scenario {
 
     /// The lines of the plot that come before the steps.
     pub(crate) fn plot_text(&self, text: &mut String) {
+        if !self.plot.story.is_empty() {
+            text.push_str(&format!("story {}\n", self.plot.story));
+        }
+        for any in &self.plot.after {
+            text.push_str(&format!("after {}\n", any.join(" ")));
+        }
+        if !self.plot.supposing.is_empty() {
+            text.push_str(&format!("supposing {}\n", self.plot.supposing.join(" ")));
+        }
         for member in &self.plot.cast {
             text.push_str(&format!(
                 "cast {} {} {} {}{}{} | {}\n",
@@ -750,18 +817,21 @@ impl Scenario {
         if let Some(stage) = &step.stage {
             text.push_str(&format!("stage {stage}\n"));
         }
-        text.push_str(&format!(
-            "step {} | {}\n",
-            goal_words(step.goal, &step.function, &self.plot),
-            step.text
-        ));
+        let goal = goal_words(step.goal, &step.function, &self.plot);
+        let rings = step.talk.as_ref().is_some_and(|talk| talk.by_phone);
+        let goal = match goal.strip_prefix("talk ").filter(|_| rings) {
+            Some(whom) => format!("call {whom}"),
+            None => goal,
+        };
+        text.push_str(&format!("step {goal} | {}\n", step.text));
         self.effects_text(&step.effects, text);
         if let Some(next) = step.next {
             text.push_str(&format!("then {}\n", self.next_words(next)));
         }
         if let Some(talk) = &step.talk {
             for line in &talk.says {
-                text.push_str(&format!("say {line}\n"));
+                text.push_str(&format!("say {}\n", line.text));
+                needs_text(&line.needs, text);
             }
             for answer in &talk.answers {
                 text.push_str(&format!("answer {}\n", answer.text));
@@ -787,6 +857,7 @@ impl Scenario {
                 self.next_words(way.next),
                 goal_words(way.goal, &way.function, &self.plot)
             ));
+            needs_text(&way.needs, text);
             self.effects_text(&way.effects, text);
         }
     }
@@ -811,6 +882,8 @@ fn needs_text(needs: &[Need], text: &mut String) {
             Need::Item(item, count) => format!("item {item} {count}"),
             Need::Mark(word) => format!("mark {word}"),
             Need::NoMark(word) => format!("no {word}"),
+            Need::Done(fact) => format!("done {fact}"),
+            Need::NotDone(fact) => format!("not-done {fact}"),
         };
         text.push_str(&format!("need {words}\n"));
     }
