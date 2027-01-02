@@ -799,7 +799,7 @@ mod tests {
         }
         assert_eq!(SaveGame::decode(&save.encode()), Ok(save.clone()));
         let mut bytes = without_dirt(&save);
-        bytes[4..8].copy_from_slice(&18_u32.to_le_bytes());
+        bytes[4..8].copy_from_slice(&22_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(clean));
         save.other_cars[0].fit.dirt = 1.5;
         assert!(SaveGame::decode(&save.encode()).is_err());
@@ -1034,7 +1034,7 @@ mod tests {
     #[test]
     fn a_save_from_before_gardens_were_kept_still_reads() {
         let mut save = sample();
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - GARDEN_BYTES);
         bytes[4..8].copy_from_slice(&20_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
