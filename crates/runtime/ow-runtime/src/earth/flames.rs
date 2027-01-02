@@ -64,6 +64,10 @@ const NIGHT_TO_DAY_RAD: (f64, f64) = (-0.12, 0.12);
 const CAR_SMOKE: f32 = 0.35;
 const SMOULDERS_BELOW_M: f32 = 0.32;
 const LEAST_SMOKE_M: f32 = 0.5;
+/// How much wider than its flames the smoke of a car is, and how much of what is behind it that
+/// hides: what burns there is rubber and oil.
+const CAR_SMOKES: f32 = 1.5;
+const CAR_SMOKE_HIDES: f32 = 0.95;
 
 /// How wide a flame of gas is, as a share of the radius it is drawn with.
 const GAS_WIDE_SHARE: f32 = 0.34;
@@ -285,7 +289,12 @@ fn smoke(fire: &Fire, eye: Vec3, wind: Vec3, seconds: f64, lit: f32) -> Vec<Piec
             + Vec3::Y * (radius * 0.7 + RISES_M_S * gone_s * (0.8 + 0.4 * share()))
             + wind * (DRIFTS_SHARE * gone_s);
         let size = radius * (PUFF_SHARE.0 + (PUFF_SHARE.1 - PUFF_SHARE.0) * age.sqrt());
-        let hides = SMOKE_HIDES * (1.0 - age).powf(1.5) * (age * 12.0).min(1.0);
+        let thick = if fire.burns == Burns::Car {
+            CAR_SMOKE_HIDES
+        } else {
+            SMOKE_HIDES
+        };
+        let hides = thick * (1.0 - age).powf(1.5) * (age * 12.0).min(1.0);
         let grey = lit * SMOKE * (0.7 + 0.6 * share()) * (1.0 + age);
         puff(at, eye, size, [grey, grey, grey * 1.04, hides], &mut share)
     };
@@ -443,7 +452,7 @@ impl FlameLayer {
                 Burns::Car => {
                     let mut pieces = smoke(
                         &Fire {
-                            radius_m: fire.radius_m.max(LEAST_SMOKE_M),
+                            radius_m: (fire.radius_m * CAR_SMOKES).max(LEAST_SMOKE_M),
                             ..fire
                         },
                         from,
