@@ -840,7 +840,7 @@ macro_rules! play_checks {
 
         #[test]
         fn balloons_lift_a_car_and_a_thruster_pushes_it() {
-            let report = check_lifters($engine).unwrap().unwrap();
+            let report = check_lifters(|| $engine).unwrap().unwrap();
             assert!(report.lifted_m > 5.0 && report.pushed_m > 5.0, "{report:?}");
         }
 
@@ -958,6 +958,12 @@ macro_rules! play_checks {
             println!("{report:?}");
             let afloat = report.afloat.unwrap();
             assert!(afloat.things >= 5, "{report:?}");
+        }
+
+        #[test]
+        fn two_share_what_burns_falls_and_runs_over() {
+            let report = check_newest_together(|| $engine).unwrap();
+            assert!(report.rode_down_m.is_some_and(|m| m > 1.0), "{report:?}");
         }
 
         #[test]

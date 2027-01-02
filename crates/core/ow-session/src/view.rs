@@ -17,8 +17,8 @@
 //! smoothly between what it was told.
 
 use crate::agreement::{
-    Agreement, Asked, Check, Checks, PART_SUM_BYTES, PARTS_AT_ONCE, PartSum, Sums, entity_sum,
-    look_sum, part_of,
+    Agreement, Asked, Check, Checks, PART_SUM_BYTES, PARTS, PARTS_AT_ONCE, PartSum, Sums,
+    entity_sum, look_sum, part_of,
 };
 use crate::{Appearance, Arrivals, Guise, NetId, ReplicatedEntity, Snapshot};
 use ow_math::{DVec3, Quat, Transform, Vec3};
@@ -230,10 +230,11 @@ impl Entry {
         entity_sum(self.id, place_m, rotation, look)
     }
 
-    fn wire_bytes(&self) -> usize {
-        let mut w = ByteWriter::new();
-        self.write(&mut w);
-        w.len()
+    /// How many bytes it takes, written behind what else is in `scratch`.
+    fn wire_bytes(&self, scratch: &mut ByteWriter) -> usize {
+        let before = scratch.len();
+        self.write(scratch);
+        scratch.len() - before
     }
 }
 
@@ -583,6 +584,7 @@ impl PeerView {
         let room = max_bytes.saturating_sub(HEADER_BYTES + gone.len() * 10);
         let mut updates = vec![blank(gone)];
         let mut used = 0;
+        let mut scratch = ByteWriter::new();
         for due in due {
             let entry = Entry {
                 id: due.entity.id,
@@ -594,7 +596,7 @@ impl PeerView {
                     (scale, entity.appearance.clone(), entity.guise)
                 }),
             };
-            let bytes = entry.wire_bytes();
+            let bytes = entry.wire_bytes(&mut scratch);
             if bytes as f64 > self.allowance {
                 // The rest wait their turn; nearer things went first.
                 break;
@@ -624,22 +626,20 @@ impl PeerView {
                 Some(_) if !due.fresh => tick + refresh_ticks,
                 _ => tick + first_refresh_after(entry.id, refresh_ticks),
             };
-            self.sent.insert(
-                entry.id,
-                Sent {
-                    transform: due.entity.transform,
-                    appearance: due.entity.appearance.clone(),
-                    guise: due.entity.guise,
-                    refresh_at,
-                    told: tick,
-                    shown,
-                    held,
-                    sum,
-                    look,
-                    moving,
-                    again: due.fresh && self.own == Some(entry.id),
-                },
-            );
+            let now = Sent {
+                transform: due.entity.transform,
+                appearance: due.entity.appearance.clone(),
+                guise: due.entity.guise,
+                refresh_at,
+                told: tick,
+                shown,
+                held,
+                sum,
+                look,
+                moving,
+                again: due.fresh && self.own == Some(entry.id),
+            };
+            self.sent.insert(entry.id, now);
             if let Some(update) = updates.last_mut() {
                 update.entries.push(entry);
             }
@@ -656,14 +656,24 @@ impl PeerView {
     /// sent is not sent in full again for a while, and what it does not hold so is at once.
     pub fn heard(&mut self, checks: &Checks, tick: u64, rules: &ViewRules, tick_hz: f64) {
         let refresh_at = tick + (rules.refresh_seconds * tick_hz).max(1.0) as u64;
+        // All that was sent is gone through once for all the parts that were answered.
+        let mut of_part: [Vec<(u64, bool)>; PARTS as usize] = Default::default();
         for (asked_at, part, same) in self.asked.answers(checks) {
-            for (id, sent) in &mut self.sent {
+            if let Some(answers) = of_part.get_mut(usize::from(part)) {
+                answers.push((asked_at, same));
+            }
+        }
+        if of_part.iter().all(Vec::is_empty) {
+            return;
+        }
+        for (id, sent) in &mut self.sent {
+            for (asked_at, same) in of_part.get(part_of(*id)).into_iter().flatten() {
                 // What was shown after that is not part of it.
-                if part_of(*id) != usize::from(part) || sent.shown > asked_at {
+                if sent.shown > *asked_at {
                     continue;
                 }
-                if same {
-                    sent.held = sent.held.max(asked_at);
+                if *same {
+                    sent.held = sent.held.max(*asked_at);
                     sent.refresh_at = sent.refresh_at.max(refresh_at);
                 } else {
                     sent.refresh_at = 0;

@@ -4,6 +4,7 @@
 //! cupboard under each. They only show: nobody runs into them.
 
 use crate::display::{Block, FRAME_OUT_M, Sells, WOOD, add_frame, add_goods, side_by_side};
+use crate::islands::islands;
 use crate::machines::Machine;
 use crate::mesh::{BuiltMesh, SHOP_GLASS, Site, WALL_THICKNESS_M, linear, local_corners};
 use crate::paint::PAINT_FROM_LEVEL;
@@ -18,7 +19,7 @@ use ow_props::Prop;
 
 /// A building lower than this above its floor has no room for a stand, in metres. Those too low
 /// for a window to the street have goods inside all the same.
-const LEAST_HIGH_M: f64 = 2.5;
+pub(crate) const LEAST_HIGH_M: f64 = 2.5;
 /// How wide a stand is with the room beside it, and how much of that is room, in metres.
 const STAND_M: f64 = 2.6;
 const BETWEEN_M: f64 = 0.3;
@@ -73,12 +74,13 @@ fn stands(room: &[Plan], behind: Behind) -> Vec<(Plan, Plan, f64)> {
     found
 }
 
-/// The shop window a room lies behind, and where stands have room in it, as from [`stands`].
-fn stands_in<'a>(
+/// The shop window a room lies behind, the corners of that room, and where stands have room in it,
+/// as from [`stands`].
+pub(crate) fn stands_in<'a>(
     building: &Building,
     site: &'a Site,
     layout: &Layout,
-) -> (Front<'a>, Vec<(Plan, Plan, f64)>) {
+) -> (Front<'a>, Vec<Plan>, Vec<(Plan, Plan, f64)>) {
     let mut corners = local_corners(building, site);
     if signed_area_m2(&corners) < 0.0 {
         corners.reverse();
@@ -90,8 +92,9 @@ fn stands_in<'a>(
         deep_m: DEEP_M,
         aside_m: ASIDE_M,
     };
-    let found = stands(&behind.outline(&corners), behind);
-    (street, found)
+    let room = behind.outline(&corners);
+    let found = stands(&room, behind);
+    (street, room, found)
 }
 
 /// The coolers along the walls of the shops of a tile.
@@ -122,7 +125,7 @@ pub(crate) fn coolers(
             let Some(building) = building.filter(|_| !is_shut && wares == Wares::Groceries) else {
                 return;
             };
-            let (street, stands) = stands_in(building, site, layout);
+            let (street, _, stands) = stands_in(building, site, layout);
             for (number, (at, along, _)) in stands.into_iter().enumerate() {
                 let stand = wares.stand(number, place.seed);
                 if !stand.is_some_and(Stand::has_coolers) {
@@ -143,7 +146,7 @@ pub(crate) fn coolers(
 }
 
 /// Adds the stands with goods along the walls of the shops in a tile that have a room of
-/// their own. Whoever is near sees models of what is sold and the rest see boxes of the same
+/// their own, and what stands on their floors. Whoever is near sees models of what is sold and the rest see boxes of the same
 /// colours; a shop with a wall knocked in has none left.
 pub fn add_stock(
     mesh: &mut BuiltMesh,
@@ -205,15 +208,18 @@ fn add_stands(
             else {
                 return;
             };
-            let (street, stands) = stands_in(building, site, layout);
+            let (street, room, stands) = stands_in(building, site, layout);
+            let (wares, is_near) = sells(place);
+            // What stands on the floor comes after what stands at the walls.
+            let islands = islands(&street, &room, wares, place.seed);
             let mut rng = SeededRng::new(u64::from(place.seed) ^ STOCK_SEED);
-            let mut now = 0..stands.len();
+            let count = stands.len();
+            let mut now = 0..count + islands.len();
             if let Some(so_far) = &mut so_far {
                 rng = so_far.rng.take().unwrap_or(rng);
                 now = so_far.next..so_far.next + 1;
-                has_more = now.end < stands.len();
+                has_more = now.end < count + islands.len();
             }
-            let (wares, is_near) = sells(place);
             let stands = stands.into_iter().enumerate();
             for (number, (at, along, wide)) in stands.filter(|(number, _)| now.contains(number)) {
                 let inward = (-along.1, along.0);
@@ -256,6 +262,13 @@ fn add_stands(
                     counter.add_stand(mesh, stand, &mut rng);
                 } else {
                     add_goods(mesh, &wall, inside, wares.from_afar(), &mut rng);
+                }
+            }
+            for (_, island) in (count..).zip(&islands).filter(|(at, _)| now.contains(at)) {
+                if is_near {
+                    island.add_seen(mesh, site);
+                } else {
+                    island.add_boxed(mesh, site);
                 }
             }
             if let Some(so_far) = &mut so_far {

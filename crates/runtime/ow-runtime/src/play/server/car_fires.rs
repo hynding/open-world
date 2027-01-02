@@ -116,8 +116,6 @@ pub(super) struct Hull {
     pub(super) is_electric: bool,
     /// How full its tank or battery is, 0 to 1.
     pub(super) fuel: f64,
-    /// Whether a player is in it.
-    pub(super) is_held: bool,
     /// Whether somebody of the town drives it.
     pub(super) has_driver: bool,
 }
@@ -360,7 +358,6 @@ impl PlayServer {
                     speed_m_s: f64::from(unit.car.speed_m_s),
                     is_electric: unit.electric,
                     fuel: unit.fuel,
-                    is_held: unit.driver.is_some(),
                     has_driver: false,
                 })
             }
@@ -476,14 +473,20 @@ impl PlayServer {
         let is_asked = std::mem::take(&mut self.car_fires.is_asked);
         let from_traffic = is_asked || request == Some(BurnCar::InTraffic);
         let players = self.watchers();
-        let Some(eye) = players.first().copied() else {
+        if players.is_empty() {
             return;
+        }
+        // From whoever is nearest, so that on a server it is not always by the same player.
+        let off_m = |at: Geodetic| {
+            let at = at.to_ecef();
+            let all = players.iter().map(|eye| eye.distance(at));
+            all.fold(f64::INFINITY, f64::min)
         };
         let nearest = |ours: bool| {
             let hulls = self.all_hulls().into_iter();
             hulls
                 .filter(|(which, _)| matches!(which, Which::Ours(..)) == ours)
-                .map(|(which, hull)| (hull.place.to_ecef().distance(eye), which))
+                .map(|(which, hull)| (off_m(hull.place), which))
                 .filter(|(away_m, _)| *away_m < ASKED_WITHIN_M)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, which)| which)
@@ -493,7 +496,7 @@ impl PlayServer {
             // One that drives by and has room to pull over is more to see than one at the
             // kerb, and one that drives anywhere near more than one far off.
             let hull = |id: u64| self.hull_of(Which::Traffic(id));
-            let away_m = |hull: &Hull| hull.place.to_ecef().distance(eye);
+            let away_m = |hull: &Hull| off_m(hull.place);
             let pulls_over = self
                 .traffic
                 .to_break_down(&players, false, LIKES_M)
@@ -670,9 +673,10 @@ impl PlayServer {
         }
         let flame_m = match &mut case.stage {
             Stage::Leaks => {
-                if hull.is_held && now_s - case.told_s >= TOLD_EVERY_S {
+                if now_s - case.told_s >= TOLD_EVERY_S
+                    && self.tell_aboard(case.of, "Your car is losing fuel.", now_s)
+                {
                     case.told_s = now_s;
-                    self.tell_aboard(case.of, "Your car is losing fuel.", now_s);
                 }
                 return case.is_open;
             }
@@ -701,9 +705,11 @@ impl PlayServer {
             }
         };
         self.show_fire(case, &hull, flame_m, context);
-        if hull.is_held && case.burns_s().is_some() && now_s - case.told_s >= TOLD_EVERY_S {
+        if case.burns_s().is_some()
+            && now_s - case.told_s >= TOLD_EVERY_S
+            && self.tell_aboard(case.of, "Your car is on fire. Get out!", now_s)
+        {
             case.told_s = now_s;
-            self.tell_aboard(case.of, "Your car is on fire. Get out!", now_s);
         }
         true
     }
@@ -791,9 +797,8 @@ impl PlayServer {
                 }
                 Which::Traffic(_) => false,
             };
-            let is_open = player.driving.is_none() && player.riding.is_none();
             let (_, up_m) = apart(hull.place, player.place);
-            let is_near = is_open
+            let is_near = player.is_in_the_open()
                 && up_m.abs() < rules.flame_m
                 && hull.off_m(player.place) < rules.harm_within_m;
             if is_inside || is_near {
@@ -805,18 +810,22 @@ impl PlayServer {
         }
     }
 
-    /// Tells the players in a car something.
-    fn tell_aboard(&mut self, of: Which, words: &str, now_s: f64) {
+    /// Tells the players in a car something, whether or not one of them is at its wheel.
+    /// Returns whether there is anybody.
+    fn tell_aboard(&mut self, of: Which, words: &str, now_s: f64) -> bool {
         let Which::Ours(index, net_id) = of else {
-            return;
+            return false;
         };
+        let mut is_told = false;
         for player in self.players.values_mut() {
             let is_inside = player.driving == Some(index)
                 || player.along.is_some_and(|along| along.vehicle == net_id);
             if is_inside {
                 player.said = Some((words.to_owned(), now_s + TOLD_FOR_S));
+                is_told = true;
             }
         }
+        is_told
     }
 
     /// Stands the driver of a burning car some way off, looking at it.
@@ -967,7 +976,6 @@ mod tests {
             speed_m_s: 0.0,
             is_electric: false,
             fuel: 1.0,
-            is_held: false,
             has_driver: false,
         }
     }

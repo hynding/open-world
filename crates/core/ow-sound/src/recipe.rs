@@ -538,6 +538,82 @@ pub enum Recipe {
     SkinStrains,
     /// Two short blasts on a whistle, from somebody who directs traffic.
     WhistlePips,
+    /// Concrete that splits and the steel in it that gives, as a part of a bridge lets go.
+    SpanCracks,
+    /// A part of a bridge that comes down flat.
+    SpanFalls,
+    /// Fuel that runs out of a car onto the road.
+    FuelRuns,
+    /// What is under a hood as it cooks before it burns.
+    Smoulders,
+    /// A car in flames.
+    CarBurns,
+    /// Flames that catch all at once.
+    FlamesCatch,
+    /// Water on something hot.
+    Quenched,
+    /// A length of tape pulled off its reel.
+    TapePulled,
+    /// Tape in the wind.
+    TapeFlutters,
+    /// Tape that is torn.
+    TapeTears,
+    /// What runs along a sewer.
+    SewerFlow,
+    /// A rat that runs.
+    RatSqueaks,
+    /// A lump that comes away from what blocks a sewer.
+    ClogGives,
+    /// A sewer that runs free again.
+    MainRuns,
+    /// Water that wells up through the cover of a sewer.
+    WellsUp,
+    /// People who breathe in and out together.
+    Breaths,
+    /// Somebody who counts aloud for those who exercise.
+    Coaches,
+    /// Somebody who says softly what to do next.
+    Guides,
+    /// A bronze bowl that is struck and sings.
+    SingingBowl,
+    /// The feet of several people who do star jumps.
+    JumpFeet,
+    /// A diving board as somebody leaves it.
+    BoardSprings,
+    /// Somebody who comes down flat on the water.
+    FlatFlop,
+    /// Somebody who whoops on a wave.
+    Whoops,
+    /// Children in cold water.
+    Shrieks,
+    /// A spade in sand.
+    SpadeSand,
+    /// A spade in earth.
+    SpadeEarth,
+    /// A spade in clay.
+    SpadeClay,
+    /// A spade that meets rock.
+    SpadeRings,
+    /// The bucket of a digger in the ground.
+    BucketBites,
+    /// The bucket of a digger on rock.
+    BucketScrapes,
+    /// Earth that falls out of a bucket.
+    EarthFalls,
+    /// Tyres that turn on a smooth floor.
+    TyreSqueal,
+    /// A car that goes over a joint between slabs.
+    DeckJoint,
+    /// A hull that comes down on the water.
+    HullSlap,
+    /// Scissors that cut hair.
+    Scissors,
+    /// A hair dryer.
+    HairDryer,
+    /// Clothes that are tried on.
+    TriesOn,
+    /// Jets and brushes on a car that is washed.
+    Washes,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -828,6 +904,44 @@ impl Recipe {
             GasFills,
             SkinStrains,
             WhistlePips,
+            SpanCracks,
+            SpanFalls,
+            FuelRuns,
+            Smoulders,
+            CarBurns,
+            FlamesCatch,
+            Quenched,
+            TapePulled,
+            TapeFlutters,
+            TapeTears,
+            SewerFlow,
+            RatSqueaks,
+            ClogGives,
+            MainRuns,
+            WellsUp,
+            Breaths,
+            Coaches,
+            Guides,
+            SingingBowl,
+            JumpFeet,
+            BoardSprings,
+            FlatFlop,
+            Whoops,
+            Shrieks,
+            SpadeSand,
+            SpadeEarth,
+            SpadeClay,
+            SpadeRings,
+            BucketBites,
+            BucketScrapes,
+            EarthFalls,
+            TyreSqueal,
+            DeckJoint,
+            HullSlap,
+            Scissors,
+            HairDryer,
+            TriesOn,
+            Washes,
             Tick,
             Open,
             Coins,
@@ -949,6 +1063,15 @@ impl Recipe {
                 | CraneTurns
                 | Generator
                 | SkinStrains
+                | FuelRuns
+                | Smoulders
+                | CarBurns
+                | TapeFlutters
+                | SewerFlow
+                | WellsUp
+                | Breaths
+                | JumpFeet
+                | TyreSqueal
         )
     }
 
@@ -1224,6 +1347,44 @@ impl Recipe {
             GasFills => 84.0,
             SkinStrains => 62.0,
             WhistlePips => 92.0,
+            SpanCracks => 112.0,
+            SpanFalls => 130.0,
+            FuelRuns => 54.0,
+            Smoulders => 60.0,
+            CarBurns => 86.0,
+            FlamesCatch => 104.0,
+            Quenched => 82.0,
+            TapePulled => 70.0,
+            TapeFlutters => 58.0,
+            TapeTears => 76.0,
+            SewerFlow => 58.0,
+            RatSqueaks => 66.0,
+            ClogGives => 74.0,
+            MainRuns => 92.0,
+            WellsUp => 66.0,
+            Breaths => 54.0,
+            Coaches => 84.0,
+            Guides => 68.0,
+            SingingBowl => 78.0,
+            JumpFeet => 68.0,
+            BoardSprings => 86.0,
+            FlatFlop => 94.0,
+            Whoops => 90.0,
+            Shrieks => 88.0,
+            SpadeSand => 64.0,
+            SpadeEarth => 70.0,
+            SpadeClay => 70.0,
+            SpadeRings => 84.0,
+            BucketBites => 90.0,
+            BucketScrapes => 100.0,
+            EarthFalls => 86.0,
+            TyreSqueal => 74.0,
+            DeckJoint => 76.0,
+            HullSlap => 92.0,
+            Scissors => 62.0,
+            HairDryer => 78.0,
+            TriesOn => 58.0,
+            Washes => 86.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1645,6 +1806,44 @@ impl Recipe {
                 (2_600.0, 3_200.0),
                 (0.0, 0.2),
             ),
+            SpanCracks => like((2.0, 3.4), (200.0, 680.0), (0.0, 0.2)),
+            SpanFalls => like((3.8, 6.5), (330.0, 1_100.0), (0.1, 0.6)),
+            FuelRuns => like((2.2, 3.9), (1_200.0, 4_100.0), (0.1, 0.5)),
+            Smoulders => like((3.8, 6.5), (2_200.0, 7_300.0), (0.5, 1.0)),
+            CarBurns => like((5.2, 9.1), (480.0, 1_700.0), (0.0, 0.5)),
+            FlamesCatch => like((1.1, 2.0), (90.0, 300.0), (0.0, 0.5)),
+            Quenched => like((2.1, 3.6), (2_700.0, 9_200.0), (0.5, 1.0)),
+            TapePulled => like((0.7, 1.2), (2_100.0, 7_100.0), (0.4, 0.9)),
+            TapeFlutters => like((3.0, 5.2), (1_800.0, 6_100.0), (0.4, 0.9)),
+            TapeTears => like((0.4, 0.7), (2_600.0, 8_700.0), (0.3, 0.8)),
+            SewerFlow => like((4.5, 7.8), (310.0, 1_100.0), (0.0, 0.3)),
+            RatSqueaks => like((0.6, 1.0), (2_400.0, 8_100.0), (0.0, 0.2)),
+            ClogGives => like((0.9, 1.6), (250.0, 850.0), (0.0, 0.3)),
+            MainRuns => like((3.2, 5.5), (130.0, 450.0), (0.0, 0.3)),
+            WellsUp => like((3.8, 6.5), (250.0, 830.0), (0.0, 0.3)),
+            Breaths => like((5.2, 9.1), (1_600.0, 5_400.0), (0.4, 0.9)),
+            Coaches => like((1.5, 2.5), (270.0, 920.0), (0.0, 0.2)),
+            Guides => like((2.1, 3.6), (190.0, 640.0), (0.0, 0.2)),
+            SingingBowl => like((4.9, 8.5), (140.0, 480.0), (0.0, 0.2)),
+            JumpFeet => like((3.5, 6.1), (960.0, 3_200.0), (0.1, 0.5)),
+            BoardSprings => like((1.1, 2.0), (85.0, 290.0), (0.0, 0.2)),
+            FlatFlop => like((1.1, 2.0), (1_100.0, 3_700.0), (0.2, 0.7)),
+            Whoops => like((0.9, 1.5), (240.0, 820.0), (0.0, 0.2)),
+            Shrieks => like((1.1, 1.9), (1_100.0, 3_900.0), (0.0, 0.2)),
+            SpadeSand => like((0.9, 1.6), (2_300.0, 7_700.0), (0.4, 0.9)),
+            SpadeEarth => like((0.9, 1.6), (1_200.0, 4_100.0), (0.2, 0.7)),
+            SpadeClay => like((1.0, 1.7), (300.0, 1_000.0), (0.0, 0.3)),
+            SpadeRings => like((0.6, 1.1), (860.0, 2_900.0), (0.0, 0.2)),
+            BucketBites => like((1.7, 3.0), (180.0, 610.0), (0.0, 0.4)),
+            BucketScrapes => like((1.1, 2.0), (730.0, 2_400.0), (0.0, 0.4)),
+            EarthFalls => like((1.5, 2.6), (1_000.0, 3_600.0), (0.3, 0.8)),
+            TyreSqueal => like((2.2, 3.9), (660.0, 2_200.0), (0.0, 0.2)),
+            DeckJoint => like((0.4, 0.8), (55.0, 190.0), (0.0, 0.2)),
+            HullSlap => like((0.8, 1.4), (1_600.0, 5_400.0), (0.0, 0.5)),
+            Scissors => like((1.0, 1.7), (2_400.0, 8_100.0), (0.0, 0.5)),
+            HairDryer => like((3.8, 6.5), (2_500.0, 8_300.0), (0.3, 0.8)),
+            TriesOn => like((1.2, 2.0), (1_700.0, 5_900.0), (0.4, 0.9)),
+            Washes => like((1.0, 1.7), (1_900.0, 6_500.0), (0.5, 1.0)),
             Clucks => like((5.0, 10.0), (450.0, 1_800.0), (0.0, 0.4)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -1756,6 +1955,33 @@ impl Recipe {
             LimbFalls => "a limb tearing off",
             CraneHorn => "a crane's horn",
             Generator => "a generator",
+            SpanCracks => "a bridge cracking",
+            SpanFalls => "part of a bridge coming down",
+            FuelRuns => "fuel running out",
+            Smoulders => "something smouldering",
+            CarBurns => "a car burning",
+            FlamesCatch => "flames catching",
+            Quenched => "a fire hissing out",
+            TapeTears => "tape tearing",
+            RatSqueaks => "rats squeaking",
+            ClogGives => "something wet coming loose",
+            MainRuns => "a sewer rushing free",
+            WellsUp => "water welling up",
+            Coaches => "a coach counting",
+            Guides => "a calm voice leading",
+            SingingBowl => "a singing bowl",
+            BoardSprings => "a diving board",
+            FlatFlop => "a flop on the water",
+            Whoops => "a surfer whooping",
+            Shrieks => "children shrieking in the water",
+            SpadeRings => "a spade on rock",
+            BucketBites => "a digger digging",
+            BucketScrapes => "a bucket scraping on rock",
+            TyreSqueal => "tyres squealing",
+            HullSlap => "a hull slapping the water",
+            Scissors => "scissors",
+            HairDryer => "a hair dryer",
+            Washes => "a car being washed",
             GasFills => "a balloon filling",
             Ooh => "a crowd marvelling",
             ShipBell => "a small bell",

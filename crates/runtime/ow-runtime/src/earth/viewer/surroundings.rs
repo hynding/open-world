@@ -45,8 +45,9 @@ impl EarthViewer {
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
             let stream = laws.stream.runs(&tide);
+            let level_m = self.sea_level_m;
             self.eelgrass
-                .update(context.ports, eye, now, stream, &ground_m);
+                .update(context.ports, eye, level_m, stream, &ground_m);
             let season = self.flora.day_of_year();
             let divers = bay::divers(context.snapshot, eye);
             self.bay

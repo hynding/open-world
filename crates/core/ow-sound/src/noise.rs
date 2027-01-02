@@ -21,6 +21,10 @@ const SNAP_J: f32 = 2_000.0;
 /// comes down on its wheels, from about a metre.
 const PLUNGE_J: f32 = 1_500.0;
 const SPRINGS_J: f32 = 2_500.0;
+/// The same for a part of a bridge, 250 tonnes that come down four metres, and for somebody whom a
+/// diving board throws up half a metre, in joules.
+const SPAN_J: f32 = 5_000_000.0;
+const BOARD_J: f32 = 350.0;
 /// The energy at which a building's own sound is as loud as [`Recipe::level_db`] says, in
 /// joules: a house of two storeys. What breaks timber or walls with less than the second
 /// number is part of a building, and more is one that comes down whole.
@@ -213,6 +217,46 @@ pub enum NoiseKind {
     GasFills,
     /// Somebody who directs the traffic let others go.
     WhistlePips,
+    /// A part of a bridge gives way.
+    SpanCracks,
+    /// A part of a bridge comes down.
+    SpanFalls,
+    /// Somebody gets a lump out of what blocks a sewer.
+    ClogGives,
+    /// A blocked sewer runs again.
+    MainRuns,
+    /// Somebody counts for those who exercise with them.
+    Coaches,
+    /// Somebody says what comes next to those who do yoga with them.
+    Guides,
+    /// Somebody strikes a bowl as yoga begins anew.
+    SingingBowl,
+    /// A diving board throws somebody up.
+    BoardSprings,
+    /// Somebody comes down flat on the water.
+    FlatFlop,
+    /// Somebody digs in sand.
+    SpadeSand,
+    /// Somebody digs in earth.
+    SpadeEarth,
+    /// Somebody digs in clay.
+    SpadeClay,
+    /// A spade meets rock.
+    SpadeRings,
+    /// The bucket of a digger takes some of the ground.
+    BucketBites,
+    /// The bucket of a digger meets rock.
+    BucketScrapes,
+    /// The bucket of a digger is tipped.
+    EarthFalls,
+    /// Somebody has their hair cut.
+    Scissors,
+    /// Somebody has their hair dried.
+    HairDryer,
+    /// Somebody tries something on.
+    TriesOn,
+    /// A car is washed, said anew as long as it is.
+    Washes,
 }
 
 impl NoiseKind {
@@ -220,7 +264,13 @@ impl NoiseKind {
     pub fn is_spoken(self) -> bool {
         matches!(
             self,
-            Self::Says | Self::Asks | Self::Help | Self::Shout | Self::Argues
+            Self::Says
+                | Self::Asks
+                | Self::Help
+                | Self::Shout
+                | Self::Argues
+                | Self::Coaches
+                | Self::Guides
         )
     }
 
@@ -309,6 +359,26 @@ impl NoiseKind {
         (Self::CraneHorn, Recipe::CraneHorn),
         (Self::GasFills, Recipe::GasFills),
         (Self::WhistlePips, Recipe::WhistlePips),
+        (Self::SpanCracks, Recipe::SpanCracks),
+        (Self::SpanFalls, Recipe::SpanFalls),
+        (Self::ClogGives, Recipe::ClogGives),
+        (Self::MainRuns, Recipe::MainRuns),
+        (Self::Coaches, Recipe::Coaches),
+        (Self::Guides, Recipe::Guides),
+        (Self::SingingBowl, Recipe::SingingBowl),
+        (Self::BoardSprings, Recipe::BoardSprings),
+        (Self::FlatFlop, Recipe::FlatFlop),
+        (Self::SpadeSand, Recipe::SpadeSand),
+        (Self::SpadeEarth, Recipe::SpadeEarth),
+        (Self::SpadeClay, Recipe::SpadeClay),
+        (Self::SpadeRings, Recipe::SpadeRings),
+        (Self::BucketBites, Recipe::BucketBites),
+        (Self::BucketScrapes, Recipe::BucketScrapes),
+        (Self::EarthFalls, Recipe::EarthFalls),
+        (Self::Scissors, Recipe::Scissors),
+        (Self::HairDryer, Recipe::HairDryer),
+        (Self::TriesOn, Recipe::TriesOn),
+        (Self::Washes, Recipe::Washes),
     ];
 
     fn numbers(self) -> [u8; 3] {
@@ -344,7 +414,8 @@ pub struct Noise {
     /// Where, in metres of the world.
     pub at: DVec3,
     /// How hard, in joules, of what knocks, what breaks, what goes off, what goes into the
-    /// water and a bike that lands. Of a building that creaks, with how much it would come down.
+    /// water, a bike that lands, a part of a bridge that comes down and whoever a diving board
+    /// throws up. Of a building that creaks, with how much it would come down.
     /// Of anything else it says nothing.
     pub energy_j: f32,
 }
@@ -442,6 +513,14 @@ impl Noise {
             NoiseKind::SpringsLand => {
                 let lands = Voicing::with_energy(Recipe::SpringsLand, energy_j, SPRINGS_J);
                 (lands, None)
+            }
+            NoiseKind::SpanFalls if energy_j > 0.0 => {
+                let falls = Voicing::with_energy(Recipe::SpanFalls, energy_j, SPAN_J);
+                (falls, None)
+            }
+            NoiseKind::BoardSprings if energy_j > 0.0 => {
+                let springs = Voicing::with_energy(Recipe::BoardSprings, energy_j, BOARD_J);
+                (springs, None)
             }
             plain => {
                 let recipe = NoiseKind::PLAIN

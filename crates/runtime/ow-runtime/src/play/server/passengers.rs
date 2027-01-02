@@ -8,7 +8,7 @@
 use super::craft::{Craft, DISMOUNT_SPEED_M_S, LANDS_FROM_M};
 use super::decks::beside_the_helm;
 use super::town::{Panel, on_foot};
-use super::{Air, CAR_REACH_M, EXIT_SPEED_M_S, PlayServer, Player, PlayerInputs};
+use super::{Air, CAR_REACH_M, EXIT_SPEED_M_S, PlayServer, Player, PlayerInputs, steps_down};
 use crate::ServerContext;
 use ow_character::{Character, Mode, heading_vector};
 use ow_flight::{Freefall, HelicopterMake, PlaneMake};
@@ -60,6 +60,19 @@ impl Player {
     /// Whether they sit in a car, at its wheel or beside whoever is.
     pub(super) fn is_in_car(&self) -> bool {
         self.driving.is_some() || self.along.is_some_and(|along| !along.is_shown)
+    }
+
+    /// Whether what burns or comes down beside them reaches them: they neither sit in nor ride
+    /// anything, at its wheel or along with whoever is, nor are they under the street.
+    pub(super) fn is_in_the_open(&self) -> bool {
+        self.driving.is_none()
+            && self.riding.is_none()
+            && self.along.is_none()
+            && self.bus.is_none()
+            && self.berth.is_none()
+            && self.hoist.is_none()
+            && self.fetched.is_none()
+            && !self.is_below()
     }
 }
 
@@ -357,12 +370,7 @@ impl PlayServer {
             else {
                 return;
             };
-            let mut place = Geodetic::from_ecef(out);
-            place.height_m = self
-                .ground
-                .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
-                .unwrap_or(place.height_m);
-            place
+            steps_down(&self.ground, out).0
         } else if let Some(unit) = craft {
             let heading_rad = unit.craft.heading_rad();
             let right = heading_vector(heading_rad + FRAC_PI_2);

@@ -6,7 +6,7 @@ use crate::earth::explore::{Explore, Sight};
 use crate::earth::finder::{Finder, Found, look_at};
 use crate::earth::labels::LETTER_WIDTH;
 use crate::earth::{AtlasLayer, BuiltLayer, CameraPose, FlyCamera, Pins, ShopSign, SkyLayer};
-use crate::{ClientContext, DoorStands, Entry, Spelling};
+use crate::{Alphabet, ClientContext, DoorStands, Entry, Spelling};
 use ow_built::{Road, RoadKind, RoadPoint};
 use ow_geo::{GeoRect, Geodetic, MEAN_RADIUS_M};
 use ow_math::{DVec3, wrap_angle};
@@ -412,7 +412,7 @@ impl Roam {
             }
         }
         if let Some(finder) = &self.finder {
-            context.spell(Spelling::Finding);
+            context.spell(Spelling::Finding, Alphabet::LatinAlone);
             // While a name is spelled its letters do not fly the camera.
             context.show_list(&finder.lines());
         } else if self.almanac.is_some() {

@@ -332,6 +332,26 @@ pub struct Relief {
     pub fades_m: [f32; 2],
 }
 
+/// What a surface is of, for what is seen of it from close by. Places on it are those of the
+/// mesh before it is turned and stretched, in metres, so that a pattern stays on whoever wears it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Finish {
+    /// Bare skin: pores, and blood that shows through in some places more than in others.
+    Skin,
+    /// Woven or knitted cloth, which hangs in creases.
+    Cloth,
+    /// Cloth of cotton in twill, paler where it is worn.
+    Denim,
+    /// Hair, whose strands run down along the surface from the mesh's Y axis.
+    Hair,
+    /// Painted metal under a clear coat. Where the alpha of a vertex colour is 0, as on tyres,
+    /// there is no coat and no gloss; the surface is whole there too.
+    Lacquer,
+    /// Clear glass, which has to blend ([`MaterialDesc::alpha_blend`]). What it mirrors is as
+    /// bright however clear it is, and at a shallow angle it mirrors nearly all.
+    Glass,
+}
+
 /// A physically based surface, following the glTF material model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MaterialDesc {
@@ -400,6 +420,9 @@ pub struct MaterialDesc {
     /// renderer that cannot do this, or that has a material with waves, grain or sway as well,
     /// draws the surface flat.
     pub relief: Option<Relief>,
+    /// What the surface is of. A renderer that cannot tell, or that has a material with waves,
+    /// grain, relief or sway as well, draws a plain surface of its colour and roughness.
+    pub finish: Option<Finish>,
     /// How far a strong wind moves the surface where a vertex colour's alpha
     /// is 1, in metres, and in proportion where it is less: leaves sway and
     /// the foot of a trunk does not. That alpha then says only this. The
@@ -440,6 +463,7 @@ impl Default for MaterialDesc {
             grain: None,
             foam: None,
             relief: None,
+            finish: None,
             sway_m: 0.0,
             clear_within_m: 0.0,
             beyond_fog: false,
@@ -553,6 +577,11 @@ impl MaterialDesc {
         if !is_sound {
             return Err(RenderError::InvalidData(
                 "the relief of a material has a number that cannot be, or no picture".to_owned(),
+            ));
+        }
+        if self.finish == Some(Finish::Glass) && !self.alpha_blend {
+            return Err(RenderError::InvalidData(
+                "a material of clear glass does not blend".to_owned(),
             ));
         }
         if !(0.0..=1.0).contains(&self.alpha_cutoff) || self.alpha_blend && self.alpha_cutoff > 0.0

@@ -40,28 +40,56 @@ impl Hall {
 
     /// Adds the hall to what is played, left and right.
     pub(super) fn fill(&mut self, out: &mut [[f32; 2]]) {
-        for [left, right] in out {
-            let heard = self.ways.each_mut().map(|way| {
-                let out = way.kept.get(way.at).copied().unwrap_or(0.0);
-                way.was = out + (way.was - out) * DULLS;
-                way.was * way.leaves
-            });
+        let mut rest = out;
+        while !rest.is_empty() {
+            // As far as no way comes round to its beginning.
+            let many = (self.ways.iter())
+                .map(|way| way.kept.len() - way.at)
+                .fold(rest.len(), usize::min);
+            let (now, after) = rest.split_at_mut(many);
+            self.go_on(now);
+            rest = after;
+        }
+    }
+
+    /// The same for as many samples as no way comes round in.
+    fn go_on(&mut self, out: &mut [[f32; 2]]) {
+        let many = out.len();
+        let leaves = self.ways.each_ref().map(|way| way.leaves);
+        let mut was = self.ways.each_ref().map(|way| way.was);
+        let mut kept = self.ways.each_mut().map(|way| {
+            let from = way.at;
+            way.at = if from + many >= way.kept.len() {
+                0
+            } else {
+                from + many
+            };
+            way.kept.get_mut(from..from + many).unwrap_or_default()
+        });
+        for (index, [left, right]) in out.iter_mut().enumerate() {
+            let mut heard = [0.0; 8];
+            for (((heard, was), kept), leaves) in
+                heard.iter_mut().zip(&mut was).zip(&kept).zip(leaves)
+            {
+                let out = kept.get(index).copied().unwrap_or(0.0);
+                *was = out + (*was - out) * DULLS;
+                *heard = *was * leaves;
+            }
             // Each gets what the others give, and a quarter less of all: as much goes round as
             // went in.
             let all: f32 = heard.iter().sum::<f32>() * 0.25;
-            for (index, (way, heard)) in self.ways.iter_mut().zip(heard).enumerate() {
-                let played = if index % 2 == 0 { *left } else { *right };
-                if let Some(slot) = way.kept.get_mut(way.at) {
+            let played = [*left, *right, *left, *right, *left, *right, *left, *right];
+            for ((kept, heard), played) in kept.iter_mut().zip(heard).zip(played) {
+                if let Some(slot) = kept.get_mut(index) {
                     *slot = played + heard - all;
-                }
-                way.at += 1;
-                if way.at >= way.kept.len() {
-                    way.at = 0;
                 }
             }
             let [a, b, c, d, e, f, g, h] = heard;
             *left += (a - c + e - g) * WET;
             *right += (b - d + f - h) * WET;
+        }
+        for (way, was) in self.ways.iter_mut().zip(was) {
+            way.was = was;
         }
     }
 
