@@ -6,6 +6,7 @@
 //! the door inwards. The same tile gives the same rooms to everybody.
 
 use crate::bays::{bays_beside, bays_taken};
+use crate::ceilings::Under;
 use crate::entrance::{Doorway, OpenDoors, add_block};
 use crate::home::{Home, MOST_ROOM_M, sides};
 use crate::interior::{Standing, touch};
@@ -369,7 +370,21 @@ impl Piece {
             prop if hangs(prop) || prop.is_flat() => None,
             Prop::HospitalBed => Some(0.6),
             Prop::TableForTwo => Some(0.76),
-            Prop::Pew | Prop::WaitingBench | Prop::Armchair | Prop::WingChair => Some(0.5),
+            Prop::Pew
+            | Prop::WaitingBench
+            | Prop::Armchair
+            | Prop::WingChair
+            | Prop::RowOfJoinedSeats
+            | Prop::ButtonedBench
+            | Prop::ChairLikeAnEgg
+            | Prop::ChairWithAReadingLamp
+            | Prop::HighBackedPair
+            | Prop::BeanbagsInARing
+            | Prop::BishopsChair
+            | Prop::GymBenchWithTowels
+            | Prop::LoveSeatInVelvet
+            | Prop::ChairsUnderHoods
+            | Prop::CrewRecliners => Some(0.5),
             prop => Some(f64::from(prop.size_m().y)),
         }
     }
@@ -378,6 +393,9 @@ impl Piece {
     /// a way to its right and to its front, and how high the seat is.
     fn seats(&self) -> &'static [(Plan, Plan, f64)] {
         const AHEAD: Plan = (0.0, 1.0);
+        const BACK: Plan = (0.0, -1.0);
+        const RIGHT: Plan = (1.0, 0.0);
+        const LEFT: Plan = (-1.0, 0.0);
         match self.prop {
             Prop::Pew => &[((-0.45, 0.05), AHEAD, 0.45), ((0.45, 0.05), AHEAD, 0.45)],
             Prop::WaitingBench => &[
@@ -394,6 +412,21 @@ impl Piece {
             Prop::Armchair | Prop::WingChair => &[((0.0, 0.05), AHEAD, 0.44)],
             Prop::Couch => &[((-0.42, 0.05), AHEAD, 0.44), ((0.42, 0.05), AHEAD, 0.44)],
             Prop::BarberChair => &[((0.0, 0.0), AHEAD, 0.55)],
+            Prop::RowOfJoinedSeats => &[
+                ((-0.57, 0.05), AHEAD, 0.45),
+                ((0.0, 0.05), AHEAD, 0.45),
+                ((0.57, 0.05), AHEAD, 0.45),
+            ],
+            Prop::ButtonedBench => &[((-0.42, 0.05), AHEAD, 0.45), ((0.42, 0.05), AHEAD, 0.45)],
+            Prop::ChairLikeAnEgg => &[((0.0, 0.05), AHEAD, 0.46)],
+            Prop::ChairWithAReadingLamp => &[((0.0, 0.05), AHEAD, 0.45)],
+            Prop::HighBackedPair => &[((-0.66, 0.0), RIGHT, 0.44), ((0.66, 0.0), LEFT, 0.44)],
+            Prop::BishopsChair => &[((0.0, 0.05), AHEAD, 0.51)],
+            Prop::GymBenchWithTowels => &[((0.0, 0.0), AHEAD, 0.46)],
+            Prop::LoveSeatInVelvet => &[((-0.38, 0.0), AHEAD, 0.45), ((0.38, 0.0), BACK, 0.45)],
+            Prop::ChairsUnderHoods => &[((-0.42, 0.05), AHEAD, 0.49), ((0.42, 0.05), AHEAD, 0.49)],
+            Prop::CrewRecliners => &[((-0.46, 0.05), AHEAD, 0.48), ((0.46, 0.05), AHEAD, 0.48)],
+            Prop::StoolsAtATallDesk => &[((-0.36, 0.3), BACK, 0.72), ((0.36, 0.3), BACK, 0.72)],
             _ => &[],
         }
     }
@@ -1386,7 +1419,8 @@ pub fn hall_looks(
     let (site, home, within, pieces, _) = laid_out(tile, &mut doors, building)?;
     let mut mesh = BuiltMesh::new(tile);
     let mut rng = SeededRng::new(u64::from(within.seed) ^ ON_TOPS_SEED);
-    for (level, pieces) in home.levels.iter().zip(&pieces) {
+    for (index, (level, pieces)) in home.levels.iter().zip(&pieces).enumerate() {
+        home.hang_models(&mut mesh, &site, index, Under::Hall(within.hall));
         for piece in pieces {
             let place = |[right, up, back]: [f32; 3]| {
                 let at = piece.beside(f64::from(right), -f64::from(back));

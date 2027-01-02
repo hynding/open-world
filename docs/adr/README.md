@@ -734,6 +734,8 @@ core crate, and any exception to the engineering standards.
 | [1821](1821-swimmers-are-drawn-and-not-sent.md) | Swimmers and surfers are worked out by each viewer |
 | [1822](1822-cars-burn-by-a-case-each.md) | Cars that lose fuel and burn |
 | [1823](1823-crews-close-a-place-off.md) | Crews close a place off with tape |
+| [1830](1830-a-ninth-library-of-models.md) | A ninth library of models, for the insides of shops, garages, halls and drains |
+| [1831](1831-the-floors-of-rooms-are-furnished-from-the-building.md) | Shop floors, garages, halls of flats, ceilings and drains are furnished from what is there |
 | [1840](1840-who-crosses-a-junction-together.md) | Cars whose ways do not cross go through a junction together |
 | [1841](1841-drivers-go-somewhere.md) | Drivers go somewhere, by the way that takes the least time |
 | [1850](1850-a-court-is-a-bay-of-the-outline.md) | A court is a bay of a building's outline |
