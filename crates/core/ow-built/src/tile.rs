@@ -11,7 +11,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 25;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 26;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -29,7 +29,8 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 25;
 /// not how streets fall from their middle to their gutters, nor which go round a roundabout, and versions
 /// before 21 nothing that stands in yards, in parks and on building sites, and versions before 23
 /// nothing of what stands on beaches and quays, nor more than a few statues and no carts, and versions before 24
-/// no more kinds of things than one byte can number.
+/// no more kinds of things than one byte can number, and versions before 26 no fruit trees but
+/// those of oranges.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -356,6 +357,11 @@ impl Tree {
     pub fn kind(&self) -> TreeKind {
         self.species.kind()
     }
+
+    /// Whether it is old enough to bear fruit, by its height.
+    pub fn is_of_age(&self) -> bool {
+        f64::from(self.height_m) >= self.species.bears_from_m()
+    }
 }
 
 /// What a label names.
@@ -676,6 +682,23 @@ pub struct BuiltTile {
     pub crossroads: Vec<Crossroads>,
     /// What has been changed of it since it was read. Files do not hold it.
     pub changed: Changed,
+    /// The arms of the cranes over its building sites. Files do not hold them:
+    /// [`crate::begin_sites`] puts them up.
+    pub cranes: Vec<SiteCrane>,
+}
+
+/// The arm of a crane over a building site, which turns on top of a mast. The mast is one of the
+/// tile's buildings.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SiteCrane {
+    /// Where the mast stands.
+    pub point: GeoPoint,
+    /// How high its foot is, in metres above the ellipsoid.
+    pub base_m: f32,
+    /// How high over the foot the arm is, in metres.
+    pub jib_m: f32,
+    /// The compass direction the arm points in while nobody works it, in radians.
+    pub heading_rad: f64,
 }
 
 macro_rules! coded {
@@ -704,10 +727,10 @@ macro_rules! coded {
     };
     ($kind:ty { $($variant:ident = $code:literal),+ $(,)? }) => {
         impl $kind {
-            fn code(self) -> u8 {
+            pub(crate) fn code(self) -> u8 {
                 match self { $(Self::$variant => $code),+ }
             }
-            fn from_code(code: u8) -> Result<Self, BuiltTileError> {
+            pub(crate) fn from_code(code: u8) -> Result<Self, BuiltTileError> {
                 match code {
                     $($code => Ok(Self::$variant),)+
                     other => Err(BuiltTileError::UnknownKind(other.into())),
@@ -836,6 +859,7 @@ coded!(TreeSpecies {
     Magnolia = 7, Jacaranda = 8, CoralTree = 9, Bottlebrush = 10, FloweringGum = 11, BlueGum = 12,
     Sweetgum = 13, Camphor = 14, Sycamore = 15, CanaryPine = 16, Deodar = 17, YewPine = 18,
     MoretonFig = 19, OrchidTree = 20, Olive = 21, Cypress = 22, Citrus = 23, LiveOak = 24,
+    Lemon = 25, Avocado = 26, Fig = 27, Peach = 28, Pomegranate = 29,
 });
 coded!(LabelKind { City = 0, Neighbourhood = 1, Landmark = 2, Road = 3, Water = 4, Peak = 5 });
 
@@ -971,6 +995,7 @@ impl BuiltTile {
             areas: Vec::new(),
             crossroads: Vec::new(),
             changed: Changed::default(),
+            cranes: Vec::new(),
         }
     }
 
@@ -1601,6 +1626,7 @@ impl BuiltTile {
         }
         Ok(Self {
             changed: Changed::default(),
+            cranes: Vec::new(),
             crossroads,
             id,
             buildings,
@@ -1727,6 +1753,7 @@ pub(crate) mod tests {
                     .to_vec(),
             }],
             changed: Changed::default(),
+            cranes: Vec::new(),
             crossroads: vec![Crossroads {
                 point: at(0.0, 0.0),
                 height_m: 12.4,

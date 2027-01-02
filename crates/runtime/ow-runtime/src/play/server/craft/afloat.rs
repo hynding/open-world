@@ -95,11 +95,11 @@ pub(super) fn step(
     // The middle of the hull, which sits its draught deep.
     let raised_m = hull.height_m * 0.5 - draught_m;
     let middle = DVec3::new(0.0, level_m + raised_m, 0.0);
-    if hull.cannot_turn(around, middle, faced_rad, boat.heading_rad) {
+    if hull.cannot_turn(around, middle, (faced_rad, boat.heading_rad), None) {
         boat.heading_rad = faced_rad;
     }
     let motion = DVec3::new(boat.position.x, 0.0, boat.position.z);
-    if let Some(met) = hull.against_walls(around, middle, boat.heading_rad, motion) {
+    if let Some(met) = hull.against_walls(around, middle, boat.heading_rad, motion, None) {
         boat.position.x = met.moved.x;
         boat.position.z = met.moved.z;
         let into_m_s = -boat.velocity().dot(met.normal);
@@ -293,11 +293,11 @@ pub(super) fn dive(sub: &mut Sub, tick: &Tick<'_>, toll: &mut Toll) -> Option<Pl
         height_m: rules.height_m,
     };
     let middle = DVec3::new(0.0, sub.position.y, 0.0);
-    if hull.cannot_turn(around, middle, faced_rad, sub.heading_rad) {
+    if hull.cannot_turn(around, middle, (faced_rad, sub.heading_rad), None) {
         sub.heading_rad = faced_rad;
     }
     let motion = DVec3::new(sub.position.x, 0.0, sub.position.z);
-    if let Some(met) = hull.against_walls(around, middle, sub.heading_rad, motion) {
+    if let Some(met) = hull.against_walls(around, middle, sub.heading_rad, motion, None) {
         sub.position.x = met.moved.x;
         sub.position.z = met.moved.z;
         sub.stop_against(met.normal);

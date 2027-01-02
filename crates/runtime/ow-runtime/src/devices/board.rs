@@ -88,6 +88,7 @@ fn long_keys(spelling: Spelling) -> Vec<(&'static str, Key, usize)> {
         Spelling::Saying => (Some("To find"), "Say"),
         Spelling::Naming | Spelling::Telling | Spelling::Writing => (Some("Aa"), "Done"),
         Spelling::Seeking => (None, "Find"),
+        Spelling::Commanding => (Some("Finish"), "Do"),
     };
     let mut keys = vec![
         ("Close", Key::Escape, 2),
@@ -118,7 +119,7 @@ struct Cap {
 /// The keys of the board. `capital` is whether the next letter is one.
 fn caps(spelling: Spelling, capital: bool) -> Vec<Cap> {
     let marks = match spelling {
-        Spelling::Finding | Spelling::Seeking => None,
+        Spelling::Finding | Spelling::Seeking | Spelling::Commanding => None,
         Spelling::Saying => Some(MARKS_SAID),
         Spelling::Naming => Some(MARKS_OF_NAMES),
         Spelling::Telling | Spelling::Writing => Some(MARKS_OF_SENTENCES),

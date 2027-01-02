@@ -118,8 +118,8 @@ impl Hull {
         &self,
         around: &Around<'_>,
         middle: DVec3,
-        from_rad: f64,
-        to_rad: f64,
+        (from_rad, to_rad): (f64, f64),
+        carries: Option<BodyId>,
     ) -> bool {
         let corner = Shape::Sphere {
             radius_m: HULL_CORNER_M as f32,
@@ -140,6 +140,7 @@ impl Hull {
                 upright(middle + before, motion, |from, motion| {
                     around
                         .sweep_shape(&corner, from, around.frame.orientation(), motion)
+                        .filter(|(_, body)| carries != Some(*body))
                         .map(|(blocked, _)| blocked)
                 })
                 .is_some()
@@ -147,13 +148,14 @@ impl Hull {
     }
 
     /// Moves it level from `middle` by `motion`, past whatever upright is in
-    /// the way. `None` when nothing is.
+    /// the way but what it `carries`. `None` when nothing is.
     pub(super) fn against_walls(
         &self,
         around: &Around<'_>,
         middle: DVec3,
         heading_rad: f64,
         motion: DVec3,
+        carries: Option<BodyId>,
     ) -> Option<Met> {
         let half = |size_m: f64, trim_m: f64| (size_m * 0.5 - trim_m).max(0.05) as f32;
         let shape = Shape::Cuboid {
@@ -167,6 +169,7 @@ impl Hull {
         slide(middle, motion, HULL_SKIN_M, |from, motion| {
             around
                 .sweep_shape(&shape, from, rotation, motion)
+                .filter(|(_, body)| carries != Some(*body))
                 .map(|(blocked, _)| blocked)
         })
     }

@@ -4,12 +4,13 @@
 //! the same tiles through the same [`LandSurvey`], so both have the same
 //! tree in the same place without a word between them.
 
-use ow_built::{Building, GeoPoint, PavedArea, Road};
+use ow_built::{Building, GeoPoint, Grove, PavedArea, Road};
 use ow_ecology::{CELL_LEVEL, Detail, Ground, Plant, plants_in};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, TileId};
 use ow_math::polygon::holds_point;
 use ow_math::{DVec3, lerp, shorter_2d};
 use ow_terrain::TerrainTile;
+use std::collections::BTreeMap;
 
 /// The level of the sea's surface, in metres above the ellipsoid.
 const SEA_LEVEL_M: f64 = 0.0;
@@ -53,6 +54,8 @@ const BEACH_WITHIN_M: f64 = 260.0;
 const BEACH_BELOW_M: f64 = 7.0;
 /// The side of the squares barred ground is noted in, in metres.
 const BAR_M: f64 = 2.5;
+/// How much of its full size the least of the young wild trees has.
+const LEAST_SHARE: f64 = 0.06;
 /// The metres in a radian of latitude, near enough to lay a grid by.
 const METRES_PER_RAD: f64 = 6_371_009.0;
 
@@ -72,6 +75,18 @@ pub(crate) struct Bars {
 /// A cell's bounds with room around for what reaches in from outside.
 pub(crate) fn around(cell: TileId) -> GeoRect {
     cell.bounds().expanded(2.0 * CLEARED_M / METRES_PER_RAD)
+}
+
+/// The trees of a cell that are still growing, by their numbers, each with how much of its full
+/// size it has.
+pub(crate) fn young_in(grove: &Grove, cell: TileId) -> BTreeMap<u32, f64> {
+    let of = grove.of(cell).iter();
+    of.filter_map(|young| {
+        let share = young.share(grove.day, grove.pace);
+        Some((young.in_place_of?, share.max(LEAST_SHARE)))
+    })
+    .filter(|(_, share)| *share < 1.0)
+    .collect()
 }
 
 fn touches(area: &GeoRect, a: GeoPoint, b: GeoPoint) -> bool {

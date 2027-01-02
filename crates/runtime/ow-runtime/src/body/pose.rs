@@ -88,6 +88,9 @@ const OVER_THE_STRINGS: (Arm, Arm) = ((0.286, 0.827, 1.978, 0.836), (0.072, 0.58
 /// Each arm of someone who holds a phone up.
 const AT_A_PHONE: Arm = (1.345, 0.79, 1.259, -0.204);
 
+/// Each arm of someone who directs traffic: straight out to the side.
+const OUT_TO_THE_SIDE: Arm = (0.0, 1.5, 0.06, 0.0);
+
 /// How a whole body is held: the left side first, then the right.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Pose {
@@ -563,6 +566,7 @@ impl Pose {
             StandIn::BearingFlag | StandIn::Placard => stands.holding(true),
             StandIn::Gowned => stands.holding(false),
             StandIn::Filming => Self::filming(),
+            StandIn::Directing => Self::directing(),
             StandIn::Climbing => Self::climbing(0.0),
             StandIn::Struggling => Self::struggling(0.0),
             StandIn::Floating => Self::floating(),
@@ -1307,6 +1311,15 @@ impl Pose {
         let mut pose = Self::standing();
         for side in &mut pose.sides {
             (side.shoulder_rad, side.out_rad, side.elbow_rad, side.in_rad) = AT_A_PHONE;
+        }
+        pose
+    }
+
+    /// Someone who directs traffic: whoever comes from before or behind them waits.
+    pub(crate) fn directing() -> Self {
+        let mut pose = Self::standing();
+        for side in &mut pose.sides {
+            (side.shoulder_rad, side.out_rad, side.elbow_rad, side.in_rad) = OUT_TO_THE_SIDE;
         }
         pose
     }

@@ -22,7 +22,7 @@ use ow_session::{KeptOrder, KeptRound};
 use ow_sound::NoiseKind;
 
 /// What the catalogue calls the bag an order is in.
-const ORDER: &str = "order";
+pub(in crate::play::server) const ORDER: &str = "order";
 /// How near whoever ordered it, or their door, an order is handed over, in metres.
 const HANDS_OVER_WITHIN_M: f64 = 3.0;
 /// How far above or below its door that may be, in metres: many doors have steps.

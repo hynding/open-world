@@ -8,6 +8,8 @@
 //! whom a scene is about. It knows nothing of keys or screens.
 
 mod amounts;
+mod side_by_side;
+mod targets;
 mod trace;
 
 pub use trace::{Trace, TraceSample};
@@ -19,7 +21,7 @@ use crate::sharing::{
 };
 use crate::{
     Answer, Effect, Ending, Failure, Goal, MAX_TALK_CHARS, MAX_TALK_LINES, Member, Need, Next,
-    Prop, PropKind, Scenario, Start, Step, StuntKind, Talk, Thing, Way, When,
+    Prop, PropKind, Scenario, Start, Step, StuntKind, Subject, Talk, Thing, Way, When,
 };
 
 /// How many digits a latitude and a longitude are kept with: to the decimetre.
@@ -41,7 +43,8 @@ pub struct Spot {
 }
 
 impl Spot {
-    fn rounded(self) -> Self {
+    /// The same place as a mission keeps it: to the decimetre or so.
+    pub fn rounded(self) -> Self {
         let round = |value: f64, digits: f64| (value * digits).round() / digits;
         Self {
             latitude_deg: round(self.latitude_deg, PLACE_DIGITS),
@@ -84,6 +87,8 @@ pub enum Part {
     Answer(usize, usize),
     /// Another way on from a scene.
     Way(usize, usize),
+    /// One of the tasks of a scene that has several side by side.
+    Task(usize, usize),
     /// Something that goes on meanwhile.
     When(usize),
     /// An ending.
@@ -118,7 +123,9 @@ fn goal_of_member(goal: Goal, to: &dyn Fn(usize) -> Option<usize>) -> Option<Goa
         | Goal::Harm(member)
         | Goal::Arrive { member, .. }
         | Goal::Near { member, .. }
-        | Goal::Far { member, .. } => *member = to(*member)?,
+        | Goal::Far { member, .. }
+        | Goal::Seen { member, .. }
+        | Goal::Photo(Subject::Member(member)) => *member = to(*member)?,
         _ => {}
     }
     Some(goal)
@@ -141,6 +148,7 @@ fn member_of(effect: &mut Effect) -> Option<&mut usize> {
         | Effect::Pose(member, _)
         | Effect::Go(member)
         | Effect::Thank(member)
+        | Effect::Raid(member, _)
         | Effect::Wrong(member) => Some(member),
         _ => None,
     }
@@ -377,6 +385,7 @@ impl MissionDraft {
             let answers = step.talk.as_ref().map_or(0, |talk| talk.answers.len());
             parts.extend((0..answers).map(|answer| Part::Answer(scene, answer)));
             parts.extend((0..step.ways.len()).map(|way| Part::Way(scene, way)));
+            parts.extend((0..step.tasks.len()).map(|task| Part::Task(scene, task)));
         }
         parts.extend((0..self.it.plot.whens.len()).map(Part::When));
         parts.extend((0..self.it.plot.endings.len()).map(Part::Ending));
@@ -408,6 +417,7 @@ impl MissionDraft {
                 step.and_then(|step| step.ways.get(way))
                     .map(|it| &it.effects)
             }
+            Part::Task(scene, task) => self.task(scene, task).map(|it| &it.effects),
             Part::When(when) => plot.whens.get(when).map(|it| &it.effects),
             Part::Ending(ending) => plot.endings.get(ending).map(|it| &it.effects),
         };
@@ -419,6 +429,7 @@ impl MissionDraft {
             Part::Scene(scene) => self.it.steps.get_mut(scene).map(|it| &mut it.effects),
             Part::Answer(scene, answer) => self.answer_mut(scene, answer).map(|it| &mut it.effects),
             Part::Way(scene, way) => self.way_mut(scene, way).map(|it| &mut it.effects),
+            Part::Task(scene, task) => self.task_mut(scene, task).map(|it| &mut it.effects),
             Part::When(when) => self.it.plot.whens.get_mut(when).map(|it| &mut it.effects),
             Part::Ending(ending) => {
                 (self.it.plot.endings.get_mut(ending)).map(|it| &mut it.effects)
@@ -467,6 +478,7 @@ impl MissionDraft {
         match part {
             Part::Answer(scene, answer) => self.answer(scene, answer).map(|it| it.needs.as_slice()),
             Part::When(when) => self.it.plot.whens.get(when).map(|it| it.needs.as_slice()),
+            Part::Task(scene, task) => self.task(scene, task).map(|it| it.needs.as_slice()),
             _ => None,
         }
         .unwrap_or_default()
@@ -486,10 +498,11 @@ impl MissionDraft {
                 }
                 self.answer_mut(scene, answer).map(|it| &mut it.needs)
             }
-            Part::When(_) if !need.is_noted() => {
+            Part::When(_) | Part::Task(..) if !need.is_noted() => {
                 return Err("Only what is remembered can be asked for here");
             }
             Part::When(when) => self.it.plot.whens.get_mut(when).map(|it| &mut it.needs),
+            Part::Task(scene, task) => self.task_mut(scene, task).map(|it| &mut it.needs),
             _ => None,
         };
         needs.ok_or(GONE)?.push(need);
@@ -502,6 +515,7 @@ impl MissionDraft {
         let needs = match part {
             Part::Answer(scene, answer) => self.answer_mut(scene, answer).map(|it| &mut it.needs),
             Part::When(when) => self.it.plot.whens.get_mut(when).map(|it| &mut it.needs),
+            Part::Task(scene, task) => self.task_mut(scene, task).map(|it| &mut it.needs),
             _ => None,
         };
         if let Some(needs) = needs {
@@ -518,7 +532,7 @@ impl MissionDraft {
             Part::Answer(scene, answer) => self.answer(scene, answer)?.next,
             Part::Way(scene, way) => Some(self.it.steps.get(scene)?.ways.get(way)?.next),
             Part::When(when) => self.it.plot.whens.get(when)?.next,
-            Part::Ending(_) => None,
+            Part::Task(..) | Part::Ending(_) => None,
         }
     }
 
@@ -534,7 +548,7 @@ impl MissionDraft {
                 }
                 None
             }
-            Part::Ending(_) => None,
+            Part::Task(..) | Part::Ending(_) => None,
         };
         if let Some(slot) = slot {
             *slot = to;
@@ -552,6 +566,10 @@ impl MissionDraft {
             Part::Way(scene, way) => {
                 let way = self.it.steps.get(scene)?.ways.get(way)?;
                 Some((way.goal, &way.function))
+            }
+            Part::Task(scene, task) => {
+                let task = self.task(scene, task)?;
+                Some((task.goal, &task.function))
             }
             Part::When(when) => {
                 let when = self.it.plot.whens.get(when)?;
@@ -583,6 +601,9 @@ impl MissionDraft {
                     step.text = words;
                 }
                 (step.goal, step.function) = (goal, item.to_owned());
+                if !matches!(goal, Goal::Tasks(_)) {
+                    step.tasks.clear();
+                }
                 if is_talk {
                     step.talk.get_or_insert_with(|| first_talk(is_first));
                     // What is said leads on.
@@ -594,6 +615,16 @@ impl MissionDraft {
             Part::Way(scene, way) => {
                 let way = self.way_mut(scene, way).ok_or(GONE)?;
                 (way.goal, way.function) = (goal, item.to_owned());
+            }
+            Part::Task(scene, task) => {
+                let before = self.task(scene, task).ok_or(GONE)?;
+                let keeps = before.text != self.words_for(before.goal, &before.function);
+                let words = self.words_for(goal, item);
+                let task = self.task_mut(scene, task).ok_or(GONE)?;
+                if !keeps {
+                    task.text = words;
+                }
+                (task.goal, task.function) = (goal, item.to_owned());
             }
             Part::When(when) => {
                 let when = self.it.plot.whens.get_mut(when).ok_or(GONE)?;
@@ -623,6 +654,10 @@ impl MissionDraft {
         let who = |member: usize| {
             let member = self.it.plot.cast.get(member);
             member.map_or("them", |member| member.name.as_str())
+        };
+        let what = |object: usize| {
+            let object = self.it.plot.objects.get(object);
+            object.map_or("it", |object| object.name.as_str())
         };
         match goal {
             Goal::Travel(_) => "Walk on.".to_owned(),
@@ -663,6 +698,25 @@ impl MissionDraft {
                 )
             }
             Goal::Have(_) => format!("Get hold of this: {}.", item.replace('-', " ")),
+            Goal::Seen { member, .. } => format!("Be seen by {}.", who(member)),
+            Goal::Photo(subject) => {
+                let what = match subject {
+                    Subject::Member(member) => who(member),
+                    Subject::Sight(sight) => {
+                        let sight = self.it.plot.sights.get(sight);
+                        sight.map_or("it", |sight| sight.name.as_str())
+                    }
+                    Subject::Object(object) => what(object),
+                };
+                format!("Take a picture of {what}.")
+            }
+            Goal::Repair(object) => format!("Mend {}.", what(object)),
+            Goal::Defend { object, .. } => format!("Keep {} whole.", what(object)),
+            Goal::Ruined(object) => format!("Let {} be broken.", what(object)),
+            Goal::Direct { .. } => "Direct the traffic in the middle of the junction.".to_owned(),
+            Goal::Score(_) => "Score for your team.".to_owned(),
+            Goal::Leads(_) => "Be ahead.".to_owned(),
+            Goal::Tasks(_) => "Do all of this, in any order.".to_owned(),
         }
     }
 
@@ -711,15 +765,23 @@ impl MissionDraft {
         let words = |draft: &Self| -> Vec<String> {
             let steps = draft.it.steps.iter();
             steps
-                .map(|step| draft.words_for(step.goal, &step.function))
+                .flat_map(|step| {
+                    let tasks = step.tasks.iter().map(|it| (it.goal, &it.function));
+                    std::iter::once((step.goal, &step.function)).chain(tasks)
+                })
+                .map(|(goal, item)| draft.words_for(goal, item))
                 .collect()
         };
         let before = words(self);
         change(&mut self.it);
         let after = words(self);
-        for ((step, before), after) in self.it.steps.iter_mut().zip(before).zip(after) {
-            if step.text == before {
-                step.text = after;
+        let texts = self.it.steps.iter_mut().flat_map(|step| {
+            let tasks = step.tasks.iter_mut().map(|it| &mut it.text);
+            std::iter::once(&mut step.text).chain(tasks)
+        });
+        for ((text, before), after) in texts.zip(before).zip(after) {
+            if *text == before {
+                *text = after;
             }
         }
     }
@@ -749,8 +811,7 @@ impl MissionDraft {
     /// goes whom a scene is about.
     pub fn drop_person(&mut self, person: usize) -> Result<(), Refused> {
         let to = without(person);
-        let is_free = (self.it.steps.iter()).all(|step| goal_of_member(step.goal, &to).is_some());
-        if !is_free {
+        if self.is_asked_about(&|goal| goal_of_member(goal, &to)) {
             return Err("A scene is about them: change that first");
         }
         if person >= self.it.plot.cast.len() {
@@ -777,11 +838,23 @@ impl MissionDraft {
         Ok(())
     }
 
+    /// Whether a scene or one of its tasks is about something that `to` has no number for.
+    fn is_asked_about(&self, to: &dyn Fn(Goal) -> Option<Goal>) -> bool {
+        let goals = self.it.steps.iter().flat_map(|step| {
+            let tasks = step.tasks.iter().map(|task| task.goal);
+            std::iter::once(step.goal).chain(tasks)
+        });
+        goals.into_iter().any(|goal| to(goal).is_none())
+    }
+
     /// Gives what goals are about other numbers, and leaves out what is about somebody or
     /// something that is gone.
     fn renumber_goals(&mut self, to: &dyn Fn(Goal) -> Option<Goal>) {
         for step in &mut self.it.steps {
             step.goal = to(step.goal).unwrap_or(step.goal);
+            for task in &mut step.tasks {
+                task.goal = to(task.goal).unwrap_or(task.goal);
+            }
             step.ways.retain_mut(|way| match to(way.goal) {
                 Some(goal) => {
                     way.goal = goal;
@@ -862,7 +935,7 @@ impl MissionDraft {
     /// Takes a thing out of the mission. None goes that a scene is about.
     pub fn drop_thing(&mut self, thing: usize) -> Result<(), Refused> {
         let to = without(thing);
-        if !(self.it.steps.iter()).all(|step| goal_of_thing(step.goal, &to).is_some()) {
+        if self.is_asked_about(&|goal| goal_of_thing(goal, &to)) {
             return Err("A scene is about it: change that first");
         }
         if thing >= self.it.plot.things.len() {

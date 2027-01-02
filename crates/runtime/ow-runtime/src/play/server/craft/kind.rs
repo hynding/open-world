@@ -1,5 +1,6 @@
 //! What a player can ride or wear that is not a car, and one of each as it is in the world.
 
+use super::machine::Worked;
 use super::rules::GearRules;
 use crate::play::server::parts::Wear;
 use ow_entity::Entity;
@@ -11,7 +12,7 @@ use ow_port_physics::BodyId;
 use ow_session::{NetId, PlayerActivity};
 use ow_terrain::Ground;
 use ow_vehicles::{
-    Bike, Boat, Dinghy, Flight, FuelRules, JetSki, Leap, Paddleboard, Sub, Windsurfer,
+    Bike, Boat, Dinghy, Flight, FuelRules, JetSki, Leap, MachineKind, Paddleboard, Sub, Windsurfer,
 };
 
 /// How a player is off the ground without a vehicle.
@@ -116,6 +117,8 @@ pub(in crate::play::server) enum Craft {
         leap: Leap,
     },
     Sub(Sub),
+    /// A machine that lifts or digs.
+    Machine(Worked),
 }
 
 impl Craft {
@@ -141,6 +144,22 @@ impl Craft {
                 ..
             }
         )
+    }
+
+    /// The machine it is, if it is one.
+    pub(in crate::play::server) fn machine(&self) -> Option<&Worked> {
+        match self {
+            Self::Machine(worked) => Some(worked),
+            _ => None,
+        }
+    }
+
+    /// The same to change it.
+    pub(in crate::play::server) fn machine_mut(&mut self) -> Option<&mut Worked> {
+        match self {
+            Self::Machine(worked) => Some(worked),
+            _ => None,
+        }
     }
 
     /// Whether it comes out of the bag of whoever rides it, and goes back into it.
@@ -178,6 +197,11 @@ impl Craft {
             | Self::DockCycle(_)
             | Self::Scooter(_)
             | Self::Horse { .. } => "get off",
+            Self::Machine(worked) => match worked.machine.kind {
+                MachineKind::Forklift | MachineKind::Digger => "get out",
+                MachineKind::PalletTruck => "step off",
+                MachineKind::QuayCrane | MachineKind::TowerCrane => "step away",
+            },
             _ => "get out",
         }
     }
@@ -201,6 +225,7 @@ impl Craft {
             | Self::Skates(_)
             | Self::Horse { .. } => PlayerActivity::Riding,
             Self::Sub(_) => PlayerActivity::Submerged,
+            Self::Machine(_) => PlayerActivity::Operating,
         }
     }
 
@@ -222,6 +247,44 @@ impl Craft {
             | Self::DirtBike(bike)
             | Self::Horse { horse: bike, .. } => bike.velocity(),
             Self::Sub(sub) => sub.velocity(),
+            Self::Machine(worked) => worked.velocity(),
+        }
+    }
+
+    /// What it is, in words.
+    pub(in crate::play::server) fn noun(&self) -> &'static str {
+        match self {
+            Self::Plane { make, .. } => match make {
+                PlaneMake::Light => "an aeroplane",
+                PlaneMake::Seaplane => "a seaplane",
+                PlaneMake::Jet => "a jet",
+            },
+            Self::Helicopter { make, .. } => match make {
+                HelicopterMake::Light => "a helicopter",
+                HelicopterMake::Heavy => "a heavy helicopter",
+            },
+            Self::Boat(_) => "a boat",
+            Self::Dinghy(_) => "a sailing dinghy",
+            Self::JetSki(_) => "a jet ski",
+            Self::Paddleboard(_) => "a paddleboard",
+            Self::Windsurfer(_) => "a windsurfer",
+            Self::Kayak(_) => "a kayak",
+            Self::DirtBike(_) => "a dirt bike",
+            Self::Bike(_) => "a motorcycle",
+            Self::Cycle(_) => "a bicycle",
+            Self::DockCycle(_) => "a hire bicycle",
+            Self::Scooter(_) => "a scooter",
+            Self::Skateboard(_) => "a skateboard",
+            Self::Skates(_) => "a pair of skates",
+            Self::Horse { .. } => "a horse",
+            Self::Sub(_) => "a submersible",
+            Self::Machine(worked) => match worked.machine.kind {
+                MachineKind::Forklift => "a forklift",
+                MachineKind::PalletTruck => "a pallet truck",
+                MachineKind::Digger => "a digger",
+                MachineKind::QuayCrane => "a quay crane",
+                MachineKind::TowerCrane => "a tower crane",
+            },
         }
     }
 
@@ -250,6 +313,7 @@ impl Craft {
             Self::Skates(_) => "skate",
             Self::Horse { .. } => "mount the horse",
             Self::Sub(_) => "take the submersible",
+            Self::Machine(worked) => worked_by(worked.machine.kind),
         }
     }
 }
@@ -315,6 +379,7 @@ impl Craft {
             | Self::Skates(bike)
             | Self::Horse { horse: bike, .. } => bike.heading_rad,
             Self::Sub(sub) => sub.heading_rad,
+            Self::Machine(worked) => worked.machine.heading_rad,
         }
     }
 
@@ -372,6 +437,16 @@ impl Craft {
         if let Self::Plane { throttle, .. } = self {
             *throttle = 0.0;
         }
+    }
+}
+
+/// What it is called to take the controls of a machine.
+pub(in crate::play::server) fn worked_by(kind: MachineKind) -> &'static str {
+    match kind {
+        MachineKind::Forklift => "drive the forklift",
+        MachineKind::PalletTruck => "take the pallet truck",
+        MachineKind::Digger => "work the digger",
+        MachineKind::QuayCrane | MachineKind::TowerCrane => "work the crane",
     }
 }
 
@@ -441,6 +516,7 @@ impl CraftUnit {
             | Craft::Skateboard(_)
             | Craft::Skates(_)
             | Craft::Horse { .. }
+            | Craft::Machine(_)
             | Craft::Sub(_) => return None,
         };
         rules.is_burnt().then_some(holds_l.max(1.0))

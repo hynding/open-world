@@ -410,6 +410,12 @@ impl PlayServer {
                 format!("{name}: in your hand. Press R to throw it where you look.")
             } else if item.effect == Effect::Dig {
                 format!("{name}: in your hand. On sand or earth, R digs with it.")
+            } else if matches!(item.effect, Effect::Sow(_)) {
+                format!("{name}: in your hand. On open earth, R digs a bed and sows it.")
+            } else if matches!(item.effect, Effect::Plant(_)) {
+                format!("{name}: in your hand. On open earth, R plants it.")
+            } else if item.effect == Effect::Water {
+                format!("{name}: in your hand. R waters what you grow.")
             } else if item.effect == Effect::Mould {
                 format!("{name}: in your hand. On the beach, R builds a sandcastle with it.")
             } else if item.effect == Effect::Build {

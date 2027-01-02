@@ -32,6 +32,7 @@ pub fn read_look(r: &mut ByteReader<'_>) -> Result<(Appearance, Option<Guise>), 
     }
     let numbers = match &look {
         Appearance::Hidden | Appearance::Model { .. } | Appearance::Chessmen { .. } => true,
+        Appearance::Machine { color, .. } => is_real([0.0; 3], color, 0.0),
         Appearance::Screen { size, .. } => size.iter().all(|part| part.is_finite()),
         Appearance::Primitive { size, color, .. } => is_real(size.to_array(), color, 0.0),
         Appearance::Figure {

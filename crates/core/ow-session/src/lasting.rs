@@ -165,7 +165,7 @@ pub struct KeptMark {
 }
 
 /// Whether there is such a place.
-fn is_on_the_globe(latitude_rad: f64, longitude_rad: f64) -> bool {
+pub(crate) fn is_on_the_globe(latitude_rad: f64, longitude_rad: f64) -> bool {
     latitude_rad.abs() <= FRAC_PI_2 && longitude_rad.abs() <= PI
 }
 

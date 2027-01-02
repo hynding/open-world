@@ -1258,6 +1258,7 @@ mod tests {
             (CarKind::Van, 9.0..15.0, 140.0..180.0, 36.0..47.0),
             (CarKind::BoxTruck, 17.0..32.0, 100.0..140.0, 44.0..60.0),
             (CarKind::TowTruck, 11.0..25.0, 130.0..170.0, 36.0..55.0),
+            (CarKind::CarCarrier, 13.0..30.0, 110.0..160.0, 38.0..60.0),
         ] {
             let tried = try_out(kind);
             assert!(to_60_s.contains(&tried.to_60_s), "{kind:?} {tried:?}");

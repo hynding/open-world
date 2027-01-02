@@ -1,6 +1,7 @@
 //! Everyone and everything else that moves: traffic, craft, animals,
 //! people, rides.
 
+use super::machines::Machines;
 use super::mixer::{Mixer, Sounding};
 use super::outings::{chute, in_boughs, leans_rad};
 use super::own::{RACES_BY, RACES_DB, races, tyres, wash, with_speed};
@@ -281,6 +282,7 @@ pub(super) struct Others {
     standing: Vec<(NetId, DVec3)>,
     /// The time everyone shares at the frame before, in seconds.
     before_s: Option<f64>,
+    machines: Machines,
 }
 
 /// How often an animal calls and how likely it is to at each chance.
@@ -630,6 +632,7 @@ impl Others {
                 },
             );
         }
+        self.machines.sound(scene, mixer);
         self.rides(scene, mixer);
         let frame = self.frame;
         self.movers.retain(|_, mover| mover.seen == frame);
@@ -931,7 +934,10 @@ fn engines_run(entity: &ReplicatedEntity) -> bool {
 
 /// Whether a kind of car has a diesel engine.
 pub(super) fn has_a_diesel(kind: CarKind) -> bool {
-    matches!(kind, CarKind::BoxTruck | CarKind::TowTruck)
+    matches!(
+        kind,
+        CarKind::BoxTruck | CarKind::TowTruck | CarKind::CarCarrier
+    )
 }
 
 /// Whether something beeps as it goes backwards.
@@ -939,7 +945,7 @@ pub(super) fn beeps(kind: StandIn, size: Vec3) -> bool {
     match kind {
         StandIn::Car => matches!(
             CarKind::of_size(size),
-            CarKind::BoxTruck | CarKind::TowTruck | CarKind::Van
+            CarKind::BoxTruck | CarKind::TowTruck | CarKind::CarCarrier | CarKind::Van
         ),
         StandIn::GarbageTruck
         | StandIn::GarbageTruckReaching

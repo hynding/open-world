@@ -161,6 +161,16 @@ impl Animal {
         matches!(self.fishing, Some(Fishing::Falls(_)))
     }
 
+    /// True while it flies at a rival to drive it off.
+    pub fn is_driving_off(&self) -> bool {
+        self.drives.is_some()
+    }
+
+    /// True while it is out of breath from a hunt.
+    pub fn is_spent(&self) -> bool {
+        self.spent_s > 0.0
+    }
+
     /// True while it sits on the water.
     pub fn is_afloat(&self) -> bool {
         matches!(self.fishing, Some(Fishing::Sits(_)))

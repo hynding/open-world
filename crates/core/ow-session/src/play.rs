@@ -186,8 +186,14 @@ pub enum MessageKind {
     Laws,
     /// A [`crate::ShopLets`]: who has the shops today.
     Lets,
+    /// A [`crate::SupplyNews`]: which quarters are without power or water.
+    Supply,
     /// A [`crate::LineReport`]: what a client has heard of late.
     LineReport,
+    /// A [`crate::Growing`]: which trees are young, and which the map does not have.
+    Growing,
+    /// A [`crate::Inspection`]: looking at things, and the lines of the console.
+    Inspect,
 }
 
 /// Tells which kind of message some bytes hold from how they begin.
@@ -221,7 +227,10 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
         magic if magic == crate::LETS_MAGIC => Some(MessageKind::Lets),
+        magic if magic == crate::SUPPLY_MAGIC => Some(MessageKind::Supply),
         magic if magic == crate::LINE_REPORT_MAGIC => Some(MessageKind::LineReport),
+        magic if magic == crate::GROWING_MAGIC => Some(MessageKind::Growing),
+        magic if magic == crate::INSPECT_MAGIC => Some(MessageKind::Inspect),
         _ => None,
     }
 }
@@ -280,6 +289,10 @@ pub struct PlayerInput {
     /// How many times the strike control has been pressed: on foot, each
     /// strikes whoever stands just in front; at the legs when crouching.
     pub strike_presses: u32,
+    /// How many pictures the player has taken with their phone of what is before them.
+    pub picture_presses: u32,
+    /// How much such a picture shows from top to bottom, in radians: a long lens shows less.
+    pub lens_rad: f32,
     /// Hold a guard up against blows.
     pub guard: bool,
     /// The server's tick that the player was shown the others at when
@@ -329,6 +342,8 @@ impl PlayerInput {
         w.varint(u64::from(self.push_presses));
         w.varint(u64::from(self.phone_presses));
         w.varint(u64::from(self.strike_presses));
+        w.varint(u64::from(self.picture_presses));
+        w.f32(self.lens_rad);
         w.varint(self.seen_tick);
         w.into_bytes()
     }
@@ -368,6 +383,8 @@ impl PlayerInput {
         let push_presses = presses()?;
         let phone_presses = presses()?;
         let strike_presses = presses()?;
+        let picture_presses = presses()?;
+        let lens_rad = angle(r.f32()?).clamp(0.0, std::f32::consts::PI);
         Ok(Self {
             sequence,
             forward,
@@ -388,6 +405,8 @@ impl PlayerInput {
             push_presses,
             phone_presses,
             strike_presses,
+            picture_presses,
+            lens_rad,
             guard: flags & 8 != 0,
             seen_tick: r.varint()?,
         })
@@ -482,11 +501,13 @@ pub enum PlayerActivity {
     OnBars,
     /// On top of the climbing dome of a playground.
     OnDome,
+    /// At the controls of a working machine: a forklift, a digger or a crane.
+    Operating,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 42] = [
+    pub const ALL: [Self; 43] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -529,6 +550,7 @@ impl PlayerActivity {
         Self::InDrain,
         Self::OnBars,
         Self::OnDome,
+        Self::Operating,
     ];
 
     /// The activity's code on the wire.
@@ -589,6 +611,7 @@ impl PlayerActivity {
             Self::InDrain => "in a storm drain",
             Self::OnBars => "on the bars",
             Self::OnDome => "on the climbing dome",
+            Self::Operating => "working a machine",
         }
     }
 
@@ -606,6 +629,7 @@ impl PlayerActivity {
                 | Self::Kayaking
                 | Self::Boating
                 | Self::Riding
+                | Self::Operating
                 | Self::Submerged
                 | Self::OnBus
                 | Self::DrivingTrain
@@ -1346,6 +1370,8 @@ mod tests {
             push_presses: 5,
             phone_presses: 3,
             strike_presses: 7,
+            picture_presses: 8,
+            lens_rad: 0.5,
             guard: true,
             seen_tick: 7_200_123,
         };

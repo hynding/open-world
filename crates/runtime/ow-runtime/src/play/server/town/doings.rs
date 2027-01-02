@@ -443,9 +443,7 @@ impl PlayServer {
     /// What somebody of a number says of themselves when they are asked, at an hour of the day.
     pub(super) fn day_of(&self, id: u64, hour: f64, seconds: f64) -> Option<String> {
         let person = self.town.people.iter().find(|person| person.id == id)?;
-        // The days are counted from a Thursday.
-        let day = (self.local_hours(seconds) / 24.0).floor().rem_euclid(7.0);
-        let is_working_day = !(2.0..4.0).contains(&day);
+        let is_working_day = self.is_working_day(seconds);
         let activity = match activity_at(&person.identity, hour, is_working_day) {
             ow_agents::Activity::Commute if hour > HOMEWARD_FROM_HOUR => ow_agents::Activity::Home,
             activity => activity,

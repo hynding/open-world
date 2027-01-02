@@ -103,6 +103,7 @@ mod garage;
 mod gas;
 mod golf;
 mod groups;
+mod growing;
 #[cfg(test)]
 mod habits;
 mod halls;
@@ -119,6 +120,7 @@ mod hurt;
 mod hydrant;
 mod ice_cream;
 mod indoors;
+mod inspect;
 mod jet;
 mod jet_ski;
 mod jobs;
@@ -139,12 +141,15 @@ mod lines;
 #[cfg(test)]
 mod looks;
 mod low;
+mod machines;
 mod made_mission;
 mod mail;
 mod manners;
 mod market;
 mod medics;
 mod meters;
+mod mission_deeds;
+mod mission_for_eight;
 mod mission_together;
 mod missions;
 mod mods;
@@ -170,6 +175,7 @@ mod pool;
 mod poor_lines;
 mod pursuit;
 mod quake;
+mod quarters;
 mod race;
 mod ragdoll;
 mod railway;
@@ -336,6 +342,7 @@ pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_s
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
 pub use groups::{GroupReport, check_groups};
+pub use growing::{GrowingReport, check_growing};
 pub use halls::{HallReport, check_halls};
 pub use handover::{HandoverReport, check_handover};
 pub use haul::{HaulReport, check_haul};
@@ -350,6 +357,7 @@ pub use hurt::{DeathReport, HurtReport, check_death, check_hurt};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
 pub use indoors::{IndoorsReport, check_indoors};
+pub use inspect::{InspectReport, check_inspect};
 pub use jet::{JetReport, check_jet};
 pub use jet_ski::{JetSkiReport, check_jet_ski};
 pub use jobs::{JobsReport, check_jobs};
@@ -366,6 +374,7 @@ pub use law::{LawReport, check_law};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
 pub use low::{LowReport, check_low};
+pub use machines::{MachinesReport, WorkersReport, check_machine_workers, check_machines};
 pub use made_mission::{
     MadeMissionReport, MadeTogetherReport, check_made_mission, check_made_together,
 };
@@ -374,6 +383,10 @@ pub use manners::{MannersReport, check_manners};
 pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
 pub use meters::{MeterReport, check_meters};
+pub use mission_deeds::{MISSION_DEEDS, check_mission_deeds};
+pub use mission_for_eight::{
+    MissionForEightReport, MissionTogether, attempt_mission_together, check_mission_for_eight,
+};
 pub use mission_together::{MissionTogetherReport, check_mission_together};
 pub use missions::{MissionReport, check_missions};
 pub use mods::{ModsReport, check_mods};
@@ -399,6 +412,7 @@ pub use pursuit::{
     BlockReport, PatrolReport, PursuitReport, check_block, check_patrol, check_pursuit,
 };
 pub use quake::{QuakeReport, check_quake};
+pub use quarters::{QuartersReport, check_quarters};
 pub use race::{RaceReport, check_race};
 pub use ragdoll::{RagdollReport, check_ragdoll};
 pub use railway::{RailwayReport, check_railway};
@@ -740,6 +754,9 @@ pub(super) struct Coast {
     /// How far north of the start a power pole stands in the car's way, in
     /// metres.
     pole_north_m: Option<f64>,
+    /// What stands about to bring a quarter its power, water and telephone, each so many
+    /// metres east and north of the start.
+    supplied_at_m: Vec<(ow_built::OutdoorKind, (f64, f64))>,
     /// How far north of the start a fence runs across the car's way, in
     /// metres, with a hedge behind it.
     fence_north_m: Option<f64>,
@@ -776,6 +793,11 @@ pub(super) struct Coast {
     /// Where a bench stands, in metres east and north of the start, if one
     /// does.
     bench_at_m: Option<(f64, f64)>,
+    /// The outdoor things of the map that stand there, each in metres east and north of the
+    /// start.
+    outdoors: Vec<(ow_built::OutdoorKind, (f64, f64))>,
+    /// A building that is being built, by the street it stands at.
+    site: Option<(Building, Road)>,
     /// Where a drinking fountain and a machine that sells drinks stand, in metres east and
     /// north of the start, if they do.
     drinks_at_m: Option<((f64, f64), (f64, f64))>,
@@ -913,6 +935,7 @@ impl Coast {
             bridge: false,
             lit_road_north_m: None,
             pole_north_m: None,
+            supplied_at_m: Vec::new(),
             fence_north_m: None,
             barrier_kinds: (BarrierKind::Fence, BarrierKind::Hedge),
             furnished_road: false,
@@ -928,6 +951,8 @@ impl Coast {
             offices_north_m: None,
             driveway: false,
             bench_at_m: None,
+            outdoors: Vec::new(),
+            site: None,
             drinks_at_m: None,
             hydrant_at_m: None,
             meter_at_m: None,
@@ -1850,6 +1875,16 @@ impl Coast {
                 things.buildings.push(self.block(east_m, north_m));
             }
         }
+        if let Some((building, road)) = &self.site
+            && building.footprint.first().is_some_and(|at| {
+                let (latitude_rad, longitude_rad) =
+                    (at.latitude_deg.to_radians(), at.longitude_deg.to_radians());
+                id == TileId::containing(LEVEL, latitude_rad, longitude_rad)
+            })
+        {
+            things.buildings.push(building.clone());
+            things.roads.push(road.clone());
+        }
         if let Some(north_m) = self.pier_north_m {
             let at = self.place(0.0, north_m);
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
@@ -2014,6 +2049,20 @@ impl Coast {
                 });
             }
         }
+        for (kind, (east_m, north_m)) in self.supplied_at_m.iter().copied() {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.standing.push(Standing {
+                    kind: FittingKind::Outdoor(kind),
+                    point: GeoPoint::new(
+                        at.longitude_rad.to_degrees(),
+                        at.latitude_rad.to_degrees(),
+                    ),
+                    base_m: coast_height_m(north_m) as f32,
+                    heading_rad: Some(0.0),
+                });
+            }
+        }
         if let Some(north_m) = self.fence_north_m {
             let at = self.place(SAPLINGS_EAST_M, north_m);
             if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
@@ -2049,6 +2098,7 @@ impl Coast {
         ]
         .into_iter()
         .chain((self.pumps_at_m.iter()).map(|at| (FittingKind::Pump, Some(*at))))
+        .chain((self.outdoors.iter()).map(|(kind, at)| (FittingKind::Outdoor(*kind), Some(*at))))
         {
             let Some((east_m, north_m)) = at_m else {
                 continue;
@@ -2225,6 +2275,7 @@ struct Shared {
     input: PlayerInput,
     /// What the server said about challenges, the newest last.
     challenge_news: Vec<ow_session::ChallengeNews>,
+    inspect_news: Vec<ow_session::Inspection>,
     status: Option<PlayerStatus>,
     followed: Option<Geodetic>,
     /// The way the followed entity faces, in radians clockwise from north.
@@ -2236,6 +2287,8 @@ struct Shared {
     /// Where everyone who sits or swings is, and the middle of every seat of a swing with its
     /// chains, in Earth-centred metres.
     on_swings: Vec<ow_math::DVec3>,
+    /// Where everything loose is that is a model of the library.
+    things: Vec<Geodetic>,
     swing_seats: Vec<ow_math::DVec3>,
     /// Where every car in traffic is: every car but the player's own.
     traffic: Vec<Geodetic>,
@@ -2267,6 +2320,8 @@ struct Shared {
     keepers: usize,
     /// What the server has said is not as built.
     damage: DamageBook,
+    /// Where it has said there is no power or water.
+    supply: ow_session::SupplyNews,
     /// Every noise the server has told of, in order.
     noises: Vec<Noise>,
     /// What the server has said of its mods.
@@ -2299,12 +2354,17 @@ impl ClientModule for Scripted {
         let input = shared.input;
         context.send_input(&input);
         shared.status = context.status.cloned();
+        if shared.supply != context.session.supply {
+            shared.supply = context.session.supply.clone();
+        }
         if shared.damage != *context.damage.0 {
             shared.damage = context.damage.0.clone();
         }
         shared.noises.extend(context.noises);
         let news = context.challenge_news.iter().cloned();
         shared.challenge_news.extend(news);
+        let news = context.inspect_news.iter().cloned();
+        shared.inspect_news.extend(news);
         shared.mod_sounds.extend(context.mod_sounds);
         shared.place_news.extend(context.place_news.iter().cloned());
         if shared.mods != context.session.mods {
@@ -2350,6 +2410,16 @@ impl ClientModule for Scripted {
                 _ => {}
             }
         }
+        shared.things = (context.snapshot.entities.iter())
+            .filter(|entity| {
+                let shape = match entity.appearance {
+                    Appearance::Primitive { shape, .. } => shape,
+                    _ => return false,
+                };
+                matches!(shape, ow_session::PrimitiveShape::Prop(_))
+            })
+            .map(|entity| Geodetic::from_ecef(entity.transform.translation))
+            .collect();
         shared.people = context
             .snapshot
             .entities
@@ -2375,6 +2445,7 @@ impl ClientModule for Scripted {
                                 | StandIn::Strumming
                                 | StandIn::Dancing
                                 | StandIn::Filming
+                                | StandIn::Directing
                                 | StandIn::Drumming
                                 | StandIn::BearingFlag
                                 | StandIn::Placard

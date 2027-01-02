@@ -100,9 +100,10 @@ impl Thieves {
 }
 
 impl Town {
-    /// Whether somebody is a thief on the run, so that stopping them is no offence.
+    /// Whether somebody is a thief on the run, or after something that a mission has players
+    /// keep whole, so that stopping them is no offence.
     pub(in crate::play::server) fn is_thief(&self, id: u64) -> bool {
-        self.thief_on_the_run() == Some(id)
+        self.thief_on_the_run() == Some(id) || self.fair_game.contains(&id)
     }
 
     /// The thief who runs now, by number.

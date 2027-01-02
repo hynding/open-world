@@ -327,11 +327,8 @@ impl PlayServer {
             let velocity = outward(middle, at) * rules.throws_at_m_s(kpa) as f32;
             (kpa / rules.fells_kpa, velocity)
         };
-        let (felled, cuts_power) = self.damage.blown_down(&push, context);
-        if cuts_power {
-            // The lines a pole carried are cut.
-            let _ = self.power.ask(self.power.rules.pole_cut_s);
-        }
+        // The lines a pole carried are looked after as all that brings something to a quarter.
+        let felled = self.damage.blown_down(&push, context);
         let kpa = |at: DVec3| blast_kpa(energy_j, at.distance(middle));
         self.blow_castles_down(&kpa, context);
         let felled = felled + self.blast_panels(&kpa, &|at| outward(middle, at), context);

@@ -106,6 +106,22 @@ struct Breakdown {
     helper: Option<Helper>,
 }
 
+impl Breakdown {
+    /// One that has only just begun, of a car at a place.
+    fn of(car: u64, fault: Fault, place: Geodetic) -> Self {
+        Self {
+            car,
+            fault,
+            since_s: 0.0,
+            stood_s: 0.0,
+            shown: Vec::new(),
+            laid_out: Vec::new(),
+            work_at: place,
+            helper: None,
+        }
+    }
+}
+
 /// A car at the roadside that a tow truck could take: its number in the traffic, its kind,
 /// where its middle is and the compass direction it faces, in radians.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -309,6 +325,10 @@ impl Traffic {
                 continue;
             }
             let here = car.place.to_ecef();
+            // It would keep a fire engine from its station.
+            if self.is_before_a_bay(here, TO_GO_M) {
+                continue;
+            }
             let away_m = players
                 .iter()
                 .map(|player| player.distance(here))
@@ -325,6 +345,20 @@ impl Traffic {
 }
 
 impl PlayServer {
+    /// Has the engine of a car in traffic give up, unless another has broken down already.
+    pub(super) fn begin_breakdown(&mut self, id: u64) -> bool {
+        if self.breakdowns.now.is_some() {
+            return false;
+        }
+        let Some(car) = self.traffic.cars.iter_mut().find(|car| car.id == id) else {
+            return false;
+        };
+        car.is_broken = true;
+        self.breakdowns.watch.begun += 1;
+        self.breakdowns.now = Some(Breakdown::of(id, Fault::Engine, car.place));
+        true
+    }
+
     /// One tick of the breakdowns.
     pub(in crate::play::server) fn step_breakdowns(
         &mut self,
@@ -380,16 +414,7 @@ impl PlayServer {
                     self.noise.make(NoiseKind::Burst, car.place.to_ecef(), 0.0);
                 }
                 self.breakdowns.watch.begun += 1;
-                self.breakdowns.now = Some(Breakdown {
-                    car: car.id,
-                    fault,
-                    since_s: 0.0,
-                    stood_s: 0.0,
-                    shown: Vec::new(),
-                    laid_out: Vec::new(),
-                    work_at: car.place,
-                    helper: None,
-                });
+                self.breakdowns.now = Some(Breakdown::of(car.id, fault, car.place));
                 context.ports.telemetry.log(
                     Severity::Info,
                     "play",
