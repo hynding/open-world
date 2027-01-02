@@ -7,6 +7,7 @@
 
 use super::knock::hunt_south_of;
 use super::strike::resource;
+use super::town::{choice_for, choose};
 use super::{Coast, Session, expect};
 use crate::play::{HurtWatch, MedicsWatch, Refuge};
 use ow_port_physics::PhysicsPort;
@@ -186,6 +187,46 @@ pub fn check_death(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<DeathRe
     })
 }
 
+/// Has a player who is badly hurt in a world where nobody dies choose how they go on: near by,
+/// then as somebody else, which is asked twice. Returns how many frames that took, or says what
+/// went wrong.
+pub fn check_ways_on(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let mut frames = 0;
+    for is_somebody in [false, true] {
+        let mut session = falls(physics(), true)?;
+        let lay = session.run("lying there", 2.0)?;
+        let asked = session.status();
+        let line = if is_somebody {
+            let line = choice_for(&asked, "as somebody else")?;
+            let sure = choose(&mut session, line)?;
+            // They think again, and then they are sure.
+            let line = choice_for(&sure, "go back")?;
+            let asked = choose(&mut session, line)?;
+            let line = choice_for(&asked, "as somebody else")?;
+            choice_for(&choose(&mut session, line)?, "Yes")?
+        } else {
+            choice_for(&asked, "Come round near here")?
+        };
+        choose(&mut session, line)?;
+        let on = session.until("going on", 5.0, |m| {
+            m.activity == PlayerActivity::OnFoot && m.health > 0.0
+        })?;
+        session.run("standing there", 0.5)?;
+        let (status, watch) = (session.status(), resource::<HurtWatch>(&session));
+        expect(
+            status.panel.is_empty()
+                && watch.to_hospital == 0
+                && (status.somebody != 0) == is_somebody
+                && (on.health < 0.6) != is_somebody
+                && (status.money_cents == MONEY_CENTS) != is_somebody
+                && (watch.came_round == 1) != is_somebody,
+            || format!("{on:?} from {lay:?}, {watch:?}: {status:?}"),
+        )?;
+        frames += session.frames;
+    }
+    Ok(frames)
+}
+
 /// Has a player badly hurt three times and somebody run down on `physics`, and reports how
 /// they fared, or says what went wrong.
 pub fn check_hurt(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HurtReport, String> {
@@ -309,6 +350,12 @@ mod tests {
         eprintln!("{report:?}");
         assert_eq!(report.pocket_cents, 8_000);
         assert!(report.goes_on_m > 1.0, "{report:?}");
+    }
+
+    #[test]
+    fn the_badly_hurt_choose_how_they_go_on() {
+        let frames = check_ways_on(|| Box::new(NullPhysics::new())).unwrap();
+        assert!(frames > 0);
     }
 
     #[test]

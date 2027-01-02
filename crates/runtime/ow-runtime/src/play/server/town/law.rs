@@ -75,6 +75,8 @@ const FLEES_AGAIN_AFTER_S: f64 = 16.0;
 const TAKEN_IN_AFTER_S: f64 = 4.0;
 /// How far from a player in their hands an officer stands, in metres.
 const HOLDS_AT_M: f64 = 0.7;
+/// As many names of things an officer found are told; of more only how many they are.
+const NAMES_FOUND: usize = 3;
 /// How near to where they look an officer has to come, in metres, on foot and in a car.
 const LOOKED_WITHIN_M: f64 = 2.5;
 /// The same inside a building, where a wall or a floor may be between.
@@ -149,6 +151,8 @@ pub struct LawWatch {
     pub unseen: u32,
     /// How many times a player was taken to a police station.
     pub taken_in: u32,
+    /// How many times an officer has found something on a player that was not theirs.
+    pub found: u32,
     /// How many times an officer has taken hold of a player.
     pub held: u32,
     /// How many times a player has broken free of one.
@@ -663,6 +667,9 @@ impl PlayServer {
         times: f64,
         context: &mut ServerContext<'_>,
     ) -> &'static str {
+        if self.practises(peer) {
+            return "";
+        }
         let rules = self.town.law;
         let raised = self
             .players
@@ -1102,12 +1109,14 @@ impl PlayServer {
         let can_hold = officer.entity.is_some() && rules.holds_s > 0.0;
         let held = self.players.get(&officer.peer);
         let is_held = can_hold && held.is_some_and(Self::has_hands_free);
+        let (found_cents, found) = self.look_through(officer.peer, context);
+        let penalty_cents = penalty_cents + found_cents;
         if let Some(player) = self.players.get_mut(&officer.peer) {
             // A penalty is owed whether or not it can be paid.
             player.inventory.money_cents -= penalty_cents;
             player.said = Some((
                 format!(
-                    "An officer stopped you{why}. Penalty: {}.{}{}",
+                    "An officer stopped you{why}.{found} Penalty: {}.{}{}",
                     money_text(penalty_cents),
                     if to_station {
                         " They take you to the station."
@@ -1155,6 +1164,39 @@ impl PlayServer {
                 money_text(penalty_cents)
             ),
         );
+    }
+
+    /// Has an officer look through the bag and the car of a player they have stopped, and take
+    /// what is not theirs. Returns what that adds to the penalty, in cents, and what is said of
+    /// it after a space.
+    fn look_through(&mut self, peer: PeerId, context: &mut ServerContext<'_>) -> (i64, String) {
+        let rules = self.town.law;
+        if rules.searches < 0.5 {
+            return (0, String::new());
+        }
+        let (found, in_car) = self.gives_up_stolen(peer, rules.searches_car_m);
+        let count: u32 = found.iter().map(|(_, count)| *count).sum();
+        if count == 0 {
+            return (0, String::new());
+        }
+        self.town.law_watch.found += 1;
+        let dollars = (rules.found_dollars.max(0.0) * f64::from(count))
+            .min(rules.found_most_dollars.max(0.0));
+        let mut names: Vec<&str> = found.iter().map(|(item, _)| self.name_of(item)).collect();
+        names.dedup();
+        let what = if names.len() > NAMES_FOUND {
+            format!("{count} things")
+        } else {
+            names.join(", ")
+        };
+        let line = format!("an officer took back {count} things that were not a player's");
+        context.ports.telemetry.log(Severity::Info, "play", &line);
+        let said = if in_car {
+            format!(" They look through your bag and your car and take back: {what}.")
+        } else {
+            format!(" They look through your bag and take back: {what}.")
+        };
+        ((dollars * 100.0).round() as i64, said)
     }
 
     /// Whether an officer has hold of a player, or takes them to the station.

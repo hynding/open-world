@@ -154,7 +154,8 @@ impl PlayServer {
         const GONE: &str = "That challenge is not shared here any more";
         match ask {
             ChallengeAsk::Begin(text) => {
-                let begun = Scenario::from_player(&text)
+                let own = self.practice_as_asked(&text);
+                let begun = (own.map_or_else(|| Scenario::from_player(&text), Ok))
                     .and_then(|scenario| self.begin_challenge(peer, scenario, None, context));
                 if let Err(problem) = begun {
                     say(peer, &problem, context);
@@ -277,6 +278,7 @@ impl PlayServer {
         }
         let place = self.free_beside(peer, place, start.heading_deg.to_radians());
         let heading_rad = start.heading_deg.to_radians();
+        let was_at = self.ends_practice(peer).map(|(place, _)| place);
         self.leave_made(peer, context);
         if scenario.is_mission() {
             self.leave_challenge(peer, context);
@@ -311,12 +313,14 @@ impl PlayServer {
             Some(chosen) if !player.world_known => chosen.from,
             _ => player.place,
         };
+        let from = was_at.unwrap_or(from);
         player.chosen = Some(Chosen {
             number,
             course,
             from,
         });
-        player.follow(scenario);
+        player.follow(scenario.clone());
+        self.begins_practice(peer, &scenario, (from, (place, heading_rad)));
         self.put_at(peer, place, heading_rad);
         let line = format!("a player begins \"{title}\"");
         context.ports.telemetry.log(Severity::Info, "play", &line);
@@ -330,6 +334,7 @@ impl PlayServer {
             self.note_begun(peer, None, context);
             return;
         }
+        let back = self.ends_practice(peer);
         let scenario = self.config.scenario.clone();
         let Some(player) = self.players.get_mut(&peer) else {
             return;
@@ -340,7 +345,11 @@ impl PlayServer {
         let title = player.runner.scenario().title.clone();
         player.follow(scenario);
         player.aloft_m = None;
-        if !player.world_known {
+        if let Some((place, heading_rad)) = back {
+            player.deck_m = Some(place.height_m);
+            self.let_go_of(peer, context);
+            self.put_at(peer, place, heading_rad);
+        } else if !player.world_known {
             player.deck_m = Some(chosen.from.height_m);
             let heading_rad = player.character.facing_rad;
             self.put_at(peer, chosen.from, heading_rad);

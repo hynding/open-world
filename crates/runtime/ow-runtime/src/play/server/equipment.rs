@@ -1145,6 +1145,9 @@ impl PlayServer {
         if !Self::has_hands_free(player) {
             return Some("Not here: stand on the ground first.".to_owned());
         }
+        if player.keeps_lent(&stack.item) {
+            return Some(super::practice::ONLY_LENT.to_owned());
+        }
         player.inventory.remove(&stack.item, stack.count).ok()?;
         let facing_rad = player.character.facing_rad;
         let frame = LocalFrame::at(player.place);

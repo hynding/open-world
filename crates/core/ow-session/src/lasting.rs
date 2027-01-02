@@ -96,6 +96,8 @@ pub struct KeptPlayer {
     pub money_cents: i64,
     /// What they carry: each kind of thing and how many.
     pub belongings: Vec<(String, u32)>,
+    /// How many of those things belong to somebody else.
+    pub stolen: Vec<(String, u32)>,
     /// Which of those things they wear and hold.
     pub in_use: Vec<String>,
     /// The errand they are on, if any.

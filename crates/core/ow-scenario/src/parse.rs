@@ -77,6 +77,16 @@ pub(crate) fn goal(words: &str, plot: &Plot) -> Result<(Goal, String), String> {
             let kind = StuntKind::of_word(word).ok_or(format!("unknown stunt {word:?}"))?;
             Goal::Stunt(kind, positive(words.next(), "how large it is")?)
         }
+        "ride" => {
+            let word = words.next().ok_or("the vehicle is missing")?;
+            let kind = PropKind::from_word(word).ok_or(format!("unknown vehicle {word:?}"))?;
+            Goal::Ride(kind, positive(words.next(), "the distance in metres")?)
+        }
+        "try" => {
+            let item = words.next().ok_or("the item is missing")?;
+            item.clone_into(&mut function);
+            Goal::Try
+        }
         "exit" => Goal::Exit,
         "wait" => Goal::Wait(positive(words.next(), "the time in seconds")?),
         "reach" | "stand" => Goal::Reach {
@@ -202,6 +212,8 @@ pub(crate) fn goal_words(goal: Goal, function: &str, plot: &Plot) -> String {
         Goal::Drive(m) => format!("drive {m}"),
         Goal::Speed(m_s) => format!("speed {}", m_s * 3.6),
         Goal::Stunt(kind, amount) => format!("stunt {} {amount}", kind.word()),
+        Goal::Ride(kind, m) => format!("ride {} {m}", kind.word()),
+        Goal::Try => format!("try {function}"),
         Goal::Exit => "exit".to_owned(),
         Goal::Reach {
             latitude_deg,
@@ -228,7 +240,8 @@ impl Scenario {
     /// the best time of whoever made it,
     /// `place VEHICLE LATITUDE LONGITUDE HEADING` or
     /// `step GOAL | TEXT`. Goals are `travel M`, `sprint S`, `jump N`,
-    /// `look DEGREES`, `swim M`, `enter`, `drive M`, `speed KM/H`, `exit`,
+    /// `look DEGREES`, `swim M`, `enter`, `drive M`, `ride VEHICLE M`, `speed KM/H`, `exit`,
+    /// `try ITEM`, which has it used while it is in the hand,
     /// `wait S`, `reach LATITUDE LONGITUDE M`, `stand LATITUDE LONGITUDE M`,
     /// which is reached only on foot, and `script FUNCTION`. A `start` or a
     /// `place` line may end with `on HEIGHT`: about how high the deck it
@@ -237,7 +250,8 @@ impl Scenario {
     /// `script` line and an `end script` line is the scenario's script,
     /// kept as it is written.
     ///
-    /// The lines of a mission are told of at [`Plot`].
+    /// The lines of a mission are told of at [`Plot`], those of a place to practise in at
+    /// [`Practice`](crate::Practice).
     pub fn parse(text: &str) -> Result<Self, ScenarioError> {
         let scenario = Self::unfinished(text)?;
         match scenario.problem() {
@@ -258,7 +272,7 @@ impl Scenario {
                     .to_owned(),
             );
         }
-        self.plot_problem()
+        self.practice_problem().or_else(|| self.plot_problem())
     }
 
     /// Reads a scenario like [`Scenario::parse`], but one that need not be finished: every line
@@ -274,6 +288,7 @@ impl Scenario {
         let mut rules = RuleSet::new();
         let mut steps: Vec<Step> = Vec::new();
         let mut plot = PlotReader::default();
+        let mut practice: Option<crate::Practice> = None;
         let mut script = String::new();
         let mut script_from = None;
         for (index, raw) in text.lines().enumerate() {
@@ -341,6 +356,12 @@ impl Scenario {
                     let step = Step::new(text.to_owned(), goal, function);
                     plot.step(&mut steps, step);
                 }
+                "practice" => practice = Some(crate::Practice::read(rest).map_err(fail)?),
+                "lend" => practice
+                    .as_mut()
+                    .ok_or_else(|| "`lend` stands after a `practice` line".to_owned())
+                    .and_then(|practice| practice.read_lend(rest))
+                    .map_err(fail)?,
                 "script" => {
                     if !rest.is_empty() {
                         return Err(fail("`script` stands alone on its line".to_owned()));
@@ -394,6 +415,7 @@ impl Scenario {
             timing,
             props,
             plot,
+            practice,
         })
     }
 
@@ -425,6 +447,9 @@ impl Scenario {
         }
         if let Some(tried_s) = self.tried_s {
             text.push_str(&format!("tried {tried_s}\n"));
+        }
+        if let Some(practice) = &self.practice {
+            text.push_str(&practice.text());
         }
         for prop in &self.props {
             text.push_str(&format!(

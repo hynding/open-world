@@ -20,6 +20,7 @@ use crate::lobby::{begin, open};
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
+use crate::stow::{read_boot, read_stolen, write_boot, write_stolen};
 use crate::trade::{KeptWork, read_work, write_work};
 use crate::{NetId, Snapshot};
 use ow_math::DVec3;
@@ -117,7 +118,7 @@ pub struct Neighbour {
 
 /// The car a player was driving as they were passed on. It goes with
 /// them: the server they leave takes it out of its world.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HandedCar {
     /// The compass direction the car faces, in radians.
     pub heading_rad: f64,
@@ -130,6 +131,8 @@ pub struct HandedCar {
     pub look: CarLook,
     /// What is in its tank and what has been fitted to it.
     pub fit: CarFit,
+    /// What lies in its boot.
+    pub boot: Vec<crate::KeptThing>,
 }
 
 /// What a player may ride over an edge between servers.
@@ -338,6 +341,8 @@ pub struct Handover {
     pub money_cents: i64,
     /// What they carry: each thing's identifier and how many.
     pub belongings: Vec<(String, u32)>,
+    /// How many of those things belong to somebody else.
+    pub stolen: Vec<(String, u32)>,
     /// Which of those things they wear and hold.
     pub in_use: Vec<String>,
     /// The errand they are on, if any.
@@ -408,6 +413,7 @@ impl Handover {
             w.string(item);
             w.varint(u64::from(*count));
         }
+        write_stolen(&mut w, &self.stolen);
         w.varint(self.in_use.len() as u64);
         for item in &self.in_use {
             w.string(item);
@@ -442,6 +448,7 @@ impl Handover {
                 car.look.write(&mut w);
                 car.fit.write(&mut w);
                 write_parts(&mut w, car.fit.parts);
+                write_boot(&mut w, &car.boot);
             }
         }
         match &self.ride {
@@ -490,6 +497,7 @@ impl Handover {
             let held = r.varint()?.min(u64::from(u32::MAX)) as u32;
             belongings.push((item, held));
         }
+        let stolen = read_stolen(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let count = r.count(1)?;
         if count > MAX_BELONGINGS {
             return Err(HandoverError::OutOfRange);
@@ -535,8 +543,10 @@ impl Handover {
                     health: r.f32()?,
                     look: CarLook::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                     fit: CarFit::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
+                    boot: Vec::new(),
                 };
                 car.fit.parts = read_parts(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+                car.boot = read_boot(&mut r)?.ok_or(HandoverError::OutOfRange)?;
                 if !car.heading_rad.is_finite()
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&car.speed_m_s)
                     || !(0.0..=1.0).contains(&car.health)
@@ -601,6 +611,7 @@ impl Handover {
                 health,
                 money_cents,
                 belongings,
+                stolen,
                 in_use,
                 errand,
                 regard,
@@ -759,6 +770,7 @@ mod tests {
             health: 0.75,
             money_cents: -250,
             belongings: vec![("water".to_owned(), 2), ("rod".to_owned(), 1)],
+            stolen: vec![("rod".to_owned(), 1)],
             in_use: vec!["rod".to_owned()],
             errand: Some(KeptErrand {
                 asked_by: 77,
@@ -855,6 +867,7 @@ mod tests {
                 health: 1.0,
                 look: CarLook::as_made([0.3, 0.3, 0.3]),
                 fit: CarFit::default(),
+                boot: Vec::new(),
             });
             assert!(Handover::decode(&both.encode(42)).is_err());
         }
@@ -876,6 +889,11 @@ mod tests {
                 stages: [0, 1, 2],
                 parts: Parts::WHOLE.with(8, Held::Off).with(0, Held::Loose),
             },
+            boot: vec![crate::KeptThing {
+                item: "bat".to_owned(),
+                count: 2,
+                stolen: 1,
+            }],
         });
         assert_eq!(
             Handover::decode(&driver.encode(42)).unwrap(),

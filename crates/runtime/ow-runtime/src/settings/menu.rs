@@ -115,6 +115,8 @@ pub enum Pressed {
     LeaveOut,
     /// They were closed to be led to one of the things there are to do, by its place.
     Outing(usize),
+    /// They were closed to go to the place to practise in, or to leave it.
+    Practise(bool),
     /// They were closed to have the speed written down.
     WriteSpeed,
     /// They were closed to keep the report of the last stop in a file, or to throw it away.
@@ -133,9 +135,13 @@ pub(crate) enum Stands {
     On,
 }
 
+/// What going to the place to practise in is called, and leaving it.
+const PRACTISE: &str = "Practise driving, flying and tools, where nothing counts";
+const PRACTISED: &str = "Leave the practice area, with all that is yours";
+
 /// How many outings are on the first page of what there is to do, beside its other lines, and how
 /// many on each page after it.
-pub(crate) const OUTINGS_FIRST: usize = 3;
+pub(crate) const OUTINGS_FIRST: usize = 2;
 const OUTINGS_AFTER: usize = 8;
 
 /// Which outings are on a page, from and up to.
@@ -156,6 +162,8 @@ fn outings_of(turned: usize) -> (usize, usize) {
 pub(crate) struct Todo {
     /// How the first steps stand.
     pub(crate) steps: Stands,
+    /// Whether the player is at the place to practise in, or `None` where there is none.
+    pub(crate) practice: Option<Stands>,
     /// What else there is near by, a line each.
     pub(crate) outings: Vec<String>,
 }
@@ -326,6 +334,9 @@ impl Menu {
                     out("Step in, and show me how to play", Pressed::StepIn(true)),
                     out("Step in, and leave me to it", Pressed::StepIn(false)),
                 ]);
+                if at.todo.practice.is_some() {
+                    ways.push(out(PRACTISE, Pressed::Practise(true)));
+                }
                 if at.saved.len() > 1 {
                     ways.push(page("Saved games", Page::Saves));
                 }
@@ -348,6 +359,15 @@ impl Menu {
                         out("Leave this first step out", Pressed::LeaveOut),
                         out("No more first steps", Pressed::ShowRound(false)),
                     ]),
+                }
+                match at.todo.practice {
+                    Some(Stands::Off) if turned == 0 => {
+                        ways.push(out(PRACTISE, Pressed::Practise(true)));
+                    }
+                    Some(Stands::On) if turned == 0 => {
+                        ways.push(out(PRACTISED, Pressed::Practise(false)));
+                    }
+                    _ => {}
                 }
                 if turned == 0 {
                     ways.push(press("Challenges and missions", Key::U));
@@ -1851,6 +1871,7 @@ mod tests {
             Menu::new().at_game(Whereabouts {
                 todo: Todo {
                     steps,
+                    practice: (steps == Stands::On).then_some(Stands::Off),
                     outings: (0..15).map(|n| format!("Outing {n}: 210 m")).collect(),
                 },
                 ..whereabouts(true, DoorStands::Inside, false)
@@ -1872,14 +1893,16 @@ mod tests {
         assert_eq!(menu.lines(&settings).len(), 12);
         // The others are on pages of their own, and 0 goes back a page.
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        assert_eq!(menu.lines(&settings)[2], "1 Outing 3: 210 m");
+        assert_eq!(menu.lines(&settings)[2], "1 Outing 2: 210 m");
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let last = press(&mut menu, &mut settings, &[Key::Digit4]);
+        let last = press(&mut menu, &mut settings, &[Key::Digit5]);
         assert_eq!(last, Pressed::Outing(14));
         press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
         let left_out = press(&mut menu, &mut settings, &[Key::Digit1]);
         assert_eq!(left_out, Pressed::LeaveOut);
-        let challenges = press(&mut menu, &mut settings, &[Key::Digit3]);
+        let practise = press(&mut menu, &mut settings, &[Key::Digit3]);
+        assert_eq!(practise, Pressed::Practise(true));
+        let challenges = press(&mut menu, &mut settings, &[Key::Digit4]);
         assert_eq!(challenges, Pressed::Press(Key::U));
         let mut menu = open(Stands::Off);
         let phone = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit4]);

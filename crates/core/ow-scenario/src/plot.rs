@@ -714,7 +714,7 @@ impl Scenario {
                 || !step.effects.is_empty()
                 || step.next.is_some()
                 || step.stage.is_some()
-                || !step.tasks.is_empty()
+                || !step.tasks.is_empty() && self.practice.is_none()
         };
         if !self.is_mission() {
             let plot = &self.plot;
@@ -728,6 +728,9 @@ impl Scenario {
                 && plot.whens.is_empty()
                 && plot.taken_up.is_none()
                 && !self.steps.iter().any(has_plot);
+            if is_plain && self.practice.is_some() {
+                return self.goals_problem();
+            }
             return (!is_plain).then(|| "a mission needs at least one `end` line".to_owned());
         }
         if self.timing.is_timed() {

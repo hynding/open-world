@@ -9,6 +9,7 @@ use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
+use ow_scenario::PropKind;
 use ow_session::{NetId, PlayerActivity};
 use ow_terrain::Ground;
 use ow_vehicles::{
@@ -122,6 +123,36 @@ pub(in crate::play::server) enum Craft {
 }
 
 impl Craft {
+    /// What it is as a scenario puts it out, if one can.
+    pub(in crate::play::server) fn prop_kind(&self) -> Option<PropKind> {
+        Some(match self {
+            Self::Plane { make, .. } => match make {
+                PlaneMake::Light => PropKind::Aeroplane,
+                PlaneMake::Seaplane => PropKind::Seaplane,
+                PlaneMake::Jet => PropKind::Jet,
+            },
+            Self::Helicopter { make, .. } => match make {
+                HelicopterMake::Light => PropKind::Helicopter,
+                HelicopterMake::Heavy => PropKind::HeavyHelicopter,
+            },
+            Self::Boat(_) => PropKind::Boat,
+            Self::Dinghy(_) => PropKind::Dinghy,
+            Self::JetSki(_) => PropKind::JetSki,
+            Self::Paddleboard(_) => PropKind::Paddleboard,
+            Self::Windsurfer(_) => PropKind::Windsurfer,
+            Self::Kayak(_) => PropKind::Kayak,
+            Self::Bike(_) => PropKind::Motorcycle,
+            Self::DirtBike(_) => PropKind::DirtBike,
+            Self::Cycle(_) | Self::DockCycle(_) => PropKind::Bicycle,
+            Self::Scooter(_)
+            | Self::Skateboard(_)
+            | Self::Skates(_)
+            | Self::Horse { .. }
+            | Self::Sub(_)
+            | Self::Machine(_) => return None,
+        })
+    }
+
     /// How it is off the ground or on one wheel, for what can be.
     pub(in crate::play::server) fn flight(&self) -> Option<&Flight> {
         match self {

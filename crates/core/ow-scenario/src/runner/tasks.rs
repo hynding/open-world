@@ -18,6 +18,8 @@ pub(super) struct Deeds {
     pub(super) pictured: Vec<(Subject, usize)>,
     /// How many cars went through a junction, and where it is, in degrees.
     pub(super) cars: Vec<((f64, f64), u32, usize)>,
+    /// Which items were used in the hand.
+    pub(super) tried: BTreeSet<String>,
     pub(super) took: BTreeMap<usize, usize>,
     pub(super) mended: BTreeMap<usize, usize>,
 }
@@ -26,6 +28,13 @@ impl Runner {
     /// One of those who are on the mission takes a picture with this in it.
     pub fn picture(&mut self, of: Subject, by: usize) {
         self.deeds.pictured.push((of, by));
+    }
+
+    /// The player uses an item they have in their hand.
+    pub fn tried(&mut self, item: &str) {
+        if !self.scenario.steps.is_empty() {
+            self.deeds.tried.insert(item.to_owned());
+        }
     }
 
     /// So many cars went through a junction, at a latitude and a longitude in degrees, where

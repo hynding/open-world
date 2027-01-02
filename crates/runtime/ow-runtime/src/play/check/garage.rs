@@ -530,6 +530,7 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
                 stages: [0, 1, 0],
                 parts: ow_vehicles::Parts::WHOLE,
             },
+            boot: Vec::new(),
         }),
         ..game
     };

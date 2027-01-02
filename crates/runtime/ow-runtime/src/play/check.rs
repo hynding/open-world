@@ -138,6 +138,7 @@ mod lifters;
 #[cfg(test)]
 mod light_player;
 mod lines;
+mod look_through;
 #[cfg(test)]
 mod looks;
 mod low;
@@ -174,6 +175,7 @@ mod pile;
 mod playground;
 mod pool;
 mod poor_lines;
+mod practice;
 mod pursuit;
 mod quake;
 mod quarters;
@@ -353,7 +355,7 @@ pub use helicopter::{HelicopterReport, check_helicopter};
 pub use hitch::{HitchReport, check_hitch};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
-pub use hurt::{DeathReport, HurtReport, check_death, check_hurt};
+pub use hurt::{DeathReport, HurtReport, check_death, check_hurt, check_ways_on};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
 pub use indoors::{IndoorsReport, check_indoors};
@@ -375,6 +377,7 @@ pub use left_at_work::{LeftAtWorkReport, check_left_at_work};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lifters::{LiftersReport, check_lifters};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
+pub use look_through::{LookThroughReport, check_look_through};
 pub use low::{LowReport, check_low};
 pub use machines::{MachinesReport, WorkersReport, check_machine_workers, check_machines};
 pub use made_mission::{
@@ -411,6 +414,7 @@ pub use pile::{PileReport, check_pile};
 pub use playground::{PlaygroundReport, check_playground};
 pub use pool::{PoolReport, check_pool};
 pub use poor_lines::{PoorLineReport, check_poor_lines};
+pub use practice::{PracticeReport, check_practice};
 pub use pursuit::{
     BlockReport, PatrolReport, PursuitReport, check_block, check_patrol, check_pursuit,
 };

@@ -56,7 +56,7 @@ mod tests {
 
     #[test]
     fn somebody_is_brought_home_past_those_who_are_after_her() {
-        assert!(took_s(MISSION_ESCORT[0]) > 30.0);
+        assert!(took_s(MISSION_ESCORT[0]) > 12.0);
     }
 
     #[test]

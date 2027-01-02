@@ -44,6 +44,7 @@ pub(super) struct Garage {
     pub(super) electric: ElectricRules,
     pub(super) tune: TuneRules,
     pub(super) ground: GroundRules,
+    pub(super) boot: ow_vehicles::BootRules,
     /// How the charging of cars goes.
     pub(super) charging: super::charging::ChargingWatch,
 }
@@ -112,6 +113,7 @@ impl PlayServer {
             health: unit.health.clamp(0.0, 1.0) as f32,
             look: Some(unit.look),
             fit: unit.fit(),
+            boot: super::boots::kept_boot(&unit.boot),
         }
     }
 
@@ -163,6 +165,7 @@ impl PlayServer {
                 self.paint_car(index, look.now_rgb, context);
             }
             self.fit_car(index, car.fit);
+            self.fill_boot(index, &car.boot);
             if let Some(unit) = self.cars.get_mut(index) {
                 // It is somebody's, and is kept wherever it stands.
                 unit.used_s = Some(0.0);

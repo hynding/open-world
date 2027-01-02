@@ -62,6 +62,7 @@ pub(super) fn beside_a_car(
             health: 1.0,
             look: None,
             fit: CarFit::default(),
+            boot: Vec::new(),
         }),
         ..SaveGame::default()
     };

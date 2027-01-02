@@ -706,3 +706,7 @@ core crate, and any exception to the engineering standards.
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
 | [1790](1790-what-somebody-leaves-in-the-middle-of-goes-back-to-the-others.md) | What somebody leaves in the middle of goes back to the others |
+| [1860](1860-somebody-is-brought-somewhere-under-protection.md) | Somebody is brought somewhere under protection |
+| [1861](1861-the-badly-hurt-choose-how-they-go-on.md) | The badly hurt choose how they go on |
+| [1862](1862-things-remember-whose-they-are.md) | Things remember whose they are, and the police look for them |
+| [1863](1863-a-place-to-practise-is-a-scenario.md) | A place to practise in is a scenario |

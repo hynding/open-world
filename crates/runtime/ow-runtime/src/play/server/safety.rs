@@ -60,6 +60,10 @@ impl PlayServer {
             let middle = Geodetic::from_degrees(place.latitude_deg, place.longitude_deg, 0.0);
             (middle, place.within_m, place.name.clone())
         }));
+        let practising = (self.players.values()).filter_map(|player| player.practice.as_deref());
+        self.safety
+            .places
+            .extend(practising.map(super::practice::Practice::area));
         self.safety.is_everywhere = self.lobby_rules.safe_everywhere >= 0.5;
         self.safety.before.clear();
         if self.safety.is_nowhere() && self.safety.within.is_empty() {
@@ -94,6 +98,12 @@ impl PlayServer {
         self.safety
             .within
             .retain(|peer, _| players.contains_key(peer));
+    }
+
+    /// Has a player who is given another health and other limbs keep those, also where nobody
+    /// can be harmed.
+    pub(super) fn is_as_given(&mut self, peer: ow_port_net::PeerId) {
+        self.safety.before.remove(&peer);
     }
 
     /// Gives those who are where nobody can be harmed what they have lost in this tick.

@@ -63,7 +63,9 @@ pub(super) fn step_goal(goal: Goal, more: bool) -> Option<Goal> {
         | Goal::Score(count)
         | Goal::Stunt(StuntKind::Flips, count) => (count, &COUNT),
         Goal::Direct { cars, .. } => (cars, &CARS),
-        Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) | Goal::Stunt(_, m) => (m, &FAR_M),
+        Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) | Goal::Ride(_, m) | Goal::Stunt(_, m) => {
+            (m, &FAR_M)
+        }
         Goal::Speed(m_s) => {
             *m_s = beside(&FAST_KMH, *m_s * KMH, more) / KMH;
             return Some(goal);
@@ -79,6 +81,7 @@ pub(super) fn step_goal(goal: Goal, more: bool) -> Option<Goal> {
         | Goal::Repair(_)
         | Goal::Ruined(_)
         | Goal::Leads(_)
+        | Goal::Try
         | Goal::Tasks(_)
         | Goal::Take(_) => return None,
     };

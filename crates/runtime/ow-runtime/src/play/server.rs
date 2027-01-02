@@ -36,6 +36,7 @@ mod bells;
 mod bench;
 mod berths;
 mod blast;
+mod boots;
 mod breach;
 mod brigade;
 mod bucket;
@@ -95,6 +96,7 @@ mod pier;
 mod places;
 mod playground;
 mod power;
+mod practice;
 mod quake;
 mod ragdoll;
 mod refresh;
@@ -532,6 +534,8 @@ pub struct PlayConfig {
     pub courts: Vec<PlacedCourt>,
     /// The missions people on the streets offer.
     pub missions: Vec<Scenario>,
+    /// The place to practise in that players may ask to be taken to, if there is one.
+    pub practice: Option<Scenario>,
     /// Where cabs that are called go.
     pub cab_stops: Vec<CabStop>,
     /// The hospitals of the world, and where whoever leaves one stands.
@@ -607,6 +611,7 @@ impl PlayConfig {
             landmarks: Vec::new(),
             courts: Vec::new(),
             missions: Vec::new(),
+            practice: None,
             cab_stops: Vec::new(),
             hospitals: Vec::new(),
             police_stations: Vec::new(),
@@ -635,6 +640,15 @@ impl PlayConfig {
         self.start_time = WorldTime::from_unix_seconds(
             midnight + hour.rem_euclid(24.0) * 3_600.0 - offset_h * 3_600.0,
         );
+    }
+}
+
+/// What a session is about that is about nothing else.
+fn free_play() -> Scenario {
+    Scenario {
+        id: "free-play".to_owned(),
+        title: "Free play".to_owned(),
+        ..Scenario::default()
     }
 }
 
@@ -749,6 +763,8 @@ struct Player {
     runner: Runner,
     /// The challenge they began themselves, if the runner's is one.
     chosen: Option<challenges::Chosen>,
+    /// What is theirs, put aside while they practise where nothing counts.
+    practice: Option<Box<practice::Practice>>,
     /// How far above the ground they are put when they are put somewhere, in metres, where
     /// what they follow begins in the sky.
     aloft_m: Option<f64>,
@@ -905,6 +921,8 @@ struct CarUnit {
     charging: Option<charging::Charging>,
     /// How far its engine, brakes and tyres have been made better.
     stages: ow_vehicles::TuneStages,
+    /// What lies in its boot.
+    boot: ow_inventory::Inventory,
     /// True while a mending that has been paid for is under way.
     mending: bool,
     /// The second of play at which somebody last got in, if anyone has.
@@ -1732,15 +1750,16 @@ impl PlayServer {
             // Nobody calls out to a player who has something else to do.
             config.missions.clear();
         }
+        if config.scenario.practice.is_some() {
+            // Whoever is first is taken there at once, and may ask for it again.
+            let given = std::mem::replace(&mut config.scenario, free_play());
+            config.practice = Some(given.clone());
+            given_at_once = Some(given);
+        }
         if config.scenario.is_mission() {
             given_mission = Some(config.scenario.to_text());
-            let free = Scenario {
-                id: "free-play".to_owned(),
-                title: "Free play".to_owned(),
-                ..Scenario::default()
-            };
             // One given in a file stands for the one of its name that ships.
-            let given = std::mem::replace(&mut config.scenario, free);
+            let given = std::mem::replace(&mut config.scenario, free_play());
             match config.missions.iter_mut().find(|it| it.id == given.id) {
                 _ if given.offered_by().is_none() && given.start.is_some() => {
                     given_at_once = Some(given);
@@ -1760,7 +1779,7 @@ impl PlayServer {
         if let Some(save) = config.load.as_ref().filter(|_| !is_a_servers) {
             config.start = Geodetic::new(save.latitude_rad, save.longitude_rad, 0.0);
             // Whoever saved at the wheel wakes standing beside the car.
-            if let Some(car) = save.car {
+            if let Some(car) = &save.car {
                 let car_at = Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0);
                 let frame = LocalFrame::at(car_at);
                 let apart = frame.to_local(config.start.to_ecef());
@@ -1822,13 +1841,13 @@ impl PlayServer {
         // The first car waits like the others where it was left far from where play starts.
         let start = config.start.to_ecef();
         if let Some(save) = &mut config.load
-            && let Some(car) = save.car
+            && let Some(car) = &save.car
             && Geodetic::new(car.latitude_rad, car.longitude_rad, config.start.height_m)
                 .to_ecef()
                 .distance(start)
                 > PUT_OUT_WITHIN_M
         {
-            cars_due.push(car);
+            cars_due.push(car.clone());
             save.car = None;
         }
         let crafts_due = config
@@ -2073,6 +2092,7 @@ impl PlayServer {
             .and_then(|()| garage.fuel.apply(&rules))
             .and_then(|()| garage.electric.apply(&rules))
             .and_then(|()| garage.tune.apply(&rules))
+            .and_then(|()| garage.boot.apply(&rules))
             .and_then(|()| garage.ground.apply(&rules))
             .and_then(|()| cab_rules.apply(&rules))
             .and_then(|()| property_rules.apply(&rules))
@@ -2431,6 +2451,7 @@ impl PlayServer {
             self.equipment.rules.rule_set(),
             self.garage.fuel.rule_set(),
             self.garage.tune.rule_set(),
+            self.garage.boot.rule_set(),
             self.cab_rules.rule_set(),
             self.houses.rules.rule_set(),
             self.households.rules.rule_set(),
@@ -2717,6 +2738,9 @@ impl PlayServer {
                 );
             }
             inventory.capacity_kg = room_kg;
+            for (item, count) in &save.stolen {
+                inventory.mark_stolen(item, *count);
+            }
             homes = save.homes.clone();
             brings = save.company.clone();
             regard = ow_agents::Regard::kept(
@@ -2855,6 +2879,7 @@ impl PlayServer {
                 speed_m_s: 0.0,
                 runner: Runner::new(self.config.scenario.clone()),
                 chosen: None,
+                practice: None,
                 aloft_m: self.config.aloft_m,
                 asks_from_s: 0.0,
                 use_presses: 0,
@@ -2920,7 +2945,7 @@ impl PlayServer {
         }
         // Someone handed over at the wheel is given their car as soon
         // as there is ground to stand it on.
-        if let Some(car) = brought {
+        if let Some(car) = brought.clone() {
             self.arriving.insert(peer, car);
         }
         if let Some(ride) = rode {
@@ -2953,6 +2978,8 @@ impl PlayServer {
         } else {
             self.free_mission(peer, context);
         }
+        // It counts where they were before they practised.
+        let was_at = self.ends_practice(peer);
         let Some(mut player) = self.players.remove(&peer) else {
             return;
         };
@@ -2961,7 +2988,10 @@ impl PlayServer {
         }
         self.leave_props(peer);
         self.leaves_goods(&mut player, context.world);
-        let place = self.kept_place(&player);
+        let place = was_at.map_or_else(|| self.kept_place(&player), |(place, _)| place);
+        if let Some((_, facing_rad)) = was_at {
+            player.character.facing_rad = facing_rad;
+        }
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             eyes.forget(peer);
@@ -3006,7 +3036,7 @@ impl PlayServer {
                     regard: player.regard.clone(),
                     homes: player.homes.clone(),
                     brings: Vec::new(),
-                    car: player.driving,
+                    car: player.driving.filter(|_| was_at.is_none()),
                     brought: None,
                     rode: None,
                     rides_with: 0,
@@ -3147,6 +3177,7 @@ impl PlayServer {
             fuel: 1.0,
             charging: None,
             stages: [0; ow_vehicles::TUNED_PARTS],
+            boot: self.empty_boot(kind),
             mending: false,
             used_s: None,
             is_first: false,
@@ -3426,16 +3457,18 @@ impl PlayServer {
         let spot = |forward_m: f64, right_m: f64| spot(forward_m + shift.0, right_m + shift.1);
         // The car of a session carried on from a save stands where it was
         // left, as it was left.
-        let kept = self.config.load.as_ref().and_then(|save| save.car);
-        let car_at = kept.map_or_else(
+        let kept = self.config.load.as_ref().and_then(|save| save.car.clone());
+        let car_at = kept.as_ref().map_or_else(
             || {
                 let at = self.clear_of_buildings(&spot, CAR_PARKED_AT_M, CAR_ROOM_M);
                 spot(at.0, at.1)
             },
             |car| Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
         );
-        let car_heading_rad = kept.map_or(self.config.heading_rad, |car| car.heading_rad);
-        let car_health = kept.map_or(1.0, |car| f64::from(car.health));
+        let car_heading_rad = kept
+            .as_ref()
+            .map_or(self.config.heading_rad, |car| car.heading_rad);
+        let car_health = kept.as_ref().map_or(1.0, |car| f64::from(car.health));
         if !self
             .ground
             .is_ready_at(car_at.latitude_rad, car_at.longitude_rad)
@@ -3457,7 +3490,7 @@ impl PlayServer {
             self.world_spawned = true;
             return;
         }
-        let car_deck_m = kept.map_or(self.config.deck_m, |car| car.height_m);
+        let car_deck_m = kept.as_ref().map_or(self.config.deck_m, |car| car.height_m);
         let (latitude_rad, longitude_rad) = (car_at.latitude_rad, car_at.longitude_rad);
         let is_on_its_way = !self.ground.has_town_around(latitude_rad, longitude_rad);
         if let Some(deck_m) = car_deck_m
@@ -3468,7 +3501,7 @@ impl PlayServer {
             return;
         }
         self.world_spawned = true;
-        let look = kept.and_then(|car| car.look);
+        let look = kept.as_ref().and_then(|car| car.look);
         let index = if kept.is_none() && self.has_a_car_already(car_at) {
             None
         } else {
@@ -3490,6 +3523,7 @@ impl PlayServer {
         }
         if let (Some(index), Some(car)) = (index, kept) {
             self.fit_car(index, car.fit);
+            self.fill_boot(index, &car.boot);
         }
         let starts_at_home = self.starts_at_home();
         // They go to one side of the start or another together.
@@ -5031,6 +5065,7 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
                 stunt: None,
+                vehicle: player.driving.map(|_| ow_scenario::PropKind::Car),
             });
         }
         for (peer, ridden_m, came_off) in rides_ended {
@@ -5521,6 +5556,11 @@ impl ServerModule for PlayServer {
                 {
                     self.chop(peer, context);
                 }
+                if let Some(player) = self.players.get_mut(&peer)
+                    && let Some(item) = player.inventory.in_hand()
+                {
+                    player.runner.tried(item);
+                }
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -5680,6 +5720,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.step_stage(context);
+        self.step_practice(context);
         self.step_noise(context);
         self.undo_harm();
         self.hand_over(context);

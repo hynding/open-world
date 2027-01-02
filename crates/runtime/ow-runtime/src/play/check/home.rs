@@ -241,8 +241,9 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
             stages: [0, 0, 1],
             parts: ow_vehicles::Parts::WHOLE,
         },
+        boot: Vec::new(),
     };
-    save.other_cars = vec![second];
+    save.other_cars = vec![second.clone()];
     // So does a motorcycle, on the reserve.
     let bike = KeptCraft {
         kind: RideKind::Motorcycle,

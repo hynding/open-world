@@ -360,7 +360,7 @@ impl PlayServer {
     /// What a player has with them that is theirs to keep: not a box that is for a shop, which
     /// nobody takes along out of the world.
     pub(in crate::play::server) fn own_belongings(player: &Player) -> Vec<(String, u32)> {
-        let mut all = player.inventory.everything();
+        let mut all = player.own_inventory().everything();
         all.retain(|(item, _)| item != GOODS);
         all
     }

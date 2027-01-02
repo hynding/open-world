@@ -87,6 +87,7 @@ fn start(
                     stages: [0; 3],
                     parts,
                 },
+                boot: Vec::new(),
             }),
             ..SaveGame::default()
         }

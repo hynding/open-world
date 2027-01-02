@@ -985,6 +985,9 @@ impl PlayServer {
         player.inventory.money_cents = player.inventory.money_cents.saturating_add(drawer.cents);
         let thing = thing.filter(|item| {
             let added = player.inventory.add(item, 1, &self.town.catalogue);
+            if added.is_ok() {
+                player.inventory.mark_stolen(item, 1);
+            }
             added.is_ok()
         });
         let name = thing.map(|item| self.name_of(item).to_owned());

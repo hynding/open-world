@@ -4,7 +4,7 @@ mod escort;
 mod tasks;
 
 use crate::timing::minutes;
-use crate::{Effect, Goal, Leaves, Need, Next, Outcome, Scenario, Subject, Talk};
+use crate::{Effect, Goal, Leaves, Need, Next, Outcome, PropKind, Scenario, Subject, Talk};
 use ow_games::StuntKind;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -81,6 +81,9 @@ pub struct Observation {
     pub script_done: bool,
     /// A stunt that ended, and how large it was, in metres, or turns for flips.
     pub stunt: Option<(StuntKind, f64)>,
+    /// What the player drives, rides, steers or flies, if it is of a kind a scenario puts
+    /// out.
+    pub vehicle: Option<PropKind>,
 }
 
 /// Something the runner has to tell.
@@ -897,7 +900,7 @@ impl Runner {
             return if self.is_finished() { 1.0 } else { 0.0 };
         };
         let needed = match step.goal {
-            Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) => m,
+            Goal::Travel(m) | Goal::Swim(m) | Goal::Drive(m) | Goal::Ride(_, m) => m,
             Goal::Sprint(s) | Goal::Wait(s) => s,
             Goal::Jump(n) => n,
             Goal::Look(rad) => rad,
@@ -909,6 +912,7 @@ impl Runner {
             Goal::Score(points) => points,
             Goal::Tasks(_) => return self.tasks_share(),
             Goal::Enter
+            | Goal::Try
             | Goal::Exit
             | Goal::Reach { .. }
             | Goal::Script
@@ -1128,6 +1132,8 @@ impl Runner {
             ),
             Goal::Swim(m) => counts(seen.activity == Activity::Swimming, moved, m),
             Goal::Drive(m) => counts(seen.activity == Activity::Driving, moved, m),
+            Goal::Ride(kind, m) => counts(seen.vehicle == Some(kind), moved, m),
+            Goal::Try => self.deeds.tried.contains(item),
             Goal::Sprint(s) => counts(seen.sprinting, dt, s),
             Goal::Wait(s) => counts(true, dt, s),
             Goal::Jump(n) => counts(seen.jumped, 1.0, n),

@@ -137,7 +137,8 @@ pub(super) fn when_words(draft: &MissionDraft, goal: Goal, item: &str) -> String
         Goal::Sprint(_) => "After a run".to_owned(),
         Goal::Jump(_) => "After a jump".to_owned(),
         Goal::Swim(_) => "After a swim".to_owned(),
-        Goal::Drive(_) => "After a drive".to_owned(),
+        Goal::Drive(_) | Goal::Ride(..) => "After a drive".to_owned(),
+        Goal::Try => format!("With this tried: {}", item_words(item)),
         Goal::Speed(_) => "At that speed".to_owned(),
         Goal::Stunt(..) => "After a stunt".to_owned(),
         Goal::Seen { member, .. } => format!("If {} sees them", who(draft, member)),
@@ -181,6 +182,7 @@ pub(super) fn amount_words(goal: Goal) -> Option<String> {
         Goal::Travel(metres)
         | Goal::Swim(metres)
         | Goal::Drive(metres)
+        | Goal::Ride(_, metres)
         | Goal::Stunt(_, metres) => format!("For {metres:.0} m"),
         Goal::Speed(m_s) => format!("At {:.0} km/h", m_s * KMH),
         _ => return None,

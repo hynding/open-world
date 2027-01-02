@@ -101,7 +101,7 @@ fn stands(table: &Table, car: &SavedCar) -> (f64, f64) {
 
 /// The cars a kept world has, the first by the start among them.
 fn cars(save: &SaveGame) -> Vec<SavedCar> {
-    save.car.iter().chain(&save.other_cars).copied().collect()
+    save.car.iter().chain(&save.other_cars).cloned().collect()
 }
 
 /// A tree of the row that is broken on the older map: the record of it under the number it
@@ -142,6 +142,7 @@ fn far_car(physics: Box<dyn PhysicsPort>) -> Result<f64, String> {
                 fuel: 0.5,
                 ..CarFit::default()
             },
+            boot: Vec::new(),
         }],
         ..SaveGame::default()
     };
