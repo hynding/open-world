@@ -735,6 +735,11 @@ impl ClientContext<'_> {
         self.aside.below_px = below_px;
     }
 
+    /// Says for this frame that the map is open over the whole screen.
+    pub(crate) fn show_map(&mut self) {
+        self.aside.mapped = true;
+    }
+
     /// Says for this frame that the player is laying out a challenge.
     pub(crate) fn show_making(&mut self) {
         self.aside.making = true;

@@ -145,6 +145,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) watching: bool,
     /// Whether the player is in a challenge that is timed.
     pub(crate) races: bool,
+    /// The map is open over the whole screen.
+    pub(crate) mapped: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
     /// Whether the player is told of what they look at, and may hold on to it.
@@ -191,6 +193,8 @@ pub(crate) struct Aside {
     pub(crate) watching: bool,
     /// The player is choosing how they look, and sees themselves move about in it.
     pub(crate) dressing: bool,
+    /// The map is open over the whole screen.
+    pub(crate) mapped: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
     /// Whether the player is told of what they look at, and may hold on to it.
@@ -278,6 +282,7 @@ impl<'a> Moment<'a> {
                 in_hand: aside.in_hand,
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
+                mapped: false,
                 making: false,
                 inspecting: false,
                 fights: false,
@@ -298,6 +303,7 @@ impl<'a> Moment<'a> {
             in_hand: false,
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
+            mapped: aside.mapped,
             making: aside.making,
             inspecting: aside.inspecting,
             fights: aside.fights,
@@ -2052,6 +2058,23 @@ mod tests {
             assert!(has(&shown, wanted), "{shown:?}");
         }
         assert!(!has(&shown, "Brake"), "{shown:?}");
+    }
+
+    #[test]
+    fn an_open_map_has_the_screen_to_itself_unless_the_player_drives() {
+        let labels = |activity: PlayerActivity| -> Vec<String> {
+            let status = status(activity, "", &[]);
+            let aside = Aside {
+                mapped: true,
+                ..Aside::default()
+            };
+            let moment = Moment::of(Some(&status), Viewport::default(), &aside);
+            let keys = [Key::T, Key::M, Key::Escape, Key::Space];
+            let names = keys.map(|key| touch::name_of(key, &moment));
+            names.into_iter().flatten().collect()
+        };
+        assert_eq!(labels(PlayerActivity::OnFoot), ["Find", "Map", "Menu"]);
+        assert_eq!(labels(PlayerActivity::Driving).len(), 4);
     }
 
     #[test]

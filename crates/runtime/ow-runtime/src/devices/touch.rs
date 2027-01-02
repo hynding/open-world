@@ -288,6 +288,10 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     if !moment.panel.is_empty() {
         return top(&[("Close", Key::Digit0)]);
     }
+    // The map needs the room of what is for walking. Whoever drives needs the pedals still.
+    if moment.mapped && activity == PlayerActivity::OnFoot {
+        return top(&[("Find", Key::T), ("Map", Key::M), ("Menu", Key::Escape)]);
+    }
     let mut labels: Vec<(&str, Key)> = if moment.in_hand {
         vec![("Leave", Key::P)]
     } else if moment.picturing {

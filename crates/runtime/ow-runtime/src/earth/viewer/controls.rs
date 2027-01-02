@@ -202,6 +202,9 @@ impl EarthViewer {
 
     /// Takes the pointer while the player looks about with it, and shows the hints.
     pub(super) fn take_pointer(&mut self, context: &mut ClientContext<'_>) {
+        if self.map_on {
+            context.show_map();
+        }
         let points = self.map_on
             || self.menu.is_some()
             || self.has_layer_keys()
