@@ -125,6 +125,6 @@ mod tests {
     #[test]
     fn people_turn_to_what_happens_talk_and_know_the_player_again() {
         let report = check_living(|| Box::new(NullPhysics::new())).unwrap();
-        println!("{report:?}");
+        eprintln!("{report:?}");
     }
 }
