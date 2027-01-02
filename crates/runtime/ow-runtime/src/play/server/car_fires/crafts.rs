@@ -194,7 +194,7 @@ impl PlayServer {
         }
         unit.sunk_m = Some(0.0);
         if let Some(peer) = unit.rider {
-            self.thrown_off_craft(peer, index);
+            self.helm_put_out(peer, index);
         }
         self.all_put_out(id);
     }

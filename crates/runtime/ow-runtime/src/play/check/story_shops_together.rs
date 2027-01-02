@@ -62,6 +62,8 @@ const FIRST_THING: u8 = 3;
 
 /// Where the boat lies, in metres north of the start.
 const BOAT_NORTH_M: f64 = -240.0;
+/// How far the two go in it before it burns, in metres.
+const SAILS_M: f64 = 25.0;
 /// How long it burns until it has gone down at the longest, in seconds.
 const SINKS_WITHIN_S: f64 = 40.0;
 /// How far from the middle of a helicopter Ada stands when she gets in, in metres.
@@ -429,6 +431,14 @@ fn in_a_burning_boat(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
     two.doing("Ada taking the helm", ADA, 3.0, Boating)?;
     two.uses(BO, "Press E to ride with Ada")?;
     two.doing("Bo coming aboard", BO, 3.0, Passenger)?;
+    // Another is put out where this one was moored, so they go well away from there first.
+    let moored = two.at(ADA);
+    two.set(ADA, |input| input.forward = 1.0);
+    (two.table).until("the boat leaving its mooring", 30.0, |table| {
+        let own = table.seats[ADA].own(&table.frame);
+        own.is_some_and(|own| (own.0 - moored.0).hypot(own.1 - moored.1) > SAILS_M)
+    })?;
+    two.set(ADA, |input| input.forward = 0.0);
     two.table.server.world_mut().insert_resource(BurnCar::Craft);
     for seat in [ADA, BO] {
         two.until("the boat burning", seat, 10.0, |told| {
@@ -441,15 +451,11 @@ fn in_a_burning_boat(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
         two.run(0.5);
         left_s -= 0.5;
     }
-    two.run(5.0);
-    let now = [ADA, BO].map(|seat| {
-        let status = two.status(seat);
-        (status.activity, status.health)
-    });
-    expect(
-        world(&two) == 1 && now.iter().all(|it| it.0 == Swimming),
-        || format!("a boat burnt down under the two, who are {now:?}"),
-    )?;
+    expect(world(&two) == 1, || "the boat never went down".to_owned())?;
+    // Whoever falls into the sea goes under first.
+    for seat in [ADA, BO] {
+        two.doing("swimming where the boat was", seat, 20.0, Swimming)?;
+    }
     Ok(two.table.frames)
 }
 

@@ -385,6 +385,21 @@ impl PlayServer {
         }
     }
 
+    /// Has whoever steers a vessel that goes down in the water beside it, and not on its deck,
+    /// across from where its passengers come up.
+    pub(super) fn helm_put_out(&mut self, peer: PeerId, index: usize) {
+        let Some(unit) = self.crafts.get(index) else {
+            return;
+        };
+        let (place, heading_rad) = (unit.place, unit.craft.heading_rad());
+        self.thrown_off_craft(peer, index);
+        if let Some(player) = self.players.get_mut(&peer) {
+            let out = heading_vector(heading_rad - FRAC_PI_2) * OFF_ASIDE_M;
+            player.place = Geodetic::from_ecef(LocalFrame::at(place).to_world(out));
+            player.place.height_m = place.height_m;
+        }
+    }
+
     fn get_out_of(&mut self, peer: PeerId, vehicle: &Vehicle, context: &mut ServerContext<'_>) {
         let frame = LocalFrame::at(vehicle.place);
         let at = |offset: DVec3| {
