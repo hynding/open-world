@@ -189,12 +189,14 @@ impl PlayServer {
     }
 
     /// The record of damage as a save keeps it: what machines have taken from where it stood is
-    /// not kept elsewhere, and stands there again.
+    /// not kept elsewhere, and stands there again, as does what players have off the shelves of
+    /// shops and have not paid for.
     pub(in crate::play::server) fn damage_as_kept(&self) -> ow_destruction::DamageBook {
         let mut book = self.damage.book.clone();
         for one in &self.machines.taken {
             book.set(one.key.0, one.key.1, Condition::AS_BUILT);
         }
+        self.nobody_owes(&mut book);
         book
     }
 

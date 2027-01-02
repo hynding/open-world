@@ -244,7 +244,11 @@ impl PlayServer {
             let trees = tile.trees.iter().filter(|tree| nearby.has(tree.point));
             taken.trees.extend(trees.map(|tree| flat(&tree.point)));
         }
-        for unit in self.crafts.iter().filter(|unit| unit.rider.is_none()) {
+        for unit in &self.crafts {
+            // One in the air takes up nothing of the ground under it.
+            if unit.rider.is_some() && !unit.craft.is_on_ground() {
+                continue;
+            }
             let half_m = match unit.craft {
                 Craft::Plane { make, .. } => self.gear.plane_of(make).span_m / 2.0,
                 Craft::Helicopter { make, .. } => self.gear.helicopter_of(make).length_m / 2.0,

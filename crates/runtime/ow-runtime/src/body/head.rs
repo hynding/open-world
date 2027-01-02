@@ -2,6 +2,8 @@
 //! worn there. All of it stands on the neck, for somebody 1.8 m tall, in metres.
 
 use super::form::{Place, Ring, eased, push_form, push_form_of, shade, smooth};
+use super::hair::{push_other_hair, push_past_jaw};
+use super::headwear::{push_other_glasses, push_other_hat};
 use super::mesh::{WHITE, push_blob, push_blob_of};
 use crate::primitives::push_box;
 use ow_math::Vec3;
@@ -15,11 +17,11 @@ pub(super) const SKULL_M: Vec3 = Vec3::new(0.075, 0.105, 0.096);
 /// How much the hair stands out from the skull, and lies under the skin where
 /// the face is.
 pub(super) const HAIR_OUT: f32 = 1.09;
-const HAIR_UNDER: f32 = 0.9;
+pub(super) const HAIR_UNDER: f32 = 0.9;
 /// How much a helmet stands out from the skull.
 const HELMET_OUT: f32 = 1.3;
 /// How fine hair is made, and a head and what is worn close round it.
-const HAIR_FINE: (usize, usize) = (88, 24);
+pub(super) const HAIR_FINE: (usize, usize) = (88, 24);
 const TRESSES_FINE: (usize, usize) = (60, 5);
 const HEAD_SIDES: usize = 16;
 const HEAD_LAYERS: usize = 12;
@@ -34,8 +36,8 @@ const BROW: [f32; 4] = [0.3, 0.26, 0.24, 1.0];
 const LIPS: [f32; 4] = [0.8, 0.55, 0.52, 1.0];
 const IN_MOUTH: [f32; 4] = [0.09, 0.015, 0.015, 1.0];
 /// The glass and the frame of dark glasses, and the frame of clear ones.
-const SHADE: [f32; 4] = [0.012, 0.012, 0.016, 1.0];
-const RIM: [f32; 4] = [0.03, 0.025, 0.022, 1.0];
+pub(super) const SHADE: [f32; 4] = [0.012, 0.012, 0.016, 1.0];
+pub(super) const RIM: [f32; 4] = [0.03, 0.025, 0.022, 1.0];
 
 /// The skull and the jaw from the crown to the chin, as the rings of a tube: height, how far
 /// behind the neck, half the width and half the depth, in metres.
@@ -79,7 +81,7 @@ const FACE_FINE: (usize, usize) = (44, 4);
 /// How much closer together the corners are in the middle of the face, as a share.
 const FACE_CLOSER: f32 = 0.35;
 /// The eyes: how far out from the middle, and how high, in metres.
-const EYES_M: (f32, f32) = (0.031, 0.177);
+pub(super) const EYES_M: (f32, f32) = (0.031, 0.177);
 /// How big the ball of an eye is, from its middle, in metres.
 const EYE_M: f32 = 0.0128;
 /// How fine its lids are, and how bright their lashes are, as a share of the skin.
@@ -487,7 +489,8 @@ pub(super) fn push_beard(mesh: &mut MeshData, beard: Beard) {
     let under = HAIR_UNDER * 0.9;
     let out = match beard {
         Beard::Stubble => 1.022,
-        Beard::Moustache | Beard::Goatee => 1.055,
+        Beard::Moustache | Beard::Goatee | Beard::Handlebar => 1.055,
+        Beard::Sideburns => 1.05,
         _ => 1.075,
     };
     push_blob_of(mesh, HAIR_FINE, (jaw, size), WHITE, |way| {
@@ -502,9 +505,13 @@ pub(super) fn push_beard(mesh: &mut MeshData, beard: Beard) {
         let free = eased(1.3 - mouth * 1.6);
         let grows = match beard {
             Beard::Shaved => 0.0,
-            Beard::Moustache => eased(over_lip * 2.0 - 0.5),
+            Beard::Moustache | Beard::Handlebar => eased(over_lip * 2.0 - 0.5),
+            Beard::Sideburns => {
+                let before_ear = eased((way.x.abs() - 0.55) / 0.15) * eased((-0.05 - way.z) / 0.2);
+                before_ear * eased((way.y + 0.35) / 0.15) * eased((0.85 - way.y) / 0.2)
+            }
             Beard::Goatee => eased((over_lip + on_chin + round) * 2.0 - 0.6) * free,
-            Beard::Stubble | Beard::Full => {
+            Beard::Stubble | Beard::Full | Beard::Long => {
                 (cheek * free).max(eased((over_lip + round) * 2.4 - 0.5) * free)
             }
         };
@@ -517,12 +524,13 @@ pub(super) fn push_beard(mesh: &mut MeshData, beard: Beard) {
             1.0 + 0.3 * strand((at - jaw).normalize_or(Vec3::Y))
         });
     }
+    push_past_jaw(mesh, beard);
 }
 
 /// How low hair grows by how far round the head it is from the brow, in radians, as the height
 /// from the middle of the skull from -1 to 1: over the forehead, ahead of the ear, round it and
 /// down to the nape.
-const HAIR_ENDS: [(f32, f32); 8] = [
+pub(super) const HAIR_ENDS: [(f32, f32); 8] = [
     (0.0, 0.5),
     (0.75, 0.52),
     (1.05, 0.3),
@@ -542,7 +550,7 @@ const RECEDED_ENDS: [(f32, f32); 7] = [
     (1.95, -0.12),
     (2.3, -0.62),
 ];
-const HANGING_ENDS: [(f32, f32); 5] = [
+pub(super) const HANGING_ENDS: [(f32, f32); 5] = [
     (0.0, 0.5),
     (0.7, 0.48),
     (0.95, 0.2),
@@ -568,14 +576,14 @@ fn hair_ends(way: Vec3, ends: &[(f32, f32)]) -> f32 {
 
 /// How a lock of hair lies that goes one way from the middle of the skull, from -1 to 1: they
 /// all run back and down from the crown.
-fn strand(way: Vec3) -> f32 {
+pub(super) fn strand(way: Vec3) -> f32 {
     let turned = way.x.atan2(way.z + 0.2);
     locks(turned, way.y * 2.1)
 }
 
 /// How hair lies so far round the head, in radians, and so far down it, from -1 to 1: thin
 /// strands in locks of different widths, of which no two are alike.
-fn locks(turned: f32, lies: f32) -> f32 {
+pub(super) fn locks(turned: f32, lies: f32) -> f32 {
     let drawn = (turned * 3.0 + 1.3 + lies * 0.4).sin() * 0.11
         + (turned * 5.0 - lies * 0.7).sin() * 0.06
         + (turned * 8.0 + 0.6).sin() * 0.03;
@@ -585,7 +593,7 @@ fn locks(turned: f32, lies: f32) -> f32 {
 }
 
 /// How a curl lies that goes one way from the middle of the skull, from -1 to 1.
-fn curl(way: Vec3) -> f32 {
+pub(super) fn curl(way: Vec3) -> f32 {
     let at = way * 15.0;
     (at.x + (at.y * 0.7).sin()).sin() * (at.y + (at.z * 0.8).sin()).sin()
         + (at.z * 1.1 + (at.x * 0.6).sin()).sin() * 0.6
@@ -594,7 +602,7 @@ fn curl(way: Vec3) -> f32 {
 /// Adds hair over the skull: down to where `ends` says, and as far out each way as `out`, as a
 /// share of the skull. `lies` says how far each place of it is up or down among the rest, from
 /// -1 to 1, and `light` how much brighter that makes it.
-fn push_shell(
+pub(super) fn push_shell(
     mesh: &mut MeshData,
     ends: &[(f32, f32)],
     out: impl Fn(Vec3) -> f32,
@@ -619,7 +627,7 @@ fn push_shell(
 
 /// Adds hair that hangs down behind, through rings from the top down, in waves so many metres
 /// deep.
-fn push_tresses(mesh: &mut MeshData, rings: &[Ring], waves_m: f32) {
+pub(super) fn push_tresses(mesh: &mut MeshData, rings: &[Ring], waves_m: f32) {
     push_form(mesh, TRESSES_FINE, rings, WHITE, |place: Place| {
         let turned = place.turned_rad();
         let lock = locks(turned, place.up_m * 8.0);
@@ -748,6 +756,7 @@ pub(super) fn push_hair(mesh: &mut MeshData, hair: Hair) {
                 1.0 + 0.3 * (way.y * 9.0 + way.x.atan2(way.z) * 2.0).sin()
             });
         }
+        other => push_other_hair(mesh, other),
     }
 }
 
@@ -830,6 +839,7 @@ pub(super) fn push_hat(mesh: &mut MeshData, hat: Hat) {
                 1.0 + 0.16 * (way.x.atan2(way.z) * 26.0).sin()
             });
         }
+        other => push_other_hat(mesh, other),
     }
 }
 
@@ -869,6 +879,7 @@ pub(super) fn push_glasses(mesh: &mut MeshData, glasses: Glasses) {
             push_box(mesh, bridge, Vec3::new(0.026, THICK_M, THICK_M), RIM);
             mesh.uvs.resize(mesh.positions.len(), [0.0, 0.0]);
         }
+        other => push_other_glasses(mesh, other),
     }
 }
 
