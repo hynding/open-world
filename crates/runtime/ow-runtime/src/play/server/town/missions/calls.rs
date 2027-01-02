@@ -15,7 +15,7 @@ use ow_port_net::PeerId;
 use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, VecDeque};
 
-/// How often a phone that rings buzzes, in seconds.
+/// How often a phone that rings does so, in seconds.
 const BUZZ_EVERY_S: f64 = 2.5;
 /// How long a player is on a mission the session was started for before they are rung up about
 /// it, in seconds.
@@ -31,7 +31,7 @@ struct Ring {
     mission: String,
     /// Which member of its cast rings.
     member: usize,
-    /// How long it goes on, and how long until it buzzes again, in seconds.
+    /// How long it goes on, and how long until it is heard again, in seconds.
     left_s: f64,
     buzz_s: f64,
 }
@@ -47,6 +47,8 @@ pub(super) struct Calls {
     rests_s: BTreeMap<String, f64>,
     /// What was written to them and has not been shown.
     written: VecDeque<String>,
+    /// Whether it was they who rang, the last time they spoke on the phone.
+    dialled: bool,
 }
 
 impl Calls {
@@ -76,6 +78,11 @@ impl Jobs {
     /// What came of the missions they have been through.
     pub(in crate::play::server) fn past(&self) -> &ow_scenario::Past {
         &self.past
+    }
+
+    /// Whether it was they who rang, the last time they spoke on the phone.
+    pub(in crate::play::server) fn has_dialled(&self) -> bool {
+        self.calls.dialled
     }
 }
 
@@ -254,7 +261,7 @@ impl PlayServer {
                 ring.buzz_s = BUZZ_EVERY_S;
                 let until_s = seconds + ring.left_s.min(BUZZ_EVERY_S + 0.5);
                 player.said = Some((format!("{name} is calling. Press N to answer."), until_s));
-                self.noise.make(NoiseKind::Buzz, here, 0.0);
+                self.noise.make(NoiseKind::PhoneRings, here, 0.0);
             }
         }
     }
@@ -278,6 +285,7 @@ impl PlayServer {
         }
         if let Some(player) = self.players.get_mut(&peer) {
             player.jobs.calls.ring = None;
+            player.jobs.calls.dialled = false;
             // Whoever hangs up is not rung again that moment.
             player
                 .jobs
@@ -306,6 +314,7 @@ impl PlayServer {
         if is_done {
             player.jobs.again.insert(id.clone());
         }
+        player.jobs.calls.dialled = true;
         let may = (self.players.get(&peer)).is_some_and(|it| self.may_take_on(peer, it, index));
         if may {
             self.asks(peer, index);

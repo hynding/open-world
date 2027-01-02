@@ -36,17 +36,20 @@ const LAMP_M: (f64, f64, f64) = (0.7, 0.3, 0.12);
 /// the dark one.
 const COVER_SCALE: f64 = 1.06;
 /// The radius of the lit ground under a lamp, as a share of its height.
-const POOL_SHARE: f64 = 1.5;
+const POOL_SHARE: f64 = 2.3;
 /// How far above the road's surface the lit ground is drawn, in metres.
 const POOL_LIFT_M: f64 = ROAD_LIFT_M + 0.05;
 /// How far into the ground a post is drawn, in metres, so that none floats
 /// where the ground falls away beside the road.
 const POST_SUNK_M: f64 = 0.6;
 /// How opaque the middle of the lit ground is, 0 to 1. Its edge is clear.
-const POOL_OPACITY: f32 = 0.55;
+const POOL_OPACITY: f32 = 0.16;
 /// The number of sides of a post and of a pool of light.
 const POST_SIDES: usize = 4;
-const POOL_SIDES: usize = 9;
+const POOL_SIDES: usize = 12;
+/// The rings of a pool, from its middle out: how far out each is, as a share of its radius, and
+/// how strong the light still is there, as a share of that in the middle.
+const POOL_RINGS: [(f64, f32); 4] = [(0.2, 0.8), (0.42, 0.38), (0.68, 0.12), (1.0, 0.0)];
 /// The share of street lights with a post that cars can be charged at. Several
 /// hundred in Los Angeles have one.
 const CHARGES_SHARE: f64 = 0.2;
@@ -595,7 +598,6 @@ fn add_pool(mesh: &mut BuiltMesh, light: &StreetLight, site: &Site) {
         up,
         shade(POOL_OPACITY),
     );
-    // Two rings, so that the light falls off quickly and then slowly.
     let mut ring_at = |share: f64, opacity: f32| -> [Option<u32>; POOL_SIDES] {
         std::array::from_fn(|index| {
             let angle = std::f64::consts::TAU * index as f64 / POOL_SIDES as f64;
@@ -610,14 +612,17 @@ fn add_pool(mesh: &mut BuiltMesh, light: &StreetLight, site: &Site) {
             )
         })
     };
-    let near = ring_at(0.45, POOL_OPACITY * 0.45);
-    let edge = ring_at(1.0, 0.0);
+    let rings = POOL_RINGS.map(|(share, left)| ring_at(share, POOL_OPACITY * left));
     let pick = |ring: &[Option<u32>; POOL_SIDES], i: usize| ring.get(i).copied().flatten();
     for index in 0..POOL_SIDES {
         let next = (index + 1) % POOL_SIDES;
-        mesh.join([middle, pick(&near, index), pick(&near, next)]);
-        mesh.join([pick(&near, index), pick(&edge, index), pick(&edge, next)]);
-        mesh.join([pick(&near, index), pick(&edge, next), pick(&near, next)]);
+        if let Some(near) = rings.first() {
+            mesh.join([middle, pick(near, index), pick(near, next)]);
+        }
+        for (near, edge) in rings.iter().zip(rings.iter().skip(1)) {
+            mesh.join([pick(near, index), pick(edge, index), pick(edge, next)]);
+            mesh.join([pick(near, index), pick(edge, next), pick(near, next)]);
+        }
     }
 }
 
@@ -753,7 +758,10 @@ pub(crate) mod tests {
         assert!(down.posts.triangle_count() < whole.posts.triangle_count());
         assert_eq!(down.lamps.triangle_count(), 4 * 12);
         assert_eq!(whole.lamps.triangle_count(), 5 * 12);
-        assert_eq!(whole.pools.triangle_count(), 5 * POOL_SIDES * 3);
+        assert_eq!(
+            whole.pools.triangle_count(),
+            5 * POOL_SIDES * (POOL_RINGS.len() * 2 - 1)
+        );
         for mesh in [&whole.posts, &whole.lamps, &whole.pools] {
             assert_eq!(mesh.positions.len(), mesh.colors.len());
             assert!(

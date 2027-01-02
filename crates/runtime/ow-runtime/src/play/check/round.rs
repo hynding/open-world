@@ -37,6 +37,8 @@ const HELD_BELOW_M: f64 = 0.1;
 const SETTLE_SECONDS: f64 = 20.0;
 /// How long the car is left in the road, in seconds.
 const PARKED_SECONDS: f64 = 120.0;
+/// The longest two drivers may stand nose to nose beside it, in seconds.
+const FACED_MOST_S: f64 = 15.0;
 /// How many cars must go round the parked car in that time.
 const PARKED_ROUNDED: u32 = 3;
 
@@ -242,12 +244,12 @@ fn parked(session: &mut Session) -> Result<(u32, u32), String> {
     let before = traffic(session);
     for _ in 0..(PARKED_SECONDS * super::RATE_HZ) as u32 {
         session.step()?;
-        if traffic(session).rounded >= before.rounded + PARKED_ROUNDED {
-            break;
-        }
     }
     let after = traffic(session);
     let (rounded, waited) = (after.rounded - before.rounded, after.waited - before.waited);
+    expect(after.longest_faced_s < FACED_MOST_S, || {
+        format!("two drivers stood nose to nose beside the parked car: {after:?}")
+    })?;
     expect(rounded >= PARKED_ROUNDED, || {
         format!(
             "only {rounded} cars went round the car left at {:.1} m north in {PARKED_SECONDS} s: {after:?}",

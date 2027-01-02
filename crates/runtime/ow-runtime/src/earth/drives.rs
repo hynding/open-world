@@ -161,7 +161,7 @@ fn within(at: Geodetic, reach_m: f64) -> GeoRect {
     .expanded(reach_m / MEAN_RADIUS_M / at.latitude_rad.cos().max(0.1))
 }
 
-fn linear([red, green, blue]: [u8; 3]) -> [f32; 4] {
+pub(super) fn linear([red, green, blue]: [u8; 3]) -> [f32; 4] {
     let channel = |value: u8| {
         let share = f32::from(value) / 255.0;
         if share <= 0.040_45 {

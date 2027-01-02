@@ -6,8 +6,8 @@ use ow_port_render::{
     BlockFormat, Bluffs, CameraDesc, EnvironmentDesc, Finish, Foam, Grain, InstanceDesc,
     InstanceHandle, LightDesc, LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc,
     MaterialHandle, MeshBones, MeshData, MeshHandle, Plume, ReadyMesh, Relief, RenderError,
-    RenderPort, Ripple, SeaDesc, Shallows, Shimmer, Slabs, Swell, TextureData, TextureFormat,
-    TextureHandle,
+    RenderPort, Ripple, Rooms, SeaDesc, Shallows, Shimmer, Slabs, Swell, TextureData,
+    TextureFormat, TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -562,6 +562,13 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             level: 0.8,
             moves_m: [20.0, 30.0],
             fades_m: [40.0, 60.0],
+            rooms: None,
+        };
+        let rooms = Rooms {
+            cells: [16.0, 24.0],
+            deep_m: 4.0,
+            fades_m: [30.0, 40.0],
+            varies: 0.4,
         };
         let depths = must(
             port.create_texture(TextureData {
@@ -604,6 +611,43 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             )),
             "relief that is gone before it fades",
         )?;
+        let with_rooms = |rooms: Rooms| {
+            let relief = Relief {
+                rooms: Some(rooms),
+                ..relief
+            };
+            deep(relief, true)
+        };
+        let windows = must(
+            port.create_material(with_rooms(rooms)),
+            "a material with rooms behind its windows",
+        )?;
+        must(port.destroy_material(windows), "destroy_material")?;
+        for (rooms, what) in [
+            (
+                Rooms {
+                    deep_m: 0.0,
+                    ..rooms
+                },
+                "rooms of no depth",
+            ),
+            (
+                Rooms {
+                    cells: [0.0, 24.0],
+                    ..rooms
+                },
+                "a picture without cells",
+            ),
+            (
+                Rooms {
+                    varies: 1.5,
+                    ..rooms
+                },
+                "more windows that differ than there are",
+            ),
+        ] {
+            ensure_err(port.create_material(with_rooms(rooms)), what)?;
+        }
         must(port.destroy_texture(depths), "destroy_texture")?;
         let swaying = |sway_m: f32| MaterialDesc {
             sway_m,

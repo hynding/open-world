@@ -15,7 +15,8 @@ bridge or a bad crash people walked on as before.
   it again after a while. The rules are `scene`.
 - An ambulance crew closes a small circle when who they help lies in a lane or beside one. It is
   opened when that person has been helped.
-- Each circle has its own radius and a number of its own. Hurt players are not asked to leave.
+- Each circle has its own radius and a number of its own. Hurt players are not asked to leave, nor is
+  whoever gives them first aid.
 
 ## Consequences
 

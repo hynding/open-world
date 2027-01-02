@@ -1,7 +1,7 @@
 //! A food truck: a tall van with a kitchen in it and a long window on its
 //! right side to sell through.
 
-use crate::car_mesh::push_face;
+use crate::car_mesh::{CAB_GLASS, push_face, push_pane};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
@@ -39,7 +39,6 @@ const WHEEL_M: (f32, f32) = (0.38, 0.24);
 /// How many lamps hang under the awning.
 pub(crate) const TRUCK_LAMPS: u8 = 7;
 
-const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
 const DARK: [f32; 4] = [0.05, 0.05, 0.055, 1.0];
 const STEEL: [f32; 4] = [0.42, 0.43, 0.45, 1.0];
 const LINING: [f32; 4] = [0.6, 0.6, 0.58, 1.0];
@@ -59,6 +58,7 @@ const SAUCES: [[f32; 4]; 3] = [
 pub(crate) fn push_food_truck(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     let first = mesh.positions.len();
     push_as_built(mesh, color);
+    push_windows(mesh);
     let grown = Vec3::new(size.x / TRUCK_M.x, size.y / TRUCK_M.y, size.z / TRUCK_M.z);
     for position in mesh.positions.iter_mut().skip(first) {
         position[0] *= grown.x;
@@ -77,6 +77,29 @@ pub(crate) fn truck_lamp(number: u8) -> Vec3 {
         lintel + AWNING_LIFT_M + AWNING_M.1 - HEM_M - 0.03,
         from + (to - from) * along,
     )
+}
+
+/// Adds its windows. Each is told by how far out, up and back from its front it reaches, in
+/// metres, and the way it faces.
+fn push_windows(mesh: &mut MeshData) {
+    let (half_w, long) = (TRUCK_M.x * 0.5, TRUCK_M.z);
+    let (wide, out, front) = (half_w * 0.88, half_w + 0.01, BONNET_M.0);
+    let along = (front + 0.16, front + 0.86);
+    let panes = [
+        (
+            (-wide, wide),
+            (1.5, 2.42),
+            (front - 0.02, front - 0.02),
+            Vec3::Z * -1.0,
+        ),
+        ((-out, -out), (1.5, 2.3), along, Vec3::X * -1.0),
+        ((out, out), (1.5, 2.3), along, Vec3::X),
+    ];
+    for (x, y, z, toward) in panes {
+        let from = Vec3::new(x.0, y.0, z.0 - long * 0.5);
+        let to = Vec3::new(x.1, y.1, z.1 - long * 0.5);
+        push_pane(mesh, ((from + to) * 0.5, to - from), toward, CAB_GLASS);
+    }
 }
 
 /// The truck at its own size with its wheels at a height of 0.
@@ -140,12 +163,6 @@ fn push_as_built(mesh: &mut MeshData, color: [f32; 4]) {
         (half_w, CLEAR_M + 0.14, half_l + 0.02),
         STEEL,
     );
-    // The windscreen.
-    part(
-        (-half_w * 0.88, 1.5, front - 0.02),
-        (half_w * 0.88, 2.42, front + 0.01),
-        GLASS,
-    );
     for side in [-1.0_f32, 1.0] {
         // A box on one side, by how far out it starts and ends.
         let mut beside = |x: (f32, f32), y: (f32, f32), z: (f32, f32), color: [f32; 4]| {
@@ -156,9 +173,7 @@ fn push_as_built(mesh: &mut MeshData, color: [f32; 4]) {
         beside((0.6, 0.88), (0.74, 0.98), lamp_z, LAMP);
         let tail_z = (half_l - 0.01, half_l + 0.02);
         beside((0.82, 0.98), (0.85, 1.2), tail_z, TAIL);
-        // The window of the cab and the mirror.
-        let cab_z = (front + 0.16, front + 0.86);
-        beside((half_w - 0.01, half_w + 0.01), (1.5, 2.3), cab_z, GLASS);
+        // The mirror.
         let mirror_z = (front + 0.02, front + 0.08);
         beside((half_w, half_w + 0.2), (1.6, 1.95), mirror_z, DARK);
         // A line of paint along the body.

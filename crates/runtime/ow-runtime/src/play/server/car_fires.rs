@@ -469,6 +469,7 @@ impl PlayServer {
         }
         let looks = tick.is_multiple_of(LOOK_EVERY_TICKS);
         self.sink_burnt_boats(dt, context);
+        self.warn_of_fire(tick);
         if looks {
             self.sea_puts_crafts_out();
         }

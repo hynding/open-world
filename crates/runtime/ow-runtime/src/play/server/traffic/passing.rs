@@ -134,7 +134,7 @@ impl Lane {
     /// Whether a driver at a place on the lane sees all of the road for so
     /// many metres ahead, and it goes on for as long.
     pub(super) fn is_in_sight(&self, along_m: f64, for_m: f64) -> bool {
-        if self.left_m(along_m) < for_m + BACK_BEFORE_M {
+        if self.left_m(along_m) < for_m + BACK_BEFORE_M.max(self.bends_before_m()) {
             return false;
         }
         let onward = if self.forward { 1.0 } else { -1.0 };

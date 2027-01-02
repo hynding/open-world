@@ -60,6 +60,8 @@ const GO_ON: &[NoiseKind] = &[
     NoiseKind::CoastSiren,
     NoiseKind::Leaks,
     NoiseKind::Washes,
+    NoiseKind::HullSinks,
+    NoiseKind::FireWarning,
 ];
 
 /// How much louder it is to put down a building than something small, in decibels, and how fast

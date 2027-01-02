@@ -2,7 +2,7 @@
 //! cable, and a fork behind that lifts one end of a car.
 
 use crate::apart::Marks;
-use crate::car_mesh::{GLASS, TAIL, push_line};
+use crate::car_mesh::{GLASS, TAIL, push_line, push_pane};
 use crate::primitives::{push_box, shade};
 use crate::van_mesh::{
     Body, DARK, PLATE, Plan, STEEL, push_fittings, push_rear_bumper, push_shell, push_wheels,
@@ -19,7 +19,8 @@ const BOXES: (f32, f32) = (0.52, 0.985);
 /// How high over the road the fork is held, in metres.
 const FORK_UP_M: f32 = 0.42;
 
-const TOW_TRUCK: Plan = Plan {
+/// How its cab is laid out.
+pub(crate) const TOW_TRUCK: Plan = Plan {
     levels: &[
         (0.15, 0.012, 0.88),
         (0.2, 0.0, 0.93),
@@ -134,7 +135,8 @@ pub(crate) fn push_tow_truck(
         DARK,
     );
     let window = Vec3::new(0.0, body.y(0.72), body.z(plan.back) + 0.004);
-    push_box(mesh, window, Vec3::new(w * 0.55, h * 0.2, 0.012), GLASS);
+    let pane = (window, Vec3::new(w * 0.55, h * 0.2, 0.012));
+    push_pane(mesh, pane, Vec3::Z, GLASS);
     let bumper = Vec3::new(0.0, body.y(0.24), body.z(1.0) - 0.04);
     push_rear_bumper(mesh, bumper, (w * 0.8, h * 0.05), marks);
     let plate = Vec3::new(w * 0.24, body.y(0.32), body.z(1.0) - 0.04);

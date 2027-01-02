@@ -30,6 +30,12 @@ use ow_session::{
 const WRITTEN_DOWN_BEYOND_M: f64 = 600.0;
 /// One that is written down is put out again for whoever comes within this of it, in metres.
 pub(super) const PUT_OUT_WITHIN_M: f64 = 450.0;
+/// So many cars that somebody drove and left may stand about, besides those by their homes.
+/// On a busy server nobody is ever far from all of them, and every car there keeps what is
+/// round it solid.
+const MOST_LEFT_ABOUT: usize = 64;
+/// A car is not towed away before the eyes of somebody nearer than this, in metres.
+const TOWED_UNSEEN_M: f64 = 110.0;
 /// How near the place for a new car one that is kept takes its place, in metres.
 const IN_ITS_PLACE_M: f64 = 8.0;
 /// How often it is looked which are, in ticks.
@@ -72,6 +78,29 @@ pub(super) fn attention_of(heat: f64, rules: &LawRules) -> Attention {
     let mut attention = Attention::default();
     let _ = attention.offend(heat, rules);
     attention
+}
+
+/// A car that somebody drove and left, and that others are about.
+struct LeftCar {
+    /// Its number among the cars.
+    index: usize,
+    /// When somebody last drove it, in seconds of the session.
+    used_s: f64,
+    /// Whether something lies in its boot.
+    holds_things: bool,
+    /// Whether nobody is near enough to see it go.
+    is_unseen: bool,
+}
+
+/// Which of the cars that were left the town tows away: where there are more than it puts up
+/// with, those left the longest, and those with something in the boot last.
+fn to_be_towed(mut left: Vec<LeftCar>) -> Vec<usize> {
+    let over = left.len().saturating_sub(MOST_LEFT_ABOUT);
+    left.retain(|car| car.is_unseen);
+    left.sort_by(|a, b| {
+        (a.holds_things.cmp(&b.holds_things)).then_with(|| a.used_s.total_cmp(&b.used_s))
+    });
+    left.into_iter().take(over).map(|car| car.index).collect()
 }
 
 impl PlayServer {
@@ -428,11 +457,12 @@ impl PlayServer {
         if watchers.is_empty() && self.config.lasting != Lasting::ForAll {
             return;
         }
-        let is_far = |place: Geodetic| {
+        let is_beyond = |place: Geodetic, metres: f64| {
             let at = place.to_ecef();
             let mut watchers = watchers.iter();
-            watchers.all(|watcher| watcher.distance(at) > WRITTEN_DOWN_BEYOND_M)
+            watchers.all(|watcher| watcher.distance(at) > metres)
         };
+        let is_far = |place: Geodetic| is_beyond(place, WRITTEN_DOWN_BEYOND_M);
         // The one somebody drove last can be sent for by phone, or they are to be back at
         // its wheel.
         let rejoin_s = self.lobby_rules.rejoin_seconds;
@@ -443,7 +473,7 @@ impl PlayServer {
             .filter(|parked| seconds - parked.left_s <= rejoin_s)
             .filter_map(|parked| parked.car)
             .collect();
-        let far: Vec<usize> = (0..self.cars.len())
+        let (far, about): (Vec<usize>, Vec<usize>) = (0..self.cars.len())
             .filter(|index| {
                 let unit = &self.cars[*index];
                 let mut players = self.players.values();
@@ -453,11 +483,22 @@ impl PlayServer {
                     && !unit.mending
                     && !self.yards.owns(unit.net_id)
                     && unit.charging.is_none()
-                    && is_far(unit.place)
                     && !waits_for.contains(index)
                     && !players.any(|player| player.phone.drove == Some(unit.net_id))
             })
-            .collect();
+            .partition(|index| is_far(self.cars[*index].place));
+        let left = about.into_iter().filter_map(|index| {
+            let unit = &self.cars[index];
+            (!self.is_by_a_home(unit.place.to_ecef())).then(|| LeftCar {
+                index,
+                used_s: unit.used_s.unwrap_or_default(),
+                holds_things: !unit.boot.everything().is_empty(),
+                is_unseen: is_beyond(unit.place, TOWED_UNSEEN_M),
+            })
+        });
+        for index in to_be_towed(left.collect()) {
+            self.send_off_car(index, context);
+        }
         for index in far {
             let car = self.saved_car(&self.cars[index]);
             self.send_off_car(index, context);
@@ -490,5 +531,37 @@ impl PlayServer {
         self.cars_due.drain(..over);
         let over = self.crafts_due.len().saturating_sub(MAX_KEPT_CRAFTS);
         self.crafts_due.drain(..over);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn left(count: usize) -> Vec<LeftCar> {
+        (0..count)
+            .map(|index| LeftCar {
+                index,
+                used_s: 1_000.0 - index as f64,
+                holds_things: false,
+                is_unseen: true,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn those_left_the_longest_are_towed_when_there_are_too_many() {
+        assert!(to_be_towed(left(MOST_LEFT_ABOUT)).is_empty());
+        let last = MOST_LEFT_ABOUT + 1;
+        assert_eq!(to_be_towed(left(last + 1)), [last, last - 1]);
+    }
+
+    #[test]
+    fn one_that_is_seen_stays_and_one_with_things_in_it_goes_last() {
+        let mut cars = left(MOST_LEFT_ABOUT + 2);
+        let last = cars.len() - 1;
+        cars[last].is_unseen = false;
+        cars[last - 1].holds_things = true;
+        assert_eq!(to_be_towed(cars), [last - 2, last - 3]);
     }
 }

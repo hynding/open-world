@@ -7,16 +7,16 @@
 //! everywhere they wait for a gap. Someone who has waited too long turns
 //! round where they stand.
 
-use super::super::traffic::{Dark, Stop};
+use super::super::traffic::{Dark, LightsNow, Stop};
 use super::super::turns::Turns;
 use super::Person;
 use ow_agents::{Crossing, Oncoming};
 use ow_geo::Geodetic;
 use ow_math::hypot;
-use ow_traffic::{Lamp, TrafficRules};
+use ow_traffic::Lamp;
 
-/// How long someone waits to cross before they turn back, in seconds: a
-/// little more than the lights take to come round.
+/// How long someone waits to cross before they turn back, in seconds; where there are lights
+/// they wait until these have come round.
 const PATIENCE_S: f64 = 60.0;
 /// The time left over someone wants when they reach the other side before
 /// the lights change, in seconds.
@@ -83,12 +83,10 @@ impl Default for CrossingWatch {
 
 /// What the streets are like for someone who wants to cross one.
 pub(super) struct Streets<'a> {
-    /// The rules the lights keep.
-    pub(super) rules: TrafficRules,
+    /// How the lights are run now.
+    pub(super) lights: LightsNow,
     /// Which lights are out.
     pub(super) dark: Dark,
-    /// The time, in seconds.
-    pub(super) seconds: f64,
     /// Every car on the road: where it is, the compass direction it goes
     /// in radians, and how fast in metres per second.
     pub(super) cars: &'a [(Geodetic, f64, f64)],
@@ -97,20 +95,28 @@ pub(super) struct Streets<'a> {
 }
 
 impl Streets<'_> {
-    /// How long the cars that come to `stop` still have red, in seconds,
-    /// if there are lights that work.
-    fn red_left_s(&self, stop: &Stop) -> Option<f64> {
-        if self.dark.is_at(stop) || self.rules.junctions <= 0.0 {
+    /// How long there is to walk across the road that ends at `stop`, in seconds, if there are
+    /// lights that work.
+    fn walk_left_s(&self, stop: &Stop) -> Option<f64> {
+        if self.dark.is_at(stop) || self.lights.rules.junctions <= 0.0 {
             return None;
         }
-        stop.red_left_s(&self.rules, self.seconds)
+        stop.walk_left_s(&self.lights)
+    }
+
+    /// How long somebody waits to cross there at the most, in seconds.
+    fn patience_s(&self, stop: Option<&Stop>) -> f64 {
+        match stop {
+            Some(stop) if stop.has_lights() => PATIENCE_S.max(self.lights.round_s()),
+            _ => PATIENCE_S,
+        }
     }
 
     /// Whether the cars that come to `stop` have a green light.
     fn is_green(&self, stop: &Stop) -> bool {
         !self.dark.is_at(stop)
-            && self.rules.junctions > 0.0
-            && stop.lamp(&self.rules, self.seconds) == Some(Lamp::Green)
+            && self.lights.rules.junctions > 0.0
+            && stop.lamp(&self.lights) == Some(Lamp::Green)
     }
 }
 
@@ -190,11 +196,11 @@ impl Person {
             let needed_s = crossing.length_m() / speed_m_s.max(0.1) + TO_SPARE_S;
             let has_time = stop
                 .as_ref()
-                .and_then(|stop| streets.red_left_s(stop))
+                .and_then(|stop| streets.walk_left_s(stop))
                 .is_none_or(|left_s| left_s >= needed_s);
             if running || (has_time && crossing.is_clear(speed_m_s, &cars)) {
                 crossing.walking = true;
-            } else if crossing.waited_s > PATIENCE_S {
+            } else if crossing.waited_s > streets.patience_s(stop.as_ref()) {
                 self.crossing = None;
                 watch.gave_up += 1;
                 return Crossed::GaveUp;
