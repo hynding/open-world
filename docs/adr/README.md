@@ -762,3 +762,7 @@ core crate, and any exception to the engineering standards.
 | [1910](1910-who-sits-beside-fares-like-who-drives.md) | Who sits beside fares like who drives |
 | [1920](1920-troubles-lawns-and-garages-are-heard.md) | Bridges, sewers, lawns, garages and burning cars have sounds of their own |
 | [1950](1950-what-is-drawn-in-beds-is-planted-by-the-plot.md) | What is drawn in beds is planted by the plot |
+| [2040](2040-a-clear-window-has-a-room-behind-it.md) | A clear window has a room behind it |
+| [2041](2041-light-at-doors-and-shops-is-laid-on.md) | Light at doors and shops is laid on |
+| [2042](2042-asphalt-knows-its-place-on-the-plan.md) | Asphalt knows its place on the plan |
+| [2043](2043-vans-trucks-and-buses-can-be-looked-into.md) | Vans, trucks and buses can be looked into |
