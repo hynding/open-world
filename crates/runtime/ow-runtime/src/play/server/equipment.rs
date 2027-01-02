@@ -11,9 +11,11 @@ use super::craft::GRIP_HEIGHT_M;
 use super::damage::{PaneKey, StandingKey};
 use super::heard_of;
 use super::offered::Sight;
+use super::shot_holes::{Holed, ShotHoles};
 use super::town::goods::{Blow, Owed, Which};
 use super::town::{Arrival, GOODS, ICE_CREAM_M, ORDER, PARCEL, Target, ice_cream_color};
 use super::{CAR_REACH_M, PlayServer, Player, sea_map, terrain_at};
+use crate::carried::facing_out;
 use crate::{ServerContext, spawn_replicated};
 use ow_destruction::Material;
 use ow_entity::{Entity, World};
@@ -112,6 +114,8 @@ pub struct EquipmentWatch {
     pub painted: u32,
     /// How many marks of paint are on things now.
     pub marks: usize,
+    /// How many holes there are in what was shot through now.
+    pub holes: usize,
     /// How many people nets have caught.
     pub netted: u32,
     /// How many people pepper spray has stopped.
@@ -249,6 +253,7 @@ pub(super) struct Equipment {
     lying: Vec<Lying>,
     /// Marks of paint, oldest first, and when each comes off.
     marks: Vec<(Entity, f64)>,
+    pub(super) holes: ShotHoles,
     painted: Vec<Painted>,
     wrapped: Vec<Wrapped>,
 }
@@ -303,19 +308,6 @@ fn lies_at(place: Geodetic, (heading_rad, tilt_rad): (f64, f64), look: &Look) ->
     level.with_rotation(level.rotation * Quat::from_rotation_z(tilt_rad as f32))
 }
 
-/// The turn that takes up to `out`, a unit direction.
-fn facing_out(out: Vec3) -> Quat {
-    let axis = Vec3::Y.cross(out);
-    if axis.length() < 1e-4 {
-        // Straight up or straight down: a mark looks the same either way.
-        return Quat::IDENTITY;
-    }
-    Quat::from_axis_angle(
-        axis.normalize_or(Vec3::X),
-        Vec3::Y.dot(out).clamp(-1.0, 1.0).acos(),
-    )
-}
-
 /// How something is turned that flies point first, ahead being -Z, along a velocity in a local
 /// frame.
 fn points_along(way: DVec3) -> Quat {
@@ -335,6 +327,7 @@ impl Equipment {
             flying: Vec::new(),
             lying: Vec::new(),
             marks: Vec::new(),
+            holes: ShotHoles::default(),
             painted: Vec::new(),
             wrapped: Vec::new(),
         }
@@ -869,7 +862,7 @@ impl PlayServer {
                         return false;
                     }
                     if let Some(body) = body
-                        && self.shot_passes(flying, (at, going), body, context)
+                        && self.shot_passes(flying, (at, going, normal), body, context)
                     {
                         return true;
                     }
@@ -930,11 +923,11 @@ impl PlayServer {
     }
 
     /// Has something go through what it has met at `at`, in its frame, at the velocity `going`,
-    /// if that is thin and it is hard and fast enough. Returns whether it is on the far side.
+    /// where `normal` points out of it, if that is thin and it is hard and fast enough. Returns whether it is on the far side.
     fn shot_passes(
         &mut self,
         flying: &mut Flying,
-        (at, going): (DVec3, DVec3),
+        (at, going, normal): (DVec3, DVec3, DVec3),
         body: BodyId,
         context: &mut ServerContext<'_>,
     ) -> bool {
@@ -946,7 +939,8 @@ impl PlayServer {
         let here = flying.frame.to_world(at);
         let way_out = flying.frame.direction_to_world(way);
         let place = Geodetic::from_ecef(here);
-        let (reaches_m, most_m, is_vehicle) = match self.damage.thin_panel(body) {
+        let panel = self.damage.thin_panel(body);
+        let (reaches_m, most_m, is_vehicle) = match panel {
             Some(_) => (PANEL_REACHES_M, PANEL_MOST_M, false),
             None if self.is_side_of_vehicle(place) => (VEHICLE_REACHES_M, VEHICLE_MOST_M, true),
             None => return false,
@@ -955,16 +949,16 @@ impl PlayServer {
         let physics = context.ports.physics.as_ref();
         let back = (-way_out).as_vec3();
         let far = physics.raycast(here + way_out * reaches_m, back, reaches_m, None);
-        let Some(thick_m) = far
+        let Some((thick_m, out_of)) = far
             .filter(|hit| hit.body == body)
-            .map(|hit| reaches_m - hit.distance_m)
-            .filter(|thick_m| (0.0..=most_m).contains(thick_m))
+            .map(|hit| (reaches_m - hit.distance_m, hit.normal))
+            .filter(|(thick_m, _)| (0.0..=most_m).contains(thick_m))
         else {
             return false;
         };
-        let (thin, material) = match self.damage.thin_panel(body) {
-            Some(Material::Plant) => (Thin::Leaves(thick_m), Material::Plant),
-            Some(material) => (Thin::Boards(BOARDS_M), material),
+        let (thin, material) = match panel {
+            Some((_, Material::Plant)) => (Thin::Leaves(thick_m), Material::Plant),
+            Some((_, material)) => (Thin::Boards(BOARDS_M), material),
             // In at one side and out at the other.
             None => (Thin::Steel(DOOR_STEEL_M * 2.0), Material::Steel),
         };
@@ -976,6 +970,29 @@ impl PlayServer {
         flying.shot.velocity = way * left_m_s;
         flying.shot.position = at + way * (thick_m + flying.radius_m + CLEAR_M);
         self.equipment.watch.went_through += 1;
+        let of = match panel {
+            // Leaves close behind it.
+            Some((_, Material::Plant)) => None,
+            Some((key, _)) => Some(Holed::Panel(key)),
+            None => self
+                .drawn_as(body)
+                .and_then(|entity| context.world.get::<NetId>(entity).copied())
+                .map(|net_id| Holed::Vehicle(body, net_id)),
+        };
+        if let Some(of) = of {
+            let into = flying.frame.direction_to_world(normal).as_vec3();
+            let sides = [(here, into), (here + way_out * thick_m, out_of)];
+            let until_s = context.clock.simulated_seconds() + self.equipment.rules.holes_s.max(0.0);
+            let physics = context.ports.physics.as_ref();
+            let holes = &mut self.equipment.holes;
+            holes.pierce(
+                of,
+                sides,
+                (flying.radius_m, until_s),
+                physics,
+                context.world,
+            );
+        }
         let lost_j = 0.5 * flying.mass_kg * (speed_m_s * speed_m_s - left_m_s * left_m_s);
         self.noise
             .make(NoiseKind::Struck(Material::Wood, material), here, lost_j);
@@ -989,6 +1006,15 @@ impl PlayServer {
             format!("something fired goes through {what}, {speed_m_s:.0} to {left_m_s:.0} m/s");
         context.ports.telemetry.log(Severity::Info, "play", &line);
         true
+    }
+
+    /// What the vehicle with a body is drawn as.
+    fn drawn_as(&self, body: BodyId) -> Option<Entity> {
+        let ours = self.cars.iter().find(|unit| unit.body == body);
+        let crafts = || self.crafts.iter().find(|unit| unit.solid == Some(body));
+        ours.map(|unit| unit.entity)
+            .or_else(|| self.traffic.drawn_as(body))
+            .or_else(|| crafts().map(|unit| unit.entity))
     }
 
     /// Whether a place is at the side of a car, whoever drives it.
@@ -1252,9 +1278,13 @@ impl PlayServer {
             now < painted.until_s || !Self::wash(painted.entity, painted.was, world)
         });
         self.show_carried(dt, world);
+        let physics = context.ports.physics.as_ref();
+        let holes = &mut self.equipment.holes;
+        holes.step(now, &self.damage, physics, world);
 
         let equipment = &mut self.equipment;
         equipment.watch.marks = equipment.marks.len();
+        equipment.watch.holes = equipment.holes.count();
         equipment.watch.flying = equipment.flying.len();
         equipment.watch.shown = equipment.shown.values().map(Vec::len).sum();
         equipment.watch.lying = equipment.lying.iter().map(|lying| lying.place).collect();

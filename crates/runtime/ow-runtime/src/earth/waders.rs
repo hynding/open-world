@@ -70,16 +70,17 @@ const SANDERLING: Coat = Coat {
     legs_m: 0.0,
     neck_m: 0.0,
     upright_rad: 0.0,
+    wings: 1.0,
 };
 
 /// A flock on its stretch of shore.
 #[derive(Debug, Clone, Copy, PartialEq)]
-struct Flock {
-    seed: u64,
+pub(super) struct Flock {
+    pub(super) seed: u64,
     /// The edge of the water in the middle of the stretch, in Earth-centred metres.
-    at: DVec3,
+    pub(super) at: DVec3,
     /// The compass direction to the sea, in radians.
-    to_sea_rad: f64,
+    pub(super) to_sea_rad: f64,
     /// How steep the sand is there, in metres up for each metre along.
     slope: f64,
 }
@@ -98,27 +99,59 @@ pub(crate) struct Waders {
     count: usize,
 }
 
+/// How the birds of one kind are spread along the shore.
+#[derive(Debug)]
+pub(super) struct Spread {
+    /// Mixed into the number of a square, so that each kind draws lots of its own.
+    pub(super) salt: u64,
+    /// The side of the squares that have at most one flock each, in metres, and the share of
+    /// those at the water that have one.
+    pub(super) square_m: f64,
+    pub(super) share: f64,
+    /// In how many steps a side a square is looked over for the edge of the water.
+    pub(super) steps: u32,
+    /// How far to each side they roam, and how uneven the shore may be there, in metres.
+    pub(super) roams_m: f64,
+    pub(super) even_within_m: f64,
+    /// How far from the eye they are drawn, in metres, and the most flocks at one time.
+    pub(super) within_m: f64,
+    pub(super) most: usize,
+}
+
+const SANDERLINGS: Spread = Spread {
+    salt: SALT,
+    square_m: SQUARE_M,
+    share: SHARE,
+    steps: STEPS,
+    roams_m: SANDERLINGS_ROAM_M,
+    even_within_m: EVEN_WITHIN_M,
+    within_m: SEEN_WITHIN_M,
+    most: FLOCKS_MOST,
+};
+
 /// The flock of a square, if it has one, with the still sea `level_m` high.
 fn flock_in(
+    spread: &Spread,
     (row, column): (i64, i64),
     narrow: f64,
     level_m: f64,
     ground_m: GroundM<'_>,
 ) -> Option<Flock> {
-    let mut rng = square_rng(row, column, SALT);
-    if rng.next_f64() >= SHARE {
+    let mut rng = square_rng(row, column, spread.salt);
+    if rng.next_f64() >= spread.share {
         return None;
     }
+    let (square_m, steps) = (spread.square_m, spread.steps);
     let seed = rng.next_u64();
     let rad = |metres: f64| metres / MEAN_RADIUS_M;
     let edge_m = level_m + EDGE_OVER_SEA_M;
     let over_m = |latitude: f64, longitude: f64| Some(ground_m(latitude, longitude)? - edge_m);
-    let share = |step: u32| (f64::from(step) + 0.5) / f64::from(STEPS);
+    let share = |step: u32| (f64::from(step) + 0.5) / f64::from(steps);
     let mut place = None::<(f64, f64, f64)>;
-    for step in 0..STEPS * STEPS {
-        let (north, east) = (share(step / STEPS), share(step % STEPS));
-        let latitude = rad((row as f64 + north) * SQUARE_M);
-        let longitude = rad((column as f64 + east) * SQUARE_M) / narrow;
+    for step in 0..steps * steps {
+        let (north, east) = (share(step / steps), share(step % steps));
+        let latitude = rad((row as f64 + north) * square_m);
+        let longitude = rad((column as f64 + east) * square_m) / narrow;
         let off_m = over_m(latitude, longitude)?.abs();
         if off_m < NEAR_EDGE_M && place.is_none_or(|(least_m, ..)| off_m < least_m) {
             place = Some((off_m, latitude, longitude));
@@ -147,12 +180,12 @@ fn flock_in(
     }
     // The shore goes on much the same to both sides.
     let (sin, cos) = to_sea_rad.sin_cos();
-    for along_m in [-SANDERLINGS_ROAM_M, SANDERLINGS_ROAM_M] {
+    for along_m in [-spread.roams_m, spread.roams_m] {
         let beside_m = over_m(
             latitude + rad(sin * along_m),
             longitude - rad(cos * along_m) / narrow,
         )?;
-        if beside_m.abs() > EVEN_WITHIN_M {
+        if beside_m.abs() > spread.even_within_m {
             return None;
         }
     }
@@ -162,6 +195,38 @@ fn flock_in(
         to_sea_rad,
         slope,
     })
+}
+
+/// The flocks of a kind round `eye`, the nearest first, with the still sea `level_m` high.
+pub(super) fn flocks_near(
+    spread: &Spread,
+    eye: DVec3,
+    level_m: f64,
+    ground_m: GroundM<'_>,
+) -> Vec<Flock> {
+    let over = Geodetic::from_ecef(eye);
+    if over.height_m - level_m > spread.within_m {
+        return Vec::new();
+    }
+    // The same squares for everyone near: the grid narrows by whole tenths of a degree.
+    let per_square = |rad: f64| (rad * MEAN_RADIUS_M / spread.square_m).floor() as i64;
+    let band = (over.latitude_rad.to_degrees() * 10.0).round() / 10.0;
+    let narrow = band.to_radians().cos().max(0.01);
+    let reach = (spread.within_m / spread.square_m).ceil() as i64;
+    let (row, column) = (
+        per_square(over.latitude_rad),
+        per_square(over.longitude_rad * narrow),
+    );
+    let squares = (-reach..=reach)
+        .flat_map(|rows| (-reach..=reach).map(move |columns| (row + rows, column + columns)));
+    let mut flocks: Vec<(f64, Flock)> = squares
+        .filter_map(|square| flock_in(spread, square, narrow, level_m, ground_m))
+        .map(|flock| (flock.at.distance(eye), flock))
+        .filter(|(away_m, _)| *away_m < spread.within_m)
+        .collect();
+    flocks.sort_by(|a, b| a.0.total_cmp(&b.0));
+    flocks.truncate(spread.most);
+    flocks.into_iter().map(|(_, flock)| flock).collect()
 }
 
 impl Waders {
@@ -180,30 +245,7 @@ impl Waders {
             return;
         }
         self.looked = Some((eye, seconds));
-        self.flocks.clear();
-        let over = Geodetic::from_ecef(eye);
-        if over.height_m - level_m > SEEN_WITHIN_M {
-            return;
-        }
-        // The same squares for everyone near: the grid narrows by whole tenths of a degree.
-        let per_square = |rad: f64| (rad * MEAN_RADIUS_M / SQUARE_M).floor() as i64;
-        let band = (over.latitude_rad.to_degrees() * 10.0).round() / 10.0;
-        let narrow = band.to_radians().cos().max(0.01);
-        let reach = (SEEN_WITHIN_M / SQUARE_M).ceil() as i64;
-        let (row, column) = (
-            per_square(over.latitude_rad),
-            per_square(over.longitude_rad * narrow),
-        );
-        let squares = (-reach..=reach)
-            .flat_map(|rows| (-reach..=reach).map(move |columns| (row + rows, column + columns)));
-        let mut flocks: Vec<(f64, Flock)> = squares
-            .filter_map(|square| flock_in(square, narrow, level_m, ground_m))
-            .map(|flock| (flock.at.distance(eye), flock))
-            .filter(|(away_m, _)| *away_m < SEEN_WITHIN_M)
-            .collect();
-        flocks.sort_by(|a, b| a.0.total_cmp(&b.0));
-        flocks.truncate(FLOCKS_MOST);
-        self.flocks = flocks.into_iter().map(|(_, flock)| flock).collect();
+        self.flocks = flocks_near(&SANDERLINGS, eye, level_m, ground_m);
     }
 
     /// Has the flocks fly up that someone comes at: `who` is where everyone near is.

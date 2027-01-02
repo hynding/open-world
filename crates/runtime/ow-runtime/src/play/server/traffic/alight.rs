@@ -4,10 +4,18 @@
 use super::{Ride, Traffic};
 use crate::play::server::car_fires::{Hull, charred};
 use ow_destruction::Flaming;
-use ow_entity::World;
+use ow_entity::{Entity, World};
+use ow_port_physics::BodyId;
 use ow_session::Appearance;
 
 impl Traffic {
+    /// What the vehicle with a body is drawn as.
+    pub(in crate::play::server) fn drawn_as(&self, body: BodyId) -> Option<Entity> {
+        let mut cars = self.cars.iter();
+        cars.find(|car| car.body == Some(body))
+            .map(|car| car.entity)
+    }
+
     /// Where the vehicles are that have something to burn, each with its number: no bicycles.
     pub(in crate::play::server) fn hulls(&self) -> impl Iterator<Item = (u64, Hull)> + '_ {
         self.cars

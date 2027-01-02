@@ -4,8 +4,10 @@ use super::craft::{Craft, CraftUnit};
 use super::{CarUnit, PlayServer};
 use crate::ServerContext;
 use crate::paving::{Flat, is_by_a_wall, is_road_at};
+use crate::play::server::weather::wind_of;
 use ow_built::{BuiltTile, Nearby};
-use ow_geo::Geodetic;
+use ow_geo::{Geodetic, LocalFrame};
+use ow_math::Vec3;
 use ow_terrain::Ground;
 
 /// How often it is looked what a car stands on, in ticks.
@@ -73,6 +75,13 @@ impl PlayServer {
                 if is_mud { 1.0 } else { weather.wetness },
                 self.gear.grip_in(&weather),
             );
+            unit.car.wind_m_s = if unit.driver.is_some() {
+                let wind = wind_of(&weather, unit.car.rules.height_m * 0.5);
+                let frame = LocalFrame::at(unit.place);
+                frame.direction_to_world(wind).as_vec3()
+            } else {
+                Vec3::ZERO
+            };
         }
     }
 

@@ -10,6 +10,7 @@
 //! against how fast the shadow did, and the shadow is put right.
 
 use crate::play::server::laws::car_in_world;
+use crate::play::server::weather::wind_of;
 use ow_math::{DVec3, Quat, Vec3};
 use ow_nature::NatureRules;
 use ow_rules::{RuleError, RuleSet};
@@ -212,6 +213,8 @@ impl CarLead {
         self.car.footing =
             self.ground
                 .footing(ground, weather.wetness, weather.grip() * self.nature.grip);
+        let middle_m = self.car.rules.height_m * 0.5;
+        self.car.wind_m_s = wind_of(weather, middle_m).as_vec3();
     }
 
     /// Notes controls as they are sent. `seconds` is how long they stand

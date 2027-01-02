@@ -4,6 +4,7 @@
 //! As with the pigeons nothing here needs a server: where each bird is follows from its number
 //! and the clock.
 
+use crate::Outdoors;
 use ow_math::{SeededRng, smoothstep};
 use std::f64::consts::TAU;
 
@@ -39,6 +40,12 @@ const BEATS_HZ: f64 = 2.9;
 const HANGS_HZ: f64 = 5.5;
 const BEAT_RAD: f64 = 0.55;
 
+/// How high the sun stands at the least for them to see fish, in radians, the heaviest rain they
+/// bear, in millimetres an hour, and the strongest wind, in metres per second.
+const SUN_LEAST_RAD: f64 = 0.03;
+const RAIN_MOST_MM_H: f64 = 4.0;
+const WIND_MOST_M_S: f64 = 15.0;
+
 /// How a tern is at a moment.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tern {
@@ -56,6 +63,11 @@ pub struct Tern {
     /// Where it went into the water, along the shore and out, in metres, and how far the splash
     /// of that has come, 0 to 1, while there is one.
     pub splash: Option<((f64, f64), f64)>,
+}
+
+/// Whether they fish on a day like this: by light, and not in heavy rain or a gale.
+pub fn terns_are_out(day: &Outdoors) -> bool {
+    day.sun_rad > SUN_LEAST_RAD && day.rain_mm_h < RAIN_MOST_MM_H && day.wind_m_s < WIND_MOST_M_S
 }
 
 /// How many the band with a seed has on a day of the year.

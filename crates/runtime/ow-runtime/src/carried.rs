@@ -88,7 +88,21 @@ fn on_figure(
         CarriedAt::Head => (hat(h), Quat::IDENTITY),
         CarriedAt::Legs => (Vec3::new(0.0, h * 0.26, 0.0), Quat::IDENTITY),
         CarriedAt::Around => (Vec3::new(0.0, h * 0.5, 0.0), Quat::IDENTITY),
+        CarriedAt::Hull(_) => return None,
     })
+}
+
+/// The turn that takes up to `out`, a unit direction.
+pub(crate) fn facing_out(out: Vec3) -> Quat {
+    let axis = Vec3::Y.cross(out);
+    if axis.length() < 1e-4 {
+        // Straight up or straight down: a mark looks the same either way.
+        return Quat::IDENTITY;
+    }
+    Quat::from_axis_angle(
+        axis.normalize_or(Vec3::X),
+        Vec3::Y.dot(out).clamp(-1.0, 1.0).acos(),
+    )
 }
 
 /// Where to draw a thing that `by` has, at its real size: on their figure as
@@ -113,6 +127,14 @@ pub(crate) fn placed_on(
     else {
         return None;
     };
+    if let CarriedAt::Hull(place) = at {
+        let held = holder.transform;
+        return Some(Transform {
+            translation: held.translation + held.rotation.rotate(place.at_m()).as_dvec3(),
+            rotation: held.rotation * facing_out(place.out()),
+            scale: thing,
+        });
+    }
     let (offset, turned) = on_figure(*kind, *size, at, (thing, hangs))?;
     let offset = offset - Vec3::new(0.0, *ground_drop, 0.0);
     let rotation = holder.transform.rotation;

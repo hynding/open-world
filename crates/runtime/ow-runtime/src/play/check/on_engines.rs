@@ -341,6 +341,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn the_police_take_somebody_in_handcuffs_away() {
+            let report = check_custody(|| $engine).unwrap();
+            assert!(report.on_foot_s > 1.0, "{report:?}");
+        }
+
+        #[test]
         fn a_rider_pedals_sprints_tires_and_coasts() {
             let report = check_cycle($engine).unwrap();
             assert!(report.sprint_m_s > report.ease_m_s * 1.4, "{report:?}");

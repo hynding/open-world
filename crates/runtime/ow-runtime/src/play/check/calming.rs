@@ -17,7 +17,7 @@ use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
 
 /// What is offered beside an angry person: what comes before their name and what after it.
-const TALKS_DOWN: (&str, &str) = ("Press E to talk ", " down");
+pub(super) const TALKS_DOWN: (&str, &str) = ("Press E to talk ", " down");
 /// How long is waited for what is offered or comes about, in seconds.
 const WAITS_S: f64 = 60.0;
 /// From how near somebody is sprayed, in metres.
@@ -43,7 +43,7 @@ pub struct CalmReport {
 }
 
 /// Waits until the player is offered something, and takes the offer.
-fn takes(session: &mut Session, offer: (&str, &str)) -> Result<String, String> {
+pub(super) fn takes(session: &mut Session, offer: (&str, &str)) -> Result<String, String> {
     for _ in 0..(WAITS_S * RATE_HZ) as u32 {
         if session.step()?.is_some()
             && session.status().prompt.contains(offer.0)
@@ -151,6 +151,9 @@ fn shots_go_through(physics: Box<dyn PhysicsPort>, save: SaveGame) -> Result<(u3
     expect(went[0] >= 2 && went[1] == 0, || {
         format!("so many shots of a bow and a slingshot went through: {went:?}")
     })?;
+    // Each left a hole where it went in and one where it came out.
+    let holes = resource::<EquipmentWatch>(&session).holes;
+    expect(holes >= 4, || format!("{holes} holes are seen"))?;
     Ok((went[0], went[1]))
 }
 

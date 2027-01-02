@@ -42,6 +42,7 @@ const CROW: Coat = Coat {
     legs_m: 0.0,
     neck_m: 0.0,
     upright_rad: 0.0,
+    wings: 1.0,
 };
 
 /// The birds on their way home.

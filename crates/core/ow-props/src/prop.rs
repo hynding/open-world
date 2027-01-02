@@ -4783,6 +4783,8 @@ props! {
     BagOnItsLegs "bag-on-its-legs" (0.558, 1.35, 0.866) golf_things::bag_on_its_legs;
     /// A hole of small golf with a windmill.
     SmallWindmillHole "small-windmill-hole" (1.5, 2.04, 4.0) golf_things::small_windmill_hole;
+    /// A hole that something fast has made in a board or a door, with its rim torn up.
+    ShotHole "shot-hole" (0.05, 0.007, 0.05) tools::shot_hole;
 }
 
 impl Prop {

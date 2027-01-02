@@ -25,6 +25,8 @@ const CUFFS_REACH_M: f64 = 1.8;
 const LEVEL_M: f64 = 2.5;
 /// How much longer the handcuffs hold at the least while the police are on their way, in seconds.
 const WAITS_ON_S: f64 = 3.0;
+/// Who is slower than this stands and waits for an officer, in metres per second.
+const STANDS_BELOW_M_S: f32 = 0.5;
 /// How long a player is told what came of it, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
 /// Mixed into the numbers drawn for who listens.
@@ -143,9 +145,6 @@ impl PlayServer {
         if let Some((_, id)) = nearest {
             return Some(Offer::TalkDown(id));
         }
-        if let Some(index) = self.officer_to_talk_to(peer, player.place, rules.officer_reach_m) {
-            return Some(Offer::Officer(index));
-        }
         // Nobody is taken out of the hands of an officer.
         let wears =
             |id: u64| calming.cuffed.iter().any(|one| one.id == id) && !calming.custody.leads(id);
@@ -154,6 +153,40 @@ impl PlayServer {
             .iter()
             .find(|person| wears(person.id) && near(person.place, CUFFS_REACH_M).is_some())
             .map(|person| Offer::TakeOff(person.id))
+    }
+
+    /// The officer a player may talk to who stands still and lets them come. Whoever runs means
+    /// to get away, and a door or a car at hand comes first.
+    fn officer_offer(&self, peer: PeerId, player: &Player) -> Option<Offer> {
+        let rules = &self.calming.rules;
+        let may = rules.enabled >= 0.5
+            && player.holds.is_none()
+            && player.speed_m_s.abs() < STANDS_BELOW_M_S
+            && Self::has_hands_free(player);
+        may.then(|| self.officer_to_talk_to(peer, player.place, rules.officer_reach_m))
+            .flatten()
+            .map(Offer::Officer)
+    }
+
+    /// What a player is told who could talk to an officer.
+    pub(in crate::play::server) fn officer_prompt(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Option<String> {
+        self.officer_offer(peer, player)
+            .map(|_| "Press E to talk to the officer".to_owned())
+    }
+
+    /// The use control about an officer. Returns whether the press was used up.
+    pub(in crate::play::server) fn use_officer(
+        &mut self,
+        peer: PeerId,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let player = self.players.get(&peer);
+        let offer = player.and_then(|player| self.officer_offer(peer, player));
+        offer.is_some_and(|offer| self.takes_offer(peer, offer, context))
     }
 
     fn name_of_person(&self, id: u64) -> String {
@@ -193,12 +226,16 @@ impl PlayServer {
             .players
             .get(&peer)
             .and_then(|player| self.calm_offer(peer, player, seconds));
+        offer.is_some_and(|offer| self.takes_offer(peer, offer, context))
+    }
+
+    fn takes_offer(&mut self, peer: PeerId, offer: Offer, context: &mut ServerContext<'_>) -> bool {
+        let seconds = context.clock.simulated_seconds();
         let said = match offer {
-            None => return false,
-            Some(Offer::Cuff(id)) => self.puts_cuffs_on(peer, id, context),
-            Some(Offer::TalkDown(id)) => self.talks_down(peer, id, seconds),
-            Some(Offer::Officer(index)) => self.talks_to_officer(peer, index, context),
-            Some(Offer::TakeOff(id)) => self.takes_cuffs_off(peer, id),
+            Offer::Cuff(id) => self.puts_cuffs_on(peer, id, context),
+            Offer::TalkDown(id) => self.talks_down(peer, id, seconds),
+            Offer::Officer(index) => self.talks_to_officer(peer, index, context),
+            Offer::TakeOff(id) => self.takes_cuffs_off(peer, id),
         };
         let line = format!("a player is told: {said}");
         context.ports.telemetry.log(Severity::Info, "play", &line);

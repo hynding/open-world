@@ -100,14 +100,23 @@ fn passes(from: DVec3, to: DVec3, at: DVec3, reach_m: f64) -> Option<f64> {
 
 impl Damage {
     /// What a length of fence or hedge is made of whose body this is, if it is one that
-    /// something fast can go through.
-    pub(in crate::play::server) fn thin_panel(&self, body: BodyId) -> Option<Material> {
-        let mut trunks = self.trunks.values();
-        let Top::Panel(side) = trunks.find(|trunk| trunk.body == Some(body))?.top else {
+    /// something fast can go through, and which one it is.
+    pub(in crate::play::server) fn thin_panel(
+        &self,
+        body: BodyId,
+    ) -> Option<(StandingKey, Material)> {
+        let mut trunks = self.trunks.iter();
+        let (key, trunk) = trunks.find(|(_, trunk)| trunk.body == Some(body))?;
+        let Top::Panel(side) = trunk.top else {
             return None;
         };
         let material = side.material();
-        matches!(material, Material::Wood | Material::Plant).then_some(material)
+        matches!(material, Material::Wood | Material::Plant).then_some((*key, material))
+    }
+
+    /// Whether a length of fence still stands.
+    pub(in crate::play::server) fn panel_stands(&self, key: &StandingKey) -> bool {
+        self.trunks.contains_key(key) && !self.book.condition(key.0, key.1).is_destroyed()
     }
 
     /// Where the lamp of a street light is, in Earth-centred metres, if what

@@ -656,3 +656,39 @@ pub(crate) fn line_launcher(it: &mut Solid, color: Color) {
     it.bevelled(at(0.0, 0.086, 0.02), at(0.014, 0.02, 0.08), 0.003, IRON);
     trigger_grip(it, 0.022, 0.13);
 }
+
+/// Lies flat, with the side that one looks at up.
+pub(crate) fn shot_hole(it: &mut Solid, color: Color) {
+    const DARK: Color = [0.006, 0.006, 0.006, 1.0];
+    it.turned(
+        (at(0.0, 0.0, 0.0), Vec3::Y),
+        &[(0.0, 0.0165), (0.0015, 0.0165)],
+        9,
+        DARK,
+    );
+    // The rim stands up in torn points, some longer than others.
+    const POINTS: usize = 9;
+    let on = |turn: f32, out: f32, up: f32| {
+        let (sin, cos) = (turn * std::f32::consts::TAU / POINTS as f32).sin_cos();
+        at(sin * out, up, cos * out)
+    };
+    for (point, reach) in [
+        0.025, 0.0205, 0.023, 0.0195, 0.025, 0.021, 0.024, 0.02, 0.025,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let turn = point as f32;
+        let tip = on(turn + 0.5, reach, 0.0);
+        let (left, right) = (on(turn, 0.014, 0.0), on(turn + 1.0, 0.014, 0.0));
+        let (high_left, high_right) = (
+            on(turn, 0.0155, 0.007 * reach / 0.025),
+            on(turn + 1.0, 0.0155, 0.004),
+        );
+        it.face(
+            &[high_left, high_right, tip],
+            shade(color, 0.85 + 0.3 * (turn % 2.0)),
+        );
+        it.face(&[left, right, high_right, high_left], shade(color, 0.5));
+    }
+}

@@ -892,10 +892,71 @@ pub enum CarriedAt {
     Raised,
     /// In the right hand, with its far end on the ground ahead.
     Down,
+    /// Fast on a vehicle, at a place on its outside.
+    Hull(OnHull),
+}
+
+/// A place on the outside of a vehicle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct OnHull {
+    /// How far to the right, up and back from the middle of its figure it is, in millimetres.
+    at_mm: [i16; 3],
+    /// The direction out of the surface there, each part in 127ths.
+    out: [i8; 3],
+}
+
+impl OnHull {
+    /// The place at so many metres to the right, up and back of the middle of a figure, where
+    /// `out` points away from the surface. It is kept to the millimetre, no farther than 32
+    /// metres off.
+    pub fn new(at_m: Vec3, out: Vec3) -> Self {
+        let out = out.normalize_or(Vec3::Y);
+        Self {
+            at_mm: at_m
+                .to_array()
+                .map(|metres| (metres * 1_000.0).round() as i16),
+            out: out.to_array().map(|part| (part * 127.0).round() as i8),
+        }
+    }
+
+    /// How far to the right, up and back it is, in metres.
+    pub fn at_m(self) -> Vec3 {
+        Vec3::from_array(self.at_mm.map(|part| f32::from(part) / 1_000.0))
+    }
+
+    /// The direction away from the surface.
+    pub fn out(self) -> Vec3 {
+        Vec3::from_array(self.out.map(f32::from)).normalize_or(Vec3::Y)
+    }
+
+    fn write(self, w: &mut ByteWriter) {
+        for part in self.at_mm {
+            for byte in part.to_le_bytes() {
+                w.u8(byte);
+            }
+        }
+        for part in self.out {
+            w.u8(part.to_le_bytes()[0]);
+        }
+    }
+
+    fn read(r: &mut ByteReader<'_>) -> Result<Self, WireError> {
+        let mut at_mm = [0; 3];
+        for part in &mut at_mm {
+            *part = i16::from_le_bytes([r.u8()?, r.u8()?]);
+        }
+        let mut out = [0; 3];
+        for part in &mut out {
+            *part = i8::from_le_bytes([r.u8()?]);
+        }
+        Ok(Self { at_mm, out })
+    }
 }
 
 impl CarriedAt {
-    /// Every place, in the order of their codes on the wire.
+    /// The code of a place on a vehicle on the wire.
+    const HULL: u8 = 6;
+    /// Every place on somebody, in the order of their codes on the wire.
     pub const ALL: [Self; 6] = [
         Self::Hand,
         Self::Head,
@@ -904,6 +965,30 @@ impl CarriedAt {
         Self::Raised,
         Self::Down,
     ];
+
+    fn write(self, w: &mut ByteWriter) {
+        match self {
+            Self::Hand => w.u8(0),
+            Self::Head => w.u8(1),
+            Self::Legs => w.u8(2),
+            Self::Around => w.u8(3),
+            Self::Raised => w.u8(4),
+            Self::Down => w.u8(5),
+            Self::Hull(place) => {
+                w.u8(Self::HULL);
+                place.write(w);
+            }
+        }
+    }
+
+    fn read(r: &mut ByteReader<'_>) -> Result<Self, WireError> {
+        let code = r.u8()?;
+        if code == Self::HULL {
+            return Ok(Self::Hull(OnHull::read(r)?));
+        }
+        let known = Self::ALL.get(usize::from(code)).copied();
+        known.ok_or(WireError::UnknownTag(code))
+    }
 }
 
 /// How the levers of an aeroplane are set, for it to be drawn and heard by.
@@ -1218,7 +1303,7 @@ impl Appearance {
             } => {
                 w.u8(4);
                 w.varint(by.0);
-                w.u8(*at as u8);
+                at.write(w);
                 shape.write(w);
                 for v in size.to_array().into_iter().chain(*color) {
                     w.f32(v);
@@ -1291,10 +1376,7 @@ impl Appearance {
             }
             4 => {
                 let by = NetId(r.varint()?);
-                let code = r.u8()?;
-                let at = *CarriedAt::ALL
-                    .get(usize::from(code))
-                    .ok_or(WireError::UnknownTag(code))?;
+                let at = CarriedAt::read(r)?;
                 Ok(Self::Carried {
                     by,
                     at,
@@ -1447,7 +1529,10 @@ mod tests {
 
     #[test]
     fn what_is_carried_round_trips_wherever_it_is() {
-        for at in CarriedAt::ALL {
+        let hole = OnHull::new(Vec3::new(-0.9, 0.25, 1.5), Vec3::new(-1.0, 0.1, 0.0));
+        assert!(hole.at_m().distance(Vec3::new(-0.9, 0.25, 1.5)) < 0.001);
+        assert!(hole.out().x < -0.98);
+        for at in CarriedAt::ALL.into_iter().chain([CarriedAt::Hull(hole)]) {
             let models = Prop::ALL.iter().map(|prop| PrimitiveShape::Prop(*prop));
             let pieces = Broken::ALL
                 .iter()

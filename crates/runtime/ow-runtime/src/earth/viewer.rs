@@ -69,7 +69,7 @@ use crate::earth::marks::MarkLayer;
 use crate::earth::outlines::Outlines;
 use crate::earth::perchers::{self, Perchers, Posts, way_to_sea};
 use crate::earth::photo::{Asked, Photo};
-use crate::earth::pigeons::{self, Pigeons};
+use crate::earth::pigeons::{self, PIGEONS, Pigeons, SPARROWS};
 use crate::earth::pins::covers;
 use crate::earth::plans::Plans;
 use crate::earth::puddles::PuddleLayer;
@@ -96,6 +96,7 @@ use crate::earth::surprises::SurpriseLayer;
 use crate::earth::survey::{self, Survey, Surveyed};
 use crate::earth::swash::SwashLayer;
 use crate::earth::swimmers::{Swimmers, Water};
+use crate::earth::terns::Terns;
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::tide_pools::TidePoolLife;
@@ -598,8 +599,12 @@ pub struct EarthViewer {
     plumes: [Plume; MAX_PLUMES],
     small: SmallLife,
     pigeons: Pigeons,
+    /// The sparrows about the same places.
+    sparrows: Pigeons,
     perchers: Perchers,
     waders: Waders,
+    /// The terns over the surf.
+    terns: Terns,
     crawlers: Crawlers,
     tide_pools: TidePoolLife,
     /// The sea that runs up the sand.
@@ -1134,9 +1139,11 @@ impl EarthViewer {
             flames: FlameLayer::default(),
             plumes: [Plume::NONE; MAX_PLUMES],
             small: SmallLife::default(),
-            pigeons: Pigeons::default(),
+            pigeons: Pigeons::new(&PIGEONS),
+            sparrows: Pigeons::new(&SPARROWS),
             perchers: Perchers::default(),
             waders: Waders::default(),
+            terns: Terns::default(),
             crawlers: Crawlers::default(),
             tide_pools: TidePoolLife::default(),
             swash: SwashLayer::default(),
@@ -2956,6 +2963,7 @@ impl EarthViewer {
                     .and_then(|built| built.flat_top_under(latitude, longitude, at.height_m + 0.3));
                 Some((ground_m + laid_m).max(deck_m.unwrap_or(f64::MIN)))
             };
+            self.sparrows.look(eye, seconds, spots.clone(), &ground_m);
             self.pigeons.look(eye, seconds, spots, &ground_m);
         }
         let figures = context.snapshot.entities.iter().filter_map(|entity| {
@@ -2984,9 +2992,13 @@ impl EarthViewer {
             let now = (&day, seconds, self.sea_level_m, self.swash.waves());
             self.waders
                 .update(context.ports, eye, now, &figures, &ground_m);
+            let now = (&day, seconds, self.sea_level_m);
+            self.terns.update(context.ports, eye, now, &ground_m);
         }
         self.look_for_perchers(eye, seconds);
         self.perchers.update(context.ports, &day, seconds, &figures);
+        self.sparrows
+            .update(context.ports, &day, seconds, figures.clone());
         self.pigeons.update(context.ports, &day, seconds, figures);
         let place = Geodetic::from_ecef(eye);
         let local_hours =
@@ -3004,6 +3016,8 @@ impl EarthViewer {
         let telemetry = &mut context.ports.telemetry;
         telemetry.gauge("wildlife.flying_home", self.flyway.count() as f64);
         telemetry.gauge("wildlife.pigeons", self.pigeons.count() as f64);
+        telemetry.gauge("wildlife.sparrows", self.sparrows.count() as f64);
+        telemetry.gauge("wildlife.terns", self.terns.count() as f64);
         telemetry.gauge("wildlife.perchers", self.perchers.count() as f64);
         telemetry.gauge("wildlife.squirrels", self.squirrels.count() as f64);
         telemetry.gauge("wildlife.sanderlings", self.waders.count() as f64);

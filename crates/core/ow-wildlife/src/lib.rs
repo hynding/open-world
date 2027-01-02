@@ -82,5 +82,5 @@ pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use sparrow::{sparrow, sparrow_shy_m, sparrows_fly_s, sparrows_in_flock};
 pub use species::{Habitat, Species, WildlifeRules};
 pub use squirrel::{Squirrel, squirrel, squirrel_hides_s, squirrel_shy_m, squirrels_are_out};
-pub use tern::{TERNS_ROAM_M, Tern, tern, terns_in_band};
+pub use tern::{TERNS_ROAM_M, Tern, tern, terns_are_out, terns_in_band};
 pub use territory::{Stand, TerritoryRules};

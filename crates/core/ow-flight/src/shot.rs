@@ -29,6 +29,8 @@ rule_struct! {
         /// 1 has what is fast and hard enough go through thin things, such as boards, hedges
         /// and the doors of cars; 0 has everything bounce off them.
         goes_through: 1.0,
+        /// How long the holes stay that such a shot leaves, in seconds.
+        holes_s: 900.0,
     }
 }
 
