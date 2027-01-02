@@ -15,6 +15,7 @@ use crate::garage::{GarageIn, garage_up_m};
 use crate::glass::Walls;
 use crate::goods::Gone;
 use crate::hall::{HallIn, add_hall_doors, hall_doorway};
+use crate::hillside::Stilts;
 use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, EIGHT_STEPS_UP, Hole, LESS_DEEP, MOST_LESS_DEEP, OPEN_DOOR, Site,
     WALL_THICKNESS_M, door_of, linear, local_corners, variation,
@@ -593,11 +594,14 @@ fn is_home(doors: &Doors, building: &Building) -> bool {
 }
 
 /// Works out where the doors of a building with the corners `corners`,
-/// counter-clockwise, are. `None` for one too small to have any.
+/// counter-clockwise, are. `None` for one too small to have any, or one that goes over a street.
 pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan]) -> Option<Doors> {
     let first = building.footprint.first().copied()?;
     let area_m2 = signed_area_m2(corners);
     if area_m2.is_nan() || area_m2 < LEAST_AREA_M2 {
+        return None;
+    }
+    if building.stilts.as_ref().is_some_and(Stilts::goes_over) {
         return None;
     }
     let house = is_house(building.purpose, f64::from(building.height_m), area_m2);

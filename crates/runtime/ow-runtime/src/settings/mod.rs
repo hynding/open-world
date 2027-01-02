@@ -22,7 +22,7 @@ pub use keys::{ACTIONS, KeyMap};
 pub(crate) use language::Interpreter;
 pub use language::{Language, Phrasebooks};
 pub use menu::{Menu, Pressed};
-pub(crate) use menu::{OUTINGS_FIRST, Stands, Todo, Whereabouts};
+pub(crate) use menu::{Offers, Stands, Todo, Whereabouts};
 pub use pads::{Curve, PadHand, PadProfile, Pads};
 pub use touch::{Tilting, TouchProfile};
 pub use units::Units;

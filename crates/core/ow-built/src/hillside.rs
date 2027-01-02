@@ -27,6 +27,19 @@ pub struct Stilts {
     pub deck: Option<u16>,
 }
 
+/// A building whose ground is at least so far under every corner goes over something, in metres:
+/// a street, mostly.
+const GOES_OVER_M: f32 = 3.5;
+
+impl Stilts {
+    /// Whether the building stands over a street rather than on a slope: a passage from one
+    /// building to another, or the roof of a gate. It has posts at its corners alone, so that
+    /// there is room to drive through, and no door.
+    pub fn goes_over(&self) -> bool {
+        !self.under_m.is_empty() && self.under_m.iter().all(|under_m| *under_m >= GOES_OVER_M)
+    }
+}
+
 /// How much a slope falls from one corner of a house to another for it to be on stilts, in
 /// metres: at least, and at most.
 const FALLS_M: (f64, f64) = (2.0, 9.0);
@@ -357,7 +370,11 @@ pub(crate) fn add_stilts(mesh: &mut BuiltMesh, site: &Site, building: &Building,
         if side.long_m < 1.0 || side.under_m.0.max(side.under_m.1) < OPEN_FROM_M {
             continue;
         }
-        let spans = ((side.long_m - in_m * 2.0) / apart_m).ceil().max(1.0) as usize;
+        let spans = if stilts.goes_over() {
+            1
+        } else {
+            ((side.long_m - in_m * 2.0) / apart_m).ceil().max(1.0) as usize
+        };
         let along = |span: usize| in_m + (side.long_m - in_m * 2.0) * span as f64 / spans as f64;
         for span in 0..spans {
             let (start, end) = (along(span), along(span + 1));
@@ -368,7 +385,11 @@ pub(crate) fn add_stilts(mesh: &mut BuiltMesh, site: &Site, building: &Building,
             // The next wall has the post at the corner unless it is not open there.
             // And people walk in under it in the middle.
             let is_braced = span == 0 || (spans > 2 && span + 1 == spans);
-            if !is_braced || left_m.min(right_m) < BRACED_FROM_M || end - start < 1.2 {
+            if !is_braced
+                || stilts.goes_over()
+                || left_m.min(right_m) < BRACED_FROM_M
+                || end - start < 1.2
+            {
                 continue;
             }
             // Two braces across, from the foot of one post to the head of the other.
@@ -404,8 +425,10 @@ pub(crate) fn add_stilts(mesh: &mut BuiltMesh, site: &Site, building: &Building,
         );
     }
     // And posts in the middle of a wide house.
-    for (at, under_m) in posts_within(stored, &stilts.under_m) {
-        add_post(mesh, at, (1.0, 0.0), under_m);
+    if !stilts.goes_over() {
+        for (at, under_m) in posts_within(stored, &stilts.under_m) {
+            add_post(mesh, at, (1.0, 0.0), under_m);
+        }
     }
     let deck = stilts.deck.and_then(|wall| sides.get(usize::from(wall)));
     if let Some((side, (start, end))) = deck.and_then(|side| Some((side, side.deck()?))) {

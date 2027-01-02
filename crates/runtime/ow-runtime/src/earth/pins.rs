@@ -46,6 +46,8 @@ pub enum Pinned {
     Out(usize),
     /// There are as many as there can be.
     Full,
+    /// A place that was there already was clicked on: which of those that were given.
+    There(usize),
 }
 
 impl Pinned {
@@ -55,6 +57,7 @@ impl Pinned {
             Self::In(number) => format!("Pin {number} is in the map"),
             Self::Out(number) => format!("Pin {number} is out of the map"),
             Self::Full => format!("The map has room for {MAX_PINS} pins"),
+            Self::There(_) => String::new(),
         }
     }
 }
@@ -193,13 +196,15 @@ impl Pins {
 
     /// Follows the pointer. A click on a pin takes it out, and one anywhere
     /// else on the ground puts one in, while `open` says that the map is
-    /// what is clicked on.
+    /// what is clicked on. One on any of the places in `known`, which the map shows
+    /// too, chooses that.
     pub fn follow(
         &mut self,
         input: &[InputEvent],
         open: bool,
         view: &View,
         viewport: Viewport,
+        known: &[Geodetic],
         ground_m: &dyn Fn(f64, f64) -> Option<f64>,
     ) -> Option<Pinned> {
         let mut came = None;
@@ -221,7 +226,7 @@ impl Pins {
                 } => {
                     let clicked = self.pressed.take().is_some_and(|px| px <= CLICK_WITHIN_PX);
                     if let (true, Some(at)) = (clicked && open, self.pointer) {
-                        came = self.click(at, view, viewport, ground_m).or(came);
+                        came = self.click(at, view, viewport, known, ground_m).or(came);
                     }
                 }
                 InputEvent::Focus { focused: false } => self.pressed = None,
@@ -236,14 +241,19 @@ impl Pins {
         at_px: [f32; 2],
         view: &View,
         viewport: Viewport,
+        known: &[Geodetic],
         ground_m: &dyn Fn(f64, f64) -> Option<f64>,
     ) -> Option<Pinned> {
-        let hit = self.pins.iter().position(|pin| {
-            project(view, viewport, pin.at.to_ecef())
+        let is_there = |at: Geodetic| {
+            project(view, viewport, at.to_ecef())
                 .is_some_and(|(px, _)| (px[0] - at_px[0]).hypot(px[1] - at_px[1]) <= PIN_REACH_PX)
-        });
+        };
+        let hit = self.pins.iter().position(|pin| is_there(pin.at));
         if let Some(hit) = hit {
             return Some(Pinned::Out(self.pins.remove(hit).number));
+        }
+        if let Some(known) = known.iter().position(|at| is_there(*at)) {
+            return Some(Pinned::There(known));
         }
         Some(self.add(place_at(at_px, view, viewport, ground_m)?))
     }
@@ -255,6 +265,7 @@ impl Pins {
             .map(|pin| ShopSign {
                 name: format!("Pin {}", pin.number),
                 at: pin.at,
+                sort: None,
             })
             .collect()
     }
@@ -447,7 +458,7 @@ mod tests {
         let view = above(1_500.0);
         let mut pins = Pins::default();
         let mut follow = |input: &[InputEvent], open| {
-            let came = pins.follow(input, open, &view, SCREEN, &|_, _| Some(0.0));
+            let came = pins.follow(input, open, &view, SCREEN, &[], &|_, _| Some(0.0));
             (came, pins.signs().len())
         };
         assert_eq!(follow(&click(300.0, 300.0), false), (None, 0));
@@ -492,5 +503,28 @@ mod tests {
             pins.add(Geodetic::from_degrees(34.0, -118.5, 0.0)),
             Pinned::Full
         );
+    }
+
+    #[test]
+    fn a_place_that_is_there_already_is_chosen_and_gets_no_pin() {
+        let view = above(3_000.0);
+        let mut pins = Pins::default();
+        let known = [Geodetic::from_degrees(34.01, -118.5, 0.0)];
+        let (px, _) = project(&view, SCREEN, known[0].to_ecef()).unwrap();
+        let click = |x: f32, pressed: bool| {
+            [
+                InputEvent::PointerAt { x, y: px[1] },
+                InputEvent::PointerButton {
+                    button: PointerButton::Primary,
+                    pressed,
+                },
+            ]
+        };
+        let mut came = |x: f32| {
+            let input = [click(x, true), click(x, false)].concat();
+            pins.follow(&input, true, &view, SCREEN, &known, &|_, _| Some(0.0))
+        };
+        assert_eq!(came(px[0]), Some(Pinned::There(0)));
+        assert_eq!(came(px[0] + 200.0), Some(Pinned::In(1)));
     }
 }

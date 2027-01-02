@@ -5,6 +5,7 @@ use crate::client::ClientContext;
 use crate::dates::moment_text;
 use crate::devices::Device;
 use crate::doable::{doable, hint, way_word};
+use crate::handbook::{about, handbook};
 use crate::settings::{Todo, Whereabouts};
 use crate::{SaveSlot, StoredGame};
 use ow_inventory::money_text;
@@ -30,6 +31,11 @@ impl Hints {
         !self.told.is_empty()
             && self.told == words
             && self.at.map(|(at, _)| at) != status.map(|status| status.activity)
+    }
+
+    /// Whether `words` are the last hint that was told.
+    pub(super) fn is_hint(&self, words: &str) -> bool {
+        !self.told.is_empty() && self.told == words
     }
 
     /// Tells the player the controls for what they are at, if that is new to them. `quiet`
@@ -70,6 +76,25 @@ impl Hints {
     }
 }
 
+/// What to do in the map while playing, in one line.
+pub(super) fn map_help(device: Device, name: &dyn Fn(Key) -> Option<String>) -> String {
+    let choose = match device {
+        Device::Keyboard => Some("Click a mark to be led there".to_owned()),
+        Device::Touch => Some("Tap a mark to be led there".to_owned()),
+        // Nothing points at the map: the menu leads to the same places.
+        Device::Gamepad => None,
+    };
+    let ways = [(Key::T, "Find a place"), (Key::M, "Put the map away")];
+    let ways = ways
+        .into_iter()
+        .filter_map(|(key, words)| Some(format!("{words}: {}", name(key)?)));
+    choose
+        .into_iter()
+        .chain(ways)
+        .collect::<Vec<_>>()
+        .join(". ")
+}
+
 /// The keys that open what the menu opens, to be learned from it.
 const IN_THE_MENU: [Key; 11] = [
     Key::I,
@@ -99,6 +124,7 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
             .filter_map(|key| Some((key, name(key)?)))
             .collect(),
     };
+    let handbook = handbook(activity, &|goes, key| context.name_for(goes, key));
     Whereabouts {
         plays,
         door: context.door(),
@@ -111,6 +137,8 @@ pub(super) fn whereabouts(context: &ClientContext<'_>, plays: bool) -> Whereabou
         names,
         saved: Vec::new(),
         todo: Todo::default(),
+        about: about(&handbook, activity),
+        handbook,
         reported: context.health.report().is_some(),
     }
 }
@@ -160,6 +188,24 @@ mod tests {
             "Go on: 13 May, 18:36, Venice"
         );
         assert!(saved_line(&game, None).ends_with(&money_text(12_050)));
+    }
+
+    #[test]
+    fn the_map_says_what_to_do_with_what_is_in_the_hand() {
+        let all = |key: Key| Some(format!("{key:?}"));
+        assert_eq!(
+            map_help(Device::Keyboard, &all),
+            "Click a mark to be led there. Find a place: T. Put the map away: M"
+        );
+        let map_only = |key: Key| (key == Key::M).then(|| "Map".to_owned());
+        assert_eq!(
+            map_help(Device::Touch, &map_only),
+            "Tap a mark to be led there. Put the map away: Map"
+        );
+        assert_eq!(
+            map_help(Device::Gamepad, &all),
+            "Find a place: T. Put the map away: M"
+        );
     }
 
     #[test]

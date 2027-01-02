@@ -796,7 +796,8 @@ impl Town {
             }
             halt.said += 1;
             if let Some(party) = &mut person.party
-                && let Some(line) = lore.guide_line(&person.identity, party.told)
+                && let Some(line) =
+                    lore.guide_line(&person.identity, party.told, person.place.to_ecef())
             {
                 party.told += 1;
                 let name = super::given(&person.identity);

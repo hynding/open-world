@@ -269,7 +269,7 @@ fn plain(letter: char) -> &'static str {
 
 /// A name as it is compared: small letters without accents, and a single space
 /// for whatever else stands between them.
-fn folded(name: &str) -> String {
+pub fn folded(name: &str) -> String {
     let mut out = String::with_capacity(name.len());
     for letter in name.chars().flat_map(char::to_lowercase) {
         let bare = plain(letter);

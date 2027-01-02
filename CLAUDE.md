@@ -40,6 +40,8 @@ Steve's instruction. Do not skip or weaken a failing test.
   (`use ow_built::*`) rather than a long list of names.
 - A new check of play is added once, to `play/check/on_engines.rs` in the order
   of the names, and then runs on every physics engine.
+- Something new to do gets a line in `handbook.text` and its words in both books;
+  `docs/what-a-player-can-do.md` says where else the game tells of it.
 - Decision records have no table: `ci/records.sh` lists them and finds doubles.
 - Local frames are right-handed with Y up; cameras and vehicles face -Z.
 - World positions are 64-bit (`DVec3`, `Transform::translation`). Narrow to 32
