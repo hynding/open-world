@@ -215,6 +215,15 @@ pub fn check_car_fire(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CarF
     expect(had_driver, || {
         "nobody got out of the burning car".to_owned()
     })?;
+    // The car rolled on after it began to smoke, and the crew works where it stands.
+    let stood: CarFireWatch = resource(&session);
+    let taped: CordonWatch = resource(&session);
+    let off_m = (stood.place.zip(taped.place))
+        .map(|(car, tape)| car.to_ecef().distance(tape.to_ecef()))
+        .ok_or("no car burnt, or nothing was taped off")?;
+    expect(off_m < 3.0, || {
+        format!("the tape went up {off_m:.1} m from the car")
+    })?;
     session.run("the street opening again", 0.5)?;
     expect(tape.lengths_most >= 8, || {
         format!("only {} lengths of tape went up", tape.lengths_most)

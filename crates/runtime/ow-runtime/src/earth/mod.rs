@@ -145,7 +145,7 @@ pub use eelgrass::EelgrassBed;
 pub use file_check::{FilesSeen, look_into_files};
 pub use flora::{FloraLayer, FloraStats};
 pub(crate) use globe_clouds::cloud_strip;
-pub use guide::{Guide, ShopSign, find, flat_distance_m, plan};
+pub use guide::{By, Guide, ShopSign, find, flat_distance_m, plan};
 pub use heavens::HeavensStats;
 pub use labels::{MAX_LABELS, place_labels, place_names, place_signs, project, visible_distance_m};
 pub use landmarks::{LandmarkLayer, Moment};

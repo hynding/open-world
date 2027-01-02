@@ -269,6 +269,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn motorcycles_boats_and_aircraft_burn() {
+            let report = check_craft_fire(|| $engine).unwrap();
+            assert!(report.sank_after_s > 14.0, "{report:?}");
+        }
+
+        #[test]
         fn a_car_crashed_through_trees_is_damaged_and_mended() {
             let report = check_crash($engine).unwrap();
             assert!(
@@ -1252,6 +1258,12 @@ macro_rules! play_checks {
         fn a_sandcastle_is_built_trodden_down_and_taken_by_the_sea() {
             let report = check_sandcastle(|| $engine).unwrap();
             assert_eq!(report.castles.finished, 1, "{report:?}");
+        }
+
+        #[test]
+        fn crews_close_places_off() {
+            let report = check_scenes(|| $engine).unwrap();
+            assert!(report.police_lengths >= 5, "{report:?}");
         }
 
         #[test]

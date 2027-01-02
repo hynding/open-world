@@ -51,6 +51,7 @@ mod works;
 
 use super::PlayServer;
 use super::parts::{Shed, fixings_of};
+use super::scenes::{ReportScene, SceneKind};
 use super::struck::Oncoming;
 use super::turns::Turns;
 use super::weather::Skies;
@@ -3780,6 +3781,8 @@ impl PlayServer {
         let mut touching: BTreeSet<(usize, u64)> = BTreeSet::new();
         let mut collisions: Vec<Collision> = Vec::new();
         let mut shed: Vec<Shed> = Vec::new();
+        // Where a car became a wreck, and half its length in metres.
+        let mut wrecked: Option<(Geodetic, f64)> = None;
         let traffic = self.traffic.cars.iter();
         let middles: Vec<DVec3> = traffic.map(|car| car.place.to_ecef()).collect();
         for (index, unit) in self.cars.iter().enumerate() {
@@ -3876,6 +3879,7 @@ impl PlayServer {
                 let wreck = car.health < rules.wreck_below || lame;
                 if wreck && car.wreck_s.is_none() {
                     car.wreck_s = Some(0.0);
+                    wrecked = Some((car.place, car.half_m.1));
                 }
                 if let Some(Appearance::Figure { color, dents, .. }) =
                     context.world.get_mut::<Appearance>(car.entity)
@@ -3909,6 +3913,14 @@ impl PlayServer {
         }
         self.traffic.touching = touching;
         self.throw_parts(shed, context);
+        if let Some((place, reaches_m)) = wrecked {
+            let asked = ReportScene {
+                place,
+                reaches_m,
+                kind: SceneKind::Crash,
+            };
+            self.report_scene(asked, context);
+        }
         let until = context.clock.simulated_seconds() + TOLD_FOR_S;
         for collision in collisions {
             let state = if collision.wreck {
