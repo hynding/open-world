@@ -188,7 +188,8 @@ pub fn check_car_fire(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<CarF
     frames += session.frames;
     drop(session);
 
-    let mut session = start(physics(), &[])?;
+    // Long enough at work for drivers to come upon the tape.
+    let mut session = start(physics(), &[("car_fire.douses_s", 50.0)])?;
     ask(&mut session, BurnCar::InTraffic)?;
     let (mut waited_s, mut put_out_after_s, mut had_driver) = (0.0, 0.0, false);
     let mut tape = Taped::default();
