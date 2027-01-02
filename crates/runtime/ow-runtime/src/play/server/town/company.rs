@@ -1047,8 +1047,9 @@ impl PlayServer {
     ) {
         for mut passenger in std::mem::take(&mut self.town.passengers) {
             let player = self.players.get(&passenger.by);
-            let still_goes =
-                (passenger.person.hired.as_ref()).is_some_and(|it| it.wants != Wants::Part);
+            // They may have gone over to a friend of whoever they came with.
+            let still_goes = (passenger.person.hired.as_ref())
+                .is_some_and(|it| it.wants != Wants::Part && it.by == passenger.by);
             // Whoever is to go no farther gets out as soon as it stands.
             let gets_out = !still_goes
                 && player.is_some_and(|player| {
@@ -1090,7 +1091,9 @@ impl PlayServer {
                 );
                 person.heading_rad = heading_rad;
             } else {
-                person.is_let_go();
+                if person.is_with(passenger.by) {
+                    person.is_let_go();
+                }
                 person.place.height_m = self
                     .ground
                     .surface_m(

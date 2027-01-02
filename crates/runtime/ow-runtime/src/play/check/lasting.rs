@@ -57,7 +57,7 @@ pub struct LastingReport {
     pub walked_s: f64,
 }
 
-fn game(table: &Table) -> Result<SaveGame, String> {
+pub(super) fn game(table: &Table) -> Result<SaveGame, String> {
     let game = table.server.world().resource::<SaveGame>().cloned();
     game.ok_or_else(|| "the server keeps no world".to_owned())
 }

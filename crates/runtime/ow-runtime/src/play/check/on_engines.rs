@@ -1442,6 +1442,13 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn two_share_a_story_a_shop_and_a_burning_boat() {
+            let report = check_story_shops_together(|| $engine).unwrap();
+            assert!(report.paid_cents > 0, "{report:?}");
+            assert_eq!(report.been_through.len(), 2, "{report:?}");
+        }
+
+        #[test]
         fn bars_fill_goods_arrive_and_people_quarrel() {
             check_street_life(|| $engine).unwrap();
         }

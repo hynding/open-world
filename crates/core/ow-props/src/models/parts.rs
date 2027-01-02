@@ -1,13 +1,23 @@
 //! Parts that signs, plants and the outsides of houses are put together from.
 
 use super::bits::{
-    at_each, corners, cube, drum, each, leaf, orb, rod, slab, stone_as, turns, two_sided,
+    DARK, at_each, corners, cube, drum, each, leaf, orb, rod, slab, stone_as, turned, turns,
+    two_sided,
 };
-use super::{IRON, STEEL, WHITE, WOOD, at};
+use super::fits::{boxes, hoops, rods};
+use super::{IRON, RUBBER, STEEL, WHITE, WOOD, at};
 use crate::solid::{Color, Solid, shade};
 use ow_math::Vec3;
 use std::f32::consts::TAU;
 
+/// The glass of a lamp that is not lit.
+pub(crate) const LAMP: Color = [0.9, 0.88, 0.78, 1.0];
+/// Pipes of copper.
+pub(crate) const COPPER: Color = [0.55, 0.22, 0.09, 1.0];
+/// Boxes of brown cardboard.
+pub(crate) const CARTON: Color = [0.44, 0.27, 0.13, 1.0];
+/// Paint between green and blue.
+pub(crate) const TEAL: Color = [0.03, 0.32, 0.34, 1.0];
 /// Bark of a brown tree.
 pub(crate) const BARK: Color = [0.13, 0.08, 0.045, 1.0];
 /// Red brick.
@@ -553,5 +563,91 @@ pub(crate) fn star(it: &mut Solid, middle: Vec3, radius: f32, color: Color) {
     for tip in [0, 2, 4, 6, 8] {
         let kite = [middle, place(tip + 9), place(tip), place(tip + 1)];
         it.face_from(middle + Vec3::Z, &kite, color);
+    }
+}
+
+/// A bicycle that rolls forward, its wheels on the ground about a place, turned about the way
+/// up by so many radians.
+pub(crate) fn bicycle(it: &mut Solid, foot: Vec3, turn: f32, color: Color) {
+    turned(it, foot, (Vec3::Y, turn), |it| {
+        hoops(
+            it,
+            Vec3::X,
+            (0.33, 0.02),
+            RUBBER,
+            &[[0.0, 0.34, -0.52], [0.0, 0.34, 0.52]],
+        );
+        for (z, seed) in [(-0.52_f32, 0_u8), (0.52, 1)] {
+            for (sin, cos, _) in turns(8 + seed % 2) {
+                let rim = at(0.0, 0.34 + cos * 0.32, z + sin * 0.32);
+                it.bar(at(0.0, 0.34, z), rim, 0.003, 3, STEEL);
+            }
+        }
+        rods(
+            it,
+            0.018,
+            color,
+            &[
+                [0.0, 0.34, 0.52, 0.0, 0.3, 0.08],
+                [0.0, 0.34, 0.52, 0.0, 0.78, 0.2],
+                [0.0, 0.3, 0.08, 0.0, 0.92, 0.24],
+                [0.0, 0.3, 0.08, 0.0, 0.74, -0.33],
+                [0.0, 0.84, 0.21, 0.0, 0.84, -0.3],
+                [0.0, 0.34, -0.52, 0.0, 0.96, -0.28],
+            ],
+        );
+        rods(
+            it,
+            0.013,
+            DARK,
+            &[
+                [-0.26, 1.0, -0.33, 0.26, 1.0, -0.33],
+                [0.0, 0.94, -0.28, 0.0, 1.0, -0.33],
+                [0.04, 0.3, 0.08, 0.08, 0.16, 0.0],
+                [-0.04, 0.3, 0.08, -0.08, 0.44, 0.16],
+            ],
+        );
+        boxes(it, DARK, &[[0.0, 0.93, 0.26, 0.13, 0.05, 0.26]]);
+        hoops(it, Vec3::X, (0.085, 0.01), STEEL, &[[0.04, 0.3, 0.08]]);
+    });
+}
+
+/// A canoe, pointed at both ends, its keel at the ground: 4.3 m long and 0.84 m wide.
+pub(crate) fn canoe(it: &mut Solid, color: Color) {
+    // How far along, half how wide, and how high its keel and its edge are, in metres.
+    const RIBS: [(f32, f32, f32, f32); 6] = [
+        (0.0, 0.42, 0.0, 0.33),
+        (0.6, 0.4, 0.0, 0.335),
+        (1.2, 0.31, 0.01, 0.36),
+        (1.7, 0.17, 0.03, 0.42),
+        (2.0, 0.06, 0.09, 0.49),
+        (2.15, 0.008, 0.22, 0.52),
+    ];
+    let section = |(along, half, keel, edge): (f32, f32, f32, f32), end: f32| {
+        let bilge = keel + (edge - keel) * 0.22;
+        [
+            at(-half, edge, along * end),
+            at(-half * 0.9, bilge, along * end),
+            at(0.0, keel, along * end),
+            at(half * 0.9, bilge, along * end),
+            at(half, edge, along * end),
+        ]
+    };
+    for end in [-1.0_f32, 1.0] {
+        for pair in RIBS.windows(2) {
+            let [near, far] = pair else { continue };
+            let (one, other) = (section(*near, end), section(*far, end));
+            let heart = (one[0] + one[4] + other[0] + other[4]) * 0.25;
+            for step in 0..4 {
+                let quad = [one[step], one[step + 1], other[step + 1], other[step]];
+                let middle = (quad[0] + quad[1] + quad[2] + quad[3]) * 0.25;
+                it.face_from(heart, &quad, color);
+                it.face_from(middle * 2.0 - heart, &quad, shade(color, 0.6));
+            }
+        }
+        for side in [0, 4] {
+            it.pipe(&RIBS.map(|rib| section(rib, end)[side]), 0.014, 5, WOOD);
+        }
+        rod(it, at(-0.34, 0.33, end), at(0.34, 0.33, end), 0.015, WOOD);
     }
 }

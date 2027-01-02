@@ -3,10 +3,10 @@
 use crate::models::{
     airfield, apron_things, at_the_curb, attire, autumn_scares, back_of_shop, backyard, ball_games,
     balls, bank_and_desk, bar_doors, bar_rooms, bar_shelves, beach_more, beach_service,
-    beauty_rooms, before_house, builders_yard, building_site, burial_ground, burrows, bushes,
-    camera_things, canyon_finds, car_lots, ceiling_lamps, ceiling_things, child_rooms, children,
-    church_rooms, city_gates, civic, class_rooms, clinic_rooms, clothes_islands, court_things,
-    crew_rooms, crops, decor, deliveries, desk_things, desk_tops, dockside, dog_park,
+    beauty_rooms, bed_loads, before_house, builders_yard, building_site, burial_ground, burrows,
+    bushes, camera_things, canyon_finds, car_lots, ceiling_lamps, ceiling_things, child_rooms,
+    children, church_rooms, city_gates, civic, class_rooms, clinic_rooms, clothes_islands,
+    court_things, crew_rooms, crops, decor, deliveries, desk_things, desk_tops, dockside, dog_park,
     down_the_drain, dress, driveway, dwelling, eating_places, evening_things, exercise, fair_rides,
     farm_market, farm_things, feast, field_sports, filling_station, film_sets, film_town,
     film_work, finer_islands, fixtures, flat_halls, flower_beds, food, food_carts, food_islands,
@@ -15,21 +15,22 @@ use crate::models::{
     hall_more, hall_pieces, hall_seats, hall_shows, hall_work, harbor, hedges, hill_plants,
     hill_walks, hill_watch, hilltops, home, home_pieces, home_rooms, hospital_door, hotel_rooms,
     house, house_corners, house_machines, house_parts, kerb, kitchens_for_many, laid_tables,
-    larder, large_yard, leaves_and_spikes, left_lying, leisure, library_rooms, living, loading,
-    lounging, machines, monuments, more_seats, museum_rooms, music, old_times, on_the_bar,
+    larder, large_yard, leaves_and_spikes, left_lying, leisure, library_rooms, living, load_behind,
+    loading, lounging, machines, monuments, more_seats, museum_rooms, music, old_times, on_the_bar,
     other_islands, outdoors, pantry, park_games, park_houses, parkland, party_things, pastimes,
     patio, pavement, pier, pilots_signs, play, play_ground, play_pieces, pool_side, porch,
     port_yard, public, quayside, rail_yard, roadworks, roof_and_front, roof_life, roof_lights,
-    roof_machines, rooms, rooms_bath, rooms_play, rooms_show, rooms_work, rubbish, sand, sand_play,
-    school_yard, sculptures, services, serving, shed, shelf, shelf_food, shelf_goods, shiphouse,
-    shop_doors, shop_food, shop_walls, shore_finds, sidewalk, signals, signs_rules, signs_warn,
-    signs_ways, site_kit, skate_park, slope_roads, small_goods, smallcraft, special_shops,
-    sport_islands, stable_things, stage_things, statues_beasts, statues_people, still_garden,
-    strand, street, street_lives, street_posts, street_pots, street_seats, street_set, substation,
-    sweets_and_drinks, table_tops, tools, trade, trade_carts, trail_things, training_rooms,
-    utility_rooms, walls_and_gates, wear, wild_ground, wild_homes, wilds, winter_holidays,
-    works_yard, workshop, workshop_kit, worktop, world_feasts, world_food, yard, yard_animals,
-    yard_islands, yard_play, yard_pretty, yard_rest, yard_water, yard_work, young_trees,
+    roof_machines, roof_trips, roof_work, rooms, rooms_bath, rooms_play, rooms_show, rooms_work,
+    rubbish, sand, sand_play, school_yard, sculptures, services, serving, shed, shelf, shelf_food,
+    shelf_goods, shiphouse, shop_doors, shop_food, shop_walls, shore_finds, sidewalk, signals,
+    signs_rules, signs_warn, signs_ways, site_kit, skate_park, slope_roads, small_goods,
+    smallcraft, special_shops, sport_islands, stable_things, stage_things, statues_beasts,
+    statues_people, still_garden, strand, street, street_lives, street_posts, street_pots,
+    street_seats, street_set, substation, sweets_and_drinks, table_tops, tools, trade, trade_carts,
+    trail_things, training_rooms, utility_rooms, walls_and_gates, wear, wild_ground, wild_homes,
+    wilds, winter_holidays, works_yard, workshop, workshop_kit, worktop, world_feasts, world_food,
+    yard, yard_animals, yard_islands, yard_play, yard_pretty, yard_rest, yard_water, yard_work,
+    young_trees,
 };
 use crate::solid::{Color, Solid};
 use ow_math::Vec3;
@@ -4783,6 +4784,63 @@ props! {
     BagOnItsLegs "bag-on-its-legs" (0.558, 1.35, 0.866) golf_things::bag_on_its_legs;
     /// A hole of small golf with a windmill.
     SmallWindmillHole "small-windmill-hole" (1.5, 2.04, 4.0) golf_things::small_windmill_hole;
+    // The eleventh library: what cars and trucks carry.
+    /// Two surfboards on a roof rack.
+    SurfboardsOnARack "surfboards-on-a-rack" (1.17, 0.31, 2.05) roof_trips::surfboards_on_a_rack;
+    /// A longboard on soft pads.
+    LongboardOnARoof "longboard-on-a-roof" (1.05, 0.36, 2.75) roof_trips::longboard_on_a_roof;
+    /// A long box on a roof.
+    RoofBox "roof-box" (1.17, 0.395, 1.95) roof_trips::roof_box;
+    /// A kayak with its paddle.
+    KayakOnARoof "kayak-on-a-roof" (1.17, 0.481, 3.3) roof_trips::kayak_on_a_roof;
+    /// A canoe upside down on a roof.
+    CanoeOnARoof "canoe-on-a-roof" (1.17, 0.619, 4.31) roof_trips::canoe_on_a_roof;
+    /// Two bicycles on a roof.
+    BicyclesOnARoof "bicycles-on-a-roof" (1.17, 1.11, 1.8) roof_trips::bicycles_on_a_roof;
+    /// A roof basket full of luggage.
+    BasketOfLuggage "basket-of-luggage" (1.17, 0.54, 1.63) roof_trips::basket_of_luggage;
+    /// A tent that opens on a roof.
+    TentOnARoof "tent-on-a-roof" (1.23, 1.13, 2.56) roof_trips::tent_on_a_roof;
+    /// Lamps, a spare wheel and cans for rough ground.
+    LampsAndASpareWheel "lamps-and-a-spare-wheel" (1.17, 0.51, 1.51) roof_trips::lamps_and_a_spare_wheel;
+    /// A mattress tied to a roof.
+    MattressOnARoof "mattress-on-a-roof" (1.4, 0.268, 1.95) roof_work::mattress_on_a_roof;
+    /// Rolled carpets on a roof.
+    CarpetsOnARoof "carpets-on-a-roof" (1.11, 0.508, 2.41) roof_work::carpets_on_a_roof;
+    /// The lit sign of a pizza driver.
+    PizzaSignOnARoof "pizza-sign-on-a-roof" (0.8, 0.425, 0.26) roof_work::pizza_sign_on_a_roof;
+    /// The sign of a driving school.
+    DrivingSchoolSign "driving-school-sign" (0.94, 0.325, 0.16) roof_work::driving_school_sign;
+    /// Ladders on the rack of a van.
+    LaddersOnARack "ladders-on-a-rack" (1.5, 0.268, 3.0) roof_work::ladders_on_a_rack;
+    /// Pipes and rods on the rack of a van.
+    PipesOnARack "pipes-on-a-rack" (1.5, 0.4, 3.06) roof_work::pipes_on_a_rack;
+    /// The cooling machine of a truck.
+    CoolerOverACab "cooler-over-a-cab" (1.75, 0.835, 0.495) roof_work::cooler_over_a_cab;
+    /// Two bicycles on a rack behind a car.
+    BicyclesBehindACar "bicycles-behind-a-car" (1.78, 1.15, 0.95) load_behind::bicycles_behind_a_car;
+    /// A spare wheel under a cover.
+    SpareWheelWithACover "spare-wheel-with-a-cover" (0.68, 0.68, 0.24) load_behind::spare_wheel_with_a_cover;
+    /// A tray with a cool box and a crate behind a car.
+    TrayBehindACar "tray-behind-a-car" (1.27, 0.48, 0.8) load_behind::tray_behind_a_car;
+    /// A gardener's mower, rakes and sacks.
+    MowerAndGardenTools "mower-and-garden-tools" (1.52, 0.864, 1.74) bed_loads::mower_and_garden_tools;
+    /// Bales of hay in a pickup.
+    HayInABed "hay-in-a-bed" (1.3, 0.784, 1.78) bed_loads::hay_in_a_bed;
+    /// Lumber and boards in a pickup.
+    LumberInABed "lumber-in-a-bed" (1.23, 0.308, 2.38) bed_loads::lumber_in_a_bed;
+    /// A sofa, boxes and a lamp on the move.
+    MovingHouseInABed "moving-house-in-a-bed" (1.32, 1.36, 1.81) bed_loads::moving_house_in_a_bed;
+    /// A tool chest, cones and barriers.
+    ToolChestAndCones "tool-chest-and-cones" (1.41, 0.8, 1.84) bed_loads::tool_chest_and_cones;
+    /// A dirt bike tied down in a pickup.
+    DirtBikeInABed "dirt-bike-in-a-bed" (1.26, 1.09, 2.07) bed_loads::dirt_bike_in_a_bed;
+    /// A heap of soil with a shovel.
+    SoilInABed "soil-in-a-bed" (1.33, 1.06, 1.73) bed_loads::soil_in_a_bed;
+    /// A tank of water with its pump.
+    WaterTankInABed "water-tank-in-a-bed" (1.02, 1.03, 1.77) bed_loads::water_tank_in_a_bed;
+    /// Crates of fruit from a farm.
+    FruitInABed "fruit-in-a-bed" (1.24, 0.55, 1.68) bed_loads::fruit_in_a_bed;
     /// A hole that something fast has made in a board or a door, with its rim torn up.
     ShotHole "shot-hole" (0.05, 0.007, 0.05) tools::shot_hole;
 }

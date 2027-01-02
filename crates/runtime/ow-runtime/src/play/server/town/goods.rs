@@ -22,10 +22,10 @@ use ow_built::{
     Furniture, Good, RoomThing, ShopStand, ShopStands, good_number, hall_furniture,
     next_shop_stand, room_thing,
 };
-use ow_destruction::{Condition, ObjectKey, ObjectKind};
+use ow_destruction::{Condition, DamageBook, ObjectKey, ObjectKind};
 use ow_economy::GoodsRules;
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_inventory::{Item, money_text};
+use ow_inventory::{Inventory, Item, money_text};
 use ow_math::DVec3;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
@@ -120,6 +120,22 @@ impl Unpaid {
         gone
     }
 
+    /// How many of an item there are on the list.
+    pub(in crate::play::server) fn count(&self, item: &str) -> u32 {
+        self.has.iter().filter(|owed| owed.item == item).count() as u32
+    }
+
+    /// What of it is still in a bag: food that was eaten is not, and is owed for all the same.
+    fn still_in<'a>(&'a self, bag: &'a Inventory) -> impl Iterator<Item = &'a Owed> {
+        let before = |index: usize, item: &str| {
+            let earlier = self.has.iter().take(index);
+            earlier.filter(|owed| owed.item == item).count() as u32
+        };
+        (self.has.iter().enumerate())
+            .filter(move |(index, owed)| before(*index, &owed.item) < bag.count(&owed.item))
+            .map(|(_, owed)| owed)
+    }
+
     pub(in crate::play::server) fn takes(&mut self, owed: Owed) {
         self.has.push(owed);
     }
@@ -148,6 +164,19 @@ impl Unpaid {
         self.broke.retain(|owed| owed.shop != shop);
         (before.0 - self.has.len(), before.1 - self.broke.len())
     }
+}
+
+/// Puts something back where it belongs in a record of damage, if its stand is still up there.
+/// Returns whether it did.
+fn give_back(book: &mut DamageBook, owed: &Owed) -> bool {
+    let (tile, key) = owed.stand;
+    let mut condition = book.condition(tile, key);
+    let is_gone = condition.wall_is_lost(owed.section);
+    if is_gone {
+        condition.give_back(owed.section);
+        book.set(tile, key, condition);
+    }
+    is_gone
 }
 
 /// What stands in a shop or a hall near a player.
@@ -235,14 +264,35 @@ impl PlayServer {
 
     /// Puts something back where it belongs, if its stand is still up.
     pub(in crate::play::server) fn back_on_shelf(&mut self, owed: &Owed) {
-        let (tile, key) = owed.stand;
-        let mut condition = self.damage.book.condition(tile, key);
-        if !condition.wall_is_lost(owed.section) {
-            return;
+        if give_back(&mut self.damage.book, owed) {
+            self.town.goods.watch.put_back += 1;
         }
-        condition.give_back(owed.section);
-        self.damage.book.set(tile, key, condition);
-        self.town.goods.watch.put_back += 1;
+    }
+
+    /// What a player has in their bag that is a shop's: how many of an item.
+    pub(super) fn unpaid_in_bag(player: &Player, item: &str) -> u32 {
+        let bag = player.own_inventory();
+        bag.count(item).min(player.unpaid.count(item))
+    }
+
+    /// Whoever goes out of the world with things they have not paid for leaves them to the shop.
+    pub(in crate::play::server) fn leaves_unpaid(&mut self, player: &mut Player) {
+        let unpaid = std::mem::take(&mut player.unpaid);
+        for owed in &unpaid.has {
+            if player.inventory.remove(&owed.item, 1).is_ok() {
+                self.back_on_shelf(owed);
+            }
+        }
+    }
+
+    /// Has a record of damage, as a save keeps it, be as if nobody had taken what is not paid
+    /// for: who owes for what is not kept, and neither is what lies about.
+    pub(in crate::play::server) fn nobody_owes(&self, book: &mut DamageBook) {
+        let players = self.players.values();
+        let in_bags = players.flat_map(|it| it.unpaid.still_in(it.own_inventory()));
+        for owed in in_bags.chain(self.equipment.owed()) {
+            give_back(book, owed);
+        }
     }
 
     /// What somebody owes for a good if they take it or break it.

@@ -76,7 +76,7 @@ pub use growing::{
 };
 pub use guise::{
     Age, Bag, Beard, Bottom, Feature, Footwear, Frame, GUISE_ASK_MAGIC, Glasses, Guise, GuiseAsk,
-    Hair, Hat, Print, Top,
+    Hair, Hat, Neckwear, Print, Top, Wristwear,
 };
 pub use handover::{
     ACROSS_MAGIC, Across, HANDOVER_MAGIC, HandedCar, HandedGroup, HandedRide, Handover,

@@ -218,8 +218,9 @@ impl PlayServer {
         let at = unit.place.to_ecef();
         self.noise.goes_on(NoiseKind::HullSinks, at, 0, for_s);
         if let Some(peer) = unit.rider {
-            self.thrown_off_craft(peer, index);
+            self.helm_put_out(peer, index);
         }
+        self.all_put_out(id);
     }
 }
 

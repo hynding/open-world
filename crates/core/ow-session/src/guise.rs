@@ -84,6 +84,18 @@ kinds! {
         Ponytail = "ponytail",
         /// Tied up in a knot.
         Bun = "in a bun",
+        /// Two plaits that hang down before the shoulders.
+        Plaits = "two plaits",
+        /// Many thin ropes of it down to the shoulders.
+        Locks = "locks",
+        /// Tight curls cut level on top.
+        FlatTop = "flat top",
+        /// One plait down the back.
+        Plait = "one plait",
+        /// Two knots high at the sides.
+        TwoBuns = "two buns",
+        /// A standing crest from the brow to the nape.
+        Crest = "mohawk",
     }
 }
 
@@ -100,6 +112,12 @@ kinds! {
         Goatee = "goatee",
         /// All of it.
         Full = "full beard",
+        /// All of it, down to the chest.
+        Long = "long beard",
+        /// Down before the ears to the jaw.
+        Sideburns = "sideburns",
+        /// Over the lip, with long ends that turn up.
+        Handlebar = "handlebar moustache",
     }
 }
 
@@ -112,6 +130,14 @@ kinds! {
         Clear = "glasses",
         /// Against the sun.
         Dark = "sunglasses",
+        /// Round ones in thin wire.
+        Round = "round glasses",
+        /// Dark ones as wide as the face.
+        Large = "large sunglasses",
+        /// Dark drops in a wire frame with a bar across.
+        Aviators = "aviator glasses",
+        /// Dark ones pushed up over the brow.
+        PushedUp = "sunglasses pushed up",
     }
 }
 
@@ -126,6 +152,28 @@ kinds! {
         Brimmed = "sun hat",
         /// A knitted one without any.
         Knitted = "knitted hat",
+        /// Of felt, with a dented crown and a narrow brim.
+        Felt = "felt hat",
+        /// One with a wide brim that turns up at its sides.
+        Cowboy = "cowboy hat",
+        /// Of soft cloth, with a brim that hangs.
+        Bucket = "bucket hat",
+        /// A flat round one that hangs over to a side.
+        Beret = "beret",
+        /// A peak on a band, open above.
+        Visor = "sun visor",
+        /// A cap with its peak behind.
+        CapTurned = "cap back to front",
+        /// A band round the brow.
+        Headband = "headband",
+        /// A cloth tied behind.
+        Bandana = "bandana",
+        /// A flat one of wool with a short peak.
+        FlatCap = "flat cap",
+        /// A long cloth wound round the head.
+        Turban = "turban",
+        /// A cloth over the hair and round the neck.
+        Headscarf = "headscarf",
     }
 }
 
@@ -160,6 +208,14 @@ kinds! {
         Band = "one band",
         /// A picture on the chest.
         Picture = "a picture",
+        /// Lines both ways over one another.
+        Check = "check",
+        /// Pale dots.
+        Dots = "dots",
+        /// Flowers, each in one of three colours.
+        Flowers = "flowers",
+        /// Dark above and light below.
+        Halves = "two colours",
     }
 }
 
@@ -186,6 +242,18 @@ kinds! {
         Backpack = "backpack",
         /// On a strap across the chest.
         Satchel = "shoulder bag",
+        /// A wide flat one of cloth, on one shoulder.
+        Tote = "cloth bag",
+        /// On a belt round the hips.
+        WaistBag = "waist bag",
+        /// A small one of leather, on one shoulder.
+        Handbag = "handbag",
+        /// A mat in a roll across the back.
+        RolledMat = "rolled mat",
+        /// A camera on a strap round the neck.
+        Camera = "camera",
+        /// A large one for walks of days, with a mat under it.
+        HikingPack = "hiking pack",
     }
 }
 
@@ -204,6 +272,42 @@ kinds! {
         Sandals = "sandals",
         /// Nothing.
         Bare = "none",
+    }
+}
+
+kinds! {
+    /// What is worn round the neck.
+    Neckwear {
+        /// Nothing.
+        Bare = "none",
+        /// A knitted scarf with one end over the chest.
+        Scarf = "scarf",
+        /// A long tie.
+        Tie = "tie",
+        /// A bow under the chin.
+        BowTie = "bow tie",
+        /// Large headphones, taken off the ears.
+        Headphones = "headphones",
+        /// A string of beads.
+        Beads = "beads",
+        /// A chain with something on it.
+        Chain = "chain",
+        /// A flat band with a card on it.
+        Lanyard = "name badge",
+    }
+}
+
+kinds! {
+    /// What is worn round the wrists.
+    Wristwear {
+        /// Nothing.
+        Bare = "none",
+        /// A watch on the left one.
+        Watch = "watch",
+        /// Three rings of metal on the right one.
+        Bangles = "bangles",
+        /// Bands of towelling on both.
+        Sweatbands = "sweatbands",
     }
 }
 
@@ -320,10 +424,14 @@ pub enum Feature {
     Bag,
     /// What [`Footwear`] they have on.
     Footwear,
+    /// What [`Neckwear`] they have on.
+    Neckwear,
+    /// What [`Wristwear`] they have on.
+    Wristwear,
 }
 
 /// How many features there are.
-const FEATURES: usize = 20;
+const FEATURES: usize = 22;
 
 /// The heights there are, as a share of the usual height of a person.
 const HEIGHTS: [f32; 9] = [0.87, 0.895, 0.92, 0.945, 0.97, 0.985, 1.0, 1.025, 1.05];
@@ -353,7 +461,27 @@ impl Feature {
         Self::Shoes,
         Self::Bag,
         Self::Footwear,
+        Self::Neckwear,
+        Self::Wristwear,
     ];
+
+    /// How many kinds of it there were when guises were first numbered, where there are more
+    /// now. The later ones are told in a second row of digits after the first, so that the
+    /// numbers of guises that were kept go on meaning the same.
+    fn first_kinds(self) -> u8 {
+        match self {
+            Self::Hair => 12,
+            Self::Beard => 5,
+            Self::Glasses | Self::Bag => 3,
+            Self::Hat | Self::Print => 4,
+            other => other.kinds(),
+        }
+    }
+
+    /// How many numbers the digit of it takes in the second row: 1 where it has none.
+    fn later_rows(self) -> u8 {
+        self.kinds().div_ceil(self.first_kinds())
+    }
 
     /// How many kinds of it there are.
     pub fn kinds(self) -> u8 {
@@ -379,6 +507,8 @@ impl Feature {
             Self::Shoes => of(SHOE_COLORS.len()),
             Self::Bag => of(Bag::ALL.len()),
             Self::Footwear => of(Footwear::ALL.len()),
+            Self::Neckwear => of(Neckwear::ALL.len()),
+            Self::Wristwear => of(Wristwear::ALL.len()),
         }
     }
 
@@ -412,6 +542,8 @@ impl Feature {
             Self::Bottom => Bottom::numbered(kind).word(),
             Self::Bag => Bag::numbered(kind).word(),
             Self::Footwear => Footwear::numbered(kind).word(),
+            Self::Neckwear => Neckwear::numbered(kind).word(),
+            Self::Wristwear => Wristwear::numbered(kind).word(),
             Self::Height | Self::Face | Self::Skin => return None,
             colored => colored.colors().get(usize::from(kind))?.0,
         })
@@ -780,7 +912,132 @@ impl Guise {
             ],
         };
         set(Feature::Footwear, picks.from(shoes, F::Trainers) as u8);
-        Self { of, figure: None }
+        Self { of, figure: None }.adorned(number)
+    }
+
+    /// The same person with what they wear of the rarer things, by a number: picked apart from
+    /// all else, so that whoever has none of them stays as they were.
+    fn adorned(self, number: u64) -> Self {
+        let mut picks = Picks::of(number ^ 0xbb67_ae85_84ca_a73b);
+        let (frame, age) = (self.frame(), self.age());
+        let (is_curved, is_young) = (frame == Frame::Curved, age == Age::Young);
+        let is_dark = self.kind(Feature::Skin) >= DARK_HAIRED_FROM;
+        let mut own = self;
+        let mut set = |feature: Feature, kind: u8| own = own.with(feature, kind);
+
+        use Hair as H;
+        let cuts: &[H] = match (frame, age, is_dark) {
+            (Frame::Curved, Age::Young, false) => &[H::Plaits, H::Plait, H::Plait, H::TwoBuns],
+            (Frame::Curved, Age::Young, true) => {
+                &[H::Locks, H::Locks, H::Plaits, H::TwoBuns, H::TwoBuns]
+            }
+            (Frame::Curved, _, false) => &[H::Plait],
+            (Frame::Curved, _, true) => &[H::Locks, H::Plait],
+            (Frame::Broad, Age::Young, false) => &[H::Crest],
+            (Frame::Broad, Age::Young, true) => &[H::Locks, H::Locks, H::FlatTop, H::FlatTop],
+            (Frame::Broad, _, true) => &[H::Locks],
+            (Frame::Broad, _, false) => &[],
+        };
+        let changes_hair = match (frame, is_dark) {
+            (_, true) => 28,
+            (Frame::Curved, false) => 20,
+            (Frame::Broad, false) => 4,
+        };
+        if picks.percent(changes_hair) {
+            set(Feature::Hair, picks.from(cuts, self.hair()) as u8);
+        }
+        if !is_curved && picks.percent(9) {
+            use Beard as B;
+            let beards = [B::Long, B::Long, B::Sideburns, B::Sideburns, B::Handlebar];
+            set(Feature::Beard, picks.from(&beards, B::Long) as u8);
+        }
+        let glasses: &[Glasses] = match self.glasses() {
+            Glasses::Bare => &[Glasses::Bare],
+            Glasses::Clear => &[Glasses::Clear, Glasses::Clear, Glasses::Round],
+            _ => &[
+                Glasses::Dark,
+                Glasses::Aviators,
+                Glasses::PushedUp,
+                if is_curved {
+                    Glasses::Large
+                } else {
+                    Glasses::Dark
+                },
+            ],
+        };
+        set(Feature::Glasses, picks.from(glasses, Glasses::Bare) as u8);
+
+        // Most of the hats go to whoever had one, and a few more to others.
+        use Hat as T;
+        let hats: &[T] = match (self.hat(), frame, age) {
+            (T::Bare, _, _) => &[T::Bare],
+            (T::Cap, _, Age::Old) => &[T::Cap, T::Cap, T::FlatCap, T::FlatCap, T::Cowboy],
+            (T::Cap, _, _) => &[T::Cap, T::Cap, T::Cap, T::CapTurned, T::Visor],
+            (T::Knitted, _, _) => &[T::Knitted, T::Knitted, T::Bucket, T::Beret, T::Headband],
+            (_, Frame::Broad, _) => &[T::Brimmed, T::Felt, T::Cowboy, T::Bucket],
+            (_, Frame::Curved, _) => &[T::Brimmed, T::Brimmed, T::Beret, T::Felt, T::Visor],
+        };
+        set(Feature::Hat, picks.from(hats, T::Bare) as u8);
+        match picks.one_of(100) {
+            0 | 1 if is_curved => set(Feature::Hat, T::Headscarf as u8),
+            0 if !is_young => set(Feature::Hat, T::Turban as u8),
+            2 | 3 => set(Feature::Hat, T::Bandana as u8),
+            _ => {}
+        }
+
+        let prints: &[Print] = match self.print() {
+            Print::Plain if matches!(self.top(), Top::Shirt | Top::LongShirt) => &[
+                Print::Plain,
+                Print::Plain,
+                Print::Plain,
+                Print::Check,
+                Print::Check,
+                Print::Flowers,
+            ],
+            Print::Plain if self.bottom() == Bottom::Dress => {
+                &[Print::Plain, Print::Plain, Print::Dots, Print::Flowers]
+            }
+            Print::Plain => &[Print::Plain],
+            had => &[had, had, Print::Halves, Print::Dots],
+        };
+        set(Feature::Print, picks.from(prints, Print::Plain) as u8);
+
+        let bag = match (self.bag(), picks.one_of(100)) {
+            (Bag::Backpack, 0..8) => Bag::HikingPack,
+            (Bag::Backpack, 8..18) => Bag::RolledMat,
+            (Bag::Satchel, 0..35) if is_curved => Bag::Handbag,
+            (Bag::Satchel, 35..60) => Bag::Tote,
+            (Bag::Satchel, 60..75) => Bag::WaistBag,
+            (Bag::Bare, 0..2) => Bag::Camera,
+            (Bag::Bare, 2..9) if is_curved && !is_young => Bag::Handbag,
+            (had, _) => had,
+        };
+        set(Feature::Bag, bag as u8);
+
+        use Neckwear as N;
+        let has_collar = matches!(self.top(), Top::LongShirt | Top::Jacket);
+        let neck: &[N] = if has_collar && !is_curved {
+            &[N::Tie, N::Tie, N::Tie, N::Lanyard, N::Lanyard, N::BowTie]
+        } else if is_young {
+            &[N::Headphones, N::Headphones, N::Chain, N::Scarf, N::Lanyard]
+        } else if is_curved {
+            &[N::Beads, N::Beads, N::Chain, N::Scarf, N::Lanyard]
+        } else {
+            &[N::Chain, N::Lanyard, N::Scarf]
+        };
+        if picks.percent(if has_collar { 45 } else { 16 }) {
+            set(Feature::Neckwear, picks.from(neck, N::Bare) as u8);
+        }
+        use Wristwear as W;
+        let wrist: &[W] = if is_young && self.bottom() == Bottom::Shorts {
+            &[W::Bare, W::Bare, W::Bare, W::Watch, W::Sweatbands]
+        } else if is_curved {
+            &[W::Bare, W::Bare, W::Watch, W::Bangles]
+        } else {
+            &[W::Bare, W::Bare, W::Watch]
+        };
+        set(Feature::Wristwear, picks.from(wrist, W::Bare) as u8);
+        own
     }
 
     /// Which kind of a feature it has.
@@ -830,10 +1087,19 @@ impl Guise {
     /// The same person dressed for a run.
     pub fn for_a_run(self) -> Self {
         let cools = self.kind(Feature::Shoes).is_multiple_of(2);
-        let hat = if self.hat() == Hat::Cap {
-            Hat::Cap
-        } else {
-            Hat::Bare
+        let hat = match self.hat() {
+            Hat::Bare => Hat::Bare,
+            own @ (Hat::Cap | Hat::Visor | Hat::Headband | Hat::Turban | Hat::Headscarf) => own,
+            _ if cools => Hat::Headband,
+            _ => Hat::Bare,
+        };
+        let glasses = match self.glasses() {
+            Glasses::Large | Glasses::PushedUp => Glasses::Dark,
+            own => own,
+        };
+        let wrist = match self.wristwear() {
+            Wristwear::Bangles => Wristwear::Sweatbands,
+            own => own,
         };
         self.with(Feature::Top, if cools { Top::Vest } else { Top::Tee } as u8)
             .with(Feature::Bottom, Bottom::Shorts as u8)
@@ -841,6 +1107,9 @@ impl Guise {
             .with(Feature::Bag, Bag::Bare as u8)
             .with(Feature::Hat, hat as u8)
             .with(Feature::Footwear, Footwear::Trainers as u8)
+            .with(Feature::Glasses, glasses as u8)
+            .with(Feature::Neckwear, Neckwear::Bare as u8)
+            .with(Feature::Wristwear, wrist as u8)
             .with(Feature::Girth, self.kind(Feature::Girth).min(2))
     }
 
@@ -850,10 +1119,13 @@ impl Guise {
             Top::Vest => Top::Vest,
             _ => Top::Tee,
         };
-        let hat = if self.hat() == Hat::Knitted {
-            Hat::Bare
-        } else {
-            self.hat()
+        let hat = match self.hat() {
+            Hat::Knitted | Hat::Beret | Hat::FlatCap | Hat::Felt => Hat::Bare,
+            own => own,
+        };
+        let neck = match self.neckwear() {
+            own @ (Neckwear::Beads | Neckwear::Chain) => own,
+            _ => Neckwear::Bare,
         };
         let shoes = match self.footwear() {
             Footwear::Sandals => Footwear::Sandals,
@@ -863,6 +1135,7 @@ impl Guise {
             .with(Feature::Bottom, Bottom::Shorts as u8)
             .with(Feature::Bag, Bag::Bare as u8)
             .with(Feature::Hat, hat as u8)
+            .with(Feature::Neckwear, neck as u8)
             .with(Feature::Footwear, shoes as u8)
     }
 
@@ -929,6 +1202,16 @@ impl Guise {
         Footwear::numbered(self.kind(Feature::Footwear))
     }
 
+    /// What is round the neck.
+    pub fn neckwear(&self) -> Neckwear {
+        Neckwear::numbered(self.kind(Feature::Neckwear))
+    }
+
+    /// What is round the wrists.
+    pub fn wristwear(&self) -> Wristwear {
+        Wristwear::numbered(self.kind(Feature::Wristwear))
+    }
+
     /// How tall they are, as a share of the usual height of a person.
     pub fn height_share(&self) -> f32 {
         let kind = usize::from(self.kind(Feature::Height));
@@ -942,22 +1225,38 @@ impl Guise {
 
     /// The one number it is but for its character, never 0.
     pub fn number(&self) -> u64 {
-        let every = Feature::ALL.iter().rev();
-        1 + every.fold(0, |sum, feature| {
-            sum * u64::from(feature.kinds()) + u64::from(self.kind(*feature))
+        let first = Feature::ALL.iter().map(|feature| {
+            let kinds = feature.first_kinds();
+            (kinds, self.kind(*feature) % kinds)
+        });
+        let later = Feature::ALL.iter().map(|feature| {
+            let row = self.kind(*feature) / feature.first_kinds();
+            (feature.later_rows(), row)
+        });
+        let digits = later.rev().chain(first.rev());
+        1 + digits.fold(0, |sum, (many, digit)| {
+            sum * u64::from(many) + u64::from(digit)
         })
     }
 
     /// The guise a number stands for, if it does.
     pub fn numbered(number: u64) -> Option<Self> {
         let mut rest = number.checked_sub(1)?;
-        let mut of = [0; FEATURES];
+        let mut digit = |many: u8| {
+            let digit = (rest % u64::from(many)) as u8;
+            rest /= u64::from(many);
+            digit
+        };
+        let mut of = Feature::ALL.map(|feature| digit(feature.first_kinds()));
         for (own, feature) in of.iter_mut().zip(Feature::ALL) {
-            let kinds = u64::from(feature.kinds());
-            *own = (rest % kinds) as u8;
-            rest /= kinds;
+            *own += digit(feature.later_rows()) * feature.first_kinds();
         }
-        (rest == 0).then_some(Self { of, figure: None })
+        let is_known = rest == 0
+            && of
+                .iter()
+                .zip(Feature::ALL)
+                .all(|(own, feature)| *own < feature.kinds());
+        is_known.then_some(Self { of, figure: None })
     }
 
     pub(crate) fn write(own: Option<Self>, w: &mut ByteWriter) {
@@ -1028,7 +1327,7 @@ mod tests {
         }
         let all = Feature::ALL
             .iter()
-            .map(|feature| f64::from(feature.kinds()));
+            .map(|feature| f64::from(feature.first_kinds()) * f64::from(feature.later_rows()));
         assert!(all.product::<f64>() < WITH_FIGURE as f64);
         assert_eq!(Guise::numbered(0), None);
         assert_eq!(Guise::numbered(u64::MAX), None);
@@ -1094,14 +1393,52 @@ mod tests {
     }
 
     #[test]
-    fn a_number_from_before_there_were_shoes_to_choose_still_means_the_same() {
-        let was = Guise::invented(12).with(Feature::Footwear, 0);
-        let before = Feature::ALL
-            .into_iter()
-            .filter(|it| *it != Feature::Footwear);
-        let number = 1 + before.rev().fold(0, |sum, feature| {
-            sum * u64::from(feature.kinds()) + u64::from(was.kind(feature))
-        });
-        assert_eq!(Guise::numbered(number), Some(was));
+    fn numbers_that_were_kept_still_mean_the_same() {
+        // How many kinds there were of each feature, in order, with the shoes and without.
+        let before = [
+            2, 5, 9, 3, 6, 7, 4, 12, 10, 5, 3, 4, 7, 4, 15, 4, 9, 6, 3, 6_u8,
+        ];
+        for features in [before.len(), before.len() - 1] {
+            for seed in 0..500_u64 {
+                let mut was = Guise::invented(0);
+                for feature in Feature::ALL {
+                    was = was.with(feature, 0);
+                }
+                let mut picks = Picks::of(seed);
+                let mut digits = Vec::new();
+                for (feature, kinds) in Feature::ALL.into_iter().zip(before).take(features) {
+                    let kind = picks.one_of(u64::from(kinds));
+                    was = was.with(feature, kind);
+                    digits.push((kinds, kind));
+                }
+                let number = 1 + digits.iter().rev().fold(0, |sum, (kinds, kind)| {
+                    sum * u64::from(*kinds) + u64::from(*kind)
+                });
+                assert_eq!(Guise::numbered(number), Some(was));
+                assert_eq!(was.number(), number);
+            }
+        }
+    }
+
+    #[test]
+    fn what_is_rare_is_rare_and_goes_with_who_wears_it() {
+        let people: Vec<Guise> = (0..4_000).map(Guise::invented).collect();
+        let count = |is: &dyn Fn(&Guise) -> bool| people.iter().filter(|who| is(who)).count();
+        let bare = count(&|who| who.hat() == Hat::Bare);
+        assert!((2_400..3_200).contains(&bare), "{bare} without a hat");
+        let neck = count(&|who| who.neckwear() != Neckwear::Bare);
+        assert!(
+            (500..1_200).contains(&neck),
+            "{neck} with something round it"
+        );
+        for who in &people {
+            if matches!(who.neckwear(), Neckwear::Tie | Neckwear::BowTie) {
+                assert!(matches!(who.top(), Top::LongShirt | Top::Jacket));
+            }
+            let runs = who.for_a_run();
+            assert_eq!(runs.neckwear(), Neckwear::Bare);
+            assert!(!matches!(runs.hat(), Hat::Cowboy | Hat::Felt | Hat::Beret));
+            assert_eq!(who.for_the_beach().bag(), Bag::Bare);
+        }
     }
 }
