@@ -6,11 +6,13 @@
 //! drives over the gap or through what lies on the motorway. It is kept in a saved game, and
 //! days later, with nobody near, it is back and the traffic with it.
 
+use super::sound::heard_in;
 use super::{BRIDGE_UP_M, Coast, Moment, Session, coast_height_m, expect, lock};
 use crate::play::{BreakBridge, BridgeWatch, MendBridges};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{Driving, OnFoot};
+use ow_sound::NoiseKind;
 
 /// How long the roads are given to fill, and how long traffic is watched, in seconds.
 const SETTLE_SECONDS: f64 = 15.0;
@@ -124,6 +126,7 @@ fn ride_down(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
     expect(pieces >= 1 && told == 1, || {
         format!("the client shows {pieces} pieces and knows of {told} parts")
     })?;
+    heard_in(&session, &[NoiseKind::SpanCracks, NoiseKind::SpanFalls])?;
     Ok((down_m, session.frames))
 }
 

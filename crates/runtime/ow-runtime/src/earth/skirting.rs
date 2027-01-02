@@ -249,7 +249,7 @@ impl SkirtingLayer {
         let fronts: Vec<LampFront> = facades
             .iter()
             .filter(|facade| stands(facade.house))
-            .map(|facade| facade.lamp_front())
+            .filter_map(|facade| facade.lamp_front())
             .collect();
         let is_whole = |place: &Place| lost.get(place.building as usize) == Some(&0);
         tile.places.retain(is_whole);

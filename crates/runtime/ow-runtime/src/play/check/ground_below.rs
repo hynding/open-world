@@ -8,10 +8,10 @@
 use super::dig::hold_the_spade;
 use super::machines::dig_to_the_end;
 use super::medics::count;
+use super::sound::heard_in;
 use super::strike::resource;
 use super::{Coast, Session, expect};
-use crate::play::{DigWatch, NoiseWatch};
-use ow_destruction::Material;
+use crate::play::DigWatch;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
 use ow_sound::NoiseKind;
@@ -83,6 +83,7 @@ pub fn check_ground_below(
         count(&session, StandIn::LowerSoil) == 0 && count(&session, StandIn::RockFloor) == 0,
         || "something else shows in a hole that is all sand".to_owned(),
     )?;
+    heard_in(&session, &[NoiseKind::SpadeSand])?;
     drop(session);
     let (clay, _, session) = dig_on(physics(), Formation::OldFan, SPADEFUL_L)?;
     expect(sand.spadefuls > clay.spadefuls + 3, || {
@@ -91,6 +92,7 @@ pub fn check_ground_below(
     expect(count(&session, StandIn::LowerSoil) == 1, || {
         format!("no clay shows in the hole: {clay:?}")
     })?;
+    heard_in(&session, &[NoiseKind::SpadeClay])?;
     drop(session);
 
     let (slate, told, session) = dig_on(physics(), Formation::Slate, 4.0 * SPADEFUL_L)?;
@@ -105,11 +107,7 @@ pub fn check_ground_below(
     expect(count(&session, StandIn::RockFloor) == 1, || {
         "no rock shows at the bottom of the hole".to_owned()
     })?;
-    let rings = NoiseKind::Struck(Material::Steel, Material::Masonry);
-    let heard = resource::<NoiseWatch>(&session).made.get(&rings).copied();
-    expect(heard.is_some_and(|times| times > 0), || {
-        "the rock is not heard".to_owned()
-    })?;
+    heard_in(&session, &[NoiseKind::SpadeRings])?;
     drop(session);
 
     let (broke_m, _) = dig_to_the_end(physics(), Formation::Mudstone)?;

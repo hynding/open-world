@@ -13,19 +13,17 @@ use ow_math::{DVec3, hypot};
 
 /// How far the middle of a lantern is from the middle of its door, how high over the step, and how
 /// far out from the wall, in metres.
-pub(crate) const LANTERN_M: (f64, f64, f64) = (0.92, 1.85, 0.13);
+pub(crate) const LANTERN_M: (f64, f64, f64) = (0.77, 1.85, 0.13);
 /// How wide and how high it is, in metres, and its lid and foot more than that.
 pub(crate) const LANTERN_SIZE_M: (f64, f64) = (0.15, 0.24);
-/// How much wall a lantern needs on its side of the door, in metres from the door's middle.
-pub(crate) const LANTERN_WALL_M: f64 = 1.15;
 /// The share of houses whose lantern is lit at night.
 const LIT_SHARE: f64 = 0.72;
 /// How far the light of a lantern reaches over its wall, and over the ground, in metres.
 const ON_WALL_M: f64 = 2.3;
 const ON_GROUND_M: f64 = 3.2;
 /// How opaque its light is at most on the wall and on the ground. The glass itself is at 1.
-const WALL_OPACITY: f64 = 0.17;
-const GROUND_OPACITY: f64 = 0.085;
+const WALL_OPACITY: f64 = 0.21;
+const GROUND_OPACITY: f64 = 0.15;
 /// How near the lamp, in metres, the light is half as strong as at the brightest.
 const HALF_M: f64 = 0.75;
 /// How far the light of a shop's window reaches out over the pavement and to either side of the
@@ -60,17 +58,8 @@ pub struct LampFront {
     pub high_m: f64,
     /// How light the wall is, from 0 to 1.
     pub light: f32,
-}
-
-/// On which side of its door a lantern hangs, for walls that go `right_m` and `left_m` metres from
-/// the middle of it: 1 for the right of whoever looks out, -1 for the left. `None` where there is
-/// no room for one.
-pub(crate) fn lantern_side(right_m: f64, left_m: f64) -> Option<f64> {
-    if right_m >= LANTERN_WALL_M {
-        Some(1.0)
-    } else {
-        (left_m >= LANTERN_WALL_M).then_some(-1.0)
-    }
+    /// How far to the right of the door the lantern hangs, in metres, less than 0 on the left.
+    pub lantern_m: f64,
 }
 
 /// A place by a wall: its origin, and one metre to the right, up and out, seen from inside.
@@ -135,9 +124,6 @@ fn on_ground(at: DVec3, level_m: f64, ground: Ground<'_>) -> Option<DVec3> {
 }
 
 fn add_lantern(mesh: &mut BuiltMesh, front: &LampFront, ground: Ground<'_>) {
-    let Some(side) = lantern_side(front.wall_m.0, -front.wall_m.1) else {
-        return;
-    };
     // The numbers of houses are mixed well, and the last bits are as good as any.
     if (front.house % 1_000) as f64 >= LIT_SHARE * 1_000.0 {
         return;
@@ -153,7 +139,7 @@ fn add_lantern(mesh: &mut BuiltMesh, front: &LampFront, ground: Ground<'_>) {
         up: way(0.0, 1.0, 0.0),
         out: way(sin, 0.0, cos),
     };
-    let (aside_m, up_m, out_m) = (LANTERN_M.0 * side, LANTERN_M.1, LANTERN_M.2);
+    let (aside_m, up_m, out_m) = (front.lantern_m, LANTERN_M.1, LANTERN_M.2);
     // The glass, a little larger than the dark one.
     let (half_m, high_m) = (LANTERN_SIZE_M.0 * 0.53, LANTERN_SIZE_M.1 * 0.5);
     let white = [1.0, 1.0, 1.0, 1.0];
@@ -273,6 +259,7 @@ mod tests {
             wall_m: (4.0, -3.0),
             high_m: 3.1,
             light: 0.7,
+            lantern_m: LANTERN_M.0,
         }
     }
 
@@ -308,19 +295,11 @@ mod tests {
             all.filter(|it| (from..to).contains(it)).count()
         };
         assert!(brightest(0.02, 0.2) > 10 && brightest(0.2, 0.99) == 0);
-        // One that is not lit, and one with no room beside its door.
-        for dark in [
-            LampFront {
-                house: 999,
-                ..front
-            },
-            LampFront {
-                wall_m: (0.9, -0.9),
-                ..front
-            },
-        ] {
-            assert!(shine_mesh(&tile, &[dark], &|_, _| Some(19.9)).is_empty());
-        }
+        let dark = LampFront {
+            house: 999,
+            ..front
+        };
+        assert!(shine_mesh(&tile, &[dark], &|_, _| Some(19.9)).is_empty());
     }
 
     #[test]

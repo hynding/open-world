@@ -7,6 +7,7 @@
 //! player really has in their hands.
 
 mod board;
+mod brawl;
 mod list;
 mod one_hand;
 mod pad;
@@ -21,6 +22,7 @@ use crate::play::OWN_WORDS;
 use crate::settings::PadHand;
 use crate::{DoorStands, Settings};
 use board::{Board, Stroke};
+pub(crate) use brawl::Brawl;
 use list::Marker;
 use ow_built::Escalator;
 use ow_math::DVec3;
@@ -79,6 +81,29 @@ impl Spelling {
     }
 }
 
+/// The letters something is spelt in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Alphabet {
+    /// Latin ones, and there are no others.
+    #[default]
+    LatinAlone,
+    /// Latin ones, for somebody who may change to Arabic ones.
+    Latin,
+    /// Arabic ones, for somebody who may change to Latin ones.
+    Arabic,
+}
+
+impl Alphabet {
+    /// What the letters are called that the left Alt key changes to, where it does.
+    pub fn other(self) -> Option<&'static str> {
+        match self {
+            Self::LatinAlone => None,
+            Self::Latin => Some("أبت"),
+            Self::Arabic => Some("abc"),
+        }
+    }
+}
+
 /// What sticks and drags ask for in one frame, beside any keys.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Steering {
@@ -120,12 +145,16 @@ pub(crate) struct Moment<'a> {
     pub(crate) making: bool,
     /// Whether the player is told of what they look at, and may hold on to it.
     pub(crate) inspecting: bool,
+    /// Whether the player is in a fight.
+    pub(crate) fights: bool,
     /// Whether they are building a place, at a camera of its own.
     pub(crate) building: bool,
     /// Whether somebody can step into the world or out of it.
     pub(crate) door: DoorStands,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
+    /// The letters they spell it in.
+    pub(crate) alphabet: Alphabet,
     /// How much larger than usual lists are drawn.
     pub(crate) text_scale: f32,
     /// How far up the screen words reach that no button may lie over, in logical pixels.
@@ -162,6 +191,8 @@ pub(crate) struct Aside {
     pub(crate) making: bool,
     /// Whether the player is told of what they look at, and may hold on to it.
     pub(crate) inspecting: bool,
+    /// Whether the player is in a fight.
+    pub(crate) fights: bool,
     /// The player is building a place, at a camera of its own. The world goes on meanwhile.
     pub(crate) building: bool,
     /// Whether somebody can step into the world or out of it.
@@ -183,6 +214,8 @@ pub(crate) struct Aside {
     pub(crate) raw_buttons: bool,
     /// What the player is spelling out, if they are.
     pub(crate) spelling: Option<Spelling>,
+    /// The letters they spell it in.
+    pub(crate) alphabet: Alphabet,
     /// The escalators drawn, and how each carries whoever stands on it, in metres per
     /// second.
     pub(crate) carrying: Vec<(Escalator, DVec3)>,
@@ -243,9 +276,11 @@ impl<'a> Moment<'a> {
                 races: false,
                 making: false,
                 inspecting: false,
+                fights: false,
                 building: aside.building && aside.list.is_empty(),
                 door: DoorStands::Shut,
                 spelling: aside.spelling,
+                alphabet: aside.alphabet,
                 text_scale: 1.0,
                 below_px: aside.below_px,
             };
@@ -261,9 +296,11 @@ impl<'a> Moment<'a> {
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
             inspecting: aside.inspecting,
+            fights: aside.fights,
             building: false,
             door: aside.door,
             spelling: aside.spelling,
+            alphabet: aside.alphabet,
             text_scale: 1.0,
             below_px: aside.below_px,
         }
@@ -473,6 +510,7 @@ impl Devices {
         // The letters are not on the screen yet for someone at a keyboard.
         let using = self.using;
         let screen = touch::size(moment.viewport);
+        self.board.have(moment.alphabet);
         if moment.spelling.is_none() {
             self.board.rest();
         }
@@ -1667,6 +1705,30 @@ mod tests {
         // What a rider does with their weight has no key that is asked for, and no stick.
         let bike = labels(PlayerActivity::Riding, "");
         assert!(has(&bike, "Lift") && has(&bike, "Lean"), "{bike:?}");
+    }
+
+    #[test]
+    fn whoever_is_in_a_fight_has_a_button_to_guard_with_on_a_screen() {
+        let labels = |fights, prompt| -> Vec<String> {
+            let status = status(PlayerActivity::OnFoot, prompt, &[]);
+            let aside = Aside {
+                fights,
+                ..Aside::default()
+            };
+            let moment = Moment::of(Some(&status), Viewport::default(), &aside);
+            let buttons = Devices::new(true).widgets(&moment).into_iter();
+            buttons
+                .filter_map(|placed| match placed.widget {
+                    ow_port_ui::Widget::Text { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert!(labels(true, "").contains(&"Guard".to_owned()));
+        assert!(!labels(false, "").contains(&"Guard".to_owned()));
+        // What is asked for comes first: there is one place for both.
+        let asked = labels(true, "Press 3 to fill it up");
+        assert!(asked.contains(&"3".to_owned()) && !asked.contains(&"Guard".to_owned()));
     }
 
     #[test]

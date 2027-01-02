@@ -131,6 +131,8 @@ pub(crate) struct Facade {
     high_m: f32,
     /// How light the wall is, from 0 to 1.
     light: f32,
+    /// How far to the right of the door a lantern hangs, in metres, if there is one.
+    lantern_m: Option<f32>,
 }
 
 impl Facade {
@@ -181,19 +183,21 @@ impl Facade {
             right_m: right as f32,
             high_m: (top_m - door.step_m) as f32,
             light: wall_light,
+            lantern_m: door.lantern_m.map(|aside_m| aside_m as f32),
         })
     }
 
-    /// The same for the lantern beside its door.
-    pub(crate) fn lamp_front(&self) -> LampFront {
-        LampFront {
+    /// The same for the lantern beside its door, if it has one.
+    pub(crate) fn lamp_front(&self) -> Option<LampFront> {
+        Some(LampFront {
             house: self.house,
             door: self.door,
             faces_rad: self.faces_rad,
             wall_m: (f64::from(self.right_m), f64::from(self.left_m)),
             high_m: f64::from(self.high_m),
             light: self.light,
-        }
+            lantern_m: f64::from(self.lantern_m?),
+        })
     }
 }
 
@@ -787,6 +791,7 @@ mod tests {
                     outward_rad: 0.0,
                     floor_m2: 72.0,
                     rises_m: 0.0,
+                    lantern_m: Some(0.77),
                 };
                 (building, door)
             })

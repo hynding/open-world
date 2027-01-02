@@ -2203,7 +2203,7 @@ pub(crate) fn street_things(
 }
 
 /// What a shop sells, by the number tiles store for its kind.
-fn wares_of(kind: u8) -> Wares {
+pub(crate) fn wares_of(kind: u8) -> Wares {
     match ShopKind::from_index(kind) {
         Some(ShopKind::Food) => Wares::Kitchen,
         Some(ShopKind::Cafe) => Wares::Bakery,
@@ -3510,7 +3510,7 @@ impl BuiltLayer {
                 let hedges = hedges_mesh(&tile, day_of_year);
                 let _ = content.redraw_part(render, Part::Hedges, hedges, drawn, shown);
             }
-            drawn.replant = true;
+            drawn.replant |= trees_differ;
         });
     }
 
@@ -3945,6 +3945,26 @@ impl BuiltLayer {
                 )
             })
             .max_by(f64::total_cmp)
+    }
+
+    /// Whether a garage for cars that is being drawn stands at a latitude and longitude, in
+    /// radians.
+    pub(crate) fn has_garage_at(&self, latitude_rad: f64, longitude_rad: f64) -> bool {
+        let at = (longitude_rad.to_degrees(), latitude_rad.to_degrees());
+        self.tiles.held().any(|(id, drawn, shown)| {
+            shown
+                && id.bounds().contains(latitude_rad, longitude_rad)
+                && drawn.areas.iter().any(|area| {
+                    let corners = area.outline.iter().map(|corner| corner.point);
+                    area.kind == PavedKind::Garage
+                        && inside_footprint(
+                            &corners
+                                .map(|point| (point.longitude_deg, point.latitude_deg))
+                                .collect::<Vec<_>>(),
+                            at,
+                        )
+                })
+        })
     }
 
     /// Whether a floating dock that is being drawn is over the water at a latitude and
