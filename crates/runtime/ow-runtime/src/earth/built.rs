@@ -26,21 +26,21 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials,
-    Changed, Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, Escalator, FLAGPOLE_M, Fitting,
-    FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U,
-    PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
-    SiteCrane, SpeedSign, Stocking, StreetLight, StreetLightMeshes, StreetRoom, StreetSign, Tree,
-    TreeLook, TreeSpecies, Wares, WayKind, Wings, add_buildings_part, add_displays, add_entrances,
-    add_fitting_models, add_fittings, add_house_numbers, add_next_stand, add_porches,
-    add_shop_names, add_shop_notices, add_speed_signs, add_street_signs, add_trees, balconies,
-    barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
-    dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
-    hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
-    is_large, is_of_a_line, kerb_bins_in, lay_supplies, lit_billboards, lost_piles, parasols,
-    paved_areas, paved_ways, potholes, shop_awnings, shop_door_things, speed_signs_in,
-    standing_cranes, standing_parts, street_lights_in, street_lights_meshes, street_signs_in,
-    street_tables_in, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
-    wings_down,
+    Changed, Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, ENTRANCE_PARTS, Escalator,
+    FLAGPOLE_M, Fitting, FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed,
+    Machine, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road,
+    RoadMark, Roof, SLAB_M, SiteCrane, SpeedSign, Stocking, StreetLight, StreetLightMeshes,
+    StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings, add_buildings_part,
+    add_displays, add_entrances, add_entrances_part, add_fitting_models, add_fittings,
+    add_house_numbers, add_next_stand, add_porches, add_shop_names, add_shop_notices,
+    add_speed_signs, add_street_signs, add_trees, balconies, barriers_mesh_as, begin_sites,
+    clear_of, clear_ruins, coming_down, cornice_shade_mesh, dock_piles, dock_things, door_of,
+    door_steps, escalators, fittings_in, gardens_look_alike, hall_looks, has_wings_down,
+    hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen, is_large, is_of_a_line,
+    kerb_bins_in, lay_supplies, lit_billboards, lost_piles, parasols, paved_areas, paved_ways,
+    potholes, shop_awnings, shop_door_things, speed_signs_in, standing_cranes, standing_parts,
+    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
+    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{Grove, TREE_LIMBS, trees_with};
 use ow_built::{InnerWall, Stage};
@@ -2265,11 +2265,10 @@ struct RoadSigns {
 }
 
 /// What is only drawn on the buildings of a tile from near by, a step each.
-const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
-    |look, tile| {
-        let lost = |index| look.breached.lost(index);
-        add_entrances(&mut look.buildings, tile, &lost);
-    },
+const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 5 + ENTRANCE_PARTS] = [
+    |look, tile| look.add_entrances::<0>(tile),
+    |look, tile| look.add_entrances::<1>(tile),
+    |look, tile| look.add_entrances::<2>(tile),
     |look, tile| {
         let lost = |index| look.breached.lost(index);
         let from = look.buildings.indices.len();
@@ -2295,6 +2294,13 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
 ];
 
 impl MadeLook {
+    /// Adds part `PART` of what is on the walls of the buildings.
+    fn add_entrances<const PART: usize>(&mut self, tile: &BuiltTile) {
+        const { assert!(PART < ENTRANCE_PARTS) };
+        let lost = |index| self.breached.lost(index);
+        add_entrances_part(&mut self.buildings, tile, PART, &lost);
+    }
+
     /// Adds the buildings from part `part` on, a step each, and what is
     /// drawn on them only from near by.
     fn build(mut self, tile: BuiltTile, part: usize, packer: MeshPacker) -> Step<Self> {

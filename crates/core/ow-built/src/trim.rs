@@ -12,7 +12,7 @@ use crate::hall::Hall;
 use crate::mesh::{
     BuiltMesh, OPEN_DOOR, Site, breaches_of, linear, local_corners, tone_of, variation,
 };
-use crate::mural::mural_on;
+use crate::mural::{Murals, mural_on};
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
 use crate::shopfront::AWNING_M;
 use crate::style::Style;
@@ -484,8 +484,9 @@ fn each_balcony(tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64, take: &mut Ta
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
+    let murals = Murals::of(tile);
     for (index, building) in tile.buildings.iter().enumerate() {
-        let painted = mural_on(tile, index).map(|mural| mural.wall);
+        let painted = mural_on(&murals, index).map(|mural| mural.wall);
         balconies_of(building, tile, (lost_walls(index as u32), painted), take);
     }
 }
