@@ -443,7 +443,7 @@ impl Helicopter {
 
     /// Has air that whirls round in a column, as in a waterspout, throw it about for
     /// `dt_seconds`. The wind of steady air it leans against and holds its place in; this takes
-    /// hold of one side of the rotor and not of the other. From [`WHIRLS_FROM_M_S`] it is
+    /// hold of one side of the rotor and not of the other. From 11 m/s it is
     /// carried along, turned round against the clock, as such columns turn, and tipped over,
     /// more than its pilot can hold against, though they can still fly out of it.
     pub fn whirled(&mut self, dt_seconds: f64, whirl: DVec3) {
