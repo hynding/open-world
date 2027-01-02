@@ -748,3 +748,9 @@ core crate, and any exception to the engineering standards.
 | [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |
 | [1880](1880-a-material-says-what-it-is-of.md) | A material says what it is of |
 | [1881](1881-cars-near-by-can-be-looked-into.md) | Cars near by can be looked into |
+| [1890](1890-instruments-play-in-strides.md) | Instruments play in strides and turn in whole numbers |
+| [1891](1891-costly-looks-come-last.md) | What is costly to ask is asked last |
+| [1892](1892-corners-of-cut-trees-are-dropped.md) | Corners that only cut trees had are dropped |
+| [1893](1893-detail-is-tried-again-on-a-steady-screen.md) | Detail is tried again on a screen that waits for its next picture |
+| [1894](1894-what-was-sent-is-gone-through-once.md) | What a client was sent is gone through once |
+| [1895](1895-what-is-on-walls-is-made-in-three-steps.md) | What is on a tile's walls is made in three steps |

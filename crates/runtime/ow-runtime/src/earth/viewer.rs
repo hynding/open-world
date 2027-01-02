@@ -1461,7 +1461,8 @@ impl EarthViewer {
             self.hidden.borrow_mut().next_frame();
             let labels = built.labels();
             placed.extend(place_labels(
-                labels.filter(|label| sees(floats_at(label), Some(label.kind))),
+                labels,
+                &|label| sees(floats_at(label), Some(label.kind)),
                 view,
                 viewport,
                 (reach, covered.clone()),

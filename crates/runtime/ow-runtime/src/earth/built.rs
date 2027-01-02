@@ -27,21 +27,21 @@ use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
 use ow_built::{
     Awning, Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials,
-    Changed, Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, Escalator, FLAGPOLE_M, Fitting,
-    FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed, Machine, PAVED_FROM_U,
-    PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road, RoadMark, Roof, SLAB_M,
-    SiteCrane, SpeedSign, Stocking, StreetLight, StreetLightMeshes, StreetRoom, StreetSign, Tree,
-    TreeLook, TreeSpecies, Wares, WayKind, Wings, add_buildings_part, add_displays, add_entrances,
-    add_fitting_models, add_fittings, add_house_numbers, add_next_stand, add_porches,
-    add_shop_names, add_shop_notices, add_speed_signs, add_street_signs, balconies,
-    barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
-    dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
-    hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
-    is_large, is_of_a_line, kerb_bins_in, lay_car_ramps, lay_supplies, lit_billboards, lost_piles,
-    parasols, paved_areas, paved_ways, potholes, shop_awnings, shop_door_things, speed_signs_in,
-    standing_cranes, standing_parts, street_lights_in, street_lights_meshes, street_signs_in,
-    street_tables_in, streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers,
-    wings_down,
+    Changed, Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, ENTRANCE_PARTS, Escalator,
+    FLAGPOLE_M, Fitting, FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed,
+    Machine, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road,
+    RoadMark, Roof, SLAB_M, SiteCrane, SpeedSign, Stocking, StreetLight, StreetLightMeshes,
+    StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings, add_buildings_part,
+    add_displays, add_entrances, add_entrances_part, add_fitting_models, add_fittings,
+    add_house_numbers, add_next_stand, add_porches, add_shop_names, add_shop_notices,
+    add_speed_signs, add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of,
+    clear_ruins, coming_down, cornice_shade_mesh, dock_piles, dock_things, door_of, door_steps,
+    escalators, fittings_in, gardens_look_alike, hall_looks, has_wings_down, hedges_mesh,
+    house_doors, is_a_boat, is_a_pile, is_fallen, is_large, is_of_a_line, kerb_bins_in,
+    lay_car_ramps, lay_supplies, lit_billboards, lost_piles, parasols, paved_areas, paved_ways,
+    potholes, shop_awnings, shop_door_things, speed_signs_in, standing_cranes, standing_parts,
+    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
+    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{Grove, TREE_LIMBS, trees_with};
 use ow_built::{InnerWall, Stage};
@@ -485,6 +485,9 @@ struct Slopes<'a> {
     rise_m: f64,
     /// How much it rises for each metre from its walls.
     slope: f64,
+    /// The least and the most east and north that anything of it is.
+    from: (f64, f64),
+    to: (f64, f64),
 }
 
 impl<'a> Slopes<'a> {
@@ -502,12 +505,29 @@ impl<'a> Slopes<'a> {
             corners,
             rise_m,
             slope: rise_m / half_m,
+            from: corners.iter().fold((f64::MAX, f64::MAX), |least, at| {
+                (
+                    least.0.min(at.0 - OVERHANGS_M),
+                    least.1.min(at.1 - OVERHANGS_M),
+                )
+            }),
+            to: corners.iter().fold((f64::MIN, f64::MIN), |most, at| {
+                (
+                    most.0.max(at.0 + OVERHANGS_M),
+                    most.1.max(at.1 + OVERHANGS_M),
+                )
+            }),
         }
     }
 
     /// Whether a place so many metres over the top of the walls is in the roof.
     fn holds(&self, at: (f64, f64), over_m: f64) -> bool {
         if over_m > self.rise_m || over_m < -self.slope * OVERHANGS_M - EAVES_THICK_M {
+            return false;
+        }
+        // Most steps of a long look are beside the house.
+        if !(self.from.0..=self.to.0).contains(&at.0) || !(self.from.1..=self.to.1).contains(&at.1)
+        {
             return false;
         }
         let next = self.corners.iter().cycle().skip(1);
@@ -545,6 +565,48 @@ impl<'a> Slopes<'a> {
         }
         let step = (1..=steps as u32).find(|step| is_in(*step))?;
         Some(f64::from(step - 1) / steps)
+    }
+}
+
+/// A straight line over the map, to pass over quickly what lies beside it. The box round a long
+/// one that goes slanting over the streets holds hundreds of houses, and the line meets ten.
+struct Line {
+    /// Somewhere on it, in radians east and north.
+    from: (f64, f64),
+    /// How much farther east or north on the map goes how much over to its left.
+    across: (f64, f64),
+    /// How far beside it a roof may hang over, in the same measure.
+    spare: f64,
+}
+
+impl Line {
+    fn between(from: Geodetic, to: Geodetic) -> Self {
+        // East counts for less than north the farther one is from the equator.
+        let narrow = from.latitude_rad.cos();
+        let east = (to.longitude_rad - from.longitude_rad) * narrow;
+        let north = to.latitude_rad - from.latitude_rad;
+        // Twice what is needed, for the ground is not quite a ball.
+        let spare_rad = 2.0 * OVERHANGS_M / ow_geo::MEAN_RADIUS_M;
+        Self {
+            from: (from.longitude_rad, from.latitude_rad),
+            across: (-north * narrow, east),
+            spare: ow_math::hypot(east, north) * spare_rad,
+        }
+    }
+
+    /// Whether anything in a rectangle may be on it: not when all of it lies to one side.
+    fn may_meet(&self, rect: &GeoRect) -> bool {
+        let over = |east: f64, north: f64| {
+            (east - self.from.0) * self.across.0 + (north - self.from.1) * self.across.1
+        };
+        let corners = [
+            over(rect.west_rad, rect.south_rad),
+            over(rect.east_rad, rect.south_rad),
+            over(rect.west_rad, rect.north_rad),
+            over(rect.east_rad, rect.north_rad),
+        ];
+        !(corners.iter().all(|over| *over > self.spare)
+            || corners.iter().all(|over| *over < -self.spare))
     }
 }
 
@@ -1789,15 +1851,17 @@ impl DrawnBuilt {
         self.ruins.standing.as_deref().unwrap_or(&self.buildings)
     }
 
-    /// Those of them that may touch an area, and perhaps others.
-    fn standing_near(&self, area: GeoRect) -> impl Iterator<Item = &Building> {
+    /// Those of them that may touch an area and a line in it, and perhaps others.
+    fn standing_near(&self, area: GeoRect, line: &Line) -> impl Iterator<Item = &Building> {
         let has_ruins = self.ruins.standing.is_some();
         let extents = self.building_extents.iter();
         // What has come down is made anew, in an order of its own.
         let extents = extents.copied().chain(std::iter::repeat(None));
         (self.standing_buildings().iter().zip(extents))
             .filter(move |(_, extent)| {
-                has_ruins || extent.is_none_or(|extent| extent.intersects(&area))
+                has_ruins
+                    || extent
+                        .is_none_or(|extent| extent.intersects(&area) && line.may_meet(&extent))
             })
             .map(|(building, _)| building)
     }
@@ -2150,11 +2214,10 @@ struct RoadSigns {
 }
 
 /// What is only drawn on the buildings of a tile from near by, a step each.
-const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
-    |look, tile| {
-        let lost = |index| look.breached.lost(index);
-        add_entrances(&mut look.buildings, tile, &lost);
-    },
+const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 5 + ENTRANCE_PARTS] = [
+    |look, tile| look.add_entrances::<0>(tile),
+    |look, tile| look.add_entrances::<1>(tile),
+    |look, tile| look.add_entrances::<2>(tile),
     |look, tile| {
         let lost = |index| look.breached.lost(index);
         let from = look.buildings.indices.len();
@@ -2180,6 +2243,13 @@ const NEAR_BY: [fn(&mut MadeLook, &BuiltTile); 6] = [
 ];
 
 impl MadeLook {
+    /// Adds part `PART` of what is on the walls of the buildings.
+    fn add_entrances<const PART: usize>(&mut self, tile: &BuiltTile) {
+        const { assert!(PART < ENTRANCE_PARTS) };
+        let lost = |index| self.breached.lost(index);
+        add_entrances_part(&mut self.buildings, tile, PART, &lost);
+    }
+
     /// Adds the buildings from part `part` on, a step each, and what is
     /// drawn on them only from near by.
     fn build(mut self, tile: BuiltTile, part: usize, packer: MeshPacker) -> Step<Self> {
@@ -3877,6 +3947,7 @@ impl BuiltLayer {
         };
         // As far as anything hangs over the walls it is on.
         let near = between.expanded(HANGS_OUT_M / ow_geo::WGS84_A_M / from.latitude_rad.cos());
+        let line = Line::between(from, to);
         let reaches = |extent: &Option<GeoRect>| extent.is_some_and(|it| it.intersects(&near));
         self.tiles
             .held()
@@ -3904,7 +3975,7 @@ impl BuiltLayer {
                     drawn
                         .buildings_extent
                         .filter(|extent| extent.intersects(&between))
-                        .and_then(|_| wall_between(drawn.standing_near(near), from, to)),
+                        .and_then(|_| wall_between(drawn.standing_near(near, &line), from, to)),
                 )
             })
             .min_by(f64::total_cmp)
@@ -4622,6 +4693,29 @@ mod tests {
             along(&house, at(5.0, -9.0, 22.0), at(5.0, -1.0, 22.0)),
             None
         );
+        // What a line may meet is told from the box round a house, which is never passed over
+        // when the line meets a wall of it.
+        let square = (at(0.0, 0.0, 0.0), at(10.0, 10.0, 0.0));
+        let extent = GeoRect {
+            west_rad: square.0.longitude_rad,
+            south_rad: square.0.latitude_rad,
+            east_rad: square.1.longitude_rad,
+            north_rad: square.1.latitude_rad,
+        };
+        let (mut passed_over, mut met) = (0, 0);
+        for step in 0..2_000 {
+            let turn = f64::from(step) * 2.4;
+            let out_m = f64::from(step % 50);
+            let from = at(5.0 + turn.sin() * out_m, 5.0 + turn.cos() * out_m, 22.0);
+            let on = turn * 1.7;
+            let to = at(5.0 + on.sin() * 40.0, 5.0 + on.cos() * 40.0, 22.0);
+            let may_meet = Line::between(from, to).may_meet(&extent);
+            let meets = along(&house, from, to).is_some();
+            assert!(may_meet || !meets, "{step}");
+            passed_over += u32::from(!may_meet);
+            met += u32::from(meets);
+        }
+        assert!(passed_over > 300 && met > 300, "{passed_over} {met}");
         // A roof that slopes stands over the walls, highest in the middle, and out past them.
         (house.roof, house.roof_height_m) = (Roof::Gabled, 2.5);
         let roof = along(&house, at(5.0, -2.0, 27.0), at(5.0, 5.0, 27.0));

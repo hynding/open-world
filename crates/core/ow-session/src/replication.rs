@@ -41,8 +41,12 @@ impl NetIdAllocator {
 /// [`Appearance`] into a snapshot for the given tick, ordered by identifier, with the
 /// [`Guise`] of those who have one.
 pub fn build_snapshot(world: &World, tick: u64) -> Snapshot {
-    let mut entities: Vec<ReplicatedEntity> = world
-        .iter3::<Replicated, Transform, Appearance>()
+    // What points at them is put in order first: they are long to move about.
+    let mut found = Vec::with_capacity(world.count::<Replicated>());
+    found.extend(world.iter3::<Replicated, Transform, Appearance>());
+    found.sort_by_key(|(_, replicated, ..)| replicated.id);
+    let entities = found
+        .into_iter()
         .map(
             |(entity, replicated, transform, appearance)| ReplicatedEntity {
                 id: replicated.id,
@@ -52,7 +56,6 @@ pub fn build_snapshot(world: &World, tick: u64) -> Snapshot {
             },
         )
         .collect();
-    entities.sort_by_key(|entity| entity.id);
     Snapshot { tick, entities }
 }
 
