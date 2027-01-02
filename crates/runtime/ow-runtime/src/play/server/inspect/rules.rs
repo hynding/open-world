@@ -206,7 +206,7 @@ impl PlayServer {
             air_rules,
             diving.rules,
             swell.rules,
-            swell.tide,
+            swell.tide.rules,
             runs.rules,
             ragdoll_rules,
         );

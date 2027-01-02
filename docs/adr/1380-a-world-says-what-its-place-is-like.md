@@ -27,6 +27,6 @@ change to the framework.
   its own. Nothing else changes for it.
 - A recording of play does not hold these facts. Whoever replays one gives the same climate, as with
   bus lines and places.
-- Still here, because code that many use reads them as constants: the constituents of the tide at
-  Santa Monica (`ow_ocean::TideRules`), where house numbers count from, and the tilt of the street
-  grid in car parks. They are the next to move.
+- Still here, because code that many use reads them as constants: where house numbers count from,
+  and the tilt of the street grid in car parks. They are the next to move. (The tide has since:
+  2221.)

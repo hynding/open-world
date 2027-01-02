@@ -140,7 +140,7 @@ use ow_assembly::{BigWheel, WheelRules, WheelState, riders_share};
 use ow_built::{Building, Label, LabelKind, PavedArea, Road};
 use ow_geo::{GeoRect, Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot, smoothstep};
-use ow_ocean::{SeaRules, SwellTrain, TideBefore, TideRules, mean_square_slope, white_share};
+use ow_ocean::{SeaRules, SwellTrain, Tide, TideBefore, TidePart, mean_square_slope, white_share};
 use ow_port_platform::{InputEvent, Key};
 use ow_port_render::{
     Focus, InstanceDesc, InstanceHandle, MAX_PLUMES, MaterialDesc, MaterialHandle, MeshHandle,
@@ -553,6 +553,8 @@ pub struct EarthViewer {
     sea_level_m: f64,
     /// What the tide did in the day before.
     tide_before: RefCell<TideBefore>,
+    /// What the tide is made of here.
+    tide_parts: &'static [TidePart],
     /// How wet the land is, 0 to 1, for the water in the creeks.
     wet: f64,
     flora: FloraLayer,
@@ -1118,6 +1120,7 @@ impl EarthViewer {
             sea_seconds: 0.0,
             sea_level_m: 0.0,
             tide_before: RefCell::default(),
+            tide_parts: config.climate.tide,
             wet: 0.0,
             flora: FloraLayer::new(config.climate.clone()).keeping_clear(
                 (config.beach_kept_clear.iter().copied())
@@ -3560,7 +3563,9 @@ impl EarthViewer {
             dapples: self.dapples,
             rips: {
                 let laws = &context.session.sea;
-                let tide = laws.tide.at_julian_day(self.sky.time().julian_day());
+                let tide = self
+                    .tide_under(laws)
+                    .at_julian_day(self.sky.time().julian_day());
                 let runs_m_s = laws.rips.strongest_m_s(f64::from(swell_m), &tide);
                 // The surface has them where they usually are, and nowhere else.
                 let is_usual = laws.rips.are_where(&ow_ocean::RipRules::default());
@@ -3574,6 +3579,14 @@ impl EarthViewer {
         }
     }
 
+    /// The tide here under the laws of a world.
+    fn tide_under(&self, laws: &crate::client::SeaLaws) -> Tide {
+        Tide {
+            rules: laws.tide,
+            parts: self.tide_parts,
+        }
+    }
+
     /// Where the tide has the sea, in metres above the ellipsoid: as the server
     /// says when playing, and otherwise as it is on this coast at the time shown.
     fn tide_level_m(&self, context: &ClientContext<'_>) -> f64 {
@@ -3582,7 +3595,7 @@ impl EarthViewer {
             .filter(|status| self.play.is_some() && status.activity != PlayerActivity::Waiting);
         match told {
             Some(status) => f64::from(status.sea_level_m),
-            None => TideRules::default().level_at_julian_day_m(self.sky.time().julian_day()),
+            None => Tide::of(self.tide_parts).level_at_julian_day_m(self.sky.time().julian_day()),
         }
     }
 
@@ -3591,7 +3604,7 @@ impl EarthViewer {
     fn flood_m(&self) -> f64 {
         let day = self.sky.time().julian_day();
         let mut before = self.tide_before.borrow_mut();
-        before.beyond_m(&TideRules::default(), self.sea_level_m, day)
+        before.beyond_m(&Tide::of(self.tide_parts), self.sea_level_m, day)
     }
 
     /// Has the scene drawn with as many of the screen's dots as the device can.
@@ -5009,7 +5022,9 @@ impl ClientModule for EarthViewer {
             waves_m: context.status.map_or(0.0, |status| {
                 // Waves that make strong rips count as the higher ones they are as bad as.
                 let laws = &context.session.sea;
-                let tide = laws.tide.at_julian_day(self.sky.time().julian_day());
+                let tide = self
+                    .tide_under(laws)
+                    .at_julian_day(self.sky.time().julian_day());
                 let waves_m = f64::from(status.wave_height_m);
                 (waves_m * laws.rips.times(&tide).max(1.0)) as f32
             }),

@@ -2293,6 +2293,7 @@ impl PlayServer {
             .map(|error| error.to_string());
         let laws = laws::Laws::new(made, config.arcade, of_mods, config.rules.clone());
         let here = made.in_world();
+        let tide_parts = config.climate.tide;
         let weather_model =
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
@@ -2507,7 +2508,14 @@ impl PlayServer {
             eclipse: None,
             runs: grunion::Runs::new(grunion_rules),
             shows: show_rules,
-            swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
+            swell: swell::Swell::new(
+                sea_rules,
+                glow_rules,
+                ow_ocean::Tide {
+                    rules: tide_rules,
+                    parts: tide_parts,
+                },
+            ),
             rest_rules,
             refresh_rules,
             crowd_rules,
@@ -2689,7 +2697,7 @@ impl PlayServer {
             self.warning_rules.rule_set(),
             self.air_rules.rule_set(),
             self.swell.rules.rule_set(),
-            self.swell.tide.rule_set(),
+            self.swell.tide.rules.rule_set(),
             self.runs.rules.rule_set(),
             self.view_rules.rule_set(),
             self.lobby_rules.rule_set(),

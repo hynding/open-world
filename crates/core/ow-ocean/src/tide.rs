@@ -1,11 +1,10 @@
-//! The tide on the coast of Santa Monica Bay.
+//! The tide.
 //!
 //! A tide is the sum of a few dozen steady swings, each as long as some turn of
 //! the Earth, the moon or the sun makes it. How far each goes and how far behind
-//! the moon it runs is measured at a place and does not change. Those used here
-//! are the figures of the United States' National Ocean Service for its gauge on
-//! Santa Monica Pier (station 9410840), so that high and low water come within
-//! some minutes of when they really do.
+//! the moon it runs is measured at a place and does not change. A world
+//! gives those of its own coast, as they are published for the nearest gauge, and then high
+//! and low water come within some minutes of when they really do.
 
 use ow_rules::rule_struct;
 
@@ -17,8 +16,8 @@ rule_struct! {
         /// How large the tide is beside the real one, as a multiple.
         scale: 1.0,
         /// The height of the sea between the tides over the zero of the ground's
-        /// heights, in metres. On this coast the zero is close to the usual low
-        /// water.
+        /// heights, in metres. Where heights are told over the low water of charts,
+        /// as by default, it is about half the tide.
         mean_m: 0.79,
     }
 }
@@ -28,65 +27,135 @@ const NOON_2000_JULIAN_DAY: f64 = 2_451_545.0;
 
 /// Which slow swing of the moon's path a part of the tide goes along with.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Node {
-    /// Those the sun makes, which the moon's path does not change.
+pub enum MoonsPath {
+    /// None: those the sun makes, which the moon's path does not change.
     None,
-    /// The moon's twice a day.
+    /// That of the moon's twice a day, M2.
     M2,
-    /// Those the moon's and the sun's declination make.
+    /// That of the moon's and the sun's declination once a day, K1.
     K1,
+    /// That of the moon's and the sun's declination twice a day, K2.
     K2,
-    /// The moon's once a day.
+    /// That of the moon's once a day, O1.
     O1,
 }
 
-/// One steady swing.
-struct Part {
+/// One steady swing of the sea at a place, as those who keep a tide gauge publish it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TidePart {
     /// How far the sea goes up and down for it, in metres.
-    height_m: f64,
+    pub height_m: f64,
     /// How far it runs behind what makes it at Greenwich, in degrees.
-    behind_deg: f64,
+    pub behind_deg: f64,
     /// How many times it goes round for each round of the sun's hour angle, the
     /// moon, the sun and the moon's perigee.
-    rounds: [f64; 4],
+    pub rounds: [f64; 4],
     /// What is added to that, in degrees.
-    plus_deg: f64,
-    node: Node,
+    pub plus_deg: f64,
+    /// The slow swing it goes along with.
+    pub path: MoonsPath,
 }
 
-const fn part(height_m: f64, behind_deg: f64, rounds: [f64; 4], plus_deg: f64, node: Node) -> Part {
-    Part {
-        height_m,
-        behind_deg,
-        rounds,
-        plus_deg,
-        node,
+impl TidePart {
+    /// The moon's pull twice a day.
+    pub const fn m2(height_m: f64, behind_deg: f64) -> Self {
+        Self::new(
+            height_m,
+            behind_deg,
+            [2.0, -2.0, 2.0, 0.0],
+            0.0,
+            MoonsPath::M2,
+        )
+    }
+
+    /// The sun's pull twice a day.
+    pub const fn s2(height_m: f64, behind_deg: f64) -> Self {
+        Self::new(
+            height_m,
+            behind_deg,
+            [2.0, 0.0, 0.0, 0.0],
+            0.0,
+            MoonsPath::None,
+        )
+    }
+
+    /// The moon's being nearer and farther, twice a day.
+    pub const fn n2(height_m: f64, behind_deg: f64) -> Self {
+        Self::new(
+            height_m,
+            behind_deg,
+            [2.0, -3.0, 2.0, 1.0],
+            0.0,
+            MoonsPath::M2,
+        )
+    }
+
+    /// The moon's and the sun's being north or south of the equator, once a day.
+    pub const fn k1(height_m: f64, behind_deg: f64) -> Self {
+        Self::new(
+            height_m,
+            behind_deg,
+            [1.0, 0.0, 1.0, 0.0],
+            -90.0,
+            MoonsPath::K1,
+        )
+    }
+
+    /// The moon's being north or south of the equator, once a day.
+    pub const fn o1(height_m: f64, behind_deg: f64) -> Self {
+        Self::new(
+            height_m,
+            behind_deg,
+            [1.0, -2.0, 1.0, 0.0],
+            90.0,
+            MoonsPath::O1,
+        )
+    }
+
+    /// The sun's being north or south of the equator, once a day.
+    pub const fn p1(height_m: f64, behind_deg: f64) -> Self {
+        Self::new(
+            height_m,
+            behind_deg,
+            [1.0, 0.0, -1.0, 0.0],
+            90.0,
+            MoonsPath::None,
+        )
+    }
+
+    /// Any part: see the fields.
+    pub const fn new(
+        height_m: f64,
+        behind_deg: f64,
+        rounds: [f64; 4],
+        plus_deg: f64,
+        path: MoonsPath,
+    ) -> Self {
+        Self {
+            height_m,
+            behind_deg,
+            rounds,
+            plus_deg,
+            path,
+        }
     }
 }
 
-/// The parts that make more than a centimetre, by their usual names: M2, S2, N2,
-/// K1, O1, P1, K2, Q1, NU2, MU2, 2N2, J1, OO1, SA and SSA.
-const PARTS: [Part; 15] = [
-    part(0.508, 146.8, [2.0, -2.0, 2.0, 0.0], 0.0, Node::M2),
-    part(0.202, 143.1, [2.0, 0.0, 0.0, 0.0], 0.0, Node::None),
-    part(0.120, 125.3, [2.0, -3.0, 2.0, 1.0], 0.0, Node::M2),
-    part(0.342, 208.9, [1.0, 0.0, 1.0, 0.0], -90.0, Node::K1),
-    part(0.218, 193.5, [1.0, -2.0, 1.0, 0.0], 90.0, Node::O1),
-    part(0.107, 205.3, [1.0, 0.0, -1.0, 0.0], 90.0, Node::None),
-    part(0.057, 135.3, [2.0, 0.0, 2.0, 0.0], 0.0, Node::K2),
-    part(0.039, 185.6, [1.0, -3.0, 1.0, 1.0], 90.0, Node::O1),
-    part(0.023, 132.2, [2.0, -3.0, 4.0, -1.0], 0.0, Node::M2),
-    part(0.017, 88.9, [2.0, -4.0, 4.0, 0.0], 0.0, Node::M2),
-    part(0.015, 97.9, [2.0, -4.0, 2.0, 2.0], 0.0, Node::M2),
-    part(0.020, 221.3, [1.0, 1.0, 1.0, -1.0], -90.0, Node::K1),
-    part(0.011, 236.6, [1.0, 2.0, 1.0, 0.0], -90.0, Node::K1),
-    part(0.075, 177.9, [0.0, 0.0, 1.0, 0.0], 0.0, Node::None),
-    part(0.012, 265.5, [0.0, 0.0, 2.0, 0.0], 0.0, Node::None),
+/// The tide of a coast that looks out on a wide ocean at middle latitudes, for tests, for
+/// checks and for a world that brings none of its own: two high waters a day, one higher than
+/// the other.
+pub const SAMPLE_TIDE: &[TidePart] = &[
+    TidePart::m2(0.5, 145.0),
+    TidePart::s2(0.2, 145.0),
+    TidePart::n2(0.12, 125.0),
+    TidePart::k1(0.35, 210.0),
+    TidePart::o1(0.22, 195.0),
+    TidePart::p1(0.1, 205.0),
 ];
 
 /// How high the sea stands over its mean at a moment, in metres, for the tide
-/// alone. `days` counts days of universal time from noon on 1 January 2000.
-pub fn tide_m(days: f64) -> f64 {
+/// of these parts alone. `days` counts days of universal time from noon on 1 January 2000.
+pub fn tide_m(parts: &[TidePart], days: f64) -> f64 {
     // The mean longitudes of the moon, the sun, the moon's perigee and the node
     // of its path, in degrees.
     let moon = 218.316_5 + 13.176_396_5 * days;
@@ -96,18 +165,18 @@ pub fn tide_m(days: f64) -> f64 {
     // The hour angle of the sun at Greenwich: 0 at noon there.
     let hour = 360.0 * days.rem_euclid(1.0);
     let (node_sin, node_cos) = (node.sin(), node.cos());
-    PARTS
+    parts
         .iter()
         .map(|part| {
             let [hours, moons, suns, perigees] = part.rounds;
             // How much more or less it is for the tilt of the moon's path, and
             // how far ahead, in degrees.
-            let (times, ahead) = match part.node {
-                Node::None => (1.0, 0.0),
-                Node::M2 => (1.0 - 0.037 * node_cos, -2.1 * node_sin),
-                Node::K1 => (1.006 + 0.115 * node_cos, -8.9 * node_sin),
-                Node::K2 => (1.024 + 0.286 * node_cos, -17.7 * node_sin),
-                Node::O1 => (1.009 + 0.187 * node_cos, 10.8 * node_sin),
+            let (times, ahead) = match part.path {
+                MoonsPath::None => (1.0, 0.0),
+                MoonsPath::M2 => (1.0 - 0.037 * node_cos, -2.1 * node_sin),
+                MoonsPath::K1 => (1.006 + 0.115 * node_cos, -8.9 * node_sin),
+                MoonsPath::K2 => (1.024 + 0.286 * node_cos, -17.7 * node_sin),
+                MoonsPath::O1 => (1.009 + 0.187 * node_cos, 10.8 * node_sin),
             };
             let angle = hours * hour
                 + moons * moon
@@ -131,18 +200,42 @@ pub struct TideNow {
     pub rises_m_h: f64,
 }
 
-impl TideRules {
+/// The tide of a place under a world's rules.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tide {
+    /// How the tide goes in this world.
+    pub rules: TideRules,
+    /// What it is made of at the place.
+    pub parts: &'static [TidePart],
+}
+
+impl Default for Tide {
+    /// The sample under the usual rules.
+    fn default() -> Self {
+        Self::of(SAMPLE_TIDE)
+    }
+}
+
+impl Tide {
+    /// The tide made of these parts, under the usual rules.
+    pub fn of(parts: &'static [TidePart]) -> Self {
+        Self {
+            rules: TideRules::default(),
+            parts,
+        }
+    }
+
     /// How the tide is at a Julian day.
     pub fn at_julian_day(&self, julian_day: f64) -> TideNow {
         /// Between which moments its rise is measured, in days.
         const STEP_DAYS: f64 = 1.0 / 144.0;
-        if self.enabled < 0.5 {
+        if self.rules.enabled < 0.5 {
             return TideNow::default();
         }
         let later_m = self.level_at_julian_day_m(julian_day + STEP_DAYS);
         let before_m = self.level_at_julian_day_m(julian_day - STEP_DAYS);
         TideNow {
-            over_mean_m: self.level_at_julian_day_m(julian_day) - self.mean_m,
+            over_mean_m: self.level_at_julian_day_m(julian_day) - self.rules.mean_m,
             rises_m_h: (later_m - before_m) / (2.0 * STEP_DAYS * 24.0),
         }
     }
@@ -151,10 +244,10 @@ impl TideRules {
     /// in metres, without waves. `days` counts days of universal time from noon on
     /// 1 January 2000.
     pub fn level_m(&self, days: f64) -> f64 {
-        if self.enabled < 0.5 {
+        if self.rules.enabled < 0.5 {
             return 0.0;
         }
-        self.mean_m + tide_m(days) * self.scale.max(0.0)
+        self.rules.mean_m + tide_m(self.parts, days) * self.rules.scale.max(0.0)
     }
 
     /// The same at a Julian day, the count of days astronomers use.
@@ -203,31 +296,31 @@ const KEPT_DAYS: f64 = 1.0 / 1_440.0;
 /// What the tide did in the day before, for whoever asks many times a second. It is worked out
 /// anew once a minute of the world's time; in between it is right to a few millimetres.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct TideBefore(Option<(TideRules, f64, (f64, f64))>);
+pub struct TideBefore(Option<(Tide, f64, (f64, f64))>);
 
 impl TideBefore {
-    fn range_m(&mut self, rules: &TideRules, julian_day: f64) -> (f64, f64) {
+    fn range_m(&mut self, tide: &Tide, julian_day: f64) -> (f64, f64) {
         let range = match self.0 {
-            Some((of, day, range)) if of == *rules && (julian_day - day).abs() < KEPT_DAYS => range,
+            Some((of, day, range)) if of == *tide && (julian_day - day).abs() < KEPT_DAYS => range,
             _ => {
-                let range = rules.range_before_m(julian_day);
-                self.0 = Some((*rules, julian_day, range));
+                let range = tide.range_before_m(julian_day);
+                self.0 = Some((*tide, julian_day, range));
                 range
             }
         };
         // It may be rising or falling beyond all it did before.
-        let now = rules.level_at_julian_day_m(julian_day);
+        let now = tide.level_at_julian_day_m(julian_day);
         (range.0.min(now), range.1.max(now))
     }
 
-    /// The same as [`TideRules::highest_before_m`].
-    pub fn highest_m(&mut self, rules: &TideRules, julian_day: f64) -> f64 {
-        self.range_m(rules, julian_day).1
+    /// The same as [`Tide::highest_before_m`].
+    pub fn highest_m(&mut self, tide: &Tide, julian_day: f64) -> f64 {
+        self.range_m(tide, julian_day).1
     }
 
-    /// The same as [`TideRules::beyond_m`].
-    pub fn beyond_m(&mut self, rules: &TideRules, level_m: f64, julian_day: f64) -> f64 {
-        beyond_m(self.range_m(rules, julian_day), level_m)
+    /// The same as [`Tide::beyond_m`].
+    pub fn beyond_m(&mut self, tide: &Tide, level_m: f64, julian_day: f64) -> f64 {
+        beyond_m(self.range_m(tide, julian_day), level_m)
     }
 }
 
@@ -235,116 +328,94 @@ impl TideBefore {
 mod tests {
     use super::*;
 
-    /// Days of universal time from noon on 1 January 2000 to 23 December 2022
-    /// at so many hours of Pacific standard time.
-    fn king_tide(pacific_hours: f64) -> f64 {
-        // 1 January 2000 to 23 December 2022 is 8,392 days.
-        8_392.0 - 0.5 + (pacific_hours + 8.0) / 24.0
-    }
-
-    /// The hour and the level, in metres, of the highest or lowest water of a
-    /// day, found by the minute.
-    fn extreme(sign: f64) -> (f64, f64) {
-        let rules = TideRules::default();
-        (0..1440)
-            .map(|minute| f64::from(minute) / 60.0)
-            .map(|hour| (hour, rules.level_m(king_tide(hour))))
-            .max_by(|a, b| (a.1 * sign).total_cmp(&(b.1 * sign)))
-            .unwrap()
-    }
-
     #[test]
-    fn the_king_tide_of_december_2022_comes_when_it_did() {
-        // Published for Santa Monica: 2.15 m over the mean lower low water at
-        // 8:12, and 0.5 m under it at 15:38. That water is 0.057 m under the
-        // zero of the ground's heights.
-        let (hour, high) = extreme(1.0);
-        assert!((hour - 8.2).abs() < 0.3, "high at {hour}");
-        assert!((high - 2.10).abs() < 0.08, "high of {high}");
-        let (hour, low) = extreme(-1.0);
-        assert!((hour - 15.63).abs() < 0.3, "low at {hour}");
-        assert!((low + 0.58).abs() < 0.08, "low of {low}");
-    }
-
-    #[test]
-    fn the_tide_keeps_to_what_the_gauge_has_seen() {
-        let mut total = 0.0;
+    fn a_coast_has_two_high_waters_a_day_and_keeps_to_its_mean() {
+        let (mut total, mut turns) = (0.0, 0);
         let hours = 24 * 366;
-        for hour in 0..hours {
-            let level = tide_m(9_000.0 + f64::from(hour) / 24.0);
-            // The highest and the lowest water ever seen at the pier.
-            assert!((-1.72..1.75).contains(&level), "{level}");
-            total += level;
+        let level = |hour: u32| tide_m(SAMPLE_TIDE, 9_000.0 + f64::from(hour) / 24.0);
+        let most_m: f64 = SAMPLE_TIDE.iter().map(|part| part.height_m).sum();
+        for hour in 1..=hours {
+            let (before, now, after) = (level(hour - 1), level(hour), level(hour + 1));
+            assert!(now.abs() < most_m * 1.1, "{now}");
+            turns += u32::from(before < now && now >= after);
+            total += now;
         }
         assert!((total / f64::from(hours)).abs() < 0.01);
+        assert!((600..710).contains(&turns), "{turns} high waters in a year");
+    }
+
+    #[test]
+    fn a_place_has_the_tide_it_is_given() {
+        const TWICE: &[TidePart] = &[TidePart::s2(1.0, 0.0)];
+        let sea = Tide::of(TWICE);
+        // Only the sun's pull, which is not behind: high at noon and at midnight.
+        assert!((sea.level_m(8_000.0) - sea.rules.mean_m - 1.0).abs() < 1e-9);
+        assert!((sea.level_m(8_000.25) - sea.rules.mean_m + 1.0).abs() < 1e-9);
+        assert_eq!(Tide::of(&[]).level_m(8_000.1), sea.rules.mean_m);
     }
 
     #[test]
     fn the_rules_still_the_tide() {
-        let mut rules = TideRules {
-            scale: 0.0,
-            ..TideRules::default()
-        };
-        assert_eq!(rules.level_m(8_000.3), rules.mean_m);
-        rules.enabled = 0.0;
-        assert_eq!(rules.level_m(8_000.3), 0.0);
+        let mut tide = Tide::default();
+        tide.rules.scale = 0.0;
+        assert_eq!(tide.level_m(8_000.3), tide.rules.mean_m);
+        tide.rules.enabled = 0.0;
+        assert_eq!(tide.level_m(8_000.3), 0.0);
     }
 
     #[test]
     fn what_is_kept_of_a_day_is_as_if_it_were_worked_out_anew() {
-        let (rules, mut kept) = (TideRules::default(), TideBefore::default());
+        let (tide, mut kept) = (Tide::default(), TideBefore::default());
         for second in 0..5_000 {
             let day = 2_460_300.25 + f64::from(second) * 7.0 / 86_400.0;
-            let apart = kept.highest_m(&rules, day) - rules.highest_before_m(day);
+            let apart = kept.highest_m(&tide, day) - tide.highest_before_m(day);
             assert!(apart.abs() < 3.0e-3, "{apart}");
-            let level_m = rules.level_at_julian_day_m(day);
-            assert_eq!(kept.beyond_m(&rules, level_m, day), 0.0);
-            let surge = kept.beyond_m(&rules, 9.0, day) - rules.beyond_m(9.0, day);
+            let level_m = tide.level_at_julian_day_m(day);
+            assert_eq!(kept.beyond_m(&tide, level_m, day), 0.0);
+            let surge = kept.beyond_m(&tide, 9.0, day) - tide.beyond_m(9.0, day);
             assert!(surge.abs() < 3.0e-3, "{surge}");
         }
-        let still = TideRules {
-            enabled: 0.0,
-            ..rules
-        };
+        let mut still = tide;
+        still.rules.enabled = 0.0;
         assert_eq!(kept.highest_m(&still, 2_460_300.25), 0.0);
     }
 
     #[test]
     fn the_last_high_tide_is_over_every_level_of_the_day() {
-        let rules = TideRules::default();
+        let tide = Tide::default();
         let day = 2_460_300.25;
-        let highest = rules.highest_before_m(day);
+        let highest = tide.highest_before_m(day);
         assert!((0..24).all(|hour| {
-            rules.level_at_julian_day_m(day - f64::from(hour) / 24.0) <= highest + 0.03
+            tide.level_at_julian_day_m(day - f64::from(hour) / 24.0) <= highest + 0.03
         }));
-        assert!(highest > rules.mean_m + 0.3);
+        assert!(highest > tide.rules.mean_m + 0.3);
     }
 
     #[test]
     fn the_tide_alone_is_never_beyond_itself_and_a_surge_is() {
-        let rules = TideRules::default();
+        let tide = Tide::default();
         let day = 2_460_300.25;
-        let (now, high) = (
-            rules.level_at_julian_day_m(day),
-            rules.highest_before_m(day),
-        );
-        assert_eq!(rules.beyond_m(now, day), 0.0);
-        assert!((rules.beyond_m(high + 1.5, day) - 1.5).abs() < 1e-9);
-        assert!(rules.beyond_m(now - 6.0, day) < -3.0);
+        let (now, high) = (tide.level_at_julian_day_m(day), tide.highest_before_m(day));
+        assert_eq!(tide.beyond_m(now, day), 0.0);
+        assert!((tide.beyond_m(high + 1.5, day) - 1.5).abs() < 1e-9);
+        assert!(tide.beyond_m(now - 6.0, day) < -3.0);
     }
 
     #[test]
     fn the_tide_is_told_with_how_fast_it_rises() {
-        let rules = TideRules::default();
-        let at = |hour: f64| rules.at_julian_day(NOON_2000_JULIAN_DAY + king_tide(hour));
-        let (high, ebb, low) = (at(8.2), at(12.0), at(15.63));
-        assert!(high.over_mean_m > 1.2 && high.rises_m_h.abs() < 0.05);
-        assert!((-0.7..-0.4).contains(&ebb.rises_m_h), "{ebb:?}");
-        assert!(low.over_mean_m < -1.2 && low.rises_m_h.abs() < 0.05);
-        let still = TideRules {
-            enabled: 0.0,
-            ..rules
-        };
+        let tide = Tide::default();
+        let minutes =
+            || (0..1_500).map(|at| tide.at_julian_day(2_460_300.0 + f64::from(at) / 1_440.0));
+        let high = minutes().max_by(|a, b| a.over_mean_m.total_cmp(&b.over_mean_m));
+        let high = high.unwrap();
+        assert!(
+            high.over_mean_m > 0.3 && high.rises_m_h.abs() < 0.1,
+            "{high:?}"
+        );
+        let fastest = minutes().map(|it| it.rises_m_h.abs()).fold(0.0, f64::max);
+        assert!((0.1..0.7).contains(&fastest), "{fastest}");
+        let mut still = tide;
+        still.rules.enabled = 0.0;
         assert_eq!(still.at_julian_day(2_460_000.0), TideNow::default());
     }
 }
