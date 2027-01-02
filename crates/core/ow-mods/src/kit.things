@@ -14922,3 +14922,181 @@ model small-windmill-hole
 made-of wood
 prop small-windmill-hole 0 0 0 0.75 0.15 0.12
 end model
+
+# === Loads for cars and trucks
+
+# == On a roof, for a trip
+
+# Two surfboards on a roof rack
+model surfboards-on-a-rack
+made-of plastic
+prop surfboards-on-a-rack 0 0 0 0.82 0.8 0.7
+end model
+
+# A longboard on soft pads
+model longboard-on-a-roof
+made-of plastic
+prop longboard-on-a-roof 0 0 0 0.12 0.42 0.44
+end model
+
+# A long box on a roof
+model roof-box
+made-of plastic
+prop roof-box 0 0 0 0.03 0.032 0.036
+end model
+
+# A kayak with its paddle
+model kayak-on-a-roof
+made-of plastic
+prop kayak-on-a-roof 0 0 0 0.75 0.1 0.03
+end model
+
+# A canoe upside down on a roof
+model canoe-on-a-roof
+made-of plastic
+prop canoe-on-a-roof 0 0 0 0.06 0.2 0.1
+end model
+
+# Two bicycles on a roof
+model bicycles-on-a-roof
+made-of steel
+prop bicycles-on-a-roof 0 0 0 0.05 0.2 0.5
+end model
+
+# A roof basket full of luggage
+model basket-of-luggage
+made-of cloth
+prop basket-of-luggage 0 0 0 0.34 0.17 0.07
+end model
+
+# A tent that opens on a roof
+model tent-on-a-roof
+made-of cloth
+prop tent-on-a-roof 0 0 0 0.3 0.27 0.17
+end model
+
+# Lamps, a spare wheel and cans for rough ground
+model lamps-and-a-spare-wheel
+made-of steel
+prop lamps-and-a-spare-wheel 0 0 0 0.05 0.052 0.056
+end model
+
+# == On a roof, for work
+
+# A mattress tied to a roof
+model mattress-on-a-roof
+made-of cloth
+prop mattress-on-a-roof 0 0 0 0.78 0.76 0.72
+end model
+
+# Rolled carpets on a roof
+model carpets-on-a-roof
+made-of cloth
+prop carpets-on-a-roof 0 0 0 0.42 0.09 0.06
+end model
+
+# The lit sign of a pizza driver
+model pizza-sign-on-a-roof
+made-of plastic
+prop pizza-sign-on-a-roof 0 0 0 0.7 0.05 0.03
+end model
+
+# The sign of a driving school
+model driving-school-sign
+made-of plastic
+prop driving-school-sign 0 0 0 0.85 0.6 0.03
+end model
+
+# Ladders on the rack of a van
+model ladders-on-a-rack
+made-of aluminium
+prop ladders-on-a-rack 0 0 0 0.85 0.5 0.03
+end model
+
+# Pipes and rods on the rack of a van
+model pipes-on-a-rack
+made-of plastic
+prop pipes-on-a-rack 0 0 0 0.8 0.8 0.77
+end model
+
+# The cooling machine of a truck
+model cooler-over-a-cab
+made-of plastic
+prop cooler-over-a-cab 0 0 0 0.8 0.8 0.78
+end model
+
+# == Behind a car
+
+# Two bicycles on a rack behind a car
+model bicycles-behind-a-car
+made-of steel
+prop bicycles-behind-a-car 0 0 0 0.72 0.32 0.03
+end model
+
+# A spare wheel under a cover
+model spare-wheel-with-a-cover
+made-of plastic
+prop spare-wheel-with-a-cover 0 0 0 0.04 0.045 0.05
+end model
+
+# A tray with a cool box and a crate behind a car
+model tray-behind-a-car
+made-of plastic
+prop tray-behind-a-car 0 0 0 0.05 0.14 0.4
+end model
+
+# == In the bed of a pickup
+
+# A gardener's mower, rakes and sacks
+model mower-and-garden-tools
+made-of steel
+prop mower-and-garden-tools 0 0 0 0.6 0.07 0.03
+end model
+
+# Bales of hay in a pickup
+model hay-in-a-bed
+made-of cloth
+prop hay-in-a-bed 0 0 0 0.55 0.42 0.16
+end model
+
+# Lumber and boards in a pickup
+model lumber-in-a-bed
+made-of wood
+prop lumber-in-a-bed 0 0 0 0.6 0.42 0.23
+end model
+
+# A sofa, boxes and a lamp on the move
+model moving-house-in-a-bed
+made-of cloth
+prop moving-house-in-a-bed 0 0 0 0.35 0.1 0.08
+end model
+
+# A tool chest, cones and barriers
+model tool-chest-and-cones
+made-of aluminium
+prop tool-chest-and-cones 0 0 0 0.5 0.51 0.53
+end model
+
+# A dirt bike tied down in a pickup
+model dirt-bike-in-a-bed
+made-of plastic
+prop dirt-bike-in-a-bed 0 0 0 0.04 0.2 0.55
+end model
+
+# A heap of soil with a shovel
+model soil-in-a-bed
+made-of stone
+prop soil-in-a-bed 0 0 0 0.1 0.06 0.035
+end model
+
+# A tank of water with its pump
+model water-tank-in-a-bed
+made-of plastic
+prop water-tank-in-a-bed 0 0 0 0.78 0.79 0.76
+end model
+
+# Crates of fruit from a farm
+model fruit-in-a-bed
+made-of wood
+prop fruit-in-a-bed 0 0 0 0.5 0.33 0.17
+end model
