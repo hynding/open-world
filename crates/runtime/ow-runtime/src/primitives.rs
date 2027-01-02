@@ -9,7 +9,7 @@ use crate::body::{
     Cloth, Fineness, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh,
 };
 use crate::breaker_mesh::breaker_mesh;
-use crate::car_mesh::{push_car, push_open_hood, push_police_car};
+use crate::car_mesh::{dirt_in, push_car, push_open_hood, push_police_car, soil};
 use crate::chess_mesh::push_chess_table;
 use crate::cleaners_mesh::{push_platform, push_ropes};
 use crate::dents::knock_in;
@@ -33,7 +33,7 @@ use crate::sail_mesh::push_dinghy;
 use crate::seats::DECK_UP_SHARE;
 use crate::signal_mesh::push_signal;
 use crate::sky_mesh::{push_canopy, push_suit};
-use crate::slide_mesh::{push_heap, push_hole, push_mud, push_stone};
+use crate::slide_mesh::{push_heap, push_hole, push_hole_floor, push_mud, push_stone};
 use crate::snake_mesh::push_snake;
 use crate::stage_mesh::push_stage;
 use crate::stall_mesh::push_stall;
@@ -1125,7 +1125,9 @@ pub(crate) fn part_in_place(
     let floor = -ground_drop;
     match build {
         Build::Car => {
-            push_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
+            let (dirt, paint) = dirt_in(color);
+            push_car(&mut mesh, (size, floor, ground_drop), paint, &mut marks);
+            soil(&mut mesh, size, floor, dirt);
             knock_in(&mut mesh, size, floor, dents);
         }
         Build::Motorcycle => push_bike(&mut mesh, size, floor, color, &mut marks),
@@ -1249,7 +1251,9 @@ pub(crate) fn figure_mesh_of(
             body_mesh(&mut mesh, h, floor, (color, looks), &pose, fineness);
         }
         StandIn::Car => {
-            push_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
+            let (dirt, paint) = dirt_in(color);
+            push_car(&mut mesh, (size, floor, ground_drop), paint, &mut marks);
+            soil(&mut mesh, size, floor, dirt);
             knock_in(&mut mesh, size, floor, dents);
         }
         StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {
@@ -1359,6 +1363,8 @@ pub(crate) fn figure_mesh_of(
         StandIn::WorksSign => push_works_sign(&mut mesh, size, floor, color),
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Hole => push_hole(&mut mesh, size, floor, color),
+        StandIn::LowerSoil => push_hole_floor(&mut mesh, size, (floor, false), color),
+        StandIn::RockFloor => push_hole_floor(&mut mesh, size, (floor, true), color),
         StandIn::Mud => push_mud(&mut mesh, size, floor, color),
         StandIn::Banner => push_banner(&mut mesh, size, floor, color),
         StandIn::Bees | StandIn::BeesRestless | StandIn::BeesRoused => {
@@ -1754,6 +1760,8 @@ mod figure_tests {
             (StandIn::Heap, Vec3::new(12.0, 1.6, 6.0), 0.0, 1.0),
             (StandIn::Heap, Vec3::new(1.2, 0.4, 1.2), 0.0, 1.0),
             (StandIn::Hole, Vec3::new(0.8, 0.07, 0.8), 0.0, 1.0),
+            (StandIn::LowerSoil, Vec3::new(0.8, 0.07, 0.6), 0.0, 1.0),
+            (StandIn::RockFloor, Vec3::new(0.8, 0.07, 0.4), 0.0, 1.0),
             (StandIn::Mud, Vec3::new(18.0, 0.3, 11.0), 0.0, 1.0),
             (StandIn::Placard, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.4),
             (StandIn::Beekeeper, Vec3::new(0.5, 1.8, 0.3), 0.0, 1.02),

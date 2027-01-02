@@ -679,7 +679,7 @@ impl Traffic {
         let taken: Vec<DVec3> = self.cars.iter().map(|car| car.place.to_ecef()).collect();
         let found = ways
             .iter()
-            .filter(|(from, _)| **from != goal.0)
+            .filter(|(from, _)| **from != goal.0 && !self.is_shut(**from))
             .filter_map(|(from, way_m)| {
                 let lane = self.lanes.get(&from.0)?.get(from.1)?;
                 let in_m = lane.length_m * 0.5;

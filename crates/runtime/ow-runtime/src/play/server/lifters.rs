@@ -412,7 +412,7 @@ impl PlayServer {
             if let Some((at, _)) = one.end.state(physics) {
                 if up {
                     *from_m = Geodetic::from_ecef(at).height_m;
-                    self.noise.make(NoiseKind::Canopy, at, 0.0);
+                    self.noise.make(NoiseKind::GasFills, at, 0.0);
                 } else {
                     self.noise.make(NoiseKind::AirBrake, at, 0.0);
                 }
@@ -734,6 +734,9 @@ impl PlayServer {
             }
         };
         self.noise.make(NoiseKind::Clank, met.at, 0.0);
+        if kit.head == Head::Balloon && kit.balloons_up {
+            self.noise.make(NoiseKind::GasFills, met.at, 0.0);
+        }
         self.lifters.hung.push(Lifter {
             by: peer,
             end,

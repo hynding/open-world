@@ -39,7 +39,8 @@ pub use driver::{Ahead, Driver, DriverStep, Manner};
 pub use emergency::EmergencyRules;
 pub use far_rescue::FarRescueRules;
 pub use flow::{
-    RailwayRules, RoadClass, TrafficRules, TramRules, share_on_road, weather_speed_factor,
+    DriversDay, RailwayRules, RoadClass, TrafficRules, TramRules, share_on_road,
+    weather_speed_factor,
 };
 pub use ice_cream::IceCreamRules;
 pub use junction::{Arm, Control, Lamp, controls};

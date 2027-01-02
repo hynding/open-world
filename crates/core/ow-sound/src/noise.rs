@@ -185,12 +185,48 @@ pub enum NoiseKind {
     Shriek,
     /// An owl hooted at another.
     Hoot,
+    /// Somebody threw angry words at another.
+    Argues,
+    /// Onlookers drew in their breath.
+    Gasp,
+    /// A box was taken off a pile.
+    BoxUp,
+    /// The fuse of a transformer blew.
+    FuseBlows,
+    /// Current jumps a gap where something that brings power is broken.
+    Arcs,
+    /// Water comes out of a broken main. It is said anew each second that it does.
+    Leaks,
+    /// A telephone found no mast to talk to.
+    NoService,
+    /// Somebody sowed a bed or set a young tree in the earth.
+    Sows,
+    /// Somebody emptied a watering can over what grows.
+    Waters,
+    /// Somebody picked a fruit or what grew in a bed.
+    Picks,
+    /// The wind tore a limb off a tree.
+    LimbFalls,
+    /// Whoever works a crane sounded its horn before a lift.
+    CraneHorn,
+    /// A balloon fills with gas.
+    GasFills,
+    /// Somebody who directs the traffic let others go.
+    WhistlePips,
 }
 
 impl NoiseKind {
+    /// Whether somebody says it, each in the voice they have.
+    pub fn is_spoken(self) -> bool {
+        matches!(
+            self,
+            Self::Says | Self::Asks | Self::Help | Self::Shout | Self::Argues
+        )
+    }
+
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 68] = [
+    const PLAIN: [(Self, Recipe); 82] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -259,6 +295,20 @@ impl NoiseKind {
         (Self::Caw, Recipe::Crow),
         (Self::Shriek, Recipe::Hawk),
         (Self::Hoot, Recipe::Hoot),
+        (Self::Argues, Recipe::Argues),
+        (Self::Gasp, Recipe::Gasp),
+        (Self::BoxUp, Recipe::BoxUp),
+        (Self::FuseBlows, Recipe::FuseBlows),
+        (Self::Arcs, Recipe::Arcing),
+        (Self::Leaks, Recipe::MainLeaks),
+        (Self::NoService, Recipe::NoService),
+        (Self::Sows, Recipe::Sows),
+        (Self::Waters, Recipe::Watering),
+        (Self::Picks, Recipe::Picks),
+        (Self::LimbFalls, Recipe::LimbFalls),
+        (Self::CraneHorn, Recipe::CraneHorn),
+        (Self::GasFills, Recipe::GasFills),
+        (Self::WhistlePips, Recipe::WhistlePips),
     ];
 
     fn numbers(self) -> [u8; 3] {

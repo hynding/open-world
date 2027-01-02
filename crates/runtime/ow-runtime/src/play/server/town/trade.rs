@@ -7,7 +7,7 @@ use super::{AtCounter, Panel, ShopUnit, given};
 use crate::ServerContext;
 use crate::play::server::town::apart;
 use crate::play::server::{PlayServer, Player};
-use ow_economy::{Customer, hours_open};
+use ow_economy::{Customer, ShopKind, hours_open};
 use ow_geo::Geodetic;
 use ow_inventory::money_text;
 use ow_port_net::PeerId;
@@ -155,6 +155,9 @@ impl PlayServer {
             lines.push(format!("3 Buy the shop: {}{cannot}", money_text(price)));
         }
         lines.push(format!("6 {}", super::asking::MORE));
+        if unit.shop.kind == ShopKind::Clothing {
+            lines.push("7 Try something on".to_owned());
+        }
         lines.push("9 Buy something".to_owned());
         lines.push("0 Leave".to_owned());
         lines
@@ -176,6 +179,10 @@ impl PlayServer {
         let has_round = player.work.round.is_some();
         if line == 5 {
             self.begin_asking(peer, super::asking::Whom::Keeper(shop), None);
+            return;
+        }
+        if line == 6 && unit.shop.kind == ShopKind::Clothing {
+            self.begin_fitting(peer, super::fitting::FittedAt::Shop(shop));
             return;
         }
         let said = match line {

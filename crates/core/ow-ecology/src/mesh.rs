@@ -1020,6 +1020,8 @@ mod tests {
                 east: 0.0,
                 hollow_m,
                 coast_m: 5_000.0,
+                soil_m: Ground::DEEP_SOIL_M,
+                is_clay: false,
             };
             let cost = DETAILS.map(|detail| {
                 let plants = plants_in(cell, detail, 1.0, 0.0, &|_, _| Some(ground));

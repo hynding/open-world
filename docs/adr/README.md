@@ -704,7 +704,30 @@ core crate, and any exception to the engineering standards.
 | [1692](1692-faults-are-kept-with-the-world.md) | Faults of a quarter are kept with the world |
 | [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
+| [1710](1710-help-at-the-stick-goes-through-the-wing-and-can-be-turned-off.md) | Help at the stick goes through the wing, and can be turned off |
+| [1711](1711-keys-turn-a-wheel-little-by-little.md) | Keys turn a car's wheel little by little |
+| [1712](1712-what-floats-and-leans-loses-speed-as-it-turns.md) | Boats and bikes lean into a turn, and boats lose speed in it |
+| [1713](1713-the-view-tilts-with-the-road.md) | The view tilts with the road and goes back at speed |
+| [1720](1720-experiments-are-described-in-a-text-file.md) | An experiment on the town is a text file, and its results are tables |
+| [1721](1721-what-an-experiment-changes-in-the-town.md) | What an experiment changes in the town is a rule or a happening |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
+| [1740](1740-an-eighth-library-of-models.md) | An eighth library of models, for bars, roofs, tables and where goods come in |
+| [1741](1741-roofs-and-shop-doors-are-furnished-from-the-tile.md) | Roofs and shop doors are furnished from the tile, not in it |
+| [1742](1742-graves-keep-clear-of-tombs.md) | Graves keep clear of whatever stands among them |
+| [1750](1750-a-diving-board-is-a-spring-with-one-rider.md) | A diving board is a spring with one rider |
+| [1751](1751-what-is-tried-on-is-seen-and-not-owned.md) | What is tried on is seen by all and not owned |
+| [1752](1752-dirt-is-in-the-strength-of-a-cars-paint.md) | Dirt is in the strength of a car's paint |
+| [1753](1753-car-washes-stand-where-a-car-can-drive-through.md) | Car washes stand where a car can drive through |
+| [1754](1754-traffic-follows-the-day-of-the-week.md) | Traffic follows the day of the week, and mended lanes stay dark |
+| [1755](1755-the-air-is-worked-out-from-traffic-sun-and-smoke.md) | The air is worked out from traffic, sun and smoke |
+| [1760](1760-what-is-soon-over-comes-before-a-bicycle-too.md) | What is soon over comes before a bicycle too |
+| [1761](1761-the-eye-opens-under-low-cloud.md) | The eye opens under low cloud, and only once for a shade |
+| [1762](1762-low-tops-under-a-roof-are-stood-on.md) | Low tops under a roof are stood on |
+| [1780](1780-a-bar-is-heard-by-its-guests.md) | Bars, quarters and machines are heard by what is seen of them |
+| [1790](1790-what-somebody-leaves-in-the-middle-of-goes-back-to-the-others.md) | What somebody leaves in the middle of goes back to the others |
+| [1800](1800-what-lies-below-follows-from-a-geologic-map.md) | What lies below the ground follows from a geologic map and from how the ground lies |
+| [1801](1801-digging-meets-what-lies-below.md) | Digging meets what lies below |
+| [1802](1802-slides-and-roots-depend-on-soil-and-rock.md) | Landslides and roots depend on soil and rock |
 | [1810](1810-a-waterspout-throws-a-helicopter-about.md) | A waterspout throws a helicopter about |
 | [1811](1811-what-stands-for-good-asks-for-little-ground.md) | What stands for good asks for little ground |
 | [1900](1900-letters-of-another-script-have-a-key.md) | Letters of another script have a key on the board |

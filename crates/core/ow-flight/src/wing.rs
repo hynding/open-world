@@ -1,5 +1,6 @@
 //! Anything that flies on a wing.
 
+use crate::SteadyRules;
 use crate::air::{ahead, control, heading_of, right_of, substeps};
 use ow_math::DVec3;
 use ow_nature::Aloft;
@@ -17,14 +18,25 @@ const BANKS_FROM_M: f64 = 4.0;
 const WHEELS_FOLLOW_M: f64 = 0.3;
 const FOLLOW_BELOW_SHARE: f64 = 0.6;
 const FOLLOW_SLOWER_THAN_M_S: f64 = 1.5;
+/// Wheels that come down on the ground faster than this touch it, and do not only follow it, in
+/// metres per second.
+const MEETS_FROM_M_S: f64 = 0.2;
 /// How quickly the nose swings to face the way the wing is going, per second.
 const WEATHERCOCK_PER_S: f64 = 3.0;
+/// The tangent of the steepest bank for which the nose is turned all the way into a turn.
+const LEADS_MOST: f64 = 2.5;
 /// How quickly a stalled wing's nose drops, in radians per second.
 const STALL_NOSE_DROP_RAD_S: f64 = 0.5;
 /// Drag of a wing held flat against the air, as a coefficient.
 const FLAT_PLATE_DRAG: f64 = 1.1;
 /// How far past the stall the lift falls to its lowest, in radians.
 const STALL_FADE_RAD: f64 = 0.3;
+/// How much more a wing that all but touches the ground lifts, as a share, and how many times
+/// its height over the ground goes into its span where that is half gone.
+const GROUND_LIFTS: f64 = 0.16;
+const GROUND_TIMES: f64 = 16.0;
+/// An engine that gives less than this share of its thrust idles.
+const IDLES_BELOW: f64 = 0.35;
 /// The share of the greatest lift left well past the stall.
 const STALLED_LIFT_SHARE: f64 = 0.5;
 /// The share of the greatest lift a wing gives upside down.
@@ -40,6 +52,8 @@ pub struct Wing {
     pub mass_kg: f64,
     /// Wing area in square metres.
     pub area_m2: f64,
+    /// Wing span in metres. Within that height of the ground the air under it carries better.
+    pub span_m: f64,
     /// Lift coefficient with the wing edge-on to the air.
     pub lift_at_zero: f64,
     /// Lift coefficient gained per radian the wing is tilted to the air.
@@ -52,6 +66,9 @@ pub struct Wing {
     pub induced_drag: f64,
     /// Drag coefficient added by full air brakes.
     pub brake_drag: f64,
+    /// The share of the lift that the air brakes take away on the ground, which puts the weight
+    /// on the wheels.
+    pub brake_dumps: f64,
     /// Sideways force coefficient per unit of sideslip, which keeps the
     /// craft flying nose first.
     pub side_force: f64,
@@ -148,6 +165,7 @@ impl PlaneRules {
         Wing {
             mass_kg: self.mass_kg,
             area_m2: self.wing_area_m2,
+            span_m: self.span_m,
             lift_at_zero: 0.35,
             lift_slope_per_rad: 5.0,
             max_lift: self.max_lift,
@@ -155,6 +173,7 @@ impl PlaneRules {
             // The usual estimate for a straight wing of this shape.
             induced_drag: 1.0 / (std::f64::consts::PI * aspect.max(1.0) * 0.75),
             brake_drag: 0.03,
+            brake_dumps: 0.0,
             side_force: 1.2,
             thrust_n: self.thrust_n,
             power_w: self.power_w,
@@ -261,12 +280,14 @@ impl WingsuitRules {
         Wing {
             mass_kg: self.mass_kg,
             area_m2: self.wing_area_m2,
+            span_m: 0.0,
             lift_at_zero: 0.0,
             lift_slope_per_rad: 2.5,
             max_lift: self.max_lift,
             drag_at_zero_lift: self.drag_at_zero_lift,
             induced_drag: self.induced_drag,
             brake_drag: 0.0,
+            brake_dumps: 0.0,
             side_force: 0.8,
             thrust_n: 0.0,
             power_w: 0.0,
@@ -297,6 +318,8 @@ pub struct FlightControls {
     pub throttle: f64,
     /// Air brakes in the air, wheel brakes on the ground, 0 to 1.
     pub brake: f64,
+    /// What helps the pilot hold it steady, for one who wants that.
+    pub steady: Option<SteadyRules>,
 }
 
 /// What happened during one step.
@@ -383,9 +406,19 @@ impl Flyer {
         }
     }
 
+    /// How much of what open air does to a wing it still does `height_m` metres over the ground,
+    /// 0 to 1: close to it the air cannot get away from under the wing.
+    fn free_air(wing: &Wing, height_m: f64) -> f64 {
+        if wing.span_m <= 0.0 {
+            return 1.0;
+        }
+        let times = (GROUND_TIMES * height_m.max(0.0) / wing.span_m).powi(2);
+        times / (1.0 + times)
+    }
+
     /// Whether the wheels keep to ground that falls away a little under them, because the wing
-    /// does not carry the craft yet.
-    fn stays_down(&self, wing: &Wing, air: &Aloft, ground_m: f64) -> bool {
+    /// does not carry the craft yet, or its brakes have taken the lift away.
+    fn stays_down(&self, wing: &Wing, brake: f64, air: &Aloft, ground_m: f64) -> bool {
         let gap_m = self.position.y - ground_m;
         if !(0.0..=WHEELS_FOLLOW_M).contains(&gap_m)
             || self.velocity.y.abs() > FOLLOW_SLOWER_THAN_M_S
@@ -397,6 +430,7 @@ impl Flyer {
         let along = through_air.normalize_or(nose);
         let (lift, _) = Self::lift(wing, (-along.dot(top)).atan2(along.dot(nose)));
         let pressure = 0.5 * air.density_kg_m3 * through_air.length_squared() * wing.area_m2;
+        let lift = lift * (1.0 - wing.brake_dumps * brake);
         pressure * lift < wing.mass_kg * air.pull().length() * FOLLOW_BELOW_SHARE
     }
 
@@ -422,14 +456,17 @@ impl Flyer {
         let area = wing.area_m2.max(1e-3);
         // Air this thin still turns a craft as told; thinner air does less and less.
         let thickness = (air.density_kg_m3 / STEERS_FROM_KG_M3).clamp(0.0, 1.0);
+        let mut met_m_s = None;
         if let Some(ground) = ground_m
-            && self.stays_down(wing, air, ground)
+            && self.stays_down(wing, brake, air, ground)
         {
+            met_m_s = (self.velocity.y < -MEETS_FROM_M_S).then_some(-self.velocity.y);
             self.position.y = ground;
             self.velocity.y = 0.0;
         }
         let mut report = FlightReport {
             on_ground: ground_m.is_some_and(|ground| self.position.y <= ground + 1e-3),
+            touchdown_m_s: met_m_s,
             ..FlightReport::default()
         };
         for _ in 0..count {
@@ -439,8 +476,21 @@ impl Flyer {
             let along = through_air.normalize_or(nose);
             let angle = (-along.dot(top)).atan2(along.dot(nose));
             let (lift, stalled) = Self::lift(wing, angle);
+            let clear_m = ground_m.map_or(f64::INFINITY, |ground| self.position.y - ground);
+            let free = if clear_m < wing.span_m {
+                // The wing is about as high over the wheels as they let it be.
+                Self::free_air(wing, clear_m + wing.span_m / GROUND_TIMES)
+            } else {
+                1.0
+            };
+            let dumped = if report.on_ground {
+                wing.brake_dumps * brake
+            } else {
+                0.0
+            };
+            let lift = lift * (1.0 + GROUND_LIFTS * (1.0 - free)) * (1.0 - dumped);
             let drag = wing.drag_at_zero_lift
-                + wing.induced_drag * lift * lift
+                + wing.induced_drag * lift * lift * free
                 + wing.brake_drag * brake
                 // Past the stall the wing is a plate held against the air.
                 + if stalled {
@@ -483,6 +533,7 @@ impl Flyer {
                 }
             }
 
+            let went = heading_of(through_air);
             self.velocity += force * (dt / mass);
             if on_ground {
                 // Tyres do not slide sideways: the craft rolls where it points.
@@ -499,8 +550,21 @@ impl Flyer {
                 .powi(2)
                 .clamp(0.0, 1.0)
                 * thickness;
+            let weight = mass * air.pull().length();
+            let steadied = controls.steady.filter(|_| !on_ground).map(|steady| {
+                steady.steady(
+                    self,
+                    wing,
+                    (pitch, roll),
+                    (pressure, weight),
+                    clear_m,
+                    throttle < IDLES_BELOW,
+                )
+            });
+            let (pitch, trim_rad) =
+                steadied.map_or((pitch, wing.trim_rad), |it| (it.pitch, it.trim_rad));
             self.pitch_rad += (pitch * wing.pitch_rate_rad_s
-                - wing.stability_per_s * (angle - wing.trim_rad))
+                - wing.stability_per_s * (angle - trim_rad))
                 * authority
                 * dt;
             if stalled && angle > 0.0 && !on_ground {
@@ -518,14 +582,26 @@ impl Flyer {
                 );
             } else {
                 // On a hop over uneven ground the wheel under the hand steers and does not bank.
-                let clear_m = ground_m.map_or(f64::INFINITY, |ground| self.position.y - ground);
                 let roll = roll * (clear_m / BANKS_FROM_M).clamp(0.0, 1.0);
-                self.bank_rad += (roll * wing.roll_rate_rad_s * authority
-                    - wing.levelling_per_s * self.bank_rad * (1.0 - roll.abs()))
-                    * dt;
+                self.bank_rad += dt
+                    * match steadied {
+                        Some(it) => it.rolls_rad_s * authority,
+                        None => {
+                            roll * wing.roll_rate_rad_s * authority
+                                - wing.levelling_per_s * self.bank_rad * (1.0 - roll.abs())
+                        }
+                    };
                 self.bank_rad = self.bank_rad.clamp(-wing.max_bank_rad, wing.max_bank_rad);
+                // The rudder brings the nose round with the turn. Left behind it, the craft would
+                // slip outward and turn half as tightly as its bank allows.
+                if let (Some(went), Some(goes)) = (went, heading_of(self.velocity - air.wind)) {
+                    self.heading_rad += ow_math::wrap_angle(goes - went) * authority;
+                }
                 if let Some(going) = heading_of(through_air) {
-                    let gap = ow_math::wrap_angle(going - self.heading_rad);
+                    // Leant over, a nose held up points into the turn too, seen from above.
+                    let up_rad = self.pitch_rad - along.y.clamp(-1.0, 1.0).asin();
+                    let into_rad = up_rad * self.bank_rad.tan().clamp(-LEADS_MOST, LEADS_MOST);
+                    let gap = ow_math::wrap_angle(going + into_rad - self.heading_rad);
                     self.heading_rad = ow_math::wrap_angle(
                         self.heading_rad + gap * (WEATHERCOCK_PER_S * authority * dt).min(1.0),
                     );
@@ -539,8 +615,9 @@ impl Flyer {
             if let Some(ground) = ground_m
                 && self.position.y <= ground
             {
-                if !on_ground && self.velocity.y < 0.0 {
-                    let sink = -self.velocity.y;
+                let sink = -self.velocity.y;
+                // The step before may have ended a hair above the ground.
+                if sink > if on_ground { MEETS_FROM_M_S } else { 0.0 } {
                     report.touchdown_m_s =
                         Some(report.touchdown_m_s.map_or(sink, |before| before.max(sink)));
                 }
@@ -644,6 +721,18 @@ mod tests {
         };
         fly(&mut plane, &wing, controls, 0.5, Some(0.0));
         assert!(plane.bank_rad < 0.05, "{}", plane.bank_rad);
+    }
+
+    #[test]
+    fn a_touch_is_told_when_the_step_before_ended_a_hair_above_the_ground() {
+        let wing = crate::JetRules::realistic().wing();
+        for gap_m in [0.0, 5e-4, 2e-2] {
+            let down = DVec3::new(0.0, -1.2, -60.0);
+            let mut plane = Flyer::new(DVec3::new(0.0, gap_m, 0.0), down, 0.0);
+            let report = fly(&mut plane, &wing, FlightControls::default(), DT, Some(0.0));
+            let sink = report.touchdown_m_s.unwrap_or(0.0);
+            assert!((0.8..1.4).contains(&sink), "{gap_m} m: {report:?}");
+        }
     }
 
     #[test]

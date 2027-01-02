@@ -33,6 +33,7 @@ mod rigging;
 mod rotor;
 mod shot;
 mod slung;
+mod steady;
 mod wing;
 
 pub use air::heading_of;
@@ -50,4 +51,5 @@ pub use rotor::{
 };
 pub use shot::{Shot, ShotRules, hits_person};
 pub use slung::{BucketRules, SlingRules, SlungLoad};
+pub use steady::SteadyRules;
 pub use wing::{FlightControls, FlightReport, FloatRules, Flyer, PlaneRules, Wing, WingsuitRules};

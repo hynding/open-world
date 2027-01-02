@@ -65,7 +65,7 @@ pub use condition::{
     ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
 };
 pub use debris::{Debris, DebrisStage};
-pub use dig::{DigRules, heap_size_m, hole_across_m};
+pub use dig::{DigRules, heap_size_m, hole_across_m, hole_deep_m, hole_holds_l, hole_share_at};
 pub use felling::FellingRules;
 pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};

@@ -240,6 +240,7 @@ pub fn check_home(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HomeRepo
             fuel: 0.5,
             stages: [0, 0, 1],
             parts: ow_vehicles::Parts::WHOLE,
+            dirt: 0.0,
         },
     };
     save.other_cars = vec![second];

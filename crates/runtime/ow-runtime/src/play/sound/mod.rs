@@ -11,6 +11,7 @@
 mod air;
 mod brought;
 mod camps;
+mod evenings;
 mod filmed;
 mod gatherings;
 mod machines;
@@ -46,7 +47,7 @@ use ow_sound::{EarRules, NoiseKind, Recipe};
 const OWN_WITHIN_M: f64 = 2.5;
 
 /// What goes on longer than its sound is long: it is said anew before that ends.
-const GO_ON: [NoiseKind; 7] = [
+const GO_ON: [NoiseKind; 8] = [
     NoiseKind::Saws,
     NoiseKind::Winch,
     NoiseKind::Pump,
@@ -54,6 +55,7 @@ const GO_ON: [NoiseKind; 7] = [
     NoiseKind::Charges,
     NoiseKind::LiftRuns,
     NoiseKind::CoastSiren,
+    NoiseKind::Leaks,
 ];
 
 /// How much louder it is to put down a building than something small, in decibels, and how fast
@@ -131,6 +133,7 @@ pub struct WorldSound {
     others: others::Others,
     outings: outings::Outings,
     camps: camps::Camps,
+    evenings: evenings::Evenings,
     gatherings: gatherings::Gatherings,
     air: air::Air,
     radios: radio::Radios,
@@ -151,6 +154,7 @@ impl WorldSound {
             others: others::Others::default(),
             outings: outings::Outings::default(),
             camps: camps::Camps::default(),
+            evenings: evenings::Evenings::default(),
             gatherings: gatherings::Gatherings::default(),
             air: air::Air::default(),
             radios: radio::Radios::default(),
@@ -175,6 +179,7 @@ impl WorldSound {
         self.others = others::Others::default();
         self.outings = outings::Outings::default();
         self.gatherings = gatherings::Gatherings::default();
+        self.evenings = evenings::Evenings::default();
         self.air = air::Air::default();
         self.mixer.cut();
     }
@@ -266,6 +271,7 @@ impl WorldSound {
             let has_music = self.radios.has_the_street();
             self.outings.sound(scene, has_music, &mut self.mixer);
             self.camps.sound(scene, &mut self.mixer);
+            self.evenings.sound(scene, &mut self.mixer);
             self.gatherings.sound(scene, &mut self.mixer);
             squares::sound(scene, &mut self.mixer);
             if self.hearing.score && scene.film.is_none() {
@@ -339,11 +345,11 @@ impl WorldSound {
             if is_own && scene.film.is_none() {
                 continue;
             }
-            let voice = match noise.kind {
-                NoiseKind::Says | NoiseKind::Asks | NoiseKind::Help | NoiseKind::Shout => {
-                    talk::voice_at(scene, noise.at)
-                }
-                _ => 1.0,
+            let has_voice = noise.kind.is_spoken() || noise.kind == NoiseKind::Gasp;
+            let voice = if has_voice {
+                talk::voice_at(scene, noise.at)
+            } else {
+                1.0
             };
             for voicing in noise.voicings() {
                 let mut sounding = Sounding::at(voicing.recipe, noise.at);

@@ -14,6 +14,7 @@ use ow_session::{
 use ow_sound::{Noise, Recipe};
 use std::collections::BTreeSet;
 
+mod evenings;
 mod music;
 mod places;
 mod stunts;

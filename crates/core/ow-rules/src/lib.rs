@@ -15,6 +15,10 @@
 //! [`rule_struct!`]; a rule set laid over the defaults gives the values in
 //! force. Unknown names are reported, never ignored silently.
 
+mod chance;
+
+pub use chance::ChanceRules;
+
 use std::collections::BTreeMap;
 use std::fmt;
 

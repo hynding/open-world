@@ -15,7 +15,8 @@ use crate::play::server::weather::{whirl_of, wind_of};
 use ow_character::Rope;
 use ow_flight::{
     Canopy, CanopyControls, FlightControls, Flyer, Freefall, FreefallControls, Helicopter,
-    HelicopterControls, HelicopterMake, Jetpack, JetpackControls, PlaneMake, Rigging, heading_of,
+    HelicopterControls, HelicopterMake, Jetpack, JetpackControls, PlaneMake, Rigging, SteadyRules,
+    heading_of,
 };
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Quat, Vec3};
@@ -72,13 +73,19 @@ fn key(pressed: bool) -> f64 {
 
 /// What a pilot's keys ask of an aeroplane. Moves the throttle, 0 to 1,
 /// as far as they move it in `dt` seconds.
-pub(crate) fn plane_controls(input: &PlayerInput, throttle: &mut f64, dt: f64) -> FlightControls {
+pub(crate) fn plane_controls(
+    input: &PlayerInput,
+    steady: &SteadyRules,
+    throttle: &mut f64,
+    dt: f64,
+) -> FlightControls {
     *throttle = (*throttle + f64::from(input.forward) * THROTTLE_PER_S * dt).clamp(0.0, 1.0);
     FlightControls {
         throttle: *throttle,
         brake: key(input.forward < 0.0 && *throttle <= 0.0),
         pitch: KEY_PITCH * (key(input.jump) - key(input.crouch)),
         roll: f64::from(input.right),
+        steady: (steady.allowed > 0.0 && !input.flies_by_hand).then_some(*steady),
     }
 }
 
@@ -110,6 +117,7 @@ pub(crate) fn wingsuit_controls(input: &PlayerInput) -> FlightControls {
         roll: f64::from(input.right),
         throttle: 0.0,
         brake: 0.0,
+        steady: None,
     }
 }
 
@@ -655,7 +663,7 @@ impl Shadow {
                 rigging,
                 throttle,
             } => {
-                let mut controls = plane_controls(input, throttle, dt);
+                let mut controls = plane_controls(input, &rules.steady, throttle, dt);
                 let grounded = around.rest_m.is_some_and(|rest| flyer.position.y <= rest);
                 let aloft = if grounded { aloft.calm() } else { aloft };
                 let airspeed_m_s = (flyer.velocity - wind).length();
