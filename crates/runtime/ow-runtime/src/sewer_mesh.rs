@@ -23,14 +23,18 @@ const FOUL_WIDE_M: f32 = 0.95;
 const FOUL_DEEP_M: f32 = 0.05;
 /// How long the stretches are that the water is laid in, in metres, and how wide the foam on it.
 const STRETCH_M: f32 = 2.0;
-const FOAM_M: f32 = 0.09;
-const FOAM: [f32; 4] = [0.2, 0.19, 0.13, 1.0];
+const FOAM_M: f32 = 0.06;
+const FOAM: [f32; 4] = [0.11, 0.11, 0.065, 1.0];
 /// How far apart the pipes of the houses come out of the walls, in metres, how wide they are
 /// and how high up, as a share of the height of the main.
 const HOUSES_EVERY_M: f32 = 9.0;
 const HOUSE_PIPE_M: f32 = 0.2;
+/// How far they stand out of the wall, in metres.
+const HOUSE_PIPE_OUT_M: f32 = 0.03;
 const HOUSE_PIPE_UP: f32 = 0.42;
 const CLAY: [f32; 4] = [0.24, 0.09, 0.05, 1.0];
+/// What has run down the bricks under them.
+const RUN_DOWN: [f32; 4] = [0.12, 0.075, 0.045, 1.0];
 const DARK: [f32; 4] = [0.006, 0.006, 0.005, 1.0];
 /// How many faces the lump of a blockage has round it and up it.
 const LUMP: (u32, u32) = (14, 5);
@@ -48,23 +52,24 @@ pub(crate) fn push_sewer(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
     let half = FOUL_WIDE_M * 0.5;
     for stretch in 0..stretches {
         let [from, to] = [stretch, stretch + 1].map(|it| it as f32 / stretches as f32);
-        let mut strip = |left: f32, right: f32, up: f32, color: [f32; 4]| {
+        let mut strip = |near: f32, far: f32, wide: f32, up: f32, color: [f32; 4]| {
             push_seen(
                 mesh,
                 [
-                    at(left, up, from),
-                    at(right, up, from),
-                    at(right, up, to),
-                    at(left, up, to),
+                    at(near, up, from),
+                    at(near + wide, up, from),
+                    at(far + wide, up, to),
+                    at(far, up, to),
                 ],
                 over,
                 color,
             );
         };
-        strip(-half, half, FOUL_DEEP_M, FOUL);
+        strip(-half, -half, FOUL_WIDE_M, FOUL_DEEP_M, FOUL);
         // A line of foam winds along it.
-        let aside = (stretch as f32 * 1.7).sin() * half * 0.6;
-        strip(aside, aside + FOAM_M, FOUL_DEEP_M + 0.004, FOAM);
+        let aside = |stretch: u32| (stretch as f32 * 1.7).sin() * half * 0.6;
+        let (near, far) = (aside(stretch), aside(stretch + 1));
+        strip(near, far, FOAM_M, FOUL_DEEP_M + 0.004, FOAM);
     }
     let pipes = (long_m / HOUSES_EVERY_M) as u32;
     for pipe in 0..pipes {
@@ -74,12 +79,12 @@ pub(crate) fn push_sewer(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
         push_box(
             mesh,
             middle,
-            Vec3::new(0.14, HOUSE_PIPE_M, HOUSE_PIPE_M),
+            Vec3::new(HOUSE_PIPE_OUT_M * 2.0, HOUSE_PIPE_M, HOUSE_PIPE_M),
             CLAY,
         );
         push_box(
             mesh,
-            middle - Vec3::X * side * 0.071,
+            middle - Vec3::X * side * (HOUSE_PIPE_OUT_M + 0.001),
             Vec3::new(0.006, HOUSE_PIPE_M * 0.7, HOUSE_PIPE_M * 0.7),
             DARK,
         );
@@ -87,8 +92,8 @@ pub(crate) fn push_sewer(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
         push_box(
             mesh,
             middle - Vec3::new(side * 0.012, size.y * HOUSE_PIPE_UP * 0.5, 0.0),
-            Vec3::new(0.01, size.y * HOUSE_PIPE_UP, HOUSE_PIPE_M * 0.5),
-            FOUL,
+            Vec3::new(0.01, size.y * HOUSE_PIPE_UP, HOUSE_PIPE_M * 0.9),
+            RUN_DOWN,
         );
     }
 }
