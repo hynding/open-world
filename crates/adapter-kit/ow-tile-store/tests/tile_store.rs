@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 //! The tile store against an in-memory blob store.
 
-use ow_conformance::check_geodata;
+use ow_conformance::{TileSamples, check_tiles};
 use ow_null::MemoryStorage;
 use ow_port_geodata::{GeodataError, GeodataPort, TileAddress};
 use ow_tile_store::{TileStore, index_path, tile_path};
@@ -39,7 +39,12 @@ fn collect(store: &mut TileStore, count: usize) -> Vec<ow_port_geodata::TileResp
 
 #[test]
 fn it_conforms_to_the_geodata_port() {
-    check_geodata(&mut store()).into_result().unwrap();
+    let samples = TileSamples {
+        address: address(3, 5, 2),
+        tile: vec![4, 5],
+        index: b"owtiles 1\n".to_vec(),
+    };
+    check_tiles(&mut store(), &samples).into_result().unwrap();
 }
 
 #[test]

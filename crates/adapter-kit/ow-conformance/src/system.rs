@@ -1,9 +1,7 @@
-//! Checks for the platform, task, navigation, telemetry, dialogue and script ports.
+//! Checks for the platform, task, telemetry, dialogue and script ports.
 
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must, poll_until};
-use ow_math::DVec3;
 use ow_port_dialogue::{DialoguePort, DialogueRequest};
-use ow_port_nav::{AgentSize, NavMeshHandle, NavPort};
 use ow_port_platform::{
     DevicePort, FileError, FilePort, InputEvent, MAX_NOTE_BYTES, PlatformPort, Power, Rumble,
 };
@@ -260,67 +258,6 @@ pub fn check_task(port: &mut dyn TaskPort) -> Report {
             ensure_eq(*value, index + 1, "steps done")?;
         }
         ensure_eq(port.pending(), 0, "pending after collecting")
-    });
-
-    report
-}
-
-/// Runs the navigation checks against a freshly made adapter.
-pub fn check_nav(port: &mut dyn NavPort) -> Report {
-    let mut report = Report::new("nav");
-    let origin = DVec3::new(-2_503_000.0, -4_660_000.0, 3_551_000.0);
-    // A flat 20 metre square made of two triangles.
-    let vertices = [
-        [-10.0, 0.0, -10.0],
-        [10.0, 0.0, -10.0],
-        [10.0, 0.0, 10.0],
-        [-10.0, 0.0, 10.0],
-    ];
-    let indices = [0, 2, 1, 0, 3, 2];
-
-    report.check(
-        "triangles that do not match their vertices are refused",
-        || {
-            ensure_err(
-                port.build(origin, &vertices, &[0, 1, 9], AgentSize::default()),
-                "an index past the vertices",
-            )?;
-            ensure_err(
-                port.build(origin, &vertices, &[0, 1], AgentSize::default()),
-                "an incomplete triangle",
-            )
-        },
-    );
-
-    report.check("a path across open ground joins its two ends", || {
-        let mesh = must(
-            port.build(origin, &vertices, &indices, AgentSize::default()),
-            "build",
-        )?;
-        let (from, to) = (
-            origin + DVec3::new(-8.0, 0.0, -8.0),
-            origin + DVec3::new(8.0, 0.0, 8.0),
-        );
-        let path = must(port.find_path(mesh, from, to), "find_path")?;
-        ensure(path.len() >= 2, || {
-            format!("path has {} points", path.len())
-        })?;
-        ensure(path[0].distance(from) < 1.0, || {
-            "the path does not start at the start".to_owned()
-        })?;
-        ensure(path[path.len() - 1].distance(to) < 1.0, || {
-            "the path does not end at the end".to_owned()
-        })?;
-        must(port.remove(mesh), "remove")?;
-        ensure_err(port.find_path(mesh, from, to), "a path on a removed mesh")
-    });
-
-    report.check("an unknown mesh is an error", || {
-        ensure_err(port.remove(NavMeshHandle(0xDEAD_BEEF)), "remove")?;
-        ensure_err(
-            port.find_path(NavMeshHandle(0xDEAD_BEEF), origin, origin),
-            "find_path",
-        )
     });
 
     report

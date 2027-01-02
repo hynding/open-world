@@ -153,7 +153,99 @@ pub fn check_storage(port: &mut dyn StoragePort) -> Report {
     report
 }
 
-/// Runs the geodata checks against a freshly made adapter.
+/// A tile and an index that a tile source under test holds.
+#[derive(Debug, Clone)]
+pub struct TileSamples {
+    /// The address of the tile. Its neighbour in the next column must be missing.
+    pub address: TileAddress,
+    /// The bytes of the tile.
+    pub tile: Vec<u8>,
+    /// The bytes of the index of the tile's layer and state.
+    pub index: Vec<u8>,
+}
+
+/// Runs the checks of [`check_geodata`], and then reads back what the source is known to
+/// hold, against a freshly made adapter.
+pub fn check_tiles(port: &mut dyn GeodataPort, samples: &TileSamples) -> Report {
+    let mut report = check_geodata(port);
+    let held = &samples.address;
+
+    report.check("a tile and its index arrive as they were put in", || {
+        let index = port.request_index(&held.layer, &held.state);
+        let tile = port.request(held.clone(), 1.0);
+        port.settle();
+        let indexes = poll_until(|| port.poll_indexes(), 1);
+        ensure_eq(indexes.len(), 1, "answers about the index")?;
+        ensure_eq(indexes[0].id, index, "the index answered")?;
+        ensure_eq(
+            indexes[0].result.as_ref(),
+            Ok(&samples.index),
+            "bytes of the index",
+        )?;
+        let tiles = poll_until(|| port.poll(), 1);
+        ensure_eq(tiles.len(), 1, "answers about the tile")?;
+        ensure_eq(tiles[0].id, tile, "the tile answered")?;
+        ensure_eq(&tiles[0].address, held, "address echoed in the response")?;
+        ensure_eq(
+            tiles[0].result.as_ref(),
+            Ok(&samples.tile),
+            "bytes of the tile",
+        )?;
+        ensure_eq(port.pending(), 0, "pending after both answers")
+    });
+
+    report.check("asked twice, a tile is given twice", || {
+        let ids = [
+            port.request(held.clone(), 1.0),
+            port.request(held.clone(), 2.0),
+        ];
+        port.settle();
+        let answers = poll_until(|| port.poll(), 2);
+        ensure_eq(answers.len(), 2, "answers")?;
+        for id in ids {
+            let answer = answers.iter().find(|answer| answer.id == id);
+            let answer = answer.ok_or("one of the two was never answered")?;
+            ensure_eq(
+                answer.result.as_ref(),
+                Ok(&samples.tile),
+                "bytes of the tile",
+            )?;
+        }
+        Ok(())
+    });
+
+    report.check("one cancelled request does not take others with it", || {
+        let mut beside = held.clone();
+        beside.x += 1;
+        let missing = port.request(beside, 1.0);
+        let dropped = port.request(held.clone(), 3.0);
+        let kept = port.request(held.clone(), 2.0);
+        port.cancel(dropped);
+        port.settle();
+        let answers = poll_until(|| port.poll(), 2);
+        let of = |id| answers.iter().find(|answer| answer.id == id);
+        let kept = of(kept).ok_or("the one kept was never answered")?;
+        ensure_eq(
+            kept.result.as_ref(),
+            Ok(&samples.tile),
+            "bytes of the one kept",
+        )?;
+        let missing = of(missing).ok_or("the missing one was never answered")?;
+        ensure_eq(
+            missing.result.as_ref(),
+            Err(&GeodataError::NoSuchTile),
+            "a tile that is not there, beside one that is",
+        )?;
+        ensure(of(dropped).is_none_or(|it| it.result.is_err()), || {
+            "the cancelled one was delivered".to_owned()
+        })
+    });
+
+    report
+}
+
+/// Runs the geodata checks against a freshly made adapter. Every adapter should be given to
+/// [`check_tiles`] instead, which also reads something back.
 pub fn check_geodata(port: &mut dyn GeodataPort) -> Report {
     let mut report = Report::new("geodata");
     let missing = TileAddress {
