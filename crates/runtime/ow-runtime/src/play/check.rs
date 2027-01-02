@@ -21,7 +21,7 @@ use ow_port_geodata::TileAddress;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
 use ow_sound::Noise;
-use ow_terrain::{Basin, BasinCorner, BasinKind, TerrainTile};
+use ow_terrain::{Basin, BasinCorner, BasinKind, Formation, TerrainTile};
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -102,6 +102,7 @@ mod friends_share;
 mod garage;
 mod gas;
 mod golf;
+mod ground_below;
 mod groups;
 mod growing;
 #[cfg(test)]
@@ -345,6 +346,7 @@ pub use friends_share::{FriendsShareReport, check_friends_share};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
+pub use ground_below::{GroundBelowReport, check_ground_below};
 pub use groups::{GroupReport, check_groups};
 pub use growing::{GrowingReport, check_growing};
 pub use halls::{HallReport, check_halls};
@@ -869,6 +871,15 @@ fn is_in_the_way_west(hole: &ow_built::Pothole) -> bool {
 impl Coast {
     fn new() -> Result<Self, String> {
         Self::reaching(RINGS)
+    }
+
+    /// The same with a geologic map that has one formation everywhere.
+    fn over(mut self, formation: Formation) -> Result<Self, String> {
+        let tiles = std::mem::take(&mut self.tiles).into_iter();
+        let mapped = tiles.map(|tile| tile.with_formations(vec![formation; 4]));
+        let mapped: Result<_, _> = mapped.collect();
+        self.tiles = mapped.map_err(|error| error.to_string())?;
+        Ok(self)
     }
 
     /// The coast with a steep bank along the east side of the road that buses

@@ -25,6 +25,15 @@ rule_struct! {
         /// How long a hole stays once nobody is near it, in seconds. The sea
         /// fills one it reaches at once.
         lasts_s: 1200.0,
+        /// How long a spadeful of sand takes, and how much stamina, against one of earth.
+        sand_effort: 0.75,
+        /// The same for clay.
+        clay_effort: 2.2,
+        /// The same for earth full of stones.
+        stony_effort: 1.7,
+        /// How likely the rock at the bottom of a hole shows something that lived on the
+        /// floor of an old sea, where it was laid down there, 0 to 1.
+        fossil_share: 0.2,
     }
 }
 
@@ -40,6 +49,24 @@ pub fn hole_across_m(litres: f64) -> f64 {
     // Half of a ball pressed flat.
     let radius_m = (litres.max(0.0) / 1_000.0 * 3.0 / (2.0 * PI * DEEP)).cbrt();
     radius_m * 2.0
+}
+
+/// How deep the hole is in its middle that `litres` have come out of, in metres.
+pub fn hole_deep_m(litres: f64) -> f64 {
+    hole_across_m(litres) * 0.5 * DEEP
+}
+
+/// How much has come out of a hole that is `deep_m` metres deep, in litres.
+pub fn hole_holds_l(deep_m: f64) -> f64 {
+    let radius_m = deep_m.max(0.0) / DEEP;
+    2.0 / 3.0 * PI * radius_m.powi(3) * DEEP * 1_000.0
+}
+
+/// How much of its radius a hole `hole_m` metres deep still has at a depth of `deep_m`
+/// metres, as a share: none where it is not as deep.
+pub fn hole_share_at(hole_m: f64, deep_m: f64) -> f64 {
+    let share = deep_m.max(0.0) / hole_m.max(1e-6);
+    (1.0 - share * share).max(0.0).sqrt()
 }
 
 /// How far across and how high the heap is that `litres` dug out of the ground make, in
@@ -65,5 +92,18 @@ mod tests {
         // A hundred litres is a hole somebody can sit in, not a pond.
         assert!((0.6..0.9).contains(&(radius_m * 2.0)), "{radius_m}");
         assert_eq!(hole_across_m(-5.0), 0.0);
+    }
+
+    #[test]
+    fn a_hole_is_as_deep_as_what_came_out_of_it_says() {
+        for litres in [1.0, 40.0, 160.0, 1_500.0] {
+            assert!((hole_holds_l(hole_deep_m(litres)) - litres).abs() < 1e-6);
+        }
+        assert!((0.3..0.45).contains(&hole_deep_m(160.0)));
+        assert_eq!(hole_holds_l(-1.0), 0.0);
+        assert_eq!(hole_share_at(0.3, 0.0), 1.0);
+        assert!((hole_share_at(0.5, 0.3) - 0.8).abs() < 1e-9);
+        assert_eq!(hole_share_at(0.2, 0.3), 0.0);
+        assert_eq!(hole_share_at(0.0, 0.3), 0.0);
     }
 }

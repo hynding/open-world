@@ -589,6 +589,9 @@ impl PlayServer {
             let mut readout = Readout::of("the ground", "is where it was");
             if let Some(ground_m) = ground_m {
                 readout.fact("height", format!("{ground_m:.1} m"));
+                if let Some(below) = self.ground.below(at.latitude_rad, at.longitude_rad) {
+                    readout.fact("below", below.tell());
+                }
             }
             readout
         };

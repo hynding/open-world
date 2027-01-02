@@ -1,14 +1,20 @@
 //! Holes players dig in sand and earth with a spade, and the heaps beside them.
 //!
 //! A spadeful widens the hole in front of the player, or begins one, and goes onto the
-//! heap to their right. Now and then there is something in it that somebody lost. The
-//! sea fills the holes it reaches, and the others are gone some time after everybody has
-//! left.
+//! heap to their right. Now and then there is something in it that somebody lost. What is
+//! met on the way down is what lies below the place: sand comes out quickly, clay slowly,
+//! and a spade stops at rock. The sea fills the holes it reaches, and the others are gone
+//! some time after everybody has left.
+
+pub(super) mod below;
 
 use super::PlayServer;
 use super::town::is_clear_footway;
 use crate::{ServerContext, spawn_replicated};
-use ow_destruction::{DigRules, Material, heap_size_m, hole_across_m};
+use below::{bucket_share, color_at, color_of, color_of_rock, effort, mixed};
+use ow_destruction::{
+    DigRules, Material, heap_size_m, hole_across_m, hole_deep_m, hole_holds_l, hole_share_at,
+};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::{Effect, money_text};
@@ -17,6 +23,8 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, StandIn};
 use ow_sound::NoiseKind;
+use ow_terrain::{Below, Layer, Rock, Soil};
+use ow_vehicles::MachineRules;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// How far in front of the player the spade goes in, and how much farther out than its
@@ -50,9 +58,17 @@ const TOLD_FOR_S: f64 = 3.0;
 const BLOW_J: f64 = 25.0;
 /// How hard the bucket of a digger does, in joules.
 const MACHINE_BLOW_J: f64 = 180.0;
-/// Dry sand and earth, as linear red, green, blue and alpha.
-const SAND: [f32; 4] = [0.6, 0.52, 0.36, 1.0];
-const EARTH: [f32; 4] = [0.17, 0.11, 0.065, 1.0];
+/// Less than this does not come out of a hole, in litres: it is as deep as it gets.
+const HARDLY_L: f64 = 0.5;
+/// A hole is not begun where less than this comes out before the rock, in litres.
+const WORTH_IT_L: f64 = 3.0;
+/// How far across another soil or rock has to be to be seen in a hole, as a share of how far
+/// across the hole is, and how far the rock is at the least once it is reached.
+const SEEN_FROM: f64 = 0.2;
+const ROCK_ACROSS: f64 = 0.62;
+/// What something that lived on the floor of an old sea is worth, in cents, at the least and
+/// the most.
+const FOSSIL_CENTS: (i64, i64) = (200, 1_200);
 /// Mixed into the session's number for what is found.
 const DIG_SALT: u64 = 0x6469_6767_696e;
 
@@ -70,6 +86,15 @@ const LOST: [Lost; 5] = [
     ("a silver ring", 2.0, (4_000, 4_000)),
 ];
 
+/// The same in earth away from the sea.
+const LOST_IN_EARTH: [Lost; 5] = [
+    ("a few coins", 50.0, (25, 200)),
+    ("a bottle top", 22.0, (0, 0)),
+    ("a rusty nail", 20.0, (0, 0)),
+    ("a toy car", 6.0, (300, 300)),
+    ("a silver ring", 2.0, (4_000, 4_000)),
+];
+
 /// What digging has done in a session, kept as a resource of the server's world for checks
 /// and tools to read.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -80,6 +105,10 @@ pub struct DigWatch {
     pub found: u32,
     /// Where the holes are now, and how far across each is in metres.
     pub holes: Vec<(Geodetic, f64)>,
+    /// What lies below each of them, and how deep each is in metres, in the same order.
+    pub below: Vec<(Below, f64)>,
+    /// How often a spade or a bucket has met rock that stopped it.
+    pub rang: u32,
 }
 
 /// One hole with its heap.
@@ -91,27 +120,104 @@ struct Hole {
     /// What is shown of it. A digger leaves the heap elsewhere, where there is no hole.
     hole: Option<Entity>,
     heap: Option<Entity>,
-    color: [f32; 4],
+    /// Another soil and the rock that show lower down in the hole, once it is deep enough.
+    lower: Option<Entity>,
+    rocky: Option<Entity>,
+    /// Where the hole lies and how it is turned.
+    lies: Transform,
+    below: Below,
+    /// What lies on the heap, all together.
+    heap_color: [f32; 4],
+    /// Whether somebody has looked what the rock at its bottom shows.
+    is_searched: bool,
 }
 
 impl Hole {
     fn take_away(&self, world: &mut World) {
-        for entity in [self.hole, self.heap].into_iter().flatten() {
+        let all = [self.hole, self.heap, self.lower, self.rocky];
+        for entity in all.into_iter().flatten() {
             world.despawn(entity);
         }
     }
 
     /// Shows it as large as it is.
-    fn show(&self, world: &mut World) {
+    fn show(&mut self, world: &mut World) {
+        let top = color_of(self.below.top);
         for (entity, look) in [
-            (self.hole, hole_look(self.litres, self.color)),
-            (self.heap, heap_look(self.litres, self.color)),
+            (self.hole, hole_look(self.litres, top)),
+            (self.heap, heap_look(self.litres, self.heap_color)),
         ] {
             if let Some(shown) = entity.and_then(|entity| world.get_mut::<Appearance>(entity)) {
                 *shown = look;
             }
         }
+        if self.hole.is_none() {
+            return;
+        }
+        let deep_m = hole_deep_m(self.litres);
+        let lower = (self.below.under != self.below.top)
+            .then(|| hole_share_at(deep_m, self.below.top_m))
+            .filter(|share| *share > SEEN_FROM)
+            .map(|share| (share, color_of(self.below.under)));
+        let rock = self.below.rock.filter(|_| self.is_at_rock());
+        let rocky = rock.map(|(rock, from_m)| {
+            let share = hole_share_at(deep_m, from_m).max(ROCK_ACROSS);
+            (share, color_of_rock(rock))
+        });
+        let across_m = hole_across_m(self.litres);
+        let lies = self.lies;
+        for (shown, kind, floor) in [
+            (&mut self.lower, StandIn::LowerSoil, lower),
+            (&mut self.rocky, StandIn::RockFloor, rocky),
+        ] {
+            let Some((share, color)) = floor else {
+                // Filled up again.
+                if let Some(entity) = shown.take() {
+                    world.despawn(entity);
+                }
+                continue;
+            };
+            let look = floor_look(kind, (across_m, share), color);
+            match shown.and_then(|entity| world.get_mut::<Appearance>(entity)) {
+                Some(appearance) => *appearance = look,
+                None => *shown = Some(spawn_replicated(world, lies, look).0),
+            }
+        }
     }
+
+    /// How deep the rock is under it in litres of a hole, if there is rock that stops a spade
+    /// or, where `breaks_soft`, a bucket.
+    fn stops_at(&self, breaks_soft: bool) -> Option<(Rock, f64)> {
+        let (rock, deep_m) = self.below.rock?;
+        (!breaks_soft || !rock.is_soft()).then(|| (rock, hole_holds_l(deep_m)))
+    }
+
+    /// Whether it has been dug down to the rock.
+    fn is_at_rock(&self) -> bool {
+        (self.stops_at(false)).is_some_and(|(_, holds_l)| self.litres + HARDLY_L >= holds_l)
+    }
+
+    /// Takes so many litres out of the layer it has come to, and gives their colour.
+    fn take_out(&mut self, litres: f64, world: &mut World) -> [f32; 4] {
+        let color = color_at(self.layer());
+        self.heap_color = mixed((self.heap_color, self.litres), (color, litres));
+        self.litres += litres;
+        self.show(world);
+        color
+    }
+
+    /// The layer that the next of it comes out of.
+    fn layer(&self) -> Layer {
+        self.below.at(hole_deep_m(self.litres))
+    }
+}
+
+/// What a bucket has brought up.
+pub(super) struct Bucketful {
+    /// How much, in litres.
+    pub(super) litres: f64,
+    /// Its colour, as linear red, green, blue and alpha.
+    pub(super) color: [f32; 4],
 }
 
 /// The holes of a session.
@@ -133,17 +239,18 @@ impl Holes {
     }
 
     /// Something that somebody lost, and what it is worth in cents.
-    fn something_lost(&mut self) -> (&'static str, i64) {
-        let all: f64 = LOST.iter().map(|(_, share, _)| share).sum();
+    fn something_lost(&mut self, is_sand: bool) -> (&'static str, i64) {
+        let list = if is_sand { LOST } else { LOST_IN_EARTH };
+        let all: f64 = list.iter().map(|(_, share, _)| share).sum();
         let mut left = self.rng.next_f64() * all;
-        for (what, share, (least, most)) in LOST {
+        for (what, share, (least, most)) in list {
             left -= share;
             if left <= 0.0 {
                 let worth = least + (self.rng.next_f64() * (most - least) as f64) as i64;
                 return (what, worth);
             }
         }
-        ("a sea shell", 0)
+        ("a bottle top", 0)
     }
 }
 
@@ -151,6 +258,18 @@ impl Holes {
 fn hole_look(litres: f64, color: [f32; 4]) -> Appearance {
     let across_m = hole_across_m(litres) as f32;
     figure(StandIn::Hole, (across_m, RIM_M), color)
+}
+
+/// How another soil or rock looks that shows in a hole `across_m` metres across, over a share
+/// of it.
+fn floor_look(kind: StandIn, (across_m, share): (f64, f64), color: [f32; 4]) -> Appearance {
+    Appearance::Figure {
+        kind,
+        size: Vec3::new(across_m as f32, RIM_M, (across_m * share) as f32),
+        color,
+        ground_drop: 0.0,
+        dents: Dents::NONE,
+    }
 }
 
 /// How the heap of `litres` looks.
@@ -198,24 +317,21 @@ impl PlayServer {
         if seconds < player.digs_from_s {
             return true;
         }
-        let is_spent = player.character.stamina_s < rules.stamina_s;
+        let stamina_s = player.character.stamina_s;
         let frame = LocalFrame::at(player.place);
         let ahead = ow_character::heading_vector(heading_rad);
         let Some(spot) = self.soft_ground_at(&frame, ahead * AHEAD_M, player.place.height_m) else {
             return false;
         };
-        if is_spent {
-            self.say_to(peer, "You have to catch your breath first.", seconds);
-            return true;
-        }
         let here = spot.to_ecef();
-        let near = self.holes.dug.iter().position(|hole| {
-            let reach_m = hole_across_m(hole.litres) * 0.5 + SAME_HOLE_M;
-            hole.hole.is_some() && hole.at.to_ecef().distance(here) < reach_m
-        });
-        let index = match near {
+        let index = match self.hole_near(here) {
             Some(index) => index,
             None => {
+                if let Some(rock) = self.hardly_covers(spot) {
+                    let words = format!("There is hardly any soil over the {} here.", rock.word());
+                    self.ring_on_rock((peer, &words), here, (heading_rad, seconds));
+                    return true;
+                }
                 let right = ow_character::heading_vector(heading_rad + FRAC_PI_2);
                 let aside = ahead * AHEAD_M + right * HEAP_BESIDE_M;
                 let beside = self
@@ -228,7 +344,20 @@ impl PlayServer {
             return false;
         };
         hole.minded_s = seconds;
-        if hole.litres >= rules.most_l {
+        if let Some((rock, _)) = hole.stops_at(false).filter(|_| hole.is_at_rock()) {
+            let is_first = !std::mem::replace(&mut hole.is_searched, true);
+            hole.show(context.world);
+            let words = format!(
+                "The spade rings on {}: it goes no deeper here.",
+                rock.word()
+            );
+            self.ring_on_rock((peer, &words), here, (heading_rad, seconds));
+            if is_first && rock.has_fossils() && self.holes.rng.chance(rules.fossil_share) {
+                self.find_a_fossil(peer, seconds, context);
+            }
+            return true;
+        }
+        if hole.litres + HARDLY_L >= rules.most_l {
             self.say_to(
                 peer,
                 "The sides fall in: it gets no deeper than this.",
@@ -236,27 +365,41 @@ impl PlayServer {
             );
             return true;
         }
-        hole.litres = (hole.litres + rules.spadeful_l.max(0.0)).min(rules.most_l);
-        hole.show(context.world);
+        let (layer, is_sand) = (hole.layer(), hole.below.top == Soil::Sand);
+        let times = match layer {
+            Layer::Soil(soil) => effort(&rules, soil),
+            Layer::Rock(_) => 1.0,
+        };
+        let takes_s = rules.stamina_s.max(0.0) * times;
+        if stamina_s < takes_s {
+            self.say_to(peer, "You have to catch your breath first.", seconds);
+            return true;
+        }
+        let holds_l = hole.stops_at(false).map_or(f64::INFINITY, |(_, l)| l);
+        let most_l = rules.most_l.min(holds_l);
+        let spadeful_l = rules.spadeful_l.max(0.0).min(most_l - hole.litres);
+        hole.take_out(spadeful_l, context.world);
+        // What a detector tells of comes to light once the hole is deep enough for it.
+        let (dug, litres) = (hole.at, hole.litres);
         self.holes.watch.spadefuls += 1;
         self.noise
             .make(NoiseKind::Broke(Material::Soil), here, BLOW_J);
-        // What a detector tells of comes to light once the hole is deep enough for it.
-        let (dug, litres) = (hole.at, hole.litres);
         let unearthed = self.unearth((dug, hole_across_m(litres)), litres);
         let found = self.holes.rng.chance(rules.find_share);
-        let lost = unearthed.or_else(|| found.then(|| self.holes.something_lost()));
+        let lost = unearthed.or_else(|| found.then(|| self.holes.something_lost(is_sand)));
         if let Some(player) = self.players.get_mut(&peer) {
-            player.digs_from_s = seconds + rules.every_s.max(0.0);
+            player.digs_from_s = seconds + rules.every_s.max(0.0) * times;
             player.character.facing_rad = heading_rad;
-            player.character.stamina_s -= rules.stamina_s.max(0.0);
+            player.character.stamina_s -= takes_s;
         }
         if let Some((what, cents)) = lost {
             self.holes.watch.found += 1;
-            let said = if cents > 0 {
-                format!("There is {what} in the sand: {}.", money_text(cents))
-            } else {
-                format!("There is {what} in the sand.")
+            let money = money_text(cents);
+            let said = match (is_sand, cents > 0) {
+                (true, true) => format!("There is {what} in the sand: {money}."),
+                (true, false) => format!("There is {what} in the sand."),
+                (false, true) => format!("There is {what} in the earth: {money}."),
+                (false, false) => format!("There is {what} in the earth."),
             };
             if let Some(player) = self.players.get_mut(&peer) {
                 player.inventory.money_cents += cents;
@@ -268,6 +411,56 @@ impl PlayServer {
                 .log(Severity::Info, "play", &format!("a player dug up {what}"));
         }
         true
+    }
+
+    /// The hole that somebody digs on at a place in Earth-centred metres, by its number.
+    fn hole_near(&self, here: DVec3) -> Option<usize> {
+        self.holes.dug.iter().position(|hole| {
+            let reach_m = hole_across_m(hole.litres) * 0.5 + SAME_HOLE_M;
+            hole.hole.is_some() && hole.at.to_ecef().distance(here) < reach_m
+        })
+    }
+
+    /// The rock at a place over which there is too little soil to begin a hole.
+    fn hardly_covers(&self, at: Geodetic) -> Option<Rock> {
+        let (rock, deep_m) = self.ground_below(at).rock?;
+        (hole_holds_l(deep_m) < WORTH_IT_L).then_some(rock)
+    }
+
+    /// The spade of somebody meets rock, which they hear and are told of.
+    fn ring_on_rock(
+        &mut self,
+        (peer, words): (PeerId, &str),
+        here: DVec3,
+        (heading_rad, seconds): (f64, f64),
+    ) {
+        self.holes.watch.rang += 1;
+        let noise = NoiseKind::Struck(Material::Steel, Material::Masonry);
+        self.noise.make(noise, here, BLOW_J);
+        let every_s = self.holes.rules.every_s.max(0.0);
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.digs_from_s = seconds + every_s;
+            player.character.facing_rad = heading_rad;
+        }
+        self.say_to(peer, words, seconds);
+    }
+
+    /// Somebody finds what lived on the floor of an old sea in the rock that was laid down
+    /// there.
+    fn find_a_fossil(&mut self, peer: PeerId, seconds: f64, context: &mut ServerContext<'_>) {
+        let (least, most) = FOSSIL_CENTS;
+        let cents = least + (self.holes.rng.next_f64() * (most - least) as f64) as i64;
+        self.holes.watch.found += 1;
+        if let Some(player) = self.players.get_mut(&peer) {
+            player.inventory.money_cents += cents;
+        }
+        let said = format!(
+            "There is a fossil shell in the rock: {}.",
+            money_text(cents)
+        );
+        self.say_to(peer, &said, seconds);
+        let line = "a player dug up a fossil shell";
+        context.ports.telemetry.log(Severity::Info, "play", line);
     }
 
     fn say_to(&mut self, peer: PeerId, what: &str, seconds: f64) {
@@ -320,44 +513,75 @@ impl PlayServer {
         }
     }
 
-    /// Takes so many litres of earth out of the ground at a place, of at most so many out of
-    /// one hole, and leaves no heap. Returns false when the hole there gets no deeper.
+    /// Takes a bucket out of the ground at a place, and leaves no heap. Says why nothing comes
+    /// out where the hole there gets no deeper.
     pub(super) fn dig_out(
         &mut self,
         spot: Geodetic,
         heading_rad: f64,
-        (litres, most_l): (f64, f64),
+        rules: &MachineRules,
         context: &mut ServerContext<'_>,
-    ) -> bool {
+    ) -> Result<Bucketful, String> {
         let seconds = context.clock.simulated_seconds();
         let here = spot.to_ecef();
-        let near = self.holes.dug.iter().position(|hole| {
-            let reach_m = hole_across_m(hole.litres) * 0.5 + SAME_HOLE_M;
-            hole.hole.is_some() && hole.at.to_ecef().distance(here) < reach_m
-        });
-        let index =
-            near.unwrap_or_else(|| self.begin_hole((spot, None), heading_rad, seconds, context));
+        let scrapes = |rock: Rock| {
+            let word = rock.word();
+            format!("The bucket scrapes on {word}: it goes no deeper here.")
+        };
+        let index = match self.hole_near(here) {
+            Some(index) => index,
+            None => {
+                let bare = self.hardly_covers(spot).filter(|rock| !rock.is_soft());
+                if let Some(rock) = bare {
+                    self.scrape_on_rock(here);
+                    return Err(scrapes(rock));
+                }
+                self.begin_hole((spot, None), heading_rad, seconds, context)
+            }
+        };
         let Some(hole) = self.holes.dug.get_mut(index) else {
-            return false;
+            return Err("This ground is too hard to dig in.".to_owned());
         };
         hole.minded_s = seconds;
-        if hole.litres >= most_l {
-            return false;
+        let stops = hole.stops_at(true);
+        let share = bucket_share(rules, hole.layer());
+        let rock = match (share, stops) {
+            (Err(rock), _) => Some(rock),
+            (_, Some((rock, holds_l))) if hole.litres + HARDLY_L >= holds_l => Some(rock),
+            _ => None,
+        };
+        if let Some(rock) = rock {
+            hole.show(context.world);
+            self.scrape_on_rock(here);
+            return Err(scrapes(rock));
         }
-        hole.litres = (hole.litres + litres).min(most_l);
-        hole.show(context.world);
+        let most_l = rules.hole_most_l;
+        if hole.litres + HARDLY_L >= most_l {
+            return Err("The sides fall in: it gets no deeper than this.".to_owned());
+        }
+        let most_l = stops.map_or(most_l, |(_, holds_l)| most_l.min(holds_l));
+        let full_l = rules.bucket_l.max(0.0) * share.unwrap_or(1.0);
+        let litres = full_l.min(most_l - hole.litres);
+        let color = hole.take_out(litres, context.world);
         self.noise
             .make(NoiseKind::Broke(Material::Soil), here, MACHINE_BLOW_J);
-        true
+        Ok(Bucketful { litres, color })
     }
 
-    /// Lets so many litres of earth fall at a place: back into the hole there, onto the heap
+    /// The bucket of a digger meets rock that it does not break.
+    fn scrape_on_rock(&mut self, here: DVec3) {
+        self.holes.watch.rang += 1;
+        let noise = NoiseKind::Struck(Material::Steel, Material::Masonry);
+        self.noise.make(noise, here, MACHINE_BLOW_J);
+    }
+
+    /// Lets a bucket of earth fall at a place: back into the hole there, onto the heap
     /// there, or as a new one.
     pub(super) fn heap_up(
         &mut self,
         spot: Geodetic,
         heading_rad: f64,
-        litres: f64,
+        Bucketful { litres, color }: Bucketful,
         context: &mut ServerContext<'_>,
     ) {
         let seconds = context.clock.simulated_seconds();
@@ -376,6 +600,7 @@ impl PlayServer {
         {
             one.minded_s = seconds;
             if one.hole.is_none() {
+                one.heap_color = mixed((one.heap_color, one.litres), (color, litres));
                 one.litres += litres;
                 one.show(context.world);
                 return;
@@ -388,7 +613,6 @@ impl PlayServer {
             return;
         }
         self.make_way_for_a_hole(context.world);
-        let color = if self.is_sand(spot) { SAND } else { EARTH };
         let lies = self.as_the_ground_lies(spot, heading_rad);
         let (heap, _) = spawn_replicated(context.world, lies, heap_look(litres, color));
         self.holes.dug.push(Hole {
@@ -397,7 +621,12 @@ impl PlayServer {
             minded_s: seconds,
             hole: None,
             heap: Some(heap),
-            color,
+            lower: None,
+            rocky: None,
+            lies,
+            below: self.ground_below(spot),
+            heap_color: color,
+            is_searched: false,
         });
     }
 
@@ -411,49 +640,58 @@ impl PlayServer {
         context: &mut ServerContext<'_>,
     ) -> usize {
         self.make_way_for_a_hole(context.world);
-        let color = if self.is_sand(at) { SAND } else { EARTH };
-        let [hole, heap] = [
-            (Some(at), hole_look(0.0, color), heading_rad),
-            (beside, heap_look(0.0, color), heading_rad + FRAC_PI_2),
-        ]
-        .map(|(place, look, turned_rad)| {
-            let lies = self.as_the_ground_lies(place?, turned_rad);
-            Some(spawn_replicated(context.world, lies, look).0)
+        let below = self.ground_below(at);
+        let color = color_of(below.top);
+        let lies = self.as_the_ground_lies(at, heading_rad);
+        let (hole, _) = spawn_replicated(context.world, lies, hole_look(0.0, color));
+        let heap = beside.map(|beside| {
+            let lies = self.as_the_ground_lies(beside, heading_rad + FRAC_PI_2);
+            spawn_replicated(context.world, lies, heap_look(0.0, color)).0
         });
         self.holes.dug.push(Hole {
             at,
             litres: 0.0,
             minded_s: seconds,
-            hole,
+            hole: Some(hole),
             heap,
-            color,
+            lower: None,
+            rocky: None,
+            lies,
+            below,
+            heap_color: color,
+            is_searched: false,
         });
         context.ports.telemetry.log(
             Severity::Info,
             "play",
             &format!(
-                "a {} digs in the {} at {:.5}, {:.5}",
+                "a {} digs in the {} at {:.5}, {:.5}{}",
                 // A digger leaves its heap elsewhere.
                 if beside.is_some() {
                     "player"
                 } else {
                     "machine"
                 },
-                if color == SAND { "sand" } else { "earth" },
+                below.top.word(),
                 at.latitude_deg(),
-                at.longitude_deg()
+                at.longitude_deg(),
+                below.rock.map_or(String::new(), |(rock, deep_m)| format!(
+                    ", with {} {deep_m:.2} m down",
+                    rock.word()
+                ))
             ),
         );
         self.holes.dug.len() - 1
     }
 
-    /// Something flat at a place, tilted as the ground is there and turned to a heading.
+    /// Something flat on the ground at a place, tilted as that is drawn there and turned to a
+    /// heading.
     pub(super) fn as_the_ground_lies(&self, at: Geodetic, heading_rad: f64) -> Transform {
         let frame = LocalFrame::at(at);
         let height_m = |out: DVec3| {
             let there = Geodetic::from_ecef(frame.to_world(out));
             self.ground
-                .height_m(there.latitude_rad, there.longitude_rad)
+                .drawn_m(there.latitude_rad, there.longitude_rad)
                 .unwrap_or(at.height_m)
         };
         let rise = |way: DVec3| {
@@ -464,7 +702,8 @@ impl PlayServer {
         let ahead = ow_character::heading_vector(heading_rad);
         let ahead = (ahead - up * ahead.dot(up)).normalize_or(-DVec3::Z);
         let turn = DQuat::look_to(ahead, up);
-        Transform::from_translation(frame.origin)
+        let over_m = height_m(DVec3::ZERO) - at.height_m;
+        Transform::from_translation(frame.origin + frame.up * over_m)
             .with_rotation((frame.orientation() * turn).as_quat())
     }
 
@@ -494,6 +733,10 @@ impl PlayServer {
             .iter()
             .filter(|hole| hole.hole.is_some())
             .map(|hole| (hole.at, hole_across_m(hole.litres)))
+            .collect();
+        let holes = self.holes.dug.iter().filter(|hole| hole.hole.is_some());
+        self.holes.watch.below = holes
+            .map(|hole| (hole.below, hole_deep_m(hole.litres)))
             .collect();
         context.world.insert_resource(self.holes.watch.clone());
     }

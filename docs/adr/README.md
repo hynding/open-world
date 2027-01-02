@@ -722,3 +722,6 @@ core crate, and any exception to the engineering standards.
 | [1755](1755-the-air-is-worked-out-from-traffic-sun-and-smoke.md) | The air is worked out from traffic, sun and smoke |
 | [1780](1780-a-bar-is-heard-by-its-guests.md) | Bars, quarters and machines are heard by what is seen of them |
 | [1790](1790-what-somebody-leaves-in-the-middle-of-goes-back-to-the-others.md) | What somebody leaves in the middle of goes back to the others |
+| [1800](1800-what-lies-below-follows-from-a-geologic-map.md) | What lies below the ground follows from a geologic map and from how the ground lies |
+| [1801](1801-digging-meets-what-lies-below.md) | Digging meets what lies below |
+| [1802](1802-slides-and-roots-depend-on-soil-and-rock.md) | Landslides and roots depend on soil and rock |

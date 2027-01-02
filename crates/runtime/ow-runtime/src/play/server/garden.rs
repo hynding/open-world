@@ -41,6 +41,9 @@ const TREES_APART_M: f64 = 1.8;
 /// The room a bed and a tree need on open ground to each side, in metres.
 const BED_ROOM_M: f64 = 0.8;
 const TREE_ROOM_M: f64 = 1.0;
+/// How much soil they need over the rock, in metres.
+const BED_SOIL_M: f64 = 0.2;
+const TREE_SOIL_M: f64 = 0.45;
 /// How old a tree is that is planted from a pot, and from an acorn, in years.
 const POT_YEARS: f32 = 0.9;
 const ACORN_YEARS: f32 = 0.05;
@@ -296,6 +299,12 @@ impl PlayServer {
         beds.count() + trees.count()
     }
 
+    /// A word for the rock less than `deep_m` metres under a place, if there is some.
+    fn rock_within(&self, at: Geodetic, deep_m: f64) -> Option<&'static str> {
+        let (rock, from_m) = self.ground_below(at).rock?;
+        (from_m < deep_m).then_some(rock.word())
+    }
+
     fn has_too_many(&self, owner: u64) -> bool {
         self.plants_of(owner) >= self.growth.rules.most_each.max(0.0) as usize
     }
@@ -331,6 +340,9 @@ impl PlayServer {
                 }
                 if !self.takes_root(at, BED_ROOM_M) {
                     return "Nothing grows here: it takes open earth.".to_owned();
+                }
+                if let Some(rock) = self.rock_within(at, BED_SOIL_M) {
+                    return format!("The soil is too thin here, with {rock} under it.");
                 }
                 if self.is_by_a_tree(at, BED_TO_TREE_M) {
                     return "There is a tree in the way.".to_owned();
@@ -371,6 +383,9 @@ impl PlayServer {
     ) -> String {
         if !self.takes_root(at, TREE_ROOM_M) {
             return "Nothing grows here: it takes open earth.".to_owned();
+        }
+        if let Some(rock) = self.rock_within(at, TREE_SOIL_M) {
+            return format!("The soil is too thin here, with {rock} under it.");
         }
         if self.is_by_a_tree(at, TREES_APART_M)
             || (self.gardens.nearest(at.to_ecef(), BEDS_APART_M, |_| true)).is_some()
