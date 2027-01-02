@@ -26,6 +26,7 @@ pub const ACTIONS: &[(&str, &str, Key)] = &[
     ("Phone", "phone", Key::N),
     ("Map", "map", Key::M),
     ("Place names", "names", Key::L),
+    ("Look closer", "closer", Key::Semicolon),
     ("Pin in the map", "pin", Key::K),
     ("Find a place", "find", Key::T),
     ("Photo mode", "photo", Key::P),

@@ -24,6 +24,7 @@ use crate::earth::burials::BurialLayer;
 use crate::earth::characters::CharacterLayer;
 use crate::earth::clear_view;
 use crate::earth::climb_help::ClimbHelp;
+use crate::earth::closer::Closer;
 use crate::earth::cranes::CraneLayer;
 use crate::earth::crawlers::{self, Crawlers};
 use crate::earth::cross::Cross;
@@ -492,6 +493,8 @@ pub struct EarthViewer {
     map_changes: Option<(u64, u64)>,
     inbox: TileInbox,
     labels_on: bool,
+    /// Whether the picture is made larger.
+    closer: Closer,
     map_on: bool,
     pins: Pins,
     /// Looking at the world while nobody plays.
@@ -1063,6 +1066,7 @@ impl EarthViewer {
             map_changes: None,
             inbox: TileInbox::new(),
             labels_on: config.labels,
+            closer: Closer::default(),
             map_on: false,
             pins: Pins::default(),
             roam: Roam::new(config.start_time, config.style, config.climate.clone()),
@@ -2150,7 +2154,7 @@ impl EarthViewer {
         play.controls.set_turning(if status.looks_through {
             SCOPE_TURNS
         } else {
-            1.0
+            self.closer.turns()
         });
         if status.looks_through {
             let (up_m, ahead_m) = LOOKS_FROM_M;
@@ -4270,6 +4274,7 @@ impl EarthViewer {
         self.studio.leave();
         self.set_map(false);
         self.scope.1 = false;
+        self.closer.leave();
         self.cross.1 = None;
         self.camera.set_near_cap(None);
         self.camera.set_lens(None);

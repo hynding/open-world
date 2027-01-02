@@ -11,7 +11,7 @@ use std::collections::HashSet;
 use std::f64::consts::FRAC_PI_2;
 
 /// The full vertical field of view, in radians.
-const FOV_Y_RAD: f64 = 0.96;
+pub(super) const FOV_Y_RAD: f64 = 0.96;
 /// The closest the camera comes to the ground, in metres: about eye height.
 const MIN_CLEARANCE_M: f64 = 1.7;
 /// The greatest height above the ellipsoid, in metres: far enough to see the

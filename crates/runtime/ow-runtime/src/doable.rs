@@ -57,6 +57,7 @@ const ALWAYS: &[Doing] = &[
     ("Speak to those nearby", &[Key::B], Use::Hold),
     ("Write to those nearby", &[Key::Enter], Use::Press),
     ("Place names", &[Key::L], Use::Press),
+    ("Look closer", &[Key::Semicolon], Use::Press),
     ("Pin in the map", &[Key::K], Use::Press),
     ("Mark for friends", &[Key::J], Use::Press),
     ("Look at and change things", &[Key::Backquote], Use::Press),

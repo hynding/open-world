@@ -27,6 +27,7 @@ mod characters;
 mod city_lights;
 mod clear_view;
 mod climb_help;
+mod closer;
 mod clouds;
 mod cranes;
 mod crawlers;
