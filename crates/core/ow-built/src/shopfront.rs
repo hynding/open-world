@@ -158,7 +158,7 @@ impl Layout {
 /// The fronts of the shops in a building, at `places`, with the number of the
 /// place each is of. Whatever knocks a wall in takes the shop windows in it
 /// too: `lost_walls` names the sections that are, one bit each.
-fn layouts(
+pub(crate) fn layouts(
     building: &Building,
     places: &[&Place],
     lost_walls: u64,

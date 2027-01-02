@@ -468,6 +468,7 @@ impl PlayServer {
             watch.people_fell = fell as u32;
             watch.people_ran = ran as u32;
             watch.players_fell = players_fell;
+            self.shake_rooms(shaking.peak_m_s, context);
         }
 
         // Walls whose time has come.

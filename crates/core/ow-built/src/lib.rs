@@ -43,6 +43,7 @@ mod garage;
 mod garden;
 mod glass;
 mod golf;
+mod goods;
 mod grounds;
 mod grove;
 mod hall;
@@ -99,6 +100,7 @@ mod terrace;
 mod tile;
 mod tree;
 mod trim;
+mod uses;
 mod verge;
 mod wares;
 mod wings;
@@ -162,11 +164,15 @@ pub use garage::{
 pub use garden::{Blossom, Flower, gardens_look_alike};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
+pub use goods::{
+    Good, Island, MOST_GOODS, RoomThing, ShopStand, ShopStands, comes_off, furniture_number,
+    good_number, next_shop_stand, room_thing, stand_number,
+};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
 pub use grove::{Grove, GroveChange, PlantedBy, Young, grown_share, settle, trees_with};
 pub use hall::{
-    HALL_FLOOR_LIFT_M, Hall, HallDesk, HallDoor, HallInside, HallSeat, hall_inside, hall_looks,
-    hall_room_m, halls,
+    Furniture, HALL_FLOOR_LIFT_M, Hall, HallDesk, HallDoor, HallInside, HallSeat, hall_furniture,
+    hall_inside, hall_looks, hall_room_m, halls,
 };
 pub use hedge::{blossoms, hedges_mesh};
 pub use holes::{Pothole, add_puddles, potholes};
@@ -237,6 +243,7 @@ pub use tile::{
 };
 pub use tree::{Perch, TREE_LIMBS, hides_climbers, limb_at, perch_in, trunk_tapers};
 pub use trim::balconies;
+pub use uses::{Use, use_of};
 pub use verge::{Planting, planting_at, verge_beside_m};
 pub use wares::Wares;
 pub use wings::{

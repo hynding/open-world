@@ -4,6 +4,8 @@
 use super::{Damage, Post, StandingKey, Top, Trunk};
 use crate::ServerContext;
 use crate::play::server::breach::BuildingKey;
+use crate::play::server::carpentry::from_box_m;
+use crate::play::server::town::goods::{BLOW_REACH_M, HAND_J};
 use crate::play::server::{PlayServer, Player};
 use ow_built::{
     BarrierKind, FittingKind, GeoPoint, TreeKind, WALL_SECTIONS, breach_of, wall_section_near,
@@ -11,7 +13,7 @@ use ow_built::{
 use ow_destruction::{Condition, Material, ObjectKey, ObjectKind, impact_energy_j};
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_inventory::{Effect, Item};
-use ow_math::{DVec3, Vec3};
+use ow_math::{DVec3, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_sound::NoiseKind;
@@ -44,6 +46,12 @@ const CHOPS_AT_M_S: f64 = 9.0;
 const TREE_FALLS_TIMES: f32 = 2.5;
 /// How far from the middle of the stump its lumber lies, in metres.
 const LUMBER_BY_M: f64 = 0.9;
+/// How high a blow at what stands along a street lands, in metres, and how fast it sends off
+/// what it knocks over, in metres per second.
+const LANDS_HIGH_M: f64 = 0.8;
+const KNOCKED_OFF_M_S: f32 = 2.4;
+/// Nothing is struck whose foot is farther off than this, in metres.
+const FAR_M: f64 = 5.0;
 /// How long a player is told something, in seconds.
 const TOLD_FOR_S: f64 = 5.0;
 
@@ -100,6 +108,30 @@ impl Damage {
                 Some((*key, kind, trunk.foot_ecef.distance(place)))
             })
             .filter(|(.., far)| *far <= BOLT_REACH_M)
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(key, kind, _)| (key, kind))
+    }
+
+    /// What stands loose out of doors within `reach_m` of a place, in metres, that weighs no more
+    /// than `most_kg`, and what it is.
+    fn light_thing(
+        &self,
+        at: DVec3,
+        reach_m: f64,
+        most_kg: f64,
+    ) -> Option<(StandingKey, FittingKind)> {
+        (self.outdoors())
+            .filter(|(_, kind, foot, _)| kind.mass_kg() <= most_kg && foot.distance(at) < FAR_M)
+            .map(|(key, kind, foot, heading_rad)| {
+                let size = kind.model().size_m();
+                let frame = LocalFrame::at_ecef(foot);
+                let middle = foot + frame.up * (f64::from(size.y) * 0.5);
+                let level = PlayServer::person_transform(Geodetic::from_ecef(foot), heading_rad);
+                let lies = Transform::from_translation(middle).with_rotation(level.rotation);
+                let (away_m, _) = from_box_m(at, &lies, size);
+                (key, FittingKind::Outdoor(kind), away_m)
+            })
+            .filter(|(.., away_m)| *away_m < reach_m)
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map(|(key, kind, _)| (key, kind))
     }
@@ -313,6 +345,58 @@ impl PlayServer {
             player.said = Some((said, now + TOLD_FOR_S));
         }
         let line = "a player felled a tree with an axe";
+        context.ports.telemetry.log(Severity::Info, "play", line);
+    }
+
+    /// A player's blow lands on what stands loose along a street, on a dock or in a yard, if it
+    /// is light enough for it to go over.
+    pub(in crate::play::server) fn strike_street(
+        &mut self,
+        peer: PeerId,
+        heading_rad: f64,
+        context: &mut ServerContext<'_>,
+    ) {
+        let rules = &self.town.goods.rules;
+        let Some(player) = self.players.get(&peer).filter(|_| rules.enabled >= 0.5) else {
+            return;
+        };
+        let swing = player.inventory.swing(&self.town.catalogue);
+        let energy_j = HAND_J * swing.harm_times;
+        let frame = LocalFrame::at(player.place);
+        let ahead = frame.direction_to_world(ow_character::heading_vector(heading_rad));
+        let reach_m = BLOW_REACH_M + swing.reach_m;
+        let lands = frame.origin + frame.up * LANDS_HIGH_M + ahead * (reach_m * 0.5);
+        let Some((key, kind)) = self
+            .damage
+            .light_thing(lands, reach_m * 0.5, rules.by_hand_kg)
+        else {
+            return;
+        };
+        let share = rules.topple_share(energy_j, kind.mass_kg());
+        let of = (self.damage.trunks.get(&key)).map_or(Material::Wood, |it| it.top.material());
+        let mut condition = self.damage.book.condition(key.0, key.1);
+        let is_down = condition.hit(share);
+        self.damage.book.set(key.0, key.1, condition);
+        let struck = NoiseKind::Struck(Material::Wood, of);
+        self.noise.make(struck, lands, energy_j);
+        if !is_down {
+            return;
+        }
+        let physics = context.ports.physics.as_mut();
+        let Some(trunk) = self.damage.drop_trunk(key, physics) else {
+            return;
+        };
+        let velocity = ahead.as_vec3() * KNOCKED_OFF_M_S;
+        self.damage.fell(key, &trunk, velocity, context);
+        self.damage.felled_by_hand += 1;
+        let law = self.offend_if_seen(peer, ow_agents::Offence::Damage, context);
+        let now = context.clock.simulated_seconds();
+        if !law.is_empty()
+            && let Some(player) = self.players.get_mut(&peer)
+        {
+            player.said = Some((law.trim_start().to_owned(), now + TOLD_FOR_S));
+        }
+        let line = "a player knocked over what stood along the street";
         context.ports.telemetry.log(Severity::Info, "play", line);
     }
 

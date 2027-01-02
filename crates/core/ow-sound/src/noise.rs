@@ -213,6 +213,8 @@ pub enum NoiseKind {
     GasFills,
     /// Somebody who directs the traffic let others go.
     WhistlePips,
+    /// Somebody played a few bars on a piano or the like.
+    PianoBars,
 }
 
 impl NoiseKind {
@@ -226,7 +228,7 @@ impl NoiseKind {
 
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 82] = [
+    const PLAIN: [(Self, Recipe); 83] = [
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -309,6 +311,7 @@ impl NoiseKind {
         (Self::CraneHorn, Recipe::CraneHorn),
         (Self::GasFills, Recipe::GasFills),
         (Self::WhistlePips, Recipe::WhistlePips),
+        (Self::PianoBars, Recipe::PianoBars),
     ];
 
     fn numbers(self) -> [u8; 3] {

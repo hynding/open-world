@@ -730,3 +730,6 @@ core crate, and any exception to the engineering standards.
 | [1802](1802-slides-and-roots-depend-on-soil-and-rock.md) | Landslides and roots depend on soil and rock |
 | [1830](1830-a-ninth-library-of-models.md) | A ninth library of models, for the insides of shops, garages, halls and drains |
 | [1831](1831-the-floors-of-rooms-are-furnished-from-the-building.md) | Shop floors, garages, halls of flats, ceilings and drains are furnished from what is there |
+| [1970](1970-goods-on-shelves-can-be-taken.md) | What stands on the shelves of shops can be taken, paid for, stolen and broken |
+| [1971](1971-furniture-goes-over.md) | Furniture of halls and shops goes over, and so does what stands loose out of doors |
+| [1972](1972-things-are-used-by-kind.md) | What a thing can be used for goes by its kind |

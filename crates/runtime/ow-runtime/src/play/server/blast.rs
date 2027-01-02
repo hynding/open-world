@@ -146,7 +146,7 @@ impl Blasts {
 
 /// Which way something at a place is thrown from the middle of a blast, as a length of
 /// about one in the world's axes: outward on the level, and up a little.
-fn outward(middle: DVec3, at: DVec3) -> Vec3 {
+pub(super) fn outward(middle: DVec3, at: DVec3) -> Vec3 {
     let up = LocalFrame::at_ecef(middle).up;
     let away = at - middle;
     let level = (away - up * away.dot(up)).normalize_or(DVec3::ZERO);
@@ -178,6 +178,7 @@ impl PlayServer {
         let before = self.blasts.watch.clone();
         self.blast_things(middle, energy_j, context);
         self.blast_windows(middle, energy_j, context);
+        self.blast_rooms(middle, energy_j, context);
         self.blast_walls(middle, energy_j, context);
         self.blast_posts(middle, energy_j, context);
         self.blast_people(over, energy_j, context.ports.physics.as_ref());

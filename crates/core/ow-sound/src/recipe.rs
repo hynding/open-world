@@ -538,6 +538,8 @@ pub enum Recipe {
     SkinStrains,
     /// Two short blasts on a whistle, from somebody who directs traffic.
     WhistlePips,
+    /// A few bars played on a piano.
+    PianoBars,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -571,7 +573,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 260] = [
+        const PLAIN: [Recipe; 261] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -828,6 +830,7 @@ impl Recipe {
             GasFills,
             SkinStrains,
             WhistlePips,
+            PianoBars,
             Tick,
             Open,
             Coins,
@@ -1223,6 +1226,7 @@ impl Recipe {
             GasFills => 84.0,
             SkinStrains => 62.0,
             WhistlePips => 92.0,
+            PianoBars => 74.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1644,6 +1648,7 @@ impl Recipe {
                 (2_600.0, 3_200.0),
                 (0.0, 0.2),
             ),
+            PianoBars => like((2.0, 4.0), (200.0, 1_200.0), (0.0, 0.3)),
             Clucks => like((5.0, 10.0), (450.0, 1_800.0), (0.0, 0.4)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -1696,6 +1701,7 @@ impl Recipe {
             Screams => "screams from the ride",
             Cheer => "cheering",
             Whistle | WhistlePips => "whistle",
+            PianoBars => "a piano",
             Beep => "beep",
             Punch => "a blow",
             Broken(Material::Glass) => "glass breaking",
@@ -1906,6 +1912,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 254 + 28);
+        assert_eq!(Recipe::all().count(), 254 + 29);
     }
 }

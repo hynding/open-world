@@ -8,6 +8,7 @@
 use crate::bays::{bays_beside, bays_taken};
 use crate::ceilings::Under;
 use crate::entrance::{Doorway, OpenDoors, add_block};
+use crate::goods::{Gone, MOST_FURNITURE};
 use crate::home::{Home, MOST_ROOM_M, sides};
 use crate::interior::{Standing, touch};
 use crate::lettering::letters;
@@ -86,6 +87,9 @@ const SIGN_LETTERS: [u8; 3] = [246, 242, 230];
 const STANDS_WITHIN_M: f64 = 2.6;
 const STANDS_EVERY_M: f64 = 0.25;
 const STANDS_ROOM_M: f64 = 0.3;
+
+/// What whoever works in a hall stands at: the first of these there is.
+const WORKS_AT: [Prop; 3] = [Prop::Reception, Prop::Altar, Prop::Blackboard];
 
 /// Sets the colours in a hall apart from its name, which is made from the same number.
 const COLOR_SEED: u64 = 0x4A11_C010;
@@ -274,6 +278,8 @@ pub fn hall_room_m(size: u8) -> (f64, f64) {
 pub(crate) struct HallIn {
     pub(crate) hall: Hall,
     pub(crate) seed: u32,
+    /// The furniture that has been knocked over or carried off.
+    pub(crate) gone: Gone,
 }
 
 impl HallIn {
@@ -328,6 +334,7 @@ pub(crate) fn doorway_of(
         hall: Some(HallIn {
             hall,
             seed: place.seed,
+            gone: Gone::default(),
         }),
     })
 }
@@ -341,6 +348,8 @@ pub(crate) struct Piece {
     /// The middle of its foot, and one metre to its front, east and north.
     at: Plan,
     front: Plan,
+    /// Whether it is no longer there.
+    is_gone: bool,
 }
 
 impl Piece {
@@ -550,6 +559,7 @@ impl Room<'_> {
             color,
             at: self.at(at),
             front: (self.inward.0 * turn, self.inward.1 * turn),
+            is_gone: false,
         };
         self.add(piece, 0.02)
     }
@@ -599,6 +609,7 @@ impl Room<'_> {
                     color: self.pick(colors),
                     at,
                     front: inward,
+                    is_gone: false,
                 };
                 let ring = piece.ring(0.0);
                 let is_before_window =
@@ -1057,6 +1068,7 @@ impl Room<'_> {
                         color: cloth,
                         at: mirror.beside(0.0, 1.15),
                         front: (-mirror.front.0, -mirror.front.1),
+                        is_gone: false,
                     };
                     self.add(chair, 0.1);
                 }
@@ -1106,7 +1118,7 @@ impl Room<'_> {
     }
 }
 
-/// What stands in each storey of a hall, from below. `windows` are the holes in its walls that
+/// What stands in each storey of a hall, from below, with what is gone. `windows` are the holes in its walls that
 /// rooms are behind: the storey, and both ends on the wall.
 pub(crate) fn pieces_in(
     home: &Home,
@@ -1116,6 +1128,7 @@ pub(crate) fn pieces_in(
     let mut stairs: Vec<Standing> = home.stairs_taken();
     stairs.extend_from_slice(bays);
     let (door, inward) = home.door();
+    let mut index = 0;
     (0..home.levels.len())
         .map(|level| {
             let before = windows.iter().filter(|(at, ..)| *at == level);
@@ -1144,6 +1157,10 @@ pub(crate) fn pieces_in(
                 rng: SeededRng::new(u64::from(within.seed) ^ COLOR_SEED ^ level as u64),
             };
             room.furnish(within.hall);
+            for piece in &mut room.pieces {
+                piece.is_gone = within.gone.has(index);
+                index += 1;
+            }
             room.pieces
         })
         .collect()
@@ -1157,7 +1174,7 @@ pub(crate) fn add_solid_pieces(
     pieces: &[Vec<Piece>],
 ) {
     for (level, pieces) in home.levels.iter().zip(pieces) {
-        for piece in pieces {
+        for piece in pieces.iter().filter(|piece| !piece.is_gone) {
             let Some(up_m) = piece.solid_up_m() else {
                 continue;
             };
@@ -1321,8 +1338,7 @@ pub fn hall_inside(
     let (door, inward) = home.door();
     let floor_m = home.levels.first().map_or(0.0, |level| level.floor_m);
     let ground = pieces.first().map_or(&[][..], Vec::as_slice);
-    let works_at = [Prop::Reception, Prop::Altar, Prop::Blackboard];
-    let desk = works_at.iter().find_map(|prop| {
+    let desk = WORKS_AT.iter().find_map(|prop| {
         let desk = ground.iter().find(|piece| piece.prop == *prop)?;
         let (stands_m, before_m) = match prop {
             // Whoever teaches stands before the board.
@@ -1340,7 +1356,8 @@ pub fn hall_inside(
         })
     });
     let seats = home.levels.iter().zip(&pieces).flat_map(|(level, pieces)| {
-        pieces.iter().flat_map(|piece| {
+        let there = pieces.iter().filter(|piece| !piece.is_gone);
+        there.flat_map(|piece| {
             piece
                 .seats()
                 .iter()
@@ -1397,13 +1414,59 @@ pub(crate) fn hall_machines(
     };
     let levels = home.levels.iter().zip(&pieces);
     let all = levels.flat_map(|(level, pieces)| pieces.iter().map(move |piece| (level, piece)));
-    all.filter(|(_, piece)| runs(piece.prop))
+    all.filter(|(_, piece)| runs(piece.prop) && !piece.is_gone)
         .map(|(level, Piece { prop, at, .. })| {
             let up_m = level.floor_m + f64::from(prop.size_m().y) * 0.5;
             Machine {
                 prop: *prop,
                 at: site.world(at.0, at.1, up_m),
             }
+        })
+        .collect()
+}
+
+/// A piece of the furniture of a hall that can be knocked over.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Furniture {
+    /// Which of the hall it is: see [`crate::furniture_number`].
+    pub index: u32,
+    /// What it is.
+    pub prop: Prop,
+    /// Its main colour, as sRGB.
+    pub color: [u8; 3],
+    /// The middle of its foot, in Earth-centred metres.
+    pub foot: DVec3,
+    /// The compass direction its front looks, in radians clockwise from north.
+    pub heading_rad: f64,
+    /// Whether it hangs on a wall.
+    pub hangs: bool,
+}
+
+/// The furniture of a hall that is still where it belongs. Rugs are left out, and the desk, altar
+/// or board that somebody works at.
+pub fn hall_furniture(
+    tile: &BuiltTile,
+    building: u32,
+    lost_walls: &dyn Fn(u32) -> u64,
+) -> Vec<Furniture> {
+    let mut doors = OpenDoors::of(tile, lost_walls);
+    let Some((site, home, _, pieces, _)) = laid_out(tile, &mut doors, building) else {
+        return Vec::new();
+    };
+    let levels = home.levels.iter().zip(&pieces);
+    let all = levels.flat_map(|(level, pieces)| pieces.iter().map(move |piece| (level, piece)));
+    (0..MOST_FURNITURE)
+        .zip(all)
+        .filter(|(_, (_, piece))| {
+            !piece.is_gone && !piece.prop.is_flat() && !WORKS_AT.contains(&piece.prop)
+        })
+        .map(|(index, (level, piece))| Furniture {
+            index,
+            prop: piece.prop,
+            color: piece.color,
+            foot: site.world(piece.at.0, piece.at.1, level.floor_m),
+            heading_rad: compass_rad(piece.front),
+            hangs: hangs(piece.prop),
         })
         .collect()
 }
@@ -1426,11 +1489,15 @@ pub fn hall_looks(
                 let at = piece.beside(f64::from(right), -f64::from(back));
                 site.world(at.0, at.1, level.floor_m + f64::from(up))
             };
-            mesh.model(&piece.prop.solid(linear(piece.color, 1.0)), &place);
             let on_it = match within.hall {
                 Hall::Library => read_on_top_of(piece.prop, &mut rng),
                 _ => on_top_of(piece.prop, &mut rng),
             };
+            // What lies on it draws its lots all the same: that on the next stays as it is.
+            if piece.is_gone {
+                continue;
+            }
+            mesh.model(&piece.prop.solid(linear(piece.color, 1.0)), &place);
             for (thing, color, [right, up, back]) in on_it {
                 let solid = thing.solid(linear(color, 1.0));
                 mesh.model(&solid, &|[x, y, z]| place([right + x, up + y, back + z]));

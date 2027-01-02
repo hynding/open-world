@@ -137,6 +137,10 @@ pub const LINES: &[LineGroup] = &[
                 "it fires another item, at metres per second, once in so many seconds",
             ),
             line(
+                "breaks glass|pottery|plastic|wood|food",
+                "it breaks when it lands hard enough, as what it is made of does",
+            ),
+            line(
                 "effect none",
                 "using it only calls the script, as without this line",
             ),

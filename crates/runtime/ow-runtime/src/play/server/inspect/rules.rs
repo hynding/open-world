@@ -102,6 +102,7 @@ impl PlayServer {
             town.strike,
             town.nights.rules,
             town.deliveries.rules,
+            town.goods.rules,
             town.quarrels.rules,
             growth.rules,
             supplies.rules,

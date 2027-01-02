@@ -297,6 +297,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         GasFills => yards::gas_fills(),
         SkinStrains => yards::skin_strains(),
         WhistlePips => yards::whistle_pips(),
+        PianoBars => errands::piano_bars(),
 
         Tick => fair::tick(),
         Open => fair::open(),

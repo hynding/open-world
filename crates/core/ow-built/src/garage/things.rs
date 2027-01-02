@@ -168,7 +168,7 @@ impl Garage {
         } else if near {
             let hung = self.on_the_sides(&mut rng);
             let all = standing.iter().chain(&hung);
-            all.for_each(|put| put.add_seen(mesh, site));
+            all.for_each(|put| put.add_seen(mesh, site, 0));
         }
     }
 }

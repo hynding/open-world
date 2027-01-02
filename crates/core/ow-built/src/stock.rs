@@ -4,13 +4,14 @@
 //! cupboard under each. They only show: nobody runs into them.
 
 use crate::display::{Block, FRAME_OUT_M, Sells, WOOD, add_frame, add_goods, side_by_side};
+use crate::goods::{Island, Left, ShopStand, goods_of, goods_on};
 use crate::islands::islands;
 use crate::machines::Machine;
 use crate::mesh::{BuiltMesh, SHOP_GLASS, Site, WALL_THICKNESS_M, linear, local_corners};
 use crate::paint::PAINT_FROM_LEVEL;
 use crate::room::{ASIDE_M, Behind, DEEP_M};
 use crate::ruin::is_fallen;
-use crate::shopfront::{FRAME_M, Front, HEIGHT_M, Layout, each_front_over};
+use crate::shopfront::{FRAME_M, Front, HEIGHT_M, Layout, each_front_over, layouts};
 use crate::tile::{Building, BuiltTile, Place};
 use crate::wares::{Counter, Stand, Wares};
 use ow_math::polygon::signed_area_m2;
@@ -145,6 +146,92 @@ pub(crate) fn coolers(
     found
 }
 
+/// The wall behind a stand as from [`stands`], and the stretch of it that the stand takes.
+fn wall_of<'a>(
+    site: &'a Site,
+    street: &Front<'_>,
+    (at, along, wide): &(Plan, Plan, f64),
+) -> (Front<'a>, Plan) {
+    let inward = (-along.1, along.0);
+    let middle = (
+        at.0 + inward.0 * WALL_THICKNESS_M,
+        at.1 + inward.1 * WALL_THICKNESS_M,
+    );
+    // Seen from the room, right is against the way the corners run.
+    let ways = ((-along.0, -along.1), inward);
+    let wall = Front::within(site, middle, ways, street.floor_m);
+    (wall, (-wide * 0.5, wide * 0.5))
+}
+
+/// The stretch of a stand that its shelves take, between the sides of its frame.
+fn on_shelves(across: Plan) -> Plan {
+    (across.0 + FRAME_M * 0.5, across.1 - FRAME_M * 0.5)
+}
+
+/// The next stand of the shop in a building, see [`crate::next_shop_stand`].
+pub(crate) fn in_shop(
+    tile: &BuiltTile,
+    building: u32,
+    lost_walls: &dyn Fn(u32) -> u64,
+    wares: Wares,
+    so_far: &mut Stocking,
+) -> Option<ShopStand> {
+    let own = tile.buildings.get(building as usize)?;
+    let places: Vec<&Place> = tile
+        .places
+        .iter()
+        .filter(|place| place.building == building && place.is_shop())
+        .collect();
+    let lost = lost_walls(building);
+    let is_shut = lost & ((1 << SHOP_GLASS) - 1) != 0 || is_fallen(lost);
+    let [place] = places[..] else {
+        return None;
+    };
+    if is_shut || !place.letting.stage.trades() {
+        return None;
+    }
+    let site = Site::at(own.footprint.first().copied()?, f64::from(own.base_m));
+    let fronts = layouts(own, &places, lost, LEAST_HIGH_M);
+    let [(_, layout)] = &fronts[..] else {
+        return None;
+    };
+    let (street, room, stands) = stands_in(own, &site, layout);
+    let mut rng =
+        (so_far.rng.take()).unwrap_or_else(|| SeededRng::new(u64::from(place.seed) ^ STOCK_SEED));
+    let number = so_far.next;
+    so_far.next += 1;
+    let found = if let Some(at) = stands.get(number) {
+        let (wall, across) = wall_of(&site, &street, at);
+        let stand = wares.stand(number, place.seed)?;
+        let across = match stand {
+            Stand::Pieces(..) => across,
+            Stand::Shelves(..) => on_shelves(across),
+        };
+        let wall = &wall;
+        let stood = Counter { wall, across }.stood(stand, &mut rng);
+        ShopStand {
+            stand: number as u32,
+            goods: goods_of(&stood, &|[right, up, out]| wall.at(right, up, out)),
+            island: None,
+        }
+    } else {
+        let islands = islands(&street, &room, wares, place.seed);
+        let put = islands.get(number - stands.len())?;
+        ShopStand {
+            stand: number as u32,
+            goods: goods_on(put, &site),
+            island: Some(Island {
+                prop: put.look.0,
+                color: put.look.1,
+                foot: put.world(&site, [0.0; 3]),
+                heading_rad: put.front.0.atan2(put.front.1),
+            }),
+        }
+    };
+    so_far.rng = Some(rng);
+    Some(found)
+}
+
 /// Adds the stands with goods along the walls of the shops in a tile that have a room of
 /// their own, and what stands on their floors. Whoever is near sees models of what is sold and the rest see boxes of the same
 /// colours; a shop with a wall knocked in has none left.
@@ -220,21 +307,15 @@ fn add_stands(
                 now = so_far.next..so_far.next + 1;
                 has_more = now.end < count + islands.len();
             }
-            let stands = stands.into_iter().enumerate();
-            for (number, (at, along, wide)) in stands.filter(|(number, _)| now.contains(number)) {
-                let inward = (-along.1, along.0);
-                let middle = (
-                    at.0 + inward.0 * WALL_THICKNESS_M,
-                    at.1 + inward.1 * WALL_THICKNESS_M,
-                );
-                // Seen from the room, right is against the way the corners run.
-                let ways = ((-along.0, -along.1), inward);
-                let wall = Front::within(site, middle, ways, street.floor_m);
-                let across = (-wide * 0.5, wide * 0.5);
+            let left = |stand: usize| Left::of(lost_walls, number, stand as u32);
+            let stands = stands.iter().enumerate();
+            for (number, at) in stands.filter(|(number, _)| now.contains(number)) {
+                let (wall, across) = wall_of(site, &street, at);
+                let left = left(number);
                 let stand = wares.stand(number, place.seed).filter(|_| is_near);
                 if let Some(large @ Stand::Pieces(..)) = stand {
                     let wall = &wall;
-                    Counter { wall, across }.add_stand(mesh, large, &mut rng);
+                    Counter { wall, across }.add_stand(mesh, large, left, &mut rng);
                     continue;
                 }
                 let wood = linear(WOOD, 1.0);
@@ -253,20 +334,24 @@ fn add_stands(
                     Block { across, up, out }.add(mesh, &wall, 1.0, color);
                 }
                 add_frame(mesh, &wall, across);
-                let inside = (across.0 + FRAME_M * 0.5, across.1 - FRAME_M * 0.5);
+                let inside = on_shelves(across);
                 if let Some(stand) = stand {
                     let counter = Counter {
                         wall: &wall,
                         across: inside,
                     };
-                    counter.add_stand(mesh, stand, &mut rng);
+                    counter.add_stand(mesh, stand, left, &mut rng);
                 } else {
                     add_goods(mesh, &wall, inside, wares.from_afar(), &mut rng);
                 }
             }
-            for (_, island) in (count..).zip(&islands).filter(|(at, _)| now.contains(at)) {
+            for (at, island) in (count..).zip(&islands).filter(|(at, _)| now.contains(at)) {
+                let left = left(at);
+                if left.is_down {
+                    continue;
+                }
                 if is_near {
-                    island.add_seen(mesh, site);
+                    island.add_seen(mesh, site, left.off_display(0));
                 } else {
                     island.add_boxed(mesh, site);
                 }

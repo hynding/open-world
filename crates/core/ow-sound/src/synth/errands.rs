@@ -93,6 +93,40 @@ pub(super) fn school_bell() -> Tape {
     out
 }
 
+pub(super) fn piano_bars() -> Tape {
+    // A short tune of struck strings, each note with the partials of a string, which die the
+    // sooner the higher they are, over a low one that is held.
+    let string = |hz: f32, rings_s: f32| {
+        Tape::ring(
+            rings_s * 2.0,
+            &[
+                (hz, rings_s * 0.5, 1.0),
+                (hz * 2.0, rings_s * 0.32, 0.5),
+                (hz * 3.01, rings_s * 0.2, 0.28),
+                (hz * 4.03, rings_s * 0.12, 0.12),
+            ],
+        )
+        .shaped(|t| (t / 0.004).min(1.0))
+    };
+    const TUNE: [(f32, f32); 7] = [
+        (392.0, 0.0),
+        (440.0, 0.25),
+        (523.3, 0.5),
+        (659.3, 0.75),
+        (587.3, 1.25),
+        (523.3, 1.5),
+        (392.0, 1.9),
+    ];
+    let mut out =
+        Tape::blank(3.0)
+            .with(&string(130.8, 1.4), 0.7)
+            .with_at(&string(98.0, 1.4), 1.25, 0.7);
+    for (hz, at_s) in TUNE {
+        out = out.with_at(&string(hz, 0.55), at_s, 0.9);
+    }
+    out.shaped(|t| ((3.0 - t) / 0.3).clamp(0.0, 1.0))
+}
+
 pub(super) fn door_bell() -> Tape {
     // Two bars struck one after the other, the second lower.
     let bar = |hz: f32| {

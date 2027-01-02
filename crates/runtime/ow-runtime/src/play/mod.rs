@@ -60,12 +60,12 @@ pub use server::{
     CraftWatch, CrossingWatch, DailyWatch, DamageWatch, DeliveryWatch, DetectorWatch, DigWatch,
     DivingWatch, DrainWatch, EquipmentWatch, FailSupply, FarRescueWatch, FareWatch, FishingWatch,
     FixtureWatch, FlatsWatch, Flood, FlowerWatch, GardenWatch, GasWatch, GetIntoTrouble, GetStuck,
-    GoOff, GolfWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch,
-    HauloutWatch, HitchWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch,
-    LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED,
-    MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendingWatch, MeterWatch, MissionState, MissionWatch,
-    ModLookedOver, ModWatch, NightWatch, NoiseWatch, OF_SCENARIOS, OccasionWatch, OpenFlats,
-    OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch, PlaceWatch, PlacedChessTable,
+    GoOff, GolfWatch, GoodsWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch,
+    HaulWatch, HauloutWatch, HitchWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite,
+    KerbWatch, LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, LookFrom,
+    MOD_CALLED, MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendingWatch, MeterWatch, MissionState,
+    MissionWatch, ModLookedOver, ModWatch, NightWatch, NoiseWatch, OF_SCENARIOS, OccasionWatch,
+    OpenFlats, OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch, PlaceWatch, PlacedChessTable,
     PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer, PlaygroundWatch, PowerWatch,
     QuakeWatch, QuarrelWatch, RailwayWatch, RefreshWatch, RefuelWatch, Refuge, RescueStations,
     RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek,
@@ -82,7 +82,7 @@ pub(crate) use server::{
     BUILDER_COLORS, CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, look_of, own_color,
 };
 pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
-pub use server::{LifterWatch, RaiseSpout, SpoutWatch};
+pub use server::{LifterWatch, RaiseSpout, SpoutWatch, UseWatch};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

@@ -5,6 +5,7 @@
 //! sells, and how it is set out, follows from the shop's own number, so everybody sees the same.
 
 use crate::display::{BREAD, Block, CLOTH, FRUIT, Goods, SHELF_M, WOOD};
+use crate::goods::{FROM_A_DISPLAY, Left, comes_off, take_off};
 use crate::mesh::{BuiltMesh, linear};
 use crate::shopfront::{Front, HEIGHT_M};
 use ow_math::{SeededRng, Vec3};
@@ -745,16 +746,35 @@ pub(crate) const MOST_TRIANGLES: (usize, usize) = (8_000, 12_000);
 
 /// A model that is ready to be put on a shelf: its middle at zero, its back at zero too and
 /// its front away from the wall.
-struct Ready {
-    solid: Solid,
+pub(crate) struct Ready {
+    pub(crate) prop: Prop,
+    /// Its main colour, as sRGB.
+    pub(crate) color: [u8; 3],
+    pub(crate) solid: Solid,
     wide_m: f64,
+}
+
+/// Something that a stand is made of.
+pub(crate) enum Stood {
+    /// A shelf.
+    Shelf(Block),
+    /// Something on it.
+    One {
+        thing: Rc<Ready>,
+        /// How far to the right, up and out from the wall the middle of its back is at its foot,
+        /// in metres.
+        place: (f64, f64, f64),
+        /// Its number among the goods of its stand, or that of the first that comes off it.
+        good: u32,
+    },
 }
 
 impl Ware {
     /// Makes one, no deeper than `deep_m`, with its foot at zero.
     fn ready(self, deep_m: f64, rng: &mut SeededRng) -> Ready {
         let color = self.colors.get(rng.index(self.colors.len().max(1)));
-        let mut solid = self.prop.solid(linear(color.copied().unwrap_or(WOOD), 1.0));
+        let color = color.copied().unwrap_or(WOOD);
+        let mut solid = self.prop.solid(linear(color, 1.0));
         if self.is_along {
             for way in solid.positions.iter_mut().chain(&mut solid.normals) {
                 *way = [way[2], way[1], -way[0]];
@@ -769,6 +789,8 @@ impl Ware {
             *place = [at.x, at.y, at.z * flatter];
         }
         Ready {
+            prop: self.prop,
+            color,
             solid,
             wide_m: f64::from(size.x),
         }
@@ -789,34 +811,69 @@ pub(crate) struct Counter<'a> {
 }
 
 impl Counter<'_> {
-    fn put(&self, mesh: &mut BuiltMesh, thing: &Ready, (right, up, out): (f64, f64, f64)) {
-        // A model looks towards -Z, so to whoever sees its front X runs to the left.
-        mesh.model(&thing.solid, &|[x, y, z]| {
-            let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
-            self.wall.at(right - x, up + y, out - z)
-        });
-    }
-
     /// Adds what a shop shows in a window.
     pub(crate) fn add_window(&self, mesh: &mut BuiltMesh, wares: Wares, rng: &mut SeededRng) {
         let shown = wares.in_windows();
         if let Some(stand) = shown.get(rng.index(shown.len().max(1))) {
-            self.add(mesh, *stand, (WINDOW_M, MOST_TRIANGLES.0), rng);
+            let stood = self.set_out(*stand, (WINDOW_M, MOST_TRIANGLES.0), rng);
+            self.add(mesh, &stood, Left::default());
         }
     }
 
-    /// Adds a stand inside.
-    pub(crate) fn add_stand(&self, mesh: &mut BuiltMesh, stand: Stand, rng: &mut SeededRng) {
-        self.add(mesh, stand, (INSIDE_M, MOST_TRIANGLES.1), rng);
-    }
-
-    fn add(
+    /// Adds what is left of a stand inside.
+    pub(crate) fn add_stand(
         &self,
         mesh: &mut BuiltMesh,
         stand: Stand,
-        ((near, deep_m), most): ((f64, f64), usize),
+        left: Left,
         rng: &mut SeededRng,
     ) {
+        self.add(mesh, &self.stood(stand, rng), left);
+    }
+
+    /// What a stand inside is made of, when nothing has been taken from it.
+    pub(crate) fn stood(&self, stand: Stand, rng: &mut SeededRng) -> Vec<Stood> {
+        self.set_out(stand, (INSIDE_M, MOST_TRIANGLES.1), rng)
+    }
+
+    fn add(&self, mesh: &mut BuiltMesh, stood: &[Stood], left: Left) {
+        for thing in stood {
+            let (thing, (right, up, out), good) = match thing {
+                Stood::Shelf(shelf) => {
+                    shelf.add(mesh, self.wall, 1.0, linear(WOOD, 1.0));
+                    continue;
+                }
+                Stood::One { thing, place, good } => (thing, *place, *good),
+            };
+            // A model looks towards -Z, so to whoever sees its front X runs to the left.
+            let at = |[x, y, z]: [f32; 3]| {
+                let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+                self.wall.at(right - x, up + y, out - z)
+            };
+            if comes_off(thing.prop).is_empty() {
+                if !left.has_lost(good) {
+                    mesh.model(&thing.solid, &at);
+                }
+            } else {
+                match left.off_display(good) {
+                    0 => mesh.model(&thing.solid, &at),
+                    gone => {
+                        let mut solid = thing.solid.clone();
+                        take_off(&mut solid, gone);
+                        mesh.model(&solid, &at);
+                    }
+                }
+            }
+        }
+    }
+
+    fn set_out(
+        &self,
+        stand: Stand,
+        ((near, deep_m), most): ((f64, f64), usize),
+        rng: &mut SeededRng,
+    ) -> Vec<Stood> {
+        let mut stood = Vec::new();
         let (rise_m, wares) = match stand {
             Stand::Pieces(up, wares) => {
                 let things = wares
@@ -824,8 +881,8 @@ impl Counter<'_> {
                     .cycle()
                     .map(|ware| Rc::new(ware.ready(deep_m, rng)));
                 let row = self.row_of(things, most);
-                self.put_row(mesh, &row, (up, near));
-                return;
+                self.put_row(&mut stood, 0, &row, (up, near));
+                return stood;
             }
             Stand::Shelves(rise_m, wares) => (rise_m, wares),
         };
@@ -834,14 +891,14 @@ impl Counter<'_> {
         let rise_m = (high - low) / count;
         let deep_m = deep_m.min(DEEP_M);
         let mut first = rng.index(wares.len().max(1));
+        let mut good = 0;
         for shelf in 0..count as u32 {
             let up = low + rise_m * f64::from(shelf);
-            Block {
+            stood.push(Stood::Shelf(Block {
                 across: self.across,
                 up: (up, up + SHELF_M),
                 out: (near.min(INSIDE_M.0), near + deep_m),
-            }
-            .add(mesh, self.wall, 1.0, linear(WOOD, 1.0));
+            }));
             // Some of each, side by side: one model, put down several times.
             let things = wares.iter().cycle().skip(first).flat_map(|ware| {
                 let thing = ware.ready(deep_m, rng);
@@ -849,9 +906,10 @@ impl Counter<'_> {
                 std::iter::repeat_n(Rc::new(thing), many.clamp(1, MOST_IN_A_ROW))
             });
             let row = self.row_of(things, most / count as usize);
-            self.put_row(mesh, &row, (up + SHELF_M, near));
+            good = self.put_row(&mut stood, good, &row, (up + SHELF_M, near));
             first += 1 + row.len() / MOST_IN_A_ROW;
         }
+        stood
     }
 
     /// As many of these as have room side by side and weigh no more than `most` triangles.
@@ -868,15 +926,31 @@ impl Counter<'_> {
             .collect()
     }
 
-    /// Puts things side by side with as much room between all of them.
-    fn put_row(&self, mesh: &mut BuiltMesh, row: &[Rc<Ready>], (up, near): (f64, f64)) {
+    /// Puts things side by side with as much room between all of them. Their goods are numbered
+    /// from `good`. Gives the number after the last.
+    fn put_row(
+        &self,
+        stood: &mut Vec<Stood>,
+        mut good: u32,
+        row: &[Rc<Ready>],
+        (up, near): (f64, f64),
+    ) -> u32 {
         let taken_m: f64 = row.iter().map(|thing| thing.wide_m).sum();
         let between = (self.across.1 - self.across.0 - taken_m) / (row.len() + 1) as f64;
         let mut from = self.across.0 + between;
         for thing in row {
-            self.put(mesh, thing, (from + thing.wide_m * 0.5, up, near));
+            stood.push(Stood::One {
+                thing: Rc::clone(thing),
+                place: (from + thing.wide_m * 0.5, up, near),
+                good,
+            });
+            good += match comes_off(thing.prop) {
+                [] => 1,
+                _ => FROM_A_DISPLAY,
+            };
             from += thing.wide_m + between;
         }
+        good
     }
 }
 

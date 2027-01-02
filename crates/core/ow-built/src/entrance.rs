@@ -13,6 +13,7 @@ use crate::fittings::FittingKind;
 use crate::flats::{MOST_OPEN_FLATS, open_flats};
 use crate::garage::{GarageIn, garage_up_m};
 use crate::glass::Walls;
+use crate::goods::Gone;
 use crate::hall::{HallIn, add_hall_doors, hall_doorway};
 use crate::mesh::{
     BuiltMesh, DOOR_STEP_M, EIGHT_STEPS_UP, Hole, LESS_DEEP, MOST_LESS_DEEP, OPEN_DOOR, Site,
@@ -888,7 +889,11 @@ impl<'a> OpenDoors<'a> {
             return None;
         }
         if let Some(place) = self.places.get(&index) {
-            return hall_doorway(tile, place, lost);
+            let mut found = hall_doorway(tile, place, lost)?;
+            if let Some(within) = &mut found.2.hall {
+                within.gone = Gone::of(self.lost_walls, index);
+            }
+            return Some(found);
         }
         let steps = door_steps(lost)?;
         let house = tile.buildings.get(index as usize)?;

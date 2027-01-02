@@ -7,7 +7,7 @@ use crate::play::ground::{Open, Opened};
 use crate::play::server::PlayServer;
 use crate::play::server::breach::BuildingKey;
 use crate::play::server::collapse::Opening;
-use ow_built::{ShopWindow, WindowPane, window_panes};
+use ow_built::{ShopWindow, WindowPane, room_thing, window_panes};
 use ow_destruction::{
     Condition, LAMP_GLASS, Material, ObjectKey, ObjectKind, SHOP_GLASS, damage_from,
     impact_energy_j,
@@ -393,6 +393,15 @@ impl PlayServer {
             };
             let mut open: BTreeMap<u32, Opened> = BTreeMap::new();
             for (key, condition) in damage.iter() {
+                let in_a_room = (key.kind == ObjectKind::Prop && condition.is_destroyed())
+                    .then(|| room_thing(key.index))
+                    .flatten();
+                if let Some((building, _)) = in_a_room {
+                    let opened = open.entry(building).or_default();
+                    opened.building = building;
+                    opened.gone.push(key.index);
+                    continue;
+                }
                 let (building, gone, pane) = match key.as_window() {
                     Some((building, number)) => (building, 0, Some(number)),
                     None if key.kind == ObjectKind::Building => {
