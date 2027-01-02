@@ -39,9 +39,9 @@ use ow_built::{
     escalators, fittings_in, gardens_look_alike, hall_looks, has_wings_down, hedges_mesh,
     house_doors, is_a_boat, is_a_pile, is_fallen, is_large, is_of_a_line, kerb_bins_in,
     lay_car_ramps, lay_supplies, lit_billboards, lost_piles, parasols, paved_areas, paved_ways,
-    potholes, shop_awnings, shop_door_things, speed_signs_in, standing_cranes, standing_parts,
-    street_lights_in, street_lights_meshes, street_signs_in, street_tables_in, streets_mesh,
-    trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
+    potholes, room_thing, shop_awnings, shop_door_things, speed_signs_in, standing_cranes,
+    standing_parts, street_lights_in, street_lights_meshes, street_signs_in, street_tables_in,
+    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
 };
 use ow_built::{Grove, TREE_LIMBS, trees_with};
 use ow_built::{InnerWall, Stage};
@@ -327,6 +327,8 @@ pub(crate) struct DrawnBuilt {
     breached: Breached,
     /// The same as they are to be drawn next, when that has changed since.
     wanted: Option<Breached>,
+    /// What is gone from its rooms: see [`lost_in_rooms`].
+    rooms_lost: Vec<(u32, u64)>,
     /// Whether its trees are to be drawn again.
     replant: bool,
     /// What is left of the buildings that have come down.
@@ -768,7 +770,7 @@ fn lights_down_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
         tile.iter()
             .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
             .map(|(key, _)| key.index)
-            .filter(|number| !is_a_pile(*number))
+            .filter(|number| !is_a_pile(*number) && room_thing(*number).is_none())
             .collect()
     })
 }
@@ -779,7 +781,9 @@ fn lamps_out_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
     damage.tile(id).map_or_else(Vec::new, |tile| {
         tile.iter()
             .filter(|(key, condition)| {
-                key.kind == ObjectKind::Prop && condition.wall_is_lost(LAMP_GLASS)
+                key.kind == ObjectKind::Prop
+                    && room_thing(key.index).is_none()
+                    && condition.wall_is_lost(LAMP_GLASS)
             })
             .map(|(key, _)| key.index)
             .collect()
@@ -939,6 +943,19 @@ fn breached_in(damage: &DamageBook, id: TileId) -> Breached {
         .map(|(key, _)| key.index);
     found.walls.extend(lost_piles(down));
     found
+}
+
+/// What is gone from the rooms of a tile, in the order of the numbers of its things: what has
+/// been taken off the stands of shops, and what has been knocked over there and in halls. It is
+/// kept apart from what of the buildings is broken, which is made again only when that changes.
+fn lost_in_rooms(damage: &DamageBook, id: TileId) -> Vec<(u32, u64)> {
+    let all = damage.tile(id).into_iter().flat_map(|tile| tile.iter());
+    let of_rooms =
+        all.filter(|(key, _)| key.kind == ObjectKind::Prop && room_thing(key.index).is_some());
+    of_rooms
+        .map(|(key, condition)| (key.index, condition.record()))
+        .filter(|(_, record)| *record != 0)
+        .collect()
 }
 
 /// Gives a mesh of streets texture coordinates in metres east and north of
@@ -2037,11 +2054,13 @@ impl DrawnBuilt {
         let shops = within(within_m, &now.shops);
         let near = within(near_m, &now.near);
         let is_shop = |index: &u32| shops.binary_search(index).is_ok();
-        let breached = self
-            .breached
-            .walls
-            .iter()
-            .filter(|(index, _)| is_shop(index));
+        let of_shops = self.breached.walls.iter();
+        let of_shops = of_shops.filter(|(index, _)| is_shop(index));
+        // The numbers of what is in rooms come after those of all buildings.
+        let in_shops = self.rooms_lost.iter().filter(|(number, _)| {
+            room_thing(*number).is_some_and(|(building, _)| is_shop(&building))
+        });
+        let breached = of_shops.chain(in_shops);
         ShownGoods {
             breached: Breached {
                 walls: breached.copied().collect(),
@@ -2930,6 +2949,7 @@ fn made_of(making: Making) -> MadeBuilt {
             changed: tile.changed,
             ruins: Ruins::of(&tile.buildings, &breached),
             wanted: None,
+            rooms_lost: Vec::new(),
             replant: false,
             trees: Arc::new(tile.trees),
             mapped_trees: None,
@@ -3112,6 +3132,7 @@ impl TileContent for BuiltContent {
             let _ = self.place_models(render, &mut drawn, false, models);
         }
         self.note_ruins(id, &drawn.buildings);
+        drawn.rooms_lost = lost_in_rooms(&self.damage, id);
         // Something may have come down, or been put back, while the tile was
         // being made. These do nothing when it has not.
         let _ = self.redraw_trees(render, id, &mut drawn, false);
@@ -3423,6 +3444,7 @@ impl BuiltLayer {
             drawn.replant |= has_felled;
             let _ = content.redraw_lights(render, id, drawn, shown);
             // Buildings take long, so a job makes them: see `detail_near`.
+            drawn.rooms_lost = lost_in_rooms(&content.damage, id);
             let breached = content.breached(id, &drawn.buildings);
             drawn.wanted = (breached != drawn.breached).then_some(breached);
             if drawn.wanted.is_some() || has_felled || drawn.lights_down != before {

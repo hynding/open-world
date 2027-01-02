@@ -4216,7 +4216,7 @@ props! {
     BagOfPetFood "bag-of-pet-food" (0.24, 0.34, 0.125) shelf_food::bag_of_pet_food;
     /// A bunch of radishes with their leaves.
     BunchOfRadishes "bunch-of-radishes" (0.166, 0.111, 0.339) shelf_food::bunch_of_radishes;
-    /// Tall tins of a drink with a lightning flash.
+    /// Tall tins of an energy drink.
     EnergyDrinks "energy-drinks" (0.178, 0.166, 0.118) shelf_food::energy_drinks;
     /// Soap for dishes with sponges.
     SoapAndSponges "soap-and-sponges" (0.21, 0.22, 0.07) shelf_goods::soap_and_sponges;

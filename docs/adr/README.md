@@ -765,3 +765,6 @@ core crate, and any exception to the engineering standards.
 | [1920](1920-troubles-lawns-and-garages-are-heard.md) | Bridges, sewers, lawns, garages and burning cars have sounds of their own |
 | [1950](1950-what-is-drawn-in-beds-is-planted-by-the-plot.md) | What is drawn in beds is planted by the plot |
 | [1980](1980-a-tenth-library-of-models.md) | A tenth library of models, for hills, yards, great signs and works |
+| [1970](1970-goods-on-shelves-can-be-taken.md) | What stands on the shelves of shops can be taken, paid for, stolen and broken |
+| [1971](1971-furniture-goes-over.md) | Furniture of halls and shops goes over, and so does what stands loose out of doors |
+| [1972](1972-things-are-used-by-kind.md) | What a thing can be used for goes by its kind |

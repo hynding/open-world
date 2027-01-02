@@ -4,6 +4,7 @@
 //! asks the same questions in the same order as [`PlayServer::prompt`] does and stops at the
 //! one whose words were said, so that the frame can never stand round anything else.
 
+use super::uses;
 use super::{CAR_REACH_M, PlayServer, Player};
 use ow_entity::{Entity, World};
 use ow_geo::Geodetic;
@@ -251,6 +252,9 @@ impl PlayServer {
         if is(self.drink_prompt(player)) {
             return self.drink_sight(player);
         }
+        if is(self.usable_prompt(player, uses::Before::Meant)) {
+            return self.usable_sight(player, uses::Before::Meant);
+        }
         if is(self.bench_prompt(player)) {
             return self.bench_sight(player);
         }
@@ -262,6 +266,9 @@ impl PlayServer {
         }
         if is(self.flower_prompt(peer, player)) {
             return self.flower_sight(peer);
+        }
+        if is(self.usable_prompt(player, uses::Before::Near)) {
+            return self.usable_sight(player, uses::Before::Near);
         }
         if is(self.friend_prompt(peer, player)) {
             return self.friend_sight(peer, player);

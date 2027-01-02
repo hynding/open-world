@@ -508,6 +508,7 @@ impl Town {
         let mut shops = self.shops.iter_mut();
         if let Some(unit) = shops.find(|unit| number_of(unit) == shop) {
             unit.shop.takes_box(packs, &economy);
+            self.goods.brought.push(shop);
         }
     }
 }

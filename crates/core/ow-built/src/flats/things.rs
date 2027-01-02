@@ -159,7 +159,7 @@ impl Block {
                 if !sees {
                     put.add_boxed(mesh, site);
                 } else if near {
-                    put.add_seen(mesh, site);
+                    put.add_seen(mesh, site, 0);
                 }
             }
         }

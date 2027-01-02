@@ -64,29 +64,29 @@ pub use server::{
     DailyWatch, DamageWatch, DeliveryWatch, DetectorWatch, DigWatch, DivingWatch, DrainWatch,
     EquipmentWatch, ExerciseWatch, FailSupply, FarRescueWatch, FareWatch, FishingWatch,
     FixtureWatch, FlatsWatch, Flood, FlowerWatch, GardenWatch, GasWatch, GetIntoTrouble, GetStuck,
-    GoOff, GolfWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch,
-    HauloutWatch, HitchWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch,
-    LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED,
-    MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendBridges, MendingWatch, MeterWatch, MissionState,
-    MissionWatch, ModLookedOver, ModWatch, NightWatch, NoiseWatch, OF_SCENARIOS, OccasionWatch,
-    OpenFlats, OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch, PlaceWatch, PlacedChessTable,
-    PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer, PlaygroundWatch, PowerWatch,
-    QuakeWatch, QuarrelWatch, RailwayWatch, RefreshWatch, RefuelWatch, Refuge, RescueStations,
-    RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek,
-    SeenFrom, Shake, ShutterWatch, SiteWatch, SkunkWatch, SleepWatch, SlideWatch, SlingWatch, Slip,
-    SnakeWatch, SportWatch, Stable, StreetWatch, StrikeWatch, StuntWatch, SupplyWatch, SurfWatch,
-    SurgeWatch, Surprise, SurpriseWatch, TakeIll, TelescopeWatch, TheftWatch, ThicketWatch,
-    TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TreetopWatch, TsunamiWave,
-    TurnoverWatch, VisitWatch, VisitedHome, VolleyWatch, VoyageWatch, WashWatch, WheelWatch,
-    WildlifeWatch, WindowCleanerWatch, WishWatch, WorksWatch, Yard, YardKind, YardWatch,
-    look_over_mod, permission_for,
+    GoOff, GolfWatch, GoodsWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch,
+    HaulWatch, HauloutWatch, HitchWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite,
+    KerbWatch, LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, LookFrom,
+    MOD_CALLED, MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendBridges, MendingWatch, MeterWatch,
+    MissionState, MissionWatch, ModLookedOver, ModWatch, NightWatch, NoiseWatch, OF_SCENARIOS,
+    OccasionWatch, OpenFlats, OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch, PlaceWatch,
+    PlacedChessTable, PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer,
+    PlaygroundWatch, PowerWatch, QuakeWatch, QuarrelWatch, RailwayWatch, RefreshWatch, RefuelWatch,
+    Refuge, RescueStations, RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch,
+    SandcastleWatch, ScooterWatch, Seek, SeenFrom, Shake, ShutterWatch, SiteWatch, SkunkWatch,
+    SleepWatch, SlideWatch, SlingWatch, Slip, SnakeWatch, SportWatch, Stable, StreetWatch,
+    StrikeWatch, StuntWatch, SupplyWatch, SurfWatch, SurgeWatch, Surprise, SurpriseWatch, TakeIll,
+    TelescopeWatch, TheftWatch, ThicketWatch, TillWatch, TimeRules, TrafficWatch, TrainWatch,
+    TramWatch, TreetopWatch, TsunamiWave, TurnoverWatch, VisitWatch, VisitedHome, VolleyWatch,
+    VoyageWatch, WashWatch, WheelWatch, WildlifeWatch, WindowCleanerWatch, WishWatch, WorksWatch,
+    Yard, YardKind, YardWatch, look_over_mod, permission_for,
 };
 pub use server::{ArmWatch, FunRunWatch, GalaWatch};
 pub(crate) use server::{
     BUILDER_COLORS, CAR_COLOR, STREET_COLORS, UNIFORM_COLORS, is_own_color, look_of, own_color,
 };
 pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
-pub use server::{LifterWatch, RaiseSpout, SpoutWatch};
+pub use server::{LifterWatch, RaiseSpout, SpoutWatch, UseWatch};
 pub(crate) use server::{lies_open, rider_on};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;
 pub use sound::{Hearing, Volumes, WorldSound};

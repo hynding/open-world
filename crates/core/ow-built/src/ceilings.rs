@@ -186,7 +186,7 @@ impl Overhead<'_> {
             .flat_map(|(lamp, other)| [lamp, other])
             .flatten()
         {
-            put.add_seen(mesh, site);
+            put.add_seen(mesh, site, 0);
         }
         let all = lamps.iter().zip(&hung);
         all.filter(|(_, (lamp, _))| lamp.is_none())

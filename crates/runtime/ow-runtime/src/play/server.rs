@@ -171,6 +171,7 @@ mod stations;
 mod telescopes;
 mod trail;
 mod underfoot;
+mod uses;
 mod volley;
 mod voyages;
 mod warmth;
@@ -290,10 +291,10 @@ pub use town::CampWatch;
 pub(crate) use town::STREET_COLORS;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, DeliveryWatch,
-    FareWatch, FixtureWatch, FlatsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch, LookFrom,
-    MissionState, MissionWatch, NightWatch, OpenFlats, QuarrelWatch, RiderWatch, RoundWatch,
-    RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch, SleepWatch, StreetWatch, StrikeWatch,
-    TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
+    FareWatch, FixtureWatch, FlatsWatch, GoodsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch,
+    LookFrom, MissionState, MissionWatch, NightWatch, OpenFlats, QuarrelWatch, RiderWatch,
+    RoundWatch, RunWatch, Seek, SeenFrom, ShutterWatch, SiteWatch, SleepWatch, StreetWatch,
+    StrikeWatch, TheftWatch, TillWatch, TurnoverWatch, VisitWatch, VisitedHome,
 };
 pub(crate) use town::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 use town::{Panel, Town};
@@ -302,6 +303,7 @@ pub use trains::TrainWatch;
 pub use trams::TramWatch;
 pub use treetops::TreetopWatch;
 pub(in crate::play) use trial::TrialRows;
+pub use uses::UseWatch;
 pub use volley::{COURT_KEPT_CLEAR_M, PlacedCourt, VolleyWatch};
 pub use voyages::VoyageWatch;
 pub use water_mains::BurstMain;
@@ -721,6 +723,8 @@ struct Player {
     picture_presses: u32,
     /// The second of play from which their spade is out of the ground again.
     digs_from_s: f64,
+    /// When they can use something that stands about again, in seconds of simulation.
+    uses_from_s: f64,
     /// What their lumber goes up as, and the second of play from which they can put up the
     /// next panel.
     builds: ow_carpentry::PieceKind,
@@ -729,6 +733,8 @@ struct Player {
     fighter: town::Fighter,
     /// Which way they look, in radians clockwise from north.
     looks_rad: f64,
+    /// How far up they look, in radians.
+    looks_up_rad: f64,
     /// Whom they have hold of, by the number the town knows them by.
     holds: Option<u64>,
     /// Whether they still ask to keep hold of them.
@@ -842,6 +848,8 @@ struct Player {
     at_pier: Option<pier::AtPier>,
     /// The number of the shop the box of goods is for that they carry.
     brings_goods_to: Option<u64>,
+    /// What they have from the shelves of shops and have not paid for.
+    unpaid: town::goods::Unpaid,
     /// How they hang from a row of rings.
     on_rings: Option<rings::OnRings>,
     /// The swing, slide, seesaw or branch they are on.
@@ -1708,6 +1716,7 @@ pub struct PlayServer {
     /// Where nobody can be harmed.
     safety: safety::Safety,
     refresh_watch: refresh::RefreshWatch,
+    use_watch: uses::UseWatch,
     warmth_rules: ow_character::WarmthRules,
     ragdoll_rules: ow_bodies::RagdollRules,
     /// What clients across a network are sent, and how often.
@@ -1955,6 +1964,7 @@ impl PlayServer {
         let mut night_rules = ow_agents::NightRules::default();
         let mut quarrel_rules = ow_agents::QuarrelRules::default();
         let mut delivery_rules = ow_economy::DeliveryRules::default();
+        let mut goods_rules = ow_economy::GoodsRules::default();
         let mut life_rules = ow_agents::LifeRules::default();
         let mut show_rules = ow_agents::ShowRules::default();
         let mut holiday_rules = ow_agents::HolidayRules::default();
@@ -2108,6 +2118,7 @@ impl PlayServer {
             .and_then(|()| night_rules.apply(&rules))
             .and_then(|()| quarrel_rules.apply(&rules))
             .and_then(|()| delivery_rules.apply(&rules))
+            .and_then(|()| goods_rules.apply(&rules))
             .and_then(|()| life_rules.apply(&rules))
             .and_then(|()| show_rules.apply(&rules))
             .and_then(|()| holiday_rules.apply(&rules))
@@ -2308,6 +2319,7 @@ impl PlayServer {
             .with_chance(chance)
             .with_halls(hall_rules)
             .with_street_life(night_rules, delivery_rules, quarrel_rules)
+            .with_goods(goods_rules)
             .with_turnover((tenancy_rules, rebuild_rules, supply_rules), festival_rules),
             traffic: {
                 let mut traffic = traffic::Traffic::new(
@@ -2450,6 +2462,7 @@ impl PlayServer {
             crowd_rules,
             safety: safety::Safety::default(),
             refresh_watch: refresh::RefreshWatch::default(),
+            use_watch: uses::UseWatch::default(),
             warmth_rules,
             ragdoll_rules,
             view_rules,
@@ -2975,10 +2988,12 @@ impl PlayServer {
                 strike_presses: 0,
                 picture_presses: 0,
                 digs_from_s: 0.0,
+                uses_from_s: 0.0,
                 builds: ow_carpentry::PieceKind::Floor,
                 builds_from_s: 0.0,
                 fighter,
                 looks_rad: self.config.heading_rad,
+                looks_up_rad: 0.0,
                 holds: None,
                 keeps_hold: false,
                 lifts: None,
@@ -3038,6 +3053,7 @@ impl PlayServer {
                 at_chess: None,
                 at_pier: None,
                 brings_goods_to: None,
+                unpaid: town::goods::Unpaid::default(),
                 on_rings: None,
                 at_play: None,
                 bus: None,
@@ -4196,6 +4212,9 @@ impl PlayServer {
         if !in_a_car && !car_in_reach && self.use_drink(peer, context) {
             return;
         }
+        if !in_a_car && !car_in_reach && self.use_thing(peer, uses::Before::Meant, context) {
+            return;
+        }
         if !in_a_car && !car_in_reach && self.use_bench(peer) {
             return;
         }
@@ -4209,6 +4228,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.pick_flower(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_thing(peer, uses::Before::Near, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_friend(peer) {
@@ -4671,11 +4693,13 @@ impl PlayServer {
                 .or_else(|| self.fishing_prompt(physics, peer))
                 .or_else(|| self.ice_cream_call(player))
                 .or_else(|| self.drink_prompt(player))
+                .or_else(|| self.usable_prompt(player, uses::Before::Meant))
                 .or_else(|| self.bench_prompt(player))
                 .or_else(|| self.wish_prompt(player))
                 .or_else(|| self.fruit_prompt(player, seconds))
                 .or_else(|| self.bed_prompt(peer, player))
                 .or_else(|| self.flower_prompt(peer, player))
+                .or_else(|| self.usable_prompt(player, uses::Before::Near))
                 .or_else(|| self.friend_prompt(peer, player))
                 .or_else(|| self.company_prompt(peer, player))
                 .or_else(|| self.kerb_prompt(player))
@@ -4932,6 +4956,7 @@ impl PlayServer {
                     }
                     let down = player.composure.is_down();
                     player.looks_rad = f64::from(input.heading_rad);
+                    player.looks_up_rad = f64::from(input.pitch_rad);
                     let intent = Intent {
                         forward: if down { 0.0 } else { input.forward },
                         right: if down { 0.0 } else { input.right },

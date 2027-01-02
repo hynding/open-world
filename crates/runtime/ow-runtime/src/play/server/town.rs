@@ -32,6 +32,7 @@ pub(super) mod fitting;
 mod fixtures;
 mod flats;
 mod gates;
+pub(super) mod goods;
 mod grip;
 pub(super) mod guises;
 mod halls;
@@ -99,6 +100,7 @@ pub use fixtures::FixtureWatch;
 pub(super) use fixtures::Fixtures;
 pub(super) use flats::Blocks;
 pub use flats::{FlatsWatch, OpenFlats};
+pub use goods::GoodsWatch;
 pub use halls::HallWatch;
 pub(super) use households::Households;
 pub use households::{VisitWatch, VisitedHome};
@@ -161,9 +163,9 @@ use ow_built::{BuiltTile, Place, RoadKind, Stage, door_of};
 use ow_character::Mode;
 use ow_destruction::{Material, comes_to_circle_m};
 use ow_economy::{
-    Customer, DeliveryRules, EconomyRules, FareRules, HallRules, HireRules, RebuildRules,
-    RoundRules, Shop, ShopKind, SupplyRules, TenancyRules, TillRules, TradeError, TradeRules,
-    WorkRules,
+    Customer, DeliveryRules, EconomyRules, FareRules, GoodsRules, HallRules, HireRules,
+    RebuildRules, RoundRules, Shop, ShopKind, SupplyRules, TenancyRules, TillRules, TradeError,
+    TradeRules, WorkRules,
 };
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -826,6 +828,8 @@ pub(super) struct Town {
     /// The bars that are open late, the goods that are brought to shops, and who quarrels.
     pub(super) nights: nights::Nights,
     pub(super) deliveries: deliveries::Deliveries,
+    /// What stands on the shelves of shops near the players, and in halls.
+    pub(super) goods: goods::Goods,
     pub(super) quarrels: quarrels::Quarrels,
     /// The tiles that were looked over for where one can be.
     looked_for_markets: BTreeSet<TileId>,
@@ -1082,6 +1086,12 @@ impl Town {
         self
     }
 
+    /// Sets how the goods of shops can be taken and broken.
+    pub(super) fn with_goods(mut self, rules: GoodsRules) -> Self {
+        self.goods.rules = rules;
+        self
+    }
+
     /// Sets how people go out at night, how goods are brought to shops, and how people quarrel.
     pub(super) fn with_street_life(
         mut self,
@@ -1096,10 +1106,11 @@ impl Town {
     }
 
     /// The rules of those.
-    pub(super) fn street_life_rules(&self) -> [ow_rules::RuleSet; 3] {
+    pub(super) fn street_life_rules(&self) -> [ow_rules::RuleSet; 4] {
         [
             self.nights.rules.rule_set(),
             self.deliveries.rules.rule_set(),
+            self.goods.rules.rule_set(),
             self.quarrels.rules.rule_set(),
         ]
     }
@@ -1197,6 +1208,7 @@ impl Town {
             concerts: Vec::new(),
             nights: nights::Nights::default(),
             deliveries: deliveries::Deliveries::default(),
+            goods: goods::Goods::default(),
             quarrels: quarrels::Quarrels::default(),
             looked_for_markets: BTreeSet::new(),
             market_search: None,
@@ -2387,6 +2399,8 @@ impl PlayServer {
             self.town.settle_ruins(&self.ground, context.world, size);
         }
         self.step_halls(context);
+        self.step_goods(context);
+        self.watch_uses(context);
         let known = self.town.markets.len();
         let turns = self.street_turns(context.clock.simulated_seconds());
         self.town.search_for_markets(&self.ceded, &self.ground);
@@ -2894,8 +2908,14 @@ impl PlayServer {
         if self.use_goods(peer, context) {
             return true;
         }
+        if !sits && self.take_good(peer, context) {
+            return true;
+        }
         let keeper = self.town.keeper_near(place, KEEPER_REACH_M);
         if let Some(index) = keeper.filter(|_| !sits) {
+            if self.pay_for_goods(peer, index, context) {
+                return true;
+            }
             let unit = &self.town.shops[index];
             if !unit.shop.is_open(hour, &self.town.economy) {
                 // The prompt says it is closed; the press goes no further.
@@ -3347,8 +3367,15 @@ impl PlayServer {
         if let Some(prompt) = self.goods_prompt(player) {
             return Some(prompt);
         }
+        let sits = self.is_at_a_seat(player);
+        if let Some(prompt) = self.good_prompt(player).filter(|_| !sits) {
+            return Some(prompt);
+        }
         let keeper = self.town.keeper_near(player.place, KEEPER_REACH_M);
-        if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
+        if let Some(index) = keeper.filter(|_| !sits) {
+            if let Some(prompt) = self.pay_prompt(player, index) {
+                return Some(prompt);
+            }
             let unit = &self.town.shops[index];
             return Some(if unit.shop.is_open(hour, &self.town.economy) {
                 let what = match unit.shop.kind {
@@ -3396,6 +3423,12 @@ impl PlayServer {
             .is_some_and(|words| words == prompt);
         if is_goods {
             return self.goods_sight(player);
+        }
+        if self
+            .good_prompt(player)
+            .is_some_and(|words| words == prompt)
+        {
+            return self.good_sight(player);
         }
         let keeper = self.town.keeper_near(player.place, KEEPER_REACH_M);
         if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {

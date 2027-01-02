@@ -29,7 +29,7 @@ use crate::{ServerContext, spawn_replicated};
 use ow_built::{
     BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, OutdoorKind,
     POST_RADIUS_M, Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind,
-    dock_things, is_on_roof_of, panels, perch_in, pier_piles, timber_poles, trunk_of,
+    dock_things, is_on_roof_of, panels, perch_in, pier_piles, room_thing, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -1196,7 +1196,10 @@ impl Damage {
             Some((of, _)) => of == building,
             None => match key.kind {
                 ObjectKind::Building => key.index == building,
-                ObjectKind::Prop => is_on_roof_of(building, key.index),
+                ObjectKind::Prop => {
+                    is_on_roof_of(building, key.index)
+                        || room_thing(key.index).is_some_and(|(of, _)| of == building)
+                }
                 _ => false,
             },
         };
@@ -1208,6 +1211,18 @@ impl Damage {
             self.panes_broken -= usize::from(is_pane).min(self.panes_broken);
             self.book.set(tile, key, Condition::AS_BUILT);
         }
+    }
+
+    /// What the record says of a building of a tile, or of something in one of its rooms, by its
+    /// number: see [`room_thing`].
+    pub(super) fn room_record(&self, tile: TileId, number: u32) -> u64 {
+        let kind = match room_thing(number) {
+            Some(_) => ObjectKind::Prop,
+            None => ObjectKind::Building,
+        };
+        self.book
+            .condition(tile, ObjectKey::new(kind, number))
+            .record()
     }
 
     /// Counts the broken windows afresh.
