@@ -36,6 +36,8 @@ const GONE_S: f64 = 20.0;
 const OFF_M: f64 = 140.0;
 const REACHES_S: f64 = 40.0;
 const LEAVES_S: f64 = 60.0;
+/// How long it is watched being thrown about, in ticks of 1/60 s.
+const THROWN_TICKS: u32 = 240;
 /// How fast the air whirls where it throws a helicopter about, and where it no longer does, in
 /// metres per second.
 const HARD_M_S: f64 = 20.0;
@@ -180,7 +182,8 @@ pub fn check_waterspout_helicopter(
     until(&mut session, "flying into it", REACHES_S, |s| {
         whirl_of(&s.status().weather).length() > HARD_M_S
     })?;
-    for _ in 0..120 {
+    // It takes hold slowly of whoever comes against the wind round it.
+    for _ in 0..THROWN_TICKS {
         if let Some(now) = session.step()? {
             fastest_m_s = fastest_m_s.max(now.speed_m_s);
         }
@@ -208,7 +211,7 @@ mod tests {
     #[test]
     fn a_waterspout_throws_a_helicopter_about() {
         let thrown = check_waterspout_helicopter(Box::new(NullPhysics::new())).unwrap();
-        assert!(thrown.fastest_m_s > 11.0, "{thrown:?}");
+        assert!(thrown.fastest_m_s > 12.0, "{thrown:?}");
     }
 
     #[test]
