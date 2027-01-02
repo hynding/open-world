@@ -145,6 +145,33 @@ impl Stage {
         self.props.extend(props);
     }
 
+    /// The identifiers of the vehicles that are out for one player.
+    pub(super) fn put_out_for(&self, owner: PeerId) -> Vec<NetId> {
+        let own = self.props.iter();
+        own.filter(|placed| placed.owner == Some(owner) && !placed.going)
+            .filter_map(|placed| match placed.made? {
+                Made::Craft(id) | Made::Car(id) => Some(id),
+            })
+            .collect()
+    }
+
+    /// Whether a vehicle was put out for one player, for as long as they follow something.
+    pub(super) fn is_for_now(&self, id: NetId) -> bool {
+        self.props.iter().any(|placed| {
+            placed.owner.is_some()
+                && matches!(placed.made, Some(Made::Craft(it) | Made::Car(it)) if it == id)
+        })
+    }
+
+    /// Has a vehicle that is gone be put out once more.
+    pub(super) fn put_out_anew(&mut self, id: NetId) {
+        for placed in &mut self.props {
+            if matches!(placed.made, Some(Made::Craft(it) | Made::Car(it)) if it == id) {
+                (placed.made, placed.dealt_with, placed.waited) = (None, false, 0);
+            }
+        }
+    }
+
     /// Has the vehicles put out for one player be those of another.
     pub(super) fn pass_props(&mut self, from: PeerId, to: PeerId) {
         for placed in &mut self.props {
@@ -589,7 +616,10 @@ impl PlayServer {
     /// nothing is timed.
     pub(super) fn attempt(&self, player: &Player) -> Option<AttemptStatus> {
         let runner = &player.runner;
-        runner.scenario().timing.is_timed().then(|| AttemptStatus {
+        // Whoever practises can leave that as a challenge is left.
+        let scenario = runner.scenario();
+        let is_told = scenario.timing.is_timed() || player.practice.is_some();
+        is_told.then(|| AttemptStatus {
             id: runner.scenario().id.clone(),
             course: player
                 .chosen

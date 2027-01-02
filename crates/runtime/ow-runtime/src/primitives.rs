@@ -42,7 +42,7 @@ use crate::surprise_mesh::{push_banner, push_bees, push_sagging, push_sinkhole};
 use crate::telescope_mesh::push_telescope;
 use crate::truck_mesh::push_food_truck;
 use crate::wind_board_mesh::push_wind_board;
-use crate::works_mesh::{push_barrier, push_cone, push_works_sign};
+use crate::works_mesh::{push_barrier, push_cone, push_tape, push_works_sign};
 use crate::yard_sale_mesh::push_yard_sale;
 use ow_built::{BoatPiece, OpenBoat, open_boat, open_boat_in_pieces};
 use ow_math::{Quat, Vec3};
@@ -472,6 +472,38 @@ const BUS_ROWS: (f32, f32) = (-0.27, 0.45);
 /// A city bus: a hollow box with open windows, a low floor, two doors on its
 /// right and its number over the windscreen, with its seats, its poles and
 /// its driver inside.
+/// Soot on a road, as linear red, green, blue and alpha.
+const SOOT: [f32; 4] = [0.02, 0.019, 0.018, 1.0];
+
+/// Something flat that has run out on the ground, with an uneven edge, that fills `size` in
+/// metres with its underside at `floor`.
+fn push_pool(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    /// How many corners it has, and how far in the middle ones lie.
+    const CORNERS: u32 = 16;
+    let first = mesh.positions.len() as u32;
+    let top = floor + size.y;
+    let mut put = |at: Vec3| {
+        mesh.positions.push(at.to_array());
+        mesh.normals.push([0.0, 1.0, 0.0]);
+        mesh.colors.push(color);
+    };
+    put(Vec3::new(0.0, top, 0.0));
+    for corner in 0..CORNERS {
+        let turn = TAU * corner as f32 / CORNERS as f32;
+        // Full across its four sides, and dented between them.
+        let share = 1.0 - 0.14 * (turn * 2.0).sin().abs() * ((corner % 3) as f32 * 0.5);
+        let out = Vec3::new(turn.sin() * size.x, 0.0, turn.cos() * size.z) * (0.5 * share);
+        put(Vec3::new(out.x, top, out.z));
+    }
+    for corner in 0..CORNERS {
+        let next = (corner + 1) % CORNERS;
+        mesh.indices
+            .extend([first, first + 1 + corner, first + 1 + next]);
+    }
+    // A point below, so that it reaches the ground.
+    put(Vec3::new(0.0, floor, 0.0));
+}
+
 fn push_bus(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
     const TRIM: [f32; 4] = [0.82, 0.84, 0.84, 1.0];
@@ -1223,6 +1255,15 @@ pub(crate) fn figure_mesh_of(
         | StandIn::SwingingOut
         | StandIn::SwingingBack
         | StandIn::GoingDown
+        | StandIn::YogaReaching
+        | StandIn::YogaTree
+        | StandIn::YogaWarrior
+        | StandIn::YogaDownDog
+        | StandIn::YogaSeated
+        | StandIn::StarJumping
+        | StandIn::Squatting
+        | StandIn::PushingUp
+        | StandIn::SideBending
         | StandIn::Struggling
         | StandIn::Floating
         | StandIn::Kneeling
@@ -1360,6 +1401,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Stone => push_stone(&mut mesh, size, floor, color),
         StandIn::Cone => push_cone(&mut mesh, size, floor, color),
         StandIn::Barrier => push_barrier(&mut mesh, size, floor, color),
+        StandIn::Tape => push_tape(&mut mesh, size, floor, color),
         StandIn::WorksSign => push_works_sign(&mut mesh, size, floor, color),
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Hole => push_hole(&mut mesh, size, floor, color),
@@ -1372,6 +1414,9 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::Drain => crate::drain_mesh::push_drain(&mut mesh, size, ground_drop),
         StandIn::DrainChamber => crate::drain_mesh::push_drain_chamber(&mut mesh, size, color),
+        StandIn::Sewer => crate::sewer_mesh::push_sewer(&mut mesh, size, ground_drop),
+        StandIn::SewerChamber => crate::sewer_mesh::push_sewer_chamber(&mut mesh, size, color),
+        StandIn::Blockage => crate::sewer_mesh::push_blockage(&mut mesh, size, color),
         StandIn::OpenManhole => {
             crate::drain_mesh::push_open_manhole(&mut mesh, size, floor, color);
         }
@@ -1379,6 +1424,10 @@ pub(crate) fn figure_mesh_of(
         StandIn::LiftBalloon => crate::lifter_mesh::push_balloon(&mut mesh, size, color),
         StandIn::GasThruster => crate::lifter_mesh::push_thruster(&mut mesh, size, color),
         StandIn::GasPlume => crate::lifter_mesh::push_plume(&mut mesh, size, color),
+        StandIn::BridgePiece | StandIn::FootbridgePiece => {
+            let is_path = kind == StandIn::FootbridgePiece;
+            crate::bridge_piece_mesh::push_bridge_piece(&mut mesh, size, is_path);
+        }
         StandIn::Sagging => push_sagging(&mut mesh, size, floor),
         StandIn::Sinkhole => push_sinkhole(&mut mesh, size, floor),
         StandIn::Flier | StandIn::Wingsuit => {
@@ -1456,6 +1505,9 @@ pub(crate) fn figure_mesh_of(
             Vec3::new(w, 0.02, l),
             shade(color, 0.3),
         ),
+        // Soot and burnt paint on the road: the flames are drawn apart.
+        StandIn::CarFire => push_pool(&mut mesh, Vec3::new(w, 0.01, l), floor, SOOT),
+        StandIn::FuelPool => push_pool(&mut mesh, Vec3::new(w, h, l), floor, color),
         StandIn::GasLeak | StandIn::GasFlame => {
             // Broken edges of asphalt about a dark crack.
             push_box(
@@ -1492,7 +1544,8 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Bobcat
         | StandIn::MountainLion
         | StandIn::Skunk
-        | StandIn::Opossum => {
+        | StandIn::Opossum
+        | StandIn::Rat => {
             push_beast(&mut mesh, kind, size, floor, color);
         }
         StandIn::Horse => push_horse(&mut mesh, size, floor, color),
@@ -1702,6 +1755,9 @@ mod figure_tests {
             (StandIn::FallingWater, Vec3::new(0.5, 20.0, 0.5), 0.0, 0.001),
             (StandIn::GasLeak, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
             (StandIn::GasFlame, Vec3::new(0.9, 3.0, 0.9), 0.0, 0.04),
+            (StandIn::CarFire, Vec3::new(1.3, 3.0, 1.3), 0.0, 0.01),
+            (StandIn::Tape, Vec3::new(4.1, 1.05, 0.3), 0.0, 1.0),
+            (StandIn::FuelPool, Vec3::new(2.0, 0.02, 2.0), 0.0, 1.0),
             (StandIn::Snake, Vec3::new(0.3, 0.05, 1.1), 0.0, 1.0),
             (StandIn::SnakeRattling, Vec3::new(0.42, 0.3, 0.42), 0.0, 1.0),
             (StandIn::Submersible, Vec3::new(2.2, 2.0, 4.2), 1.0, 1.0),

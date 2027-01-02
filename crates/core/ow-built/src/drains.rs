@@ -1,7 +1,7 @@
-//! The storm drains under the streets that somebody can walk through: a chamber under each
-//! iron cover, with rungs up to it, and a straight drain from one chamber to the next.
+//! The storm drains and the sewers under the streets that somebody can walk through: a chamber
+//! under each iron cover, with rungs up to it, and a straight drain from one chamber to the next.
 
-use crate::manholes::Manhole;
+use crate::manholes::{Manhole, Pipe};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, hypot};
 use std::collections::BTreeSet;
@@ -16,9 +16,6 @@ pub const CHAMBER_M: f64 = 1.5;
 pub const CHAMBER_HIGH_M: f64 = 2.7;
 /// How near a wall the middle of somebody who walks there comes, in metres.
 pub const WALKS_OFF_WALL_M: f64 = 0.42;
-/// How deep the floor of a chamber lies under its cover, and at the most where the ground dips
-/// between two, in metres.
-const DEEP_M: (f64, f64) = (4.2, 9.0);
 /// How much ground there is over the ceiling of a drain, in metres, and how far apart that is
 /// looked at along it.
 const OVER_M: f64 = 0.9;
@@ -62,6 +59,8 @@ pub type InDrains = (Geodetic, Option<(usize, f64)>);
 /// The chambers and drains that can be walked to from one cover.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Drains {
+    /// Whether these are storm drains or sewers.
+    pub pipe: Pipe,
     /// The chambers. The first is the one they were laid out from.
     pub shafts: Vec<Shaft>,
     /// The drains between them.
@@ -88,11 +87,13 @@ impl Drains {
         };
         let first = top(start)?;
         let frame = LocalFrame::at(first);
+        let pipe = covers.get(start)?.pipe;
         let mut drains = Self {
+            pipe,
             shafts: vec![Shaft {
                 cover: start,
                 top: first,
-                floor_m: first.height_m - DEEP_M.0,
+                floor_m: first.height_m - pipe.deep_m().0,
             }],
             legs: Vec::new(),
         };
@@ -120,7 +121,8 @@ impl Drains {
                 };
                 let Some(place) = place else { continue };
                 let fixed = known.is_some();
-                let Some(floor_m) = reaches(&shaft, place, fixed, ground_m, is_barred) else {
+                let Some(floor_m) = reaches(&shaft, (place, fixed), pipe, ground_m, is_barred)
+                else {
                     continue;
                 };
                 let to = known.unwrap_or_else(|| {
@@ -210,8 +212,8 @@ impl Drains {
 /// itself and `is_fixed`.
 fn reaches(
     shaft: &Shaft,
-    to: Geodetic,
-    is_fixed: bool,
+    (to, is_fixed): (Geodetic, bool),
+    pipe: Pipe,
     ground_m: &dyn Fn(Geodetic) -> Option<f64>,
     is_barred: &dyn Fn(Geodetic) -> bool,
 ) -> Option<f64> {
@@ -224,7 +226,7 @@ fn reaches(
     let mut floor_m = if is_fixed {
         to.height_m
     } else {
-        to.height_m - DEEP_M.0
+        to.height_m - pipe.deep_m().0
     };
     let steps = (long_m / LOOKS_EVERY_M).ceil().max(2.0) as u32;
     for step in 1..steps {
@@ -244,7 +246,7 @@ fn reaches(
         }
     }
     let is_level_enough = (floor_m - shaft.floor_m).abs() < STEEPEST * long_m;
-    (is_level_enough && (is_fixed || to.height_m - floor_m < DEEP_M.1)).then_some(floor_m)
+    (is_level_enough && (is_fixed || to.height_m - floor_m < pipe.deep_m().1)).then_some(floor_m)
 }
 
 #[cfg(test)]
@@ -259,6 +261,7 @@ mod tests {
             height_m: 30.0,
             road: 0,
             along_m: index as f64 * 60.0,
+            pipe: Pipe::Drain,
             heading_rad: 0.0,
         });
         let links = (1..many).map(|index| (index - 1, index)).collect();
@@ -275,7 +278,12 @@ mod tests {
         let drains = laid(9, |_| Some(30.0));
         assert_eq!((drains.shafts.len(), drains.legs.len()), (4, 3));
         assert_eq!(drains.shafts[0].cover, 1);
-        assert!(drains.shafts.iter().all(|it| it.floor_m == 30.0 - DEEP_M.0));
+        assert!(
+            drains
+                .shafts
+                .iter()
+                .all(|it| it.floor_m == 30.0 - Pipe::Drain.deep_m().0)
+        );
         // A dip of two metres between the first two: the drain goes deeper there.
         let dips = |at: Geodetic| {
             let east_m = (at.longitude_rad.to_degrees() + 118.49) * 92_300.0;
@@ -284,7 +292,7 @@ mod tests {
         };
         let drains = laid(2, dips);
         assert_eq!(drains.legs.len(), 1);
-        assert!(drains.shafts[1].floor_m < 30.0 - DEEP_M.0 - 0.5);
+        assert!(drains.shafts[1].floor_m < 30.0 - Pipe::Drain.deep_m().0 - 0.5);
         // A gorge is not gone under.
         let drains = laid(2, |at| dips(at).map(|up_m| 30.0 - (30.0 - up_m) * 6.0));
         assert_eq!((drains.shafts.len(), drains.legs.len()), (1, 0));

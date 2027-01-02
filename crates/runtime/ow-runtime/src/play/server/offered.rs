@@ -239,6 +239,9 @@ impl PlayServer {
         if is(self.board_prompt(player)) {
             return self.board_sight(player);
         }
+        if is(self.exercise_prompt(player)) {
+            return self.exercise_sight(player);
+        }
         if is(self.drain_prompt(player)) {
             return self.cover_sight(player);
         }

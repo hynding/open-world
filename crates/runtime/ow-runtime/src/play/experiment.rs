@@ -244,6 +244,64 @@ mod tests {
         );
     }
 
+    /// A main road and streets round a block, with lines over its middle and over the street
+    /// behind it, both metres north of the start.
+    fn round_a_block(more: &str) -> Results {
+        let coast = Coast::with_crossroads().unwrap();
+        let at = |east_m: f64, north_m: f64| {
+            let place = coast.place(east_m, north_m);
+            format!("{} {}", place.latitude_deg(), place.longitude_deg())
+        };
+        let (main, behind) = (at(-20.0, 60.0), at(-20.0, 140.0));
+        let over = |north_m: f64| {
+            let (from, to) = (at(-20.0, north_m - 12.0), at(-20.0, north_m + 12.0));
+            format!("{from} {to}")
+        };
+        let text = format!(
+            "experiment block\ntitle A block\nstart {} 0\nwatch {main}\nwatch {behind}\n\
+             hour 12\nrule traffic.density 3\nrule street.people 0\nsettles 20\nlasts 180\n\
+             every 180\nline main vehicles {}\nline behind vehicles {}\ntally arrived\n\
+             tally turned_back\ntally junctions_crossed\nruns 2\n{}",
+            at(0.0, 0.0),
+            over(60.0),
+            over(140.0),
+            more.replace("MAIN", &main),
+        );
+        let world = || {
+            let mut ports = ServerPorts::null();
+            ports.geodata = Box::new(coast.geodata());
+            (ports, PlayConfig::free_play(coast.start, 0.0))
+        };
+        let how = (NonZeroUsize::new(2).unwrap(), TICKS_A_SECOND);
+        run_all(&Experiment::parse(&text).unwrap(), how, &world, &|_| {}).unwrap()
+    }
+
+    #[test]
+    fn drivers_get_to_where_they_go_and_go_round_a_street_that_is_shut() {
+        // Both ways over the main road and over the street behind it, and who arrived.
+        let means = |results: &Results| -> (f64, f64, f64) {
+            let means: Vec<f64> = results.summaries().iter().map(|sum| sum.mean).collect();
+            (means[0] + means[1], means[2] + means[3], means[4])
+        };
+        let (main, behind, arrived) = means(&round_a_block(""));
+        assert!(
+            main > behind * 2.0 && arrived > 10.0,
+            "{main} {behind} {arrived}"
+        );
+        // With the main road shut they take the street behind, and still get there.
+        let shut = means(&round_a_block("do works shut MAIN 8 from -20\n"));
+        assert!(shut.0 < main * 0.05, "{shut:?} {main}");
+        assert!(shut.1 > behind * 2.0, "{shut:?} {behind}");
+        assert!(shut.2 > arrived * 0.5, "{shut:?} {arrived}");
+    }
+
+    #[test]
+    fn whoever_stands_in_a_street_as_it_is_shut_turns_round() {
+        let shut = round_a_block("do works shut MAIN 130 from 30\n");
+        let turned_back = shut.summaries()[5].mean;
+        assert!(turned_back >= 1.0, "{turned_back}");
+    }
+
     #[test]
     fn a_junction_without_lights_goes_on_being_crossed() {
         let dark = busy_street("do outage power-cut 600 from -20\nruns 3\n");

@@ -77,6 +77,8 @@ pub struct Inventory {
     worn: Vec<String>,
     /// Things no catalogue here knows, kept for where one does.
     unlisted: Vec<Stack>,
+    /// How many of what is carried belong to somebody else.
+    stolen: Vec<Stack>,
 }
 
 /// The most kinds of things that no catalogue here knows an inventory keeps.
@@ -93,6 +95,7 @@ impl Inventory {
             in_hand: None,
             worn: Vec::new(),
             unlisted: Vec::new(),
+            stolen: Vec::new(),
         }
     }
 
@@ -205,7 +208,75 @@ impl Inventory {
             self.in_hand.take_if(|held| held == item);
             self.worn.retain(|worn| worn != item);
         }
+        // Their own go first, so that no more are somebody else's than are left.
+        let left = self.count(item);
+        self.set_stolen(item, self.stolen(item).min(left));
         Ok(())
+    }
+
+    /// How many of an item that is carried belong to somebody else.
+    pub fn stolen(&self, item: &str) -> u32 {
+        self.stolen
+            .iter()
+            .find(|stack| stack.item == item)
+            .map_or(0, |stack| stack.count)
+    }
+
+    /// Everything carried that belongs to somebody else, and how many of it: what to keep for
+    /// [`Inventory::mark_stolen`].
+    pub fn all_stolen(&self) -> Vec<(String, u32)> {
+        self.stolen
+            .iter()
+            .map(|stack| (stack.item.clone(), stack.count))
+            .collect()
+    }
+
+    /// Notes that `count` more of an item belong to somebody else, or as many as are carried.
+    pub fn mark_stolen(&mut self, item: &str, count: u32) {
+        let all = self.stolen(item).saturating_add(count);
+        self.set_stolen(item, all.min(self.count(item)));
+    }
+
+    fn set_stolen(&mut self, item: &str, count: u32) {
+        self.stolen.retain(|stack| stack.item != item || count > 0);
+        match self.stolen.iter_mut().find(|stack| stack.item == item) {
+            Some(stack) => stack.count = count,
+            None if count > 0 => self.stolen.push(Stack {
+                item: item.to_owned(),
+                count,
+            }),
+            None => {}
+        }
+    }
+
+    /// Puts `count` of an item into another inventory. What belongs to somebody else goes
+    /// first, and is known there as such.
+    pub fn hand_over(
+        &mut self,
+        item: &str,
+        count: u32,
+        to: &mut Self,
+        catalogue: &Catalogue,
+    ) -> Result<(), InventoryError> {
+        if self.count(item) < count {
+            return Err(InventoryError::NotCarried(item.to_owned()));
+        }
+        to.add(item, count, catalogue)?;
+        let stolen = self.stolen(item).min(count);
+        to.mark_stolen(item, stolen);
+        self.set_stolen(item, self.stolen(item) - stolen);
+        self.remove(item, count)
+    }
+
+    /// Takes everything away that belongs to somebody else. Returns what it was and how many.
+    pub fn give_up_stolen(&mut self) -> Vec<(String, u32)> {
+        let all = self.all_stolen();
+        for (item, count) in &all {
+            // No more are marked than are carried.
+            let _ = self.remove(item, *count);
+            self.set_stolen(item, 0);
+        }
+        all
     }
 
     /// The item in the hand, if there is one.
@@ -352,6 +423,34 @@ impl Inventory {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_stolen_stays_so_wherever_it_goes() {
+        let catalogue = Catalogue::built_in();
+        let mut bag = Inventory::new(0, 20.0);
+        let mut boot = Inventory::new(0, 200.0);
+        bag.add("water", 1, &catalogue).unwrap();
+        bag.add("coffee", 1, &catalogue).unwrap();
+        bag.mark_stolen("coffee", 1);
+        bag.add("water", 2, &catalogue).unwrap();
+        bag.mark_stolen("water", 2);
+        // No more than are there.
+        bag.mark_stolen("coffee", 5);
+        bag.mark_stolen("rod", 1);
+        assert_eq!((bag.stolen("coffee"), bag.stolen("rod")), (1, 0));
+        // Their own are used first.
+        bag.remove("water", 1).unwrap();
+        assert_eq!((bag.count("water"), bag.stolen("water")), (2, 2));
+        // What is stolen is put away first.
+        bag.add("water", 1, &catalogue).unwrap();
+        bag.hand_over("water", 2, &mut boot, &catalogue).unwrap();
+        assert_eq!((bag.count("water"), bag.stolen("water")), (1, 0));
+        assert_eq!((boot.count("water"), boot.stolen("water")), (2, 2));
+        assert!(bag.hand_over("water", 2, &mut boot, &catalogue).is_err());
+        assert_eq!(bag.give_up_stolen(), vec![("coffee".to_owned(), 1)]);
+        assert_eq!((bag.count("coffee"), bag.count("water")), (0, 1));
+        assert!(bag.give_up_stolen().is_empty());
+    }
 
     #[test]
     fn what_is_not_known_here_is_kept_out_of_sight() {

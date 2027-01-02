@@ -105,6 +105,7 @@ pub fn check_charging(
                 parts: ow_vehicles::Parts::WHOLE,
                 dirt: 0.0,
             },
+            boot: Vec::new(),
         }),
         ..SaveGame::default()
     };

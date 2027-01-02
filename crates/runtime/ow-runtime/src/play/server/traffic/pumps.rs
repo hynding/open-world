@@ -69,6 +69,9 @@ const EASES_M_S2: f64 = 1.2;
 const BRAKES_M_S2: f64 = 3.0;
 /// How many times as fast as drivers go on a forecourt one may come and still turn in.
 const TOO_FAST: f64 = 1.6;
+/// How long a car that came in waits for its way to a pump before those who stand there may
+/// leave all the same, in seconds.
+const LETS_OUT_S: f64 = 2.0;
 /// The room a driver keeps before what is ahead on a forecourt and to its sides, in metres.
 const KEEPS_AHEAD_M: f64 = 1.6;
 const KEEPS_ASIDE_M: f64 = 0.35;
@@ -660,6 +663,10 @@ impl Traffic {
                     && match visit.stage {
                         // Whoever has made up their mind to come goes first.
                         Stage::Comes => bay.is_none(),
+                        // Whoever waits behind a long vehicle at a pump lets it out first.
+                        Stage::In(_) if visit.waited_s > LETS_OUT_S => {
+                            ways.iter().all(|way| !visit.is_in(way))
+                        }
                         Stage::In(_) | Stage::Out(_) => false,
                         Stage::Stands(..) => ways.iter().all(|way| !visit.is_in(way)),
                     }

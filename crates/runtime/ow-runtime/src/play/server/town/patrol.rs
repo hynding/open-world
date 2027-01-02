@@ -129,6 +129,9 @@ impl PlayServer {
         (speed_m_s, most_m_s): (f64, f64),
         context: &mut ServerContext<'_>,
     ) {
+        if self.practises(peer) {
+            return;
+        }
         let rules = self.town.law;
         self.town.law_watch.seen_driving += 1;
         let Some(player) = self.players.get_mut(&peer) else {

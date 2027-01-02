@@ -33,6 +33,7 @@ pub(crate) enum Make {
     MountainLion,
     Skunk,
     Opossum,
+    Rat,
 }
 
 impl Make {
@@ -50,6 +51,7 @@ impl Make {
             StandIn::MountainLion => Self::MountainLion,
             StandIn::Skunk => Self::Skunk,
             StandIn::Opossum => Self::Opossum,
+            StandIn::Rat => Self::Rat,
             _ => return None,
         })
     }
@@ -68,6 +70,7 @@ impl Make {
             Self::MountainLion => &MOUNTAIN_LION,
             Self::Skunk => &SKUNK,
             Self::Opossum => &OPOSSUM,
+            Self::Rat => &RAT,
         }
     }
 }
@@ -931,6 +934,39 @@ const OPOSSUM: Build = Build {
     coat: opossum_coat,
 };
 
+fn rat_coat(skin: Skin) -> [f32; 4] {
+    match skin.on {
+        On::Trunk if skin.out.y > 0.7 => shade(skin.color, 0.75),
+        On::Ear | On::Leg | On::Tail => shade(PINK, 0.6),
+        _ => skin.color,
+    }
+}
+
+/// A brown rat, which is much like a small opossum with larger ears.
+const RAT: Build = Build {
+    made_m: Vec3::new(0.2, 0.256, 0.74),
+    ears: Ears {
+        root: Vec3::new(0.034, 0.19, -0.235),
+        long_m: 0.05,
+        wide_m: 0.032,
+        leans: 0.7,
+        back: 0.1,
+    },
+    head: &[
+        (0.155, -0.2, 0.03, 0.03),
+        (0.152, -0.23, 0.044, 0.04),
+        (0.142, -0.27, 0.036, 0.034),
+        (0.13, -0.31, 0.02, 0.021),
+        (0.124, -0.335, 0.011, 0.012),
+        (0.123, -0.342, 0.006, 0.007),
+    ],
+    eye: Vec3::new(0.028, 0.155, -0.283),
+    nose: (0.126, -0.345, 0.01),
+    wary_m: 5.0,
+    coat: rat_coat,
+    ..OPOSSUM
+};
+
 #[cfg(test)]
 mod tests {
     use super::super::four_legged::LimbPart;
@@ -940,7 +976,7 @@ mod tests {
     use ow_session::NetId;
 
     /// Each kind, and how much of the size it is made at the least of it is.
-    const KINDS: [(StandIn, f32); 11] = [
+    const KINDS: [(StandIn, f32); 12] = [
         (StandIn::Deer, 1.0),
         (StandIn::Deer, 0.6),
         (StandIn::Coyote, 1.0),
@@ -952,6 +988,7 @@ mod tests {
         (StandIn::MountainLion, 1.0),
         (StandIn::Skunk, 1.0),
         (StandIn::Opossum, 1.0),
+        (StandIn::Rat, 1.0),
     ];
 
     /// The build of one of them, and the size it is drawn at.

@@ -23,8 +23,8 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
-    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Growing, Guise, GuiseAsk,
-    Hello, Inspection, LineReport, MessageKind, ModShown, Modded, MoveTo, NetId,
+    Appearance, BridgesDown, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Growing, Guise,
+    GuiseAsk, Hello, Inspection, LineReport, MessageKind, ModShown, Modded, MoveTo, NetId,
     PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S,
     Refusal, ReplicatedEntity, Roster, ShopLets, Snapshot, Speech, StandIn, SupplyNews, Update,
     Wanted, Welcome, WorldLaws, message_kind,
@@ -154,6 +154,8 @@ pub struct ModsHere {
     pub up_count: u64,
     /// Who has the shops of the town today; `None` where they are as the map has them.
     pub lets: Option<Arc<Lets>>,
+    /// The parts of bridges that are down.
+    pub bridges_down: Vec<ow_built::BridgePart>,
 }
 
 /// A place that a player put up, as the server told of it.
@@ -212,6 +214,7 @@ impl ModsHere {
                 .map(|it| &it.map),
         );
         changes.lets.clone_from(&self.lets);
+        changes.down.clone_from(&self.bridges_down);
         changes
     }
 
@@ -219,6 +222,14 @@ impl ModsHere {
     fn let_shops(&mut self, told: ShopLets) {
         self.up_count += 1;
         self.lets = told.lets.map(Arc::new);
+    }
+
+    /// Takes in which parts of bridges are down from now on.
+    fn let_fall(&mut self, told: BridgesDown) {
+        if self.bridges_down != told.down {
+            self.up_count += 1;
+            self.bridges_down = told.down;
+        }
     }
 
     fn replace(&mut self, mods: Vec<ModShown>) {
@@ -1499,6 +1510,9 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Lets) => ShopLets::decode(&bytes)
                     .map(|told| self.session.mods.let_shops(told))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Bridges) => BridgesDown::decode(&bytes)
+                    .map(|told| self.session.mods.let_fall(told))
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Supply) => SupplyNews::decode(&bytes)
                     .map(|told| self.session.supply = told)

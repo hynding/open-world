@@ -317,6 +317,7 @@ impl PlayServer {
         }
         self.supplies.shaken(peak_m_s, &self.signal_rules);
         self.quake_supply(peak_m_s, context);
+        self.shake_bridges(&quake, peak_m_s, now, number);
         let tsunami = self.surges.tsunami_rules;
         if !is_after && quake.magnitude >= tsunami.after_magnitude {
             self.surges

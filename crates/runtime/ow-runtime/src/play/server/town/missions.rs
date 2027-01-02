@@ -13,6 +13,7 @@
 //! nobody offers: see [`made`].
 
 mod deeds;
+mod escort;
 mod made;
 
 use super::company::on_foot;
@@ -84,6 +85,8 @@ enum Does {
     Follows,
     /// Going for this of the mission's objects, to break it.
     Raids(usize),
+    /// Going after this other of its cast, to frighten them.
+    Menaces(usize),
 }
 
 /// Where somebody in a mission is.
@@ -117,6 +120,8 @@ struct Role {
     wary: deeds::Wary,
     /// How long ago they last struck what they are after, in seconds.
     strikes_s: f64,
+    /// How fast they are carried along, while they are brought somewhere in a vehicle.
+    ride: escort::Ride,
 }
 
 /// A mission that somebody in the town offers, or that a player made and began.
@@ -180,6 +185,10 @@ pub struct MissionState {
     pub sides: Vec<usize>,
     /// Which of its people are after an object.
     pub raids: Vec<bool>,
+    /// Whom each of its people is after, by their number in the cast.
+    pub menaces: Vec<Option<usize>>,
+    /// How much heart each of its people has left, from 0 to 1.
+    pub hearts: Vec<f64>,
     /// Which of its people have one of the players in sight.
     pub sees: Vec<bool>,
 }
@@ -389,6 +398,7 @@ impl Offer {
                     waited: 0,
                     wary: deeds::Wary::default(),
                     strikes_s: 0.0,
+                    ride: None,
                 }
             })
             .collect()
@@ -1278,6 +1288,7 @@ impl PlayServer {
             }
             // The runner keeps those, and the others are done above.
             Effect::Raid(member, object) => from_now = Some((*member, Does::Raids(*object))),
+            Effect::Menace(member, whom) => from_now = Some((*member, Does::Menaces(*whom))),
             Effect::Mark(_)
             | Effect::Score(_)
             | Effect::Break(_)
@@ -1561,6 +1572,9 @@ impl PlayServer {
             if let Some(object) = runner.raids(member) {
                 role.does = Does::Raids(object);
             }
+            if let Some(whom) = runner.menaces(member) {
+                role.does = Does::Menaces(whom);
+            }
         }
         player.jobs.on = Some(OnMission {
             index,
@@ -1744,8 +1758,9 @@ impl PlayServer {
     /// to whom they have to do with.
     fn move_cast(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let looked_at = self.looked_at();
-        let raided = self.raided();
+        let (raided, menaced) = (self.raided(), self.menaced());
         let sent_m_s = self.missions.rules.sent_walks_m_s;
+        let after_m_s = self.missions.rules.menaces_walk_m_s;
         for person in &mut self.town.people {
             if !person.stays_in_part() || person.composure.is_down() || person.composure.is_held() {
                 continue;
@@ -1773,6 +1788,17 @@ impl PlayServer {
                 if let Some(to) = to.and_then(|it| it.stand_from(person.place)) {
                     let pace = (sent_m_s / person.walker.speed_m_s.max(0.1)).max(1.0);
                     person.go_toward(to, dt * pace, &self.ground, context.world);
+                }
+                continue;
+            }
+            if matches!(role.does, Does::Menaces(_)) {
+                person.poses = Pose::Stands;
+                let to = menaced.get(&person.id);
+                if let Some((to, near_m)) = to
+                    && apart(person.place, *to).0 > *near_m
+                {
+                    let pace = (after_m_s / person.walker.speed_m_s.max(0.1)).max(0.1);
+                    person.go_toward(*to, dt * pace, &self.ground, context.world);
                 }
                 continue;
             }
@@ -2045,6 +2071,15 @@ impl PlayServer {
                     .collect();
                 let raids = |role: &Role| matches!(role.does, Does::Raids(_));
                 offer.watch.raids = offer.cast.iter().map(raids).collect();
+                let after = |role: &Role| match role.does {
+                    Does::Menaces(whom) => Some(whom),
+                    _ => None,
+                };
+                offer.watch.menaces = offer.cast.iter().map(after).collect();
+                let cast = 0..offer.cast.len();
+                offer.watch.hearts = runner.map_or_else(Vec::new, |runner| {
+                    cast.map(|member| runner.heart(member)).collect()
+                });
                 offer.watch.tasks_done = runner.map_or(0, |runner| {
                     runner
                         .tasks()
@@ -2312,8 +2347,8 @@ fn kept_role(role: &Role) -> KeptMember {
         Does::Goes(places) => (places.iter())
             .map(|(north, east)| (north.to_radians(), east.to_radians()))
             .collect(),
-        // Who is after an object is kept with the steps of the mission.
-        Does::Stands | Does::Follows | Does::Raids(_) => Vec::new(),
+        // Who is after something or somebody is kept with the steps of the mission.
+        Does::Stands | Does::Follows | Does::Raids(_) | Does::Menaces(_) => Vec::new(),
     };
     KeptMember {
         place,

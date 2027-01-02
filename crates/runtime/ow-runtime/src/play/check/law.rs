@@ -18,7 +18,7 @@ const CHASE_SECONDS: f64 = 60.0;
 /// How near someone the player presses the push control, in metres.
 const PUSH_FROM_M: f64 = 1.2;
 /// The most pushes the check makes before an officer must be coming.
-const MOST_PUSHES: u32 = 6;
+pub(super) const MOST_PUSHES: u32 = 6;
 /// How long the officer is given to arrive, in seconds.
 const ARRIVE_SECONDS: f64 = 90.0;
 

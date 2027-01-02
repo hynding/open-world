@@ -640,10 +640,12 @@ pub(crate) fn from_outline_m(corners: &[Plan], at: Plan) -> f64 {
 /// known at its corners.
 pub(crate) fn ground_at_m(building: &Building, stored: &[Plan], at: Plan) -> f64 {
     let (mut sum, mut weights) = (0.0, 0.0);
-    for (corner, ground_m) in stored.iter().zip(&building.ground_m) {
+    for (index, (corner, ground_m)) in stored.iter().zip(&building.ground_m).enumerate() {
         let far = hypot(corner.0 - at.0, corner.1 - at.1).max(0.1);
         let weight = 1.0 / (far * far);
-        sum += f64::from(*ground_m) * weight;
+        let stilts = building.stilts.as_ref();
+        let under_m = stilts.and_then(|stilts| stilts.under_m.get(index).copied());
+        sum += f64::from(*ground_m - under_m.unwrap_or(0.0)) * weight;
         weights += weight;
     }
     if weights > 0.0 { sum / weights } else { 0.0 }
@@ -1038,6 +1040,8 @@ pub(crate) mod tests {
             purpose: Purpose::Other,
             style: crate::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         });
         tile
     }

@@ -7,6 +7,8 @@ use ow_port_render::MeshData;
 
 const RUBBER: [f32; 4] = [0.03, 0.03, 0.03, 1.0];
 const WHITE: [f32; 4] = [0.85, 0.85, 0.85, 1.0];
+/// The dark stripes of tape.
+const TAPE_DARK: [f32; 4] = [0.02, 0.02, 0.02, 1.0];
 const METAL: [f32; 4] = [0.4, 0.4, 0.42, 1.0];
 const AMBER: [f32; 4] = [1.0, 0.62, 0.05, 1.0];
 /// How many sides a cone has.
@@ -52,6 +54,33 @@ pub(crate) fn push_cone(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32
         }
         let top = Vec3::new(0.0, floor + size.y, 0.0);
         push_face(mesh, [at(side, 1.0), at(next, 1.0), top, top], RUBBER);
+    }
+}
+
+/// Two posts on feet with striped tape between them, along X.
+pub(crate) fn push_tape(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    /// How many stripes the tape has, how wide it is and how far it sags, in metres.
+    const PIECES: u8 = 12;
+    const WIDE_M: f32 = 0.09;
+    const SAGS_M: f32 = 0.07;
+    let half_m = size.x * 0.5;
+    for side in [-1.0, 1.0] {
+        let post = Vec3::new(side * half_m, floor + size.y * 0.5, 0.0);
+        push_box(mesh, post, Vec3::new(0.035, size.y, 0.035), METAL);
+        let foot = Vec3::new(side * half_m, floor + 0.02, 0.0);
+        push_box(mesh, foot, Vec3::new(size.z, 0.04, size.z), METAL);
+    }
+    let long = size.x / f32::from(PIECES);
+    for piece in 0..PIECES {
+        let at = (f32::from(piece) + 0.5) / f32::from(PIECES) * 2.0 - 1.0;
+        let high = floor + size.y - WIDE_M - SAGS_M * (1.0 - at * at);
+        let paint = if piece % 2 == 0 { color } else { TAPE_DARK };
+        push_box(
+            mesh,
+            Vec3::new(at * half_m, high, 0.0),
+            Vec3::new(long, WIDE_M, 0.006),
+            paint,
+        );
     }
 }
 
