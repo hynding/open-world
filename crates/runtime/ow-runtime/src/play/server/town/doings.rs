@@ -254,7 +254,8 @@ impl PlayServer {
         }
         self.town
             .look_after_parties(&busy, &self.ground, context.world);
-        self.town.find_room_beside(&self.ground);
+        self.town
+            .find_room_beside(&self.ground, self.damage.large());
         self.meet_players(&busy, context.clock.simulated_seconds());
         self.hear_guides(context.clock.simulated_seconds(), context);
         self.town.note_doings();

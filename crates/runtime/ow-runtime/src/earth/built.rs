@@ -10,6 +10,7 @@ use crate::earth::falling::Falling;
 use crate::earth::flames::{Burns, Fire};
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::holidays::{Facade, Trunk};
+use crate::earth::seek::PlaceSort;
 use crate::earth::small::Host;
 use crate::earth::split_mesh::{
     Cutting, Packing, ReadyPiece, ReadySurfaces, in_pieces, in_pieces_about, rough_m,
@@ -112,6 +113,8 @@ const WINDOW_CD_M2: [f32; 3] = [11.0, 11.0, 11.0];
 /// How much of its own colour a lit billboard shows, whatever the light: red, green, blue and
 /// how opaque it is.
 const LIT_BOARD: [f32; 4] = [0.6, 0.58, 0.52, 1.0];
+/// How much nearer the eye the light of a sign is taken to be than it is.
+const SIGN_DEPTH_BIAS_FRACTION: f32 = 0.001;
 /// How brightly a street lamp's glass shines, in candela per square metre,
 /// as red, green and blue: a warm white.
 const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
@@ -179,6 +182,8 @@ enum Part {
     Posts,
     /// The benches, bins and so on nearest the eye, drawn with all there is to them.
     Models,
+    /// What of those gives light after dark: the letters of signs, the glass of lanterns.
+    Signs,
     /// The pictures on billboards, lit.
     Boards,
     /// The lamps of the street lights, lit.
@@ -190,7 +195,7 @@ enum Part {
 impl Part {
     /// Whether it is only there to be seen while the street lights are on.
     fn needs_power(self) -> bool {
-        matches!(self, Part::Boards | Part::Lamps | Part::Pools)
+        matches!(self, Part::Signs | Part::Boards | Part::Lamps | Part::Pools)
     }
 }
 
@@ -325,6 +330,8 @@ pub(crate) struct DrawnBuilt {
     /// What is left of the buildings that have come down.
     ruins: Ruins,
     labels: Vec<Label>,
+    /// Where its streets cross, for what stops are called.
+    crossroads: Vec<ow_built::Crossroads>,
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
     roads: Arc<Vec<Road>>,
@@ -407,6 +414,7 @@ pub(crate) struct BuiltContent {
     pools: Option<MaterialHandle>,
     shade: Option<MaterialHandle>,
     boards: Option<MaterialHandle>,
+    signs: Option<MaterialHandle>,
     /// Whether the street lights are on, but for the quarters that have no power.
     lit: bool,
     dark: BTreeSet<Quarter>,
@@ -790,14 +798,16 @@ fn lights_of(
     (lights, fittings): (&[StreetLight], &[Fitting]),
     (down, out): (&[u32], &[u32]),
     modelled: &[u32],
-) -> [(Part, BuiltMesh); 4] {
+) -> [(Part, BuiltMesh); 5] {
     let mut meshes = lamps_of(id, lights, (down, out));
     add_boxes(&mut meshes.posts, fittings, down, modelled);
     let mut models = BuiltMesh::new(&BuiltTile::empty(id));
-    add_models(&mut models, fittings, down, modelled);
+    let mut signs = BuiltMesh::new(&BuiltTile::empty(id));
+    add_models((&mut models, &mut signs), fittings, down, modelled);
     [
         (Part::Posts, meshes.posts),
         (Part::Models, models),
+        (Part::Signs, signs),
         (Part::Lamps, meshes.lamps),
         (Part::Pools, meshes.pools),
     ]
@@ -824,11 +834,16 @@ fn add_boxes(posts: &mut BuiltMesh, fittings: &[Fitting], down: &[u32], modelled
     });
 }
 
-/// Adds what is among them, with all there is to it.
-fn add_models(models: &mut BuiltMesh, fittings: &[Fitting], down: &[u32], modelled: &[u32]) {
-    add_fitting_models(models, fittings, &|number| {
-        !down.contains(&number) && modelled.binary_search(&number).is_ok()
-    });
+/// Adds what is among them, with all there is to it, and what of it gives light after dark.
+fn add_models(
+    (models, signs): (&mut BuiltMesh, &mut BuiltMesh),
+    fittings: &[Fitting],
+    down: &[u32],
+    modelled: &[u32],
+) {
+    let seen = |number: u32| !down.contains(&number) && modelled.binary_search(&number).is_ok();
+    add_fitting_models(models, fittings, &seen);
+    add_fitting_lights(signs, fittings, &seen);
 }
 
 /// The buildings of a tile that have holes in them or a door open, in the order of their places in
@@ -1484,6 +1499,14 @@ impl BuiltContent {
                     ..MaterialDesc::default()
                 },
             ),
+            Part::Signs => (
+                &mut self.signs,
+                MaterialDesc {
+                    unlit: true,
+                    depth_bias_fraction: SIGN_DEPTH_BIAS_FRACTION,
+                    ..MaterialDesc::default()
+                },
+            ),
             Part::Lamps => (
                 &mut self.lamps,
                 MaterialDesc {
@@ -1962,6 +1985,7 @@ impl DrawnBuilt {
                 down,
                 posts,
                 models: BuiltMesh::new(&BuiltTile::empty(id)),
+                signs: BuiltMesh::new(&BuiltTile::empty(id)),
             };
             making.add(things, packer)
         })
@@ -1979,6 +2003,7 @@ struct MakingModels {
     down: Vec<u32>,
     posts: BuiltMesh,
     models: BuiltMesh,
+    signs: BuiltMesh,
 }
 
 impl MakingModels {
@@ -1989,14 +2014,19 @@ impl MakingModels {
                 return self.pack(packer);
             }
             let rest = things.split_off(things.len().min(MODELS_AT_A_TIME));
-            add_models(&mut self.models, &things, &self.down, &self.modelled);
+            let meshes = (&mut self.models, &mut self.signs);
+            add_models(meshes, &things, &self.down, &self.modelled);
             self.add(rest, packer)
         })
     }
 
     fn pack(self, packer: MeshPacker) -> Step<MadeModels> {
-        let cut = [(Part::Posts, self.posts), (Part::Models, self.models)]
-            .map(|(part, mesh)| (part, Cutting::of(mesh, Vec::new())));
+        let cut = [
+            (Part::Posts, self.posts),
+            (Part::Models, self.models),
+            (Part::Signs, self.signs),
+        ]
+        .map(|(part, mesh)| (part, Cutting::of(mesh, Vec::new())));
         let (modelled, down) = (self.modelled, self.down);
         Packing::of(packer, self.id.level).ready_all(cut.into(), |ready| {
             Step::Done(MadeModels {
@@ -2622,9 +2652,14 @@ fn signs_of(tile: &BuiltTile) -> Vec<ShopSign> {
                 Stage::OpeningSoon => format!("{}, opening soon", name_of(place)?),
                 _ => name_of(place)?,
             };
+            let sort = match place.hall() {
+                Some(hall) => Some(PlaceSort::of_hall(hall)),
+                None => ShopKind::from_index(place.kind).map(PlaceSort::of_shop),
+            };
             let door = door_of(tile, place)?;
             Some(ShopSign {
                 name,
+                sort,
                 at: Geodetic::from_degrees(
                     door.point.latitude_deg,
                     door.point.longitude_deg,
@@ -2970,6 +3005,7 @@ fn made_of(making: Making) -> MadeBuilt {
             lights_down,
             lamps_out,
             labels: tile.labels,
+            crossroads: tile.crossroads,
             roads_extent: extent_of(tile.roads.iter().flat_map(points_of)),
             potholes,
             road_extents: (tile.roads.iter())
@@ -4441,6 +4477,26 @@ impl BuiltLayer {
         near
     }
 
+    /// Where the streets of the tiles being drawn cross.
+    pub fn crossroads(&self) -> impl Iterator<Item = &ow_built::Crossroads> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.crossroads.iter())
+    }
+
+    /// Where buses stop in the tiles being drawn, at height 0.
+    pub fn bus_stops(&self) -> impl Iterator<Item = Geodetic> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.standing.iter())
+            .filter(|thing| thing.kind == ow_built::FittingKind::BusStop)
+            .map(|thing| {
+                Geodetic::from_degrees(thing.point.latitude_deg, thing.point.longitude_deg, 0.0)
+            })
+    }
+
     /// The roads of the tiles being drawn, for a map.
     pub fn roads(&self) -> impl Iterator<Item = &Road> {
         self.tiles
@@ -5210,11 +5266,42 @@ mod tests {
         assert_eq!(count(&none, Part::Models), 0);
         assert_eq!(count(&none, Part::Posts), 2 * count(&some, Part::Posts));
         assert!(count(&some, Part::Models) > 1_000);
+        // A shelter has no lamp on it.
+        assert_eq!(count(&some, Part::Signs), 0);
         // One that has come down is not drawn at all.
         drawn.lights_down = vec![numbers[0]];
         let fallen =
             counted(drawn.models_look(id, numbers[..2].to_vec(), ReadyMesh::plain)().finish());
         assert_eq!(count(&fallen, Part::Models) * 2, count(&some, Part::Models));
+    }
+
+    #[test]
+    fn a_sign_is_lit_only_while_it_has_power_and_stands() {
+        use ow_built::OutdoorKind;
+        let mut tile = tile_with_trees();
+        let point = tile.trees[0].point;
+        tile.trees.clear();
+        tile.standing = vec![ow_built::Standing {
+            kind: FittingKind::Outdoor(OutdoorKind::MotelSign),
+            point,
+            base_m: 12.0,
+            heading_rad: Some(0.4),
+        }];
+        let (id, mut ports) = (tile.id, ClientPorts::null());
+        let (mut content, mut problems) = (BuiltContent::default(), ProblemLog::new("test"));
+        let Ok(built) = build(&mut content, &mut ports, id, &tile.encode(), &mut problems) else {
+            panic!("the tile is sound");
+        };
+        let fittings = built.drawn.fittings;
+        let number = fittings[0].number;
+        let lit = |down: &[u32]| {
+            let parts = lights_of(id, (&[], &fittings), (down, &[]), &[number]);
+            let signs = parts.into_iter().find(|(part, _)| *part == Part::Signs);
+            signs.map_or(0, |(_, mesh)| mesh.triangle_count())
+        };
+        assert!(lit(&[]) > 50);
+        assert_eq!(lit(&[number]), 0);
+        assert!(Part::Signs.needs_power() && !Part::Models.needs_power());
     }
 
     #[test]

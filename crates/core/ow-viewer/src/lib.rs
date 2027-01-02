@@ -16,7 +16,7 @@ mod style;
 
 pub use atlas::{
     ATLAS_FORMAT_VERSION, Atlas, AtlasArea, AtlasError, AtlasPlace, Border, BorderKind, Found,
-    PlaceKind, names_reach_m,
+    PlaceKind, folded, names_reach_m,
 };
 pub use flight::Flight;
 pub use navigate::{PIVOT_LOWEST_RAD, dragged, orbited, zoomed};

@@ -785,8 +785,33 @@ impl Scenario {
         exits
     }
 
+    /// Whether a way on only spares somebody steps who has done what they ask already, such as
+    /// one who sits in a boat before they were told to get in: doing each of them leads to the
+    /// same place.
+    fn is_shortcut(&self, step: usize, leaves: Leaves, next: Next, does: &[&Effect]) -> bool {
+        if !matches!(leaves, Leaves::Way(_)) || !does.is_empty() {
+            return false;
+        }
+        let mut at = step;
+        // More steps than there are would be a round.
+        for _ in 0..self.steps.len() {
+            let Some(one) = self.steps.get(at).filter(|one| one.talk.is_none()) else {
+                return false;
+            };
+            let on = one.next.unwrap_or(self.after(at));
+            if on == next {
+                return true;
+            }
+            let Next::Step(to) = on else {
+                return false;
+            };
+            at = to;
+        }
+        false
+    }
+
     /// The shortest way through the mission to each of its endings that can be
-    /// reached: which steps it goes through and how it leaves each. Money is
+    /// reached, without shortcuts past steps that could be done as well: which steps it goes through and how it leaves each. Money is
     /// taken to be there. Of things the mission is to have given the player
     /// what it takes, unless the ending cannot be come to in that way.
     pub fn routes(&self) -> BTreeMap<usize, Vec<(usize, Leaves)>> {
@@ -869,6 +894,9 @@ impl Scenario {
                 let mut route = route.clone();
                 route.push((index, leaves));
                 walked.exits.insert((index, leaves));
+                if self.is_shortcut(index, leaves, next, &effects) {
+                    continue;
+                }
                 match next {
                     Next::End(ending) => {
                         let ends = self.plot.endings.get(ending);

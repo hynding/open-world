@@ -8,6 +8,7 @@ use super::strike::resource;
 use super::traversal::{drawn_as, walk_to};
 use super::{Coast, Session, expect};
 use crate::play::{Yard, YardKind, YardWatch};
+use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
 
@@ -18,6 +19,9 @@ const YARDS: [(YardKind, f64, f64, f64); 3] = [
     (YardKind::DirtBikes, -14.0, 20.0, 0.0),
     (YardKind::Kayaks, 50.0, -84.0, std::f64::consts::PI),
 ];
+/// How far under the ground they are said to be, in metres, as where a hill is that whoever
+/// wrote them down did not think of.
+const TOO_LOW_M: f64 = 400.0;
 /// How many wait in each.
 const COUNT: u32 = 2;
 
@@ -60,7 +64,13 @@ pub fn check_yards(physics: Box<dyn PhysicsPort>) -> Result<YardReport, String> 
     let yards = YARDS.map(|(kind, east_m, north_m, heading_rad)| Yard {
         name: "A yard".to_owned(),
         kind,
-        place: coast.place(east_m, north_m),
+        place: {
+            let at = coast.place(east_m, north_m);
+            Geodetic {
+                height_m: at.height_m - TOO_LOW_M,
+                ..at
+            }
+        },
         heading_rad,
         count: COUNT,
     });

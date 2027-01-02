@@ -36,6 +36,7 @@ mod bells;
 mod bench;
 mod berths;
 mod blast;
+mod boat_tow;
 mod boots;
 mod breach;
 mod bridges;
@@ -116,6 +117,7 @@ mod script;
 mod shows;
 mod stage;
 mod stands;
+mod street_race;
 mod struck;
 mod stuck;
 mod stunts;
@@ -138,6 +140,7 @@ pub(in crate::play) use town::mail_on_foot;
 mod atop;
 mod charging;
 mod horses;
+mod on_the_ground;
 mod open_ground;
 mod pads;
 mod parts;
@@ -155,6 +158,7 @@ mod trams;
 mod turns;
 mod watching;
 pub(crate) use stage::is_marker;
+pub(crate) use streets::{AskStreets, Streets};
 pub(crate) use traffic::{road_marks, round_of_tile};
 mod carpentry;
 mod detector;
@@ -171,6 +175,7 @@ mod sandcastle;
 mod set_down;
 mod sport;
 mod stations;
+mod streets;
 mod telescopes;
 mod trail;
 mod underfoot;
@@ -284,6 +289,7 @@ pub use slide::{SlideWatch, Slip};
 pub use sling::SlingWatch;
 pub use snakes::SnakeWatch;
 pub use sport::SportWatch;
+pub use street_race::{StreetCourse, StreetRaceWatch};
 pub use supply::{FailSupply, SupplyWatch};
 pub use surf::SurfWatch;
 pub use surge::{Flood, SurgeWatch, TsunamiWave};
@@ -294,6 +300,7 @@ pub use thicket::ThicketWatch;
 pub(crate) use town::BUILDER_COLORS;
 pub use town::CampWatch;
 pub(crate) use town::STREET_COLORS;
+pub use town::calming::CalmWatch;
 pub use town::{
     AskingWatch, BayWatch, CompanyWatch, ConflictWatch, CrossingWatch, DailyWatch, DeliveryWatch,
     FareWatch, FixtureWatch, FlatsWatch, GoodsWatch, GroupWatch, HallWatch, HouseWatch, LawWatch,
@@ -579,6 +586,8 @@ pub struct PlayConfig {
     pub lifeguard_posts: Vec<Refuge>,
     /// The bus lines there are. Without any, buses go where there are stops.
     pub bus_lines: Vec<ow_traffic::BusLine>,
+    /// The streets that are closed some mornings for a large race.
+    pub street_courses: Vec<StreetCourse>,
     /// What the stops of the trams are called, and where they are.
     pub tram_stations: Vec<(String, Geodetic)>,
     /// What the stations of the trains are called, and where they are.
@@ -648,6 +657,7 @@ impl PlayConfig {
             halls: Vec::new(),
             lifeguard_posts: Vec::new(),
             bus_lines: Vec::new(),
+            street_courses: Vec::new(),
             tram_stations: Vec::new(),
             train_stations: Vec::new(),
             stations: RescueStations::default(),
@@ -1583,6 +1593,8 @@ pub struct PlayServer {
     pads: pads::Pads,
     car_park_arms: car_park_arms::Arms,
     fun_runs: fun_run::FunRuns,
+    street_race: street_race::StreetRaces,
+    calming: town::calming::Calming,
     gala: gala::Gala,
     ladders: ladders::Ladders,
     lift_rules: ow_assembly::LiftRules,
@@ -1606,6 +1618,8 @@ pub struct PlayServer {
     buckets: bucket::Buckets,
     /// What hangs on lines under helicopters.
     slings: sling::Slings,
+    /// The boats that are towed behind others.
+    boat_tows: Vec<boat_tow::BoatTow>,
     machines: machines::Machines,
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
@@ -1984,6 +1998,8 @@ impl PlayServer {
         let mut beach_rules = ow_agents::BeachRules::default();
         let mut find_rules = ow_agents::FindRules::default();
         let mut march_rules = ow_agents::MarchRules::default();
+        let mut calm_rules = ow_agents::CalmRules::default();
+        let mut street_race_rules = ow_agents::StreetRaceRules::default();
         let mut surprise_rules = surprises::Rules::default();
         let mut whirl_rules = whirls::WhirlRules::default();
         let mut spout_rules = ow_weather::SpoutRules::default();
@@ -2079,6 +2095,8 @@ impl PlayServer {
         let mut basketball_rules = ow_games::BasketballRules::default();
         let mut soccer_rules = ow_games::SoccerRules::default();
         let mut baseball_rules = ow_games::BaseballRules::default();
+        let mut football_rules = ow_games::FootballRules::default();
+        let mut catch_rules = ow_games::CatchRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut bell_rules = ow_assembly::BellRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
@@ -2144,6 +2162,8 @@ impl PlayServer {
             .and_then(|()| beach_rules.apply(&rules))
             .and_then(|()| find_rules.apply(&rules))
             .and_then(|()| march_rules.apply(&rules))
+            .and_then(|()| street_race_rules.apply(&rules))
+            .and_then(|()| calm_rules.apply(&rules))
             .and_then(|()| surprise_rules.hiker.apply(&rules))
             .and_then(|()| surprise_rules.bees.apply(&rules))
             .and_then(|()| surprise_rules.landing.apply(&rules))
@@ -2247,6 +2267,8 @@ impl PlayServer {
             .and_then(|()| basketball_rules.apply(&rules))
             .and_then(|()| soccer_rules.apply(&rules))
             .and_then(|()| baseball_rules.apply(&rules))
+            .and_then(|()| football_rules.apply(&rules))
+            .and_then(|()| catch_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| bell_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
@@ -2271,6 +2293,7 @@ impl PlayServer {
             .map(|error| error.to_string());
         let laws = laws::Laws::new(made, config.arcade, of_mods, config.rules.clone());
         let here = made.in_world();
+        let tide_parts = config.climate.tide;
         let weather_model =
             WeatherModel::new(config.climate.clone(), config.weather_seed, weather_rules);
         let config_at_start = config.clone();
@@ -2284,10 +2307,13 @@ impl PlayServer {
         let sports = sport::Sports::new(
             tennis_rules,
             (basketball_rules, soccer_rules, baseball_rules),
+            (football_rules, catch_rules),
             volley_rules,
             config.weather_seed,
         );
         let laps = laps::Laps::new(lap_rules, config.weather_seed);
+        let street_race =
+            street_race::StreetRaces::new(street_race_rules, config.street_courses.clone());
         let occasions = occasions::Occasions::new(
             (holiday_rules, beach_rules, find_rules, march_rules),
             config.weather_seed,
@@ -2364,6 +2390,7 @@ impl PlayServer {
             hydrants: hydrants::Hydrants::new(hydrant_rules),
             buckets: bucket::Buckets::new(bucket_rules),
             slings: sling::Slings::new(sling_rules),
+            boat_tows: Vec::new(),
             machines: machines::Machines::default(),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
@@ -2415,6 +2442,8 @@ impl PlayServer {
             pads: pads::Pads::default(),
             car_park_arms: car_park_arms::Arms::new(arm_rules),
             fun_runs: fun_run::FunRuns::default(),
+            street_race,
+            calming: town::calming::Calming::new(calm_rules),
             gala: gala::Gala::new(gala_rules),
             ladders: ladders::Ladders::default(),
             lift_rules,
@@ -2479,7 +2508,14 @@ impl PlayServer {
             eclipse: None,
             runs: grunion::Runs::new(grunion_rules),
             shows: show_rules,
-            swell: swell::Swell::new(sea_rules, glow_rules, tide_rules),
+            swell: swell::Swell::new(
+                sea_rules,
+                glow_rules,
+                ow_ocean::Tide {
+                    rules: tide_rules,
+                    parts: tide_parts,
+                },
+            ),
             rest_rules,
             refresh_rules,
             crowd_rules,
@@ -2661,7 +2697,7 @@ impl PlayServer {
             self.warning_rules.rule_set(),
             self.air_rules.rule_set(),
             self.swell.rules.rule_set(),
-            self.swell.tide.rule_set(),
+            self.swell.tide.rules.rule_set(),
             self.runs.rules.rule_set(),
             self.view_rules.rule_set(),
             self.lobby_rules.rule_set(),
@@ -4047,6 +4083,9 @@ impl PlayServer {
             .players
             .get(&peer)
             .is_some_and(|player| player.panel != Panel::Closed);
+        if !in_a_car && !panel_open && self.use_calm(peer, context) {
+            return;
+        }
         if !in_a_car && !panel_open && self.use_lift(peer) {
             return;
         }
@@ -4058,7 +4097,12 @@ impl PlayServer {
         if !in_a_car && !panel_open && self.use_film_set(peer, seconds) {
             return;
         }
-        if !in_a_car && !panel_open && (self.use_race(peer, seconds) || self.use_cup(peer)) {
+        if !in_a_car
+            && !panel_open
+            && (self.use_race(peer, seconds)
+                || self.use_street_race(peer, seconds)
+                || self.use_cup(peer))
+        {
             return;
         }
         if self.use_bus(peer, context) {
@@ -4193,6 +4237,9 @@ impl PlayServer {
             .get(&peer)
             .is_some_and(|it| self.is_at_booth(it));
         if !in_a_car && !panel_open && at_booth && self.use_pier(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && !panel_open && self.use_officer(peer, context) {
             return;
         }
         // A car within reach comes before a passer-by, as the prompt
@@ -4611,6 +4658,9 @@ impl PlayServer {
         if let Some(prompt) = self.friend_line_prompt(peer, player, physics) {
             return prompt;
         }
+        if let Some(prompt) = self.calm_prompt(peer, player, seconds) {
+            return prompt;
+        }
         if let Some(prompt) = self.far_prompt(peer, player) {
             return prompt;
         }
@@ -4625,7 +4675,8 @@ impl PlayServer {
         if let Some(prompt) = self.film_prompt(player, seconds) {
             return prompt;
         }
-        let race = self.race_prompt(player, seconds);
+        let race = (self.race_prompt(player, seconds))
+            .or_else(|| self.street_race_prompt(peer, player, seconds));
         if let Some(prompt) = race.or_else(|| self.cup_prompt(player)) {
             return prompt;
         }
@@ -4638,6 +4689,10 @@ impl PlayServer {
             .or_else(|| self.treat_prompt(player));
         if let Some(prompt) = aid.filter(|_| plays.is_none()) {
             return prompt;
+        }
+        // The use key leaves a game before it takes a bicycle that lies beside the field.
+        if plays.is_some() && player.riding.is_none() {
+            return plays.unwrap_or_default();
         }
         if let Some(prompt) = self.along_prompt(peer, player) {
             return prompt;
@@ -4713,6 +4768,7 @@ impl PlayServer {
                     let at_booth = player.panel == Panel::Closed && self.is_at_booth(player);
                     at_booth.then(|| self.pier_prompt(player, hour)).flatten()
                 })
+                .or_else(|| self.officer_prompt(peer, player))
                 .or_else(|| self.town_prompt(peer, player, (hour, seconds)))
                 .or_else(|| self.pet_prompt(player, peer))
                 .or_else(|| self.court_prompt(player))
@@ -4829,6 +4885,7 @@ impl PlayServer {
                 player.place = unit.place;
                 player.world_known = true;
                 speed = f64::from(unit.car.speed_m_s.abs());
+                player.character.exert(dt, false, &self.character_rules);
             } else if player.is_carried() {
                 // Carried by the wheel or the bus already.
                 player.world_known = true;
@@ -5397,9 +5454,13 @@ impl PlayServer {
                     // The marks of a throw that is being timed are not hidden by it.
                     let is_timing = self.times_a_throw(player) || self.times_a_swing(*peer);
                     match &player.said {
-                        // Who can step in between two who shout is told so all the while.
+                        // Who can step in between two who shout, or talk down whoever comes at
+                        // them, is told so all the while.
                         Some((said, until))
-                            if seconds < *until && !is_timing && prompt == town::QUARREL_PROMPT =>
+                            if seconds < *until
+                                && !is_timing
+                                && (prompt == town::QUARREL_PROMPT
+                                    || town::calming::is_talking_down(&prompt)) =>
                         {
                             format!("{said} {prompt}")
                         }
@@ -5802,6 +5863,7 @@ impl ServerModule for PlayServer {
             self.step_adrift(dt, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
+            self.lay_places_on_the_ground(context);
             self.step_horses(context);
             self.step_yards(context);
             self.step_car_park_arms(dt, context);
@@ -5810,6 +5872,8 @@ impl ServerModule for PlayServer {
             self.step_washing(dt, context);
             self.step_skateboards(context);
             self.ram_piles(dt, context);
+            self.step_boat_tows(dt, context);
+            self.tell_streets(context);
             self.step_crafts(&inputs, dt, context);
             self.step_special(&inputs, dt, context);
             self.step_along(&inputs, context);
@@ -5841,6 +5905,9 @@ impl ServerModule for PlayServer {
             self.step_extras(dt, context);
             self.step_races(dt, context);
             self.step_fun_runs(dt, context);
+            self.step_street_race(dt, context);
+            let now_s = context.clock.simulated_seconds();
+            self.step_calming(dt, now_s, context.world);
             self.step_gala(dt, context);
         });
         context.timed("play.walk", |context| {

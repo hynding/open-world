@@ -18,7 +18,7 @@ use crate::trim::from_origin_m;
 use crate::verge::stands_beside_m;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, SeededRng, Vec3, hypot};
-use ow_props::{Prop, Solid};
+use ow_props::{Bulk, Prop, Solid};
 use std::f64::consts::PI;
 
 /// The number of the first thing in a tile, more than there are street
@@ -60,6 +60,21 @@ pub const FLAGPOLE_M: f64 = 9.0;
 
 /// How far from the middle of a picnic table the middle of a seat of it is, in metres.
 pub const TABLE_SEAT_OUT_M: f64 = 0.68;
+
+/// What is at least so long or wide, in metres, and weighs at least so much, in kilograms, is as
+/// solid as it looks; anything else is a post.
+const BULKY_M: f64 = 0.7;
+const BULKY_KG: f64 = 16.0;
+/// What is lower than this lies flat on the ground, in metres.
+const FLAT_M: f64 = 0.09;
+/// The part of a thing that has to give way for it to come off its fixings, as a share of what it
+/// weighs, and the most of it, in kilograms: a bus shelter is mostly roof and glass on thin posts.
+const FOOT_SHARE: f64 = 0.4;
+const FOOT_MOST_KG: f64 = 70.0;
+/// What is over this weight, in kilograms, stands by its weight too, and so much of that must
+/// give way: a car goes through a hut of 900 kg from about 18 m/s and not through a tank.
+const HEAVY_KG: f64 = 500.0;
+const HEAVY_SHARE: f64 = 0.2;
 
 /// The kinds of thing that stand along a street.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -345,6 +360,38 @@ impl FittingKind {
             | Self::Helipad
             | Self::FlagPole => return None,
         })
+    }
+
+    /// Whether it is large and heavy enough to be as solid as it looks. What is not is a round
+    /// post to whoever comes up against it, or lies flat.
+    pub fn is_large(self) -> bool {
+        let (long_m, wide_m, _) = self.size_m();
+        // Cars go in between the legs of a wash, which are known to the centimetre.
+        !self.lies_flat()
+            && self != Self::Outdoor(OutdoorKind::CarWashArch)
+            && long_m.max(wide_m) >= BULKY_M
+            && self.mass_kg() >= BULKY_KG
+    }
+
+    /// The boxes that are solid of it if it is large, each from the middle of its foot with its
+    /// front towards -Z. Empty for what is all leaves. The first time anybody asks about a model
+    /// it takes some milliseconds to work out.
+    pub fn bulks(self) -> &'static [Bulk] {
+        let model = self.model().filter(|_| self.is_large());
+        model.map_or(&[], Prop::bulks)
+    }
+
+    /// Whether it is so low that feet and wheels go over it, like a star in the pavement.
+    pub fn lies_flat(self) -> bool {
+        let (_, _, high_m) = self.size_m();
+        high_m > 0.0 && high_m < FLAT_M
+    }
+
+    /// The weight of what must give way for it to come down, in kilograms: it stands on bolts
+    /// or thin legs, and the heavier it is the more of it must be broken.
+    pub fn breaking_kg(self) -> f64 {
+        let kg = self.mass_kg();
+        (kg * FOOT_SHARE).min(FOOT_MOST_KG) + (kg - HEAVY_KG).max(0.0) * HEAVY_SHARE
     }
 
     /// How the one with this number in its tile looks from near by, if it has a model: that and
@@ -1282,6 +1329,54 @@ pub fn add_fitting_models(mesh: &mut BuiltMesh, fittings: &[Fitting], seen: &dyn
     }
 }
 
+/// How far before the glass its light is laid, in metres.
+const LIT_BEFORE_M: f32 = 0.006;
+
+/// Adds what gives light after dark of those `fittings` that are to be `seen` from near by: the
+/// letters of a sign, the glass of a lantern, a flame. It lies just before the same faces of
+/// their models. What has no lamp on it is not added.
+pub fn add_fitting_lights(mesh: &mut BuiltMesh, fittings: &[Fitting], seen: &dyn Fn(u32) -> bool) {
+    let mut made: Vec<((Prop, [u8; 3]), Solid)> = Vec::new();
+    for fitting in fittings.iter().filter(|fitting| seen(fitting.number)) {
+        let Some(look) = (fitting.kind.look(fitting.number)).filter(|look| look.0.has_lamp())
+        else {
+            continue;
+        };
+        if !made.iter().any(|(other, _)| *other == look) {
+            made.push((look, lit_faces(look.0, linear(look.1, 1.0))));
+        }
+        if let Some((_, model)) = made.iter().find(|(other, _)| *other == look) {
+            add_model(mesh, fitting, model);
+        }
+    }
+}
+
+/// The faces of a model that give light, a little before where they are.
+fn lit_faces(prop: Prop, main: [f32; 4]) -> Solid {
+    let whole = prop.solid(main);
+    let mut lit = Solid::default();
+    // Where each corner went, for those that are wanted.
+    let mut kept: Vec<Option<u32>> = Vec::with_capacity(whole.positions.len());
+    let corners = whole.positions.iter().zip(&whole.normals);
+    for ((place, normal), color) in corners.zip(&whole.colors) {
+        let shines = prop.shines(*color, main);
+        kept.push(shines.then_some(lit.positions.len() as u32));
+        if shines {
+            let before = Vec3::from_array(*place) + Vec3::from_array(*normal) * LIT_BEFORE_M;
+            lit.positions.push(before.to_array());
+            lit.normals.push(*normal);
+            lit.colors.push(*color);
+        }
+    }
+    for corners in whole.indices.as_chunks::<3>().0 {
+        let [a, b, c] = corners.map(|corner| kept.get(corner as usize).copied().flatten());
+        if let (Some(a), Some(b), Some(c)) = (a, b, c) {
+            lit.indices.extend([a, b, c]);
+        }
+    }
+    lit
+}
+
 /// Adds the two chairs of a table of a cafe, each with its front to it.
 fn add_chairs(table: &mut Solid, color: [f32; 4]) {
     let chair = Prop::CafeChair.solid(color);
@@ -1442,6 +1537,61 @@ mod tests {
     use crate::lights::tests::street;
     use crate::tile::Standing;
     use ow_math::Vec3;
+
+    /// Whether a place is in one of the boxes that are solid of a thing.
+    fn is_solid_at(kind: OutdoorKind, at: Vec3) -> bool {
+        FittingKind::Outdoor(kind).bulks().iter().any(|bulk| {
+            let off = at - bulk.middle;
+            off.x.abs() < bulk.half.x && off.y.abs() < bulk.half.y && off.z.abs() < bulk.half.z
+        })
+    }
+
+    #[test]
+    fn large_things_are_solid_where_they_are_seen() {
+        let chest = Vec3::Y * 1.2;
+        assert!(is_solid_at(OutdoorKind::TowerOfContainers, chest));
+        assert!(!is_solid_at(
+            OutdoorKind::TowerOfContainers,
+            chest + Vec3::X * 1.5
+        ));
+        // Between the four legs of a hoist there is room, and under an arch.
+        assert!(!is_solid_at(OutdoorKind::BoatHoist, chest));
+        assert!(!is_solid_at(OutdoorKind::ArchSculpture, chest));
+        assert!(
+            !FittingKind::Outdoor(OutdoorKind::BoatHoist)
+                .bulks()
+                .is_empty()
+        );
+        assert!(
+            !FittingKind::Outdoor(OutdoorKind::ArchSculpture)
+                .bulks()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn slim_light_flat_and_leafy_things_are_not() {
+        let star = FittingKind::Outdoor(OutdoorKind::StarInThePavement);
+        assert!(star.lies_flat() && star.bulks().is_empty());
+        for kind in [
+            FittingKind::StopSign,
+            FittingKind::Meter,
+            FittingKind::Outdoor(OutdoorKind::BalloonArch),
+            FittingKind::Outdoor(OutdoorKind::IcePlant),
+            FittingKind::Outdoor(OutdoorKind::CarWashArch),
+        ] {
+            assert!(kind.bulks().is_empty(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn what_is_heavy_takes_more_to_bring_down() {
+        let kg = |kind: FittingKind| kind.breaking_kg();
+        assert!(kg(FittingKind::StopSign) < 10.0);
+        assert_eq!(kg(FittingKind::BusShelter), FOOT_MOST_KG);
+        let tower = kg(FittingKind::Outdoor(OutdoorKind::TowerOfContainers));
+        assert!(tower > 1_500.0, "{tower}");
+    }
 
     fn north_m(fitting: &Fitting) -> f64 {
         (fitting.point.latitude_deg - 34.0086) * 110_900.0
@@ -1706,6 +1856,39 @@ mod tests {
         assert_eq!(FittingKind::PicnicTable.parts(5).len(), 5);
         // The buttons of a machine stay on it.
         assert!(FittingKind::VendingMachine.parts(8).len() <= 2);
+    }
+
+    #[test]
+    fn the_letters_of_a_sign_give_light_and_lie_before_it() {
+        use crate::OutdoorKind;
+        let tile = main_road();
+        let add = |kind, seen: bool, add: fn(&mut BuiltMesh, &[Fitting], &dyn Fn(u32) -> bool)| {
+            let fitting = Fitting {
+                number: 7,
+                kind,
+                point: GeoPoint::new(-118.4986, 34.0086),
+                base_m: 10.0,
+                heading_rad: 0.0,
+            };
+            let mut mesh = BuiltMesh::new(&tile);
+            add(&mut mesh, &[fitting], &|_| seen);
+            mesh
+        };
+        let sign = FittingKind::Outdoor(OutdoorKind::MotelSign);
+        let (whole, lit) = (
+            add(sign, true, add_fitting_models),
+            add(sign, true, add_fitting_lights),
+        );
+        assert!(lit.triangle_count() > 50);
+        assert!(lit.triangle_count() * 2 < whole.triangle_count());
+        // Each corner is a few millimetres out from one of the sign's own.
+        for (place, normal) in lit.positions.iter().zip(&lit.normals) {
+            let under = Vec3::from_array(*place) - Vec3::from_array(*normal) * LIT_BEFORE_M;
+            let is_there = |it: &[f32; 3]| (Vec3::from_array(*it) - under).length() < 1e-3;
+            assert!(whole.positions.iter().any(is_there));
+        }
+        assert!(add(sign, false, add_fitting_lights).is_empty());
+        assert!(add(FittingKind::Bench, true, add_fitting_lights).is_empty());
     }
 
     #[test]

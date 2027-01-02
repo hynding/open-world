@@ -28,13 +28,15 @@ fn key_pressed(word: &str) -> Option<Key> {
     match word {
         "I" => Some(Key::I),
         "A" => Some(Key::A),
+        "N" => Some(Key::N),
         "T" => Some(Key::T),
         _ => super::digit_key(word),
     }
 }
 
 /// The letters a prompt says to press, as in "Press E to get out, Q to be there at once" and "C
-/// with E to sleep in the car".
+/// with E to sleep in the car". N is only one of them straight after "Press": it is also a
+/// point of the compass.
 pub(super) fn letters_in(prompt: &str) -> impl Iterator<Item = (&str, Key)> {
     let words = || prompt.split(' ');
     let before = std::iter::once("").chain(words());
@@ -45,9 +47,11 @@ pub(super) fn letters_in(prompt: &str) -> impl Iterator<Item = (&str, Key)> {
         .filter(|((before, _), after)| {
             matches!(*before, "Press" | "press") || matches!(*after, "to" | "with")
         })
-        .filter_map(|((_, word), _)| {
+        .filter_map(|((before, word), _)| {
             let letter = word.trim_end_matches([',', '.', ';', ':']);
-            Some((letter, key_named(letter)?))
+            let is_phone = letter == "N" && matches!(before, "Press" | "press");
+            let key = key_named(letter).or_else(|| is_phone.then_some(Key::N));
+            Some((letter, key?))
         })
         .filter(|(letter, _)| letter.len() == 1)
 }
@@ -180,6 +184,8 @@ mod tests {
             letters("Dip the bucket in water. Press F to wind it in"),
             ["F"]
         );
+        assert_eq!(letters("Ada is calling. Press N to answer."), ["N"]);
+        assert!(letters("The wind comes from N to NE").is_empty());
         assert!(letters("G Street is closed. Press Space, or 3 to wait").is_empty());
     }
 

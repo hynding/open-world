@@ -41,7 +41,7 @@ impl Marker {
         if !(0.0..width * LIST_WIDTH).contains(&x) {
             return None;
         }
-        let crowded = Hud::is_crowded(false, moment.viewport);
+        let crowded = Hud::is_crowded(false, moment.viewport, moment.text_scale);
         let line = panel_line_at_px(y / moment.text_scale, crowded, moment.panel.len())?;
         moment.choices().iter().position(|(on, _)| *on == line)
     }
@@ -175,7 +175,7 @@ mod tests {
                 scale_factor: 1.0,
             };
             let mut hud = Hud::new();
-            hud.set_crowded(Hud::is_crowded(false, viewport));
+            hud.set_crowded(Hud::is_crowded(false, viewport, text_scale));
             let mut drawn = hud.list_widgets(&shop.list);
             Hud::enlarge(&mut drawn, text_scale);
             let moment = Moment::of(None, viewport, &shop).scaled(text_scale);

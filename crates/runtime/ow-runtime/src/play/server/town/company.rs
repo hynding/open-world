@@ -410,6 +410,11 @@ impl Town {
         self.people.iter_mut().chain(aboard).find(|it| it.id == id)
     }
 
+    /// Whether somebody with a number sits in what a player drives or rides.
+    pub(super) fn sits_along(&self, id: u64) -> bool {
+        self.passengers.iter().any(|along| along.is(id))
+    }
+
     /// Takes somebody with a number out of the world, wherever they are.
     pub(super) fn take_away(&mut self, id: u64, world: &mut World, physics: &mut dyn PhysicsPort) {
         for mut person in self.people.extract_if(.., |it| it.id == id) {
@@ -586,6 +591,7 @@ impl Town {
             treat: None,
             fighter: Fighter::default(),
             foe: None,
+            is_cuffed: false,
             hired: None,
             trail: super::Trail::default(),
             entity,

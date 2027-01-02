@@ -1,12 +1,14 @@
-//! Finding a place by its name, and the way there: along the roads, or straight over the
+//! The way to a place: along the roads, or straight over the
 //! ground and the water for whoever flies or is in a boat.
 
+use super::rides::Ride;
+use crate::earth::seek::PlaceSort;
 use ow_agents::compass_words;
-use ow_built::{Label, Road, RoadKind};
+use ow_built::{Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_render::MeshData;
-use ow_routes::{RoadGraph, Travel, WayClass, search};
+use ow_routes::{RoadGraph, Travel, WayClass};
 use ow_session::{Appearance, PlayerActivity, StandIn};
 
 /// How far beyond the straight line between the two ends roads are taken
@@ -53,6 +55,8 @@ pub struct ShopSign {
     pub name: String,
     /// The top of its doorway.
     pub at: Geodetic,
+    /// What it is good for, or `None` for what is no place of a kind.
+    pub sort: Option<PlaceSort>,
 }
 
 /// What somebody goes to a place by.
@@ -127,7 +131,7 @@ impl By {
 /// The way to a place the player asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Guide {
-    /// What the place is called.
+    /// What the place is called; nothing where the player's task is, which is told already.
     pub name: String,
     /// Where it is.
     pub target: Geodetic,
@@ -140,6 +144,8 @@ pub struct Guide {
     pub seconds: f64,
     /// What it was worked out for.
     pub by: By,
+    /// The bus or the tram that is quicker, for somebody on foot.
+    pub ride: Option<Ride>,
 }
 
 /// Takes the first stretch of a line away, unless that is most of it. `road_m` goes with its
@@ -175,33 +181,22 @@ pub fn flat_distance_m(from: Geodetic, to: Geodetic) -> f64 {
     from.to_ecef().distance(level.to_ecef())
 }
 
-/// The place whose name best matches what was typed: the nearest of the
-/// best matches among the place names and the shops.
-pub fn find<'a>(
-    query: &str,
-    labels: impl Iterator<Item = &'a Label>,
-    signs: impl Iterator<Item = &'a ShopSign>,
+/// The places along the way for a car from one place to another: every corner of it, or nothing
+/// where no street leads any nearer.
+pub(crate) fn streets_to<'a>(
+    roads: impl Iterator<Item = &'a Road>,
     from: Geodetic,
-) -> Option<(String, Geodetic)> {
-    let mut places: Vec<(&str, Geodetic, f64)> = labels
-        .map(|label| {
-            (
-                label.text.as_str(),
-                Geodetic::from_degrees(
-                    label.point.latitude_deg,
-                    label.point.longitude_deg,
-                    f64::from(label.height_m),
-                ),
-            )
-        })
-        .chain(signs.map(|sign| (sign.name.as_str(), sign.at)))
-        .map(|(name, at)| (name, at, flat_distance_m(from, at)))
-        .collect();
-    places.sort_by(|a, b| a.2.total_cmp(&b.2));
-    let best = search(places.iter().map(|place| place.0), query, 1);
-    best.first()
-        .and_then(|index| places.get(*index))
-        .map(|(name, at, _)| ((*name).to_owned(), *at))
+    target: Geodetic,
+) -> Vec<Geodetic> {
+    let mut line = plan("", roads, from, target, By::Road).line;
+    // The first is where they are, and the last is the target itself. Between just these two no
+    // street leads.
+    if line.len() < 4 {
+        return Vec::new();
+    }
+    line.remove(0);
+    line.pop();
+    line
 }
 
 fn class_of(kind: RoadKind) -> Option<WayClass> {
@@ -237,6 +232,7 @@ pub fn plan<'a>(
             length_m,
             seconds: length_m / m_s.max(1.0),
             by,
+            ride: None,
         };
     }
     let frame = LocalFrame::at(Geodetic::new(from.latitude_rad, from.longitude_rad, 0.0));
@@ -294,7 +290,7 @@ pub fn plan<'a>(
         ((0.0, 0.0), known(from.height_m)),
         (end, known(target.height_m)),
     );
-    let found = graph.route_at(ends.0, ends.1, travel).filter(|route| {
+    let found = graph.route_towards(ends.0, ends.1, travel).filter(|route| {
         // A way that starts further off than the place itself is no help.
         route
             .points
@@ -327,6 +323,7 @@ pub fn plan<'a>(
                 length_m: route.length_m + off_road,
                 seconds: route.seconds + off_road / WALKING_M_S,
                 by,
+                ride: None,
             }
         }
         None => Guide {
@@ -336,6 +333,7 @@ pub fn plan<'a>(
             length_m: straight,
             seconds: straight / WALKING_M_S,
             by,
+            ride: None,
         },
     }
 }
@@ -352,9 +350,17 @@ impl Guide {
         is_level && flat_distance_m(here, self.target) <= within_m
     }
 
+    /// Whether it leads to where the player's task is.
+    pub fn is_to_task(&self) -> bool {
+        self.name.is_empty()
+    }
+
     /// What to tell the player: the name, how far and how long, and which way where there is no
-    /// road to keep to.
+    /// road to keep to. Nothing of a task, which says so itself.
     pub fn words(&self) -> String {
+        if self.is_to_task() {
+            return String::new();
+        }
         let far = if self.length_m < 950.0 {
             format!("{:.0} m", (self.length_m / 10.0).round() * 10.0)
         } else {
@@ -367,8 +373,18 @@ impl Guide {
             By::Air(_) => "by air",
             By::Water(_) => "by boat",
         };
+        // On board there is one thing to know.
+        if let (By::Road, Some(ride)) = (self.by, &self.ride) {
+            return format!("{}. {}", self.name, ride.gets_off(&self.name));
+        }
         if matches!(self.by, By::Foot | By::Road) {
-            return format!("{}: {far}, about {minutes:.0} min {how}", self.name);
+            let way = format!("{}: {far}, about {minutes:.0} min {how}", self.name);
+            return match (&self.ride, self.line.first()) {
+                (Some(ride), Some(here)) => {
+                    format!("{way}\n{}", ride.words(*here, &self.name))
+                }
+                _ => way,
+            };
         }
         let bearing_rad = self.line.first().map_or(0.0, |from| {
             let way = LocalFrame::at(*from).to_local(self.target.to_ecef());
@@ -493,7 +509,7 @@ impl Guide {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_built::{GeoPoint, LabelKind, RoadPoint};
+    use ow_built::{GeoPoint, RoadPoint};
     use ow_session::Dents;
 
     fn here() -> Geodetic {
@@ -525,34 +541,6 @@ mod tests {
             kind,
             ..Road::default()
         }
-    }
-
-    #[test]
-    fn the_nearest_of_the_best_matches_is_found() {
-        let label = |text: &str, east: f64| {
-            let place = at(east, 0.0);
-            Label {
-                point: GeoPoint::new(
-                    place.longitude_rad.to_degrees(),
-                    place.latitude_rad.to_degrees(),
-                ),
-                height_m: 0.0,
-                text: text.to_owned(),
-                kind: LabelKind::Landmark,
-                rank: 2,
-            }
-        };
-        let labels = [label("Ocean Park", 900.0), label("Ocean Avenue", 200.0)];
-        let signs = [ShopSign {
-            name: "Blue Wave Cafe".to_owned(),
-            at: at(50.0, 20.0),
-        }];
-        let (name, place) = find("ocean", labels.iter(), signs.iter(), here()).unwrap();
-        assert_eq!(name, "Ocean Avenue");
-        assert!((flat_distance_m(here(), place) - 200.0).abs() < 0.5);
-        let (name, _) = find("wave", labels.iter(), signs.iter(), here()).unwrap();
-        assert_eq!(name, "Blue Wave Cafe");
-        assert!(find("zebra", labels.iter(), signs.iter(), here()).is_none());
     }
 
     #[test]
@@ -596,6 +584,8 @@ mod tests {
         let guide = plan("Corner Shop", roads.iter(), here(), target, By::Foot);
         assert!((guide.length_m - 700.0).abs() < 2.0, "{}", guide.length_m);
         assert_eq!(guide.words(), "Corner Shop: 700 m, about 9 min on foot");
+        let task = plan("", roads.iter(), here(), target, By::Road);
+        assert!(task.is_to_task() && task.words().is_empty());
         let driven = plan("Corner Shop", roads.iter(), here(), target, By::Road);
         assert!(driven.seconds < guide.seconds / 3.0);
         assert!(driven.words().ends_with("by car"));

@@ -3,7 +3,7 @@
 
 use super::PlayServer;
 use ow_geo::Geodetic;
-use ow_ocean::{GlowRules, SeaRules, SwellTrain, TideRules, sea_glow};
+use ow_ocean::{GlowRules, SeaRules, SwellTrain, Tide, sea_glow};
 use ow_sky::sun_elevation_rad;
 
 /// The height above the sea the wind that raises waves is measured at, in
@@ -14,7 +14,7 @@ const WIND_AT_M: f64 = 10.0;
 pub(super) struct Swell {
     pub(super) rules: SeaRules,
     glow: GlowRules,
-    pub(super) tide: TideRules,
+    pub(super) tide: Tide,
     trains: Vec<SwellTrain>,
     /// Their height now, trough to crest, in metres. `None` before the
     /// first tick: the sea has been answering the wind for hours by then.
@@ -22,7 +22,7 @@ pub(super) struct Swell {
 }
 
 impl Swell {
-    pub(super) fn new(rules: SeaRules, glow: GlowRules, tide: TideRules) -> Self {
+    pub(super) fn new(rules: SeaRules, glow: GlowRules, tide: Tide) -> Self {
         Self {
             rules,
             glow,

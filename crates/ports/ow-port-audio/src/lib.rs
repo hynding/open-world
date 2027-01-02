@@ -3,7 +3,14 @@
 //! The core decides what makes a sound, where, and how loud; an adapter mixes
 //! and plays it. Positions are in world metres, like everything else.
 
-use ow_math::{DVec3, Transform, Vec3};
+mod hearing;
+mod recorded;
+mod through;
+
+pub use hearing::Hearing;
+pub use ow_math::{DVec3, Transform, Vec3};
+pub use recorded::{RecordedAudio, Recorder, recorded};
+
 use std::fmt;
 
 /// A decoded sound held by the adapter.
@@ -88,9 +95,11 @@ pub struct PlayDesc {
     pub pitch: f32,
     /// Start again from the beginning when the end is reached.
     pub looped: bool,
-    /// The distance in metres at which the sound is at its recorded level.
+    /// The distance in metres at which the sound is at its recorded level. From there on it is
+    /// softer by as much as it is farther: half as large at twice the distance.
     pub reference_distance_m: f32,
-    /// The distance in metres beyond which the sound is silent.
+    /// The distance in metres beyond which the sound is silent. It may fade to that over the
+    /// last fifth of the way, so that it does not break off.
     pub max_distance_m: f32,
     /// The pitch in hertz above which nothing of it is left, for a sound that
     /// came a long way, through a wall or through water. Infinite for one

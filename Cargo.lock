@@ -517,6 +517,7 @@ name = "ow-weather"
 version = "0.1.0"
 dependencies = [
  "ow-math",
+ "ow-ocean",
  "ow-rules",
  "ow-sky",
 ]

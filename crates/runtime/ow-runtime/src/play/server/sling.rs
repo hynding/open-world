@@ -260,6 +260,16 @@ impl PlayServer {
         if self.slings.told.iter().any(|(one, _)| *one == unit.entity) {
             return Some("The line has parted: fly more gently with a load".to_owned());
         }
+        // On the ground the pilot is told how to get out, not of cars beside them.
+        if matches!(
+            unit.craft,
+            Craft::Helicopter {
+                on_ground: true,
+                ..
+            }
+        ) {
+            return None;
+        }
         let (hook, lifts_kg) = self.hook_under(&unit.craft, unit.place)?;
         if self.slings.rules.enabled < 0.5
             || self.buckets.hangs_under(unit.entity)

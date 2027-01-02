@@ -1,0 +1,384 @@
+# The handbook: everything there is to do in the game, in a few lines each.
+#
+# "== " begins a theme, "= " a topic of it, "@ " names the ways of going about that the topic
+# is about, and "? " other words somebody may look for it by. Every other line is read by the
+# player. After " | " stand the keys that do it: they are shown as the player's own device
+# calls them, and a line whose keys a device has no control for is left out there.
+#
+# Whoever adds something a player can do adds it here as well, with the Spanish and the Arabic
+# in the books of phrases. A theme has eight topics at the most and a topic six lines.
+
+== On foot, swimming and climbing
+= Walk, run and jump
+@ OnFoot Down OnLift Waiting
+? sprint move stand
+Walk | W A S D
+Run | ShiftLeft
+Jump, or climb what is in front of you | Space
+Crouch, or slide from a run | C
+Use what is near: doors, people, vehicles | E
+Change the view | V
+= Climb, hang and take cover
+@ Climbing OnDome InTree
+? ladder wall ledge roll tree palm
+Walls, ladders, trees and palms can be climbed | Space
+Hang off an edge, or roll as you land | C
+Leap to another edge while you hang | Space A D
+Keep low behind something solid to take cover | C
+= Swim and dive
+@ Swimming Diving
+? snorkel scuba breath underwater
+Swim | W A S D
+Dive, and come up again | C Space
+A mask or a scuba set lets you stay down longer
+Out of a rip current, swim along the beach and not against it
+A lifeguard brings you in by day, if you need it
+= Surf, sail and paddle
+@ Surfing Paddling Kayaking Sailing Windsurfing
+? surfboard waves kayak dinghy windsurfing board
+With a surfboard, paddle for the beach as a wave comes
+Trim along the wave | A D
+Kayaks, paddleboards, sails and dinghies wait by the water
+Haul and ease the sail | W S
+= Swings, slides, rings and bars
+@ OnSwing OnSlide OnSeesaw OnBars OnRings Exercising OnBoard
+? playground exercise yoga diving board gym
+Playgrounds have swings, slides, seesaws, bars and a dome
+Swing higher | W S
+Some pools have a diving board: bounce, then tuck up | Space
+People exercise on the lawns of the parks, and you can join in
+= Under the streets
+@ InDrain InSewer
+? manhole drain sewer tunnel cover
+Lift a cover in the road and climb down | E
+Storm drains and sewers lead from one cover to another
+Water rises there in heavy rain, and a phone has no signal
+= When you are hurt
+@ Rescued
+? health hospital ambulance first aid die heal
+Rest, food and a first aid kit make you well again
+A clinic sees to your wounds at its desk
+Who is badly hurt waits for the ambulance, or wakes in hospital
+You can give first aid to others too | E
+= Sleep and pass the time
+@ Sleeping
+? bed tent hotel night dream
+Sleep in a bed of your own, a hotel, a tent or a parked car
+In a car, sleep with | C E
+Whoever sleeps in the evening wakes in the morning
+
+== Cars, bikes, buses and trains
+= Drive a car
+@ Driving
+? steal truck van pickup radio horn
+Get in and out of any parked car | E
+Go and brake | W S
+Steer | A D
+Handbrake | Space
+Other radio stations | Comma Period
+Your phone has your car brought to you | N
+= Motorcycles, bicycles and skates
+@ Riding
+? scooter skateboard roller skates wheelie dirt bike stunt
+Lift the front wheel, or flip back in the air | C
+Lean forward | ShiftLeft
+Scooters and bicycles can be hired in the streets
+Skates and a skateboard come out of your bag
+Your phone keeps your best stunts
+= Fuel, charging and repairs
+? petrol gas station garage wheel tyre flat battery wash mechanic
+Fill up at a gas station, and charge at a post by the kerb
+A garage or a repair kit mends a car
+A car jack and a spare wheel see to a flat tyre
+A car wash takes the dirt off
+= Trailers, tow trucks and diggers
+@ Operating
+? forklift crane machine excavator hitch digger
+Stop beside a trailer to hitch it | E
+A tow truck lifts a car, and a car carrier takes one aboard
+Diggers, cranes and forklifts stand where people build
+Lift and lower | Space C
+Dig, or empty the bucket | F
+Hook up, or let go | G
+= Parking, rules and the police
+? ticket meter speed limit red light fine
+Meters take money by day, and who does not pay gets a ticket
+The police mind speed, red lights and harm done to people
+Some cars have an alarm, and owners may see you
+= Buses, trams and trains
+@ OnBus OnTrain DrivingTrain
+? station railway metro ride line
+Wait at a stop or on a platform, and get on | E
+Get off where you like once it stands | E
+The way to a place names a bus or a tram that is quicker than walking
+Climb into the cab of a train to drive it yourself
+= Cabs and passengers
+@ Passenger
+? taxi fare ride
+Your phone calls a cab to many places in the city | N
+You can drive people for money too: it is on your phone
+Friends ride along in your car, and you in theirs | E
+
+== Flying and boats
+= Parachute and wingsuit
+@ Freefall Falling Parachute Wingsuit
+? skydive base jump glide
+Sports shops sell them. Jump off something high first
+The wingsuit opens first, and the parachute after it | F
+Steer | W A S D
+Flare before you land | Space
+= Jetpack
+@ Jetpack
+? fuel fly
+Start it and turn it off on the ground | F
+Climb and descend | Space C
+It burns jet fuel, which gas stations sell in cans
+= Aeroplanes and jets
+@ Flying
+? plane airport take off land flaps seaplane
+They stand at the airports. Faster and slower | W S
+Nose up and down | Space C
+Turn | A D
+Flaps, to take off and to land slower | F
+Fold the wheels of a jet, and lower them to land | G
+= Helicopters
+@ Helicopter
+? helipad sling bucket rescue
+They stand on helipads
+Climb and descend | Space C
+Fly along and turn | W S A D
+Lift a car or a load on a line | G
+Let a water bucket down to put out fires | F
+= Boats and jet skis
+@ Boating JetSkiing
+? marina dock speedboat sea
+Open boats lie at the docks, and jet skis off the beach
+Go and go back | W S
+Steer | A D
+Trim the bow of a fast boat | Space C
+= Under the sea
+@ Submerged
+? submarine submersible fish cave dive
+A submersible goes down to the floor of the bay
+Rise and sink | Space C
+Look for kelp, caves, rays, crabs and an octopus
+
+== Tools and what you carry
+= Your belongings
+? bag inventory carry weight drop sell
+Open your bag | I
+Choose a thing to hold it, wear it or use it
+A wheel of what goes in the hand | Tab
+A heavy bag slows you down
+The boot of a car and a house of your own hold things too
+= Throw, strike and guard
+? fight punch weapon bat slingshot paint net bow arrow
+Strike, throw or fire what you hold | R
+Guard | X
+Push | Q
+With your guard up, take hold of somebody | Q
+A first aid kit helps whoever you hurt
+An arrow goes through fences, hedges and car doors
+= Lines and grapples
+@ Swinging
+? rope grappling hook winch line launcher swing tow
+Grappling line: shoot it at a wall or a roof, and let go | G
+Climb the line, or let it out | Space C
+A line launcher ties two things and winds them together | R Q
+A coil of rope tows a car
+= Lift and move things
+? carry crate heavy
+Lift something loose | C E
+Put it down | E
+Throw it | R
+Balloons and thrusters hang on cars and loose things
+= Axes, hammers and wrenches
+? fell tree break wall sledgehammer crowbar bolt cutters
+An axe fells a tree, and the tree gives you lumber
+A sledgehammer breaks walls, and a wrench mends what is broken
+Bolt cutters cut through a fence
+= Dig, fish and find
+? metal detector treasure spade fishing rod telescope binoculars
+A metal detector beeps near what somebody lost in the sand
+A spade digs it up | R
+Cast a fishing rod by the water, and strike as a fish bites
+Binoculars and telescopes look far | R
+= Build with lumber and sand
+? wood panel ramp wall sandcastle
+Hold lumber to put up floors, walls and ramps | R
+Change what it goes up as | Q
+A bucket and a spade build a sandcastle on the beach
+= Garden and flowers
+? plant seeds fruit tree water pick
+Seeds and young trees go in the earth in front of you | R
+Water them with a watering can | R
+Pick ripe fruit and flowers | E
+People like to be given a flower
+
+== Money, work and shops
+= Shops and bars
+? buy food clothes sell market grocery prices
+Walk in and talk to whoever is at the counter | E
+Each shop has an offer of the day, and regulars pay less
+At the counter you can sell things as well
+Many shops shut at night, when the bars open
+= Take things off the shelves
+? steal shoplift pay goods break
+Take something from a shelf | E
+Pay for it at the counter before you leave
+What you break you pay for, and who steals is looked for
+= Earn money
+? job work delivery parcel serve
+Your phone has jobs, the nearest first | N
+Ask in a shop to take orders to doors, or to serve
+Ask people on the street if there is work
+Drive people for money with a car of yours
+Shops, races, prizes and lost things pay too
+= Own a shop
+? business till
+Ask about the shop at its counter to buy it
+It earns while it is open: empty the till and order goods
+= Own a house
+? home buy garage store furniture
+Look over a house at its front door, and buy it there | E
+Rest, sleep and store things in it
+Its garage opens for your car
+= Clothes, hair and your look
+? wear dress hairdresser salon character avatar
+Your look is in the menu
+Clothes are tried on in a shop before you pay
+A salon cuts your hair
+= Your car, your way
+? paint tune engine brakes tyres upgrade
+Use car paint from your bag beside your car
+Tuning kits, sport brakes and sport tyres make it better
+
+== People, pets and the police
+= Talk to people
+? ask chat greet directions
+Stop by somebody and talk to them | E
+Ask the way, the weather, what is on, or in your own words
+Who you help remembers it, and so does who you harm
+= Missions and stories
+? quest story petrel job ending
+People with something to tell stand about the city
+Things to do lists them, and your phone rings with the rest | N
+What you choose decides how a story ends
+Some missions are for two or more friends
+= Visit people at home
+? door bell guest burglar flat
+Ring the bell at a front door, by day or evening | E
+Flats have a hall, stairs and a lift
+Whoever breaks in is thrown out, and the police come
+= People who come along
+? hire helper company
+Somebody you hire carries things and rides with you
+Ask people on the street: they want to be paid
+= Pets
+? dog cat rabbit parrot animal whistle ball
+Make friends with a stray dog, or a cat with a treat | E
+General stores have pets from the shelter
+A whistle calls them, and a dog fetches a tennis ball
+= Horses and wild animals
+? ride stable bird dolphin whale seal coyote snake
+Horses wait at the stables for a ride | E
+Look for dolphins, whales, seals, owls and hummingbirds
+Keep away from snakes, skunks and bees
+= If the police look for you
+? wanted arrest station hide escape law handcuffs pepper spray calm
+Only what somebody has seen counts
+Get out of their sight and stay there until they give up
+Hide indoors if you can: they search room by room
+If they take you, you pay and are let go at the station
+An officer on foot can be talked to | E
+Talk down whoever comes at you, or hold them back with pepper spray
+= Help people
+? rescue lifeguard stuck fire accident first aid ladder roof
+Give first aid, and help up whoever has fallen | E
+Bring back lost dogs, wallets and hikers
+People stuck on cliffs or at sea need a rope or a boat
+A fire engine's ladder fetches people from roofs and windows
+
+== Games, sights and nature
+= Rides and games on the pier
+@ OnCarousel OnWheel AtGame
+? fairground roller coaster carousel big wheel arcade prize ticket
+Big wheel, roller coaster, carousel and drop tower | E
+Stalls and arcade machines give tickets for prizes
+Throw, roll or strike | Q
+= Sports
+? volleyball tennis basketball soccer baseball football catch golf chess race marathon
+Join in volleyball, tennis, basketball, soccer or baseball | E
+Football and catch are played on the sports fields too | E
+Golf is played on its courses from the first tee
+Chess tables stand by the beach
+Running tracks time your laps, and some mornings have a race
+Some Sunday mornings a race closes the streets: run along
+= Challenges
+? race time trial record ghost
+Races and tests against the clock, with your best kept | U
+Make a challenge or a mission of your own there
+= What is on in town
+? festival market concert fireworks parade holiday events
+Your phone lists markets, concerts, festivals and fireworks | N
+Each season has its festival, with food and games of its own
+Parades, races, weddings and air shows come and go
+= Places to walk into
+? library church gallery gym hotel office bank school clinic fire station
+Libraries, galleries, gyms, churches and hotels open by day
+At the desk you can ask for what the place is for | E
+Many things in them can be used: pianos, books, machines
+= Weather, sky and tides
+? rain storm fog sun moon star eclipse wave
+Your phone has the weather, the sun, the moon and the tides | N
+Storms bring floods, falling trees and slides in the hills
+Low tide lays rock pools and sea caves bare
+= Surprises
+? earthquake whale tsunami sinkhole waterspout
+Earthquakes, chases, sinkholes and lost hikers come by themselves
+When the sea draws back, run for high ground
+= What you have done
+? milestone statistics deeds progress
+Things to do keeps count of what you have done
+Milestones say what is still to come
+
+== Map, friends, pictures and making things
+= Map and the way to places
+? gps navigate find directions pin names legend
+The map | M
+Find a place by its name, or by what it is | T
+A line on the ground leads you there, along the streets
+A pin where you stand, or on the map | K
+Names of places on and off | L
+= Play with friends
+? multiplayer online invite group server chat
+Invite friends and see where they are | Y
+Mark something for them | J
+Speak to those nearby | B
+Write to them | Enter
+Hand them things and money | E
+= Pictures and films
+? camera photo selfie album video replay
+Take a picture, at an hour of your choosing | P
+Your phone has a camera too, for pictures of yourself
+Cut films from the last minutes you played, in the menu
+= Save and go on
+? load save backup quit
+The game saves by itself
+Save it now | F9
+The menu goes back to games you kept
+= Build places and make mods
+? editor create house mod change
+Put up houses, trees and things with Build a place, in the menu
+Challenges and missions of your own go to friends as files
+Look at things around you, and change them | Backquote
+= See the whole world
+? globe space fly outside leave
+Step out of the world to fly over it | Z
+Find any city or sea, and step in where the map is full
+= If something is in your way
+? stuck help bug lost car upside down
+Your phone gets you out when you are stuck | N
+Settings has text size, colours, sound, keys and help
+What you were told is in the settings, to read again
+What you can do just now | H

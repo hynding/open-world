@@ -37,5 +37,5 @@ pub use surface::{GRAVITY_M_S2, Ocean, SeaRound, Wave};
 pub use surge::{Surge, SurgeRules};
 pub use swash::{Strand, Swash, SwashNow};
 pub use swell::{SeaRules, SwellTrain, room_for_waves_m, swell};
-pub use tide::{TideBefore, TideNow, TideRules, tide_m};
+pub use tide::{MoonsPath, SAMPLE_TIDE, Tide, TideBefore, TideNow, TidePart, TideRules, tide_m};
 pub use tsunami::{Tsunami, TsunamiRules};

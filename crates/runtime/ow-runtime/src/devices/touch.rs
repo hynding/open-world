@@ -288,6 +288,10 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     if !moment.panel.is_empty() {
         return top(&[("Close", Key::Digit0)]);
     }
+    // The map needs the room of what is for walking. Whoever drives needs the pedals still.
+    if moment.mapped && activity == PlayerActivity::OnFoot {
+        return top(&[("Find", Key::T), ("Map", Key::M), ("Menu", Key::Escape)]);
+    }
     let mut labels: Vec<(&str, Key)> = if moment.in_hand {
         vec![("Leave", Key::P)]
     } else if moment.picturing {
@@ -390,6 +394,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
     };
     let mut asked = letters_in(moment.prompt).filter(|(_, key)| !has_button(*key));
     if let Some((letter, key)) = asked.next() {
+        // Where there is no button for the phone, it is called what it is called elsewhere.
+        let letter = if key == Key::N { "Phone" } else { letter };
         place(OFFERED, letter, key);
         // The second of two that go together, as far as there is a place for it.
         if let Some((letter, key)) = asked.find(|(_, other)| *other != key)

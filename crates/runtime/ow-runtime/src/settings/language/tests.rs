@@ -144,6 +144,40 @@ fn rescues_are_told() {
 }
 
 #[test]
+fn ladders_games_on_fields_and_buses_to_a_place_are_told() {
+    for (text, said) in [
+        (
+            "Someone is locked out on a roof, 120 m to the north-west.",
+            "Alguien se ha quedado encerrado en una azotea, a 120 m al noroeste.",
+        ),
+        (
+            "A fire engine with a ladder is on its way from Fire Station 1.",
+            "Un camión de bomberos con escalera está en camino desde Parque de bomberos 1.",
+        ),
+        (
+            "You 7, them 14. Q throws to whoever you look at, or run",
+            "Tú 7, ellos 14. Q lanza a quien mires, o corre",
+        ),
+        (
+            "In a row: 6. Fetch the ball",
+            "Seguidas: 6. Ve por la pelota",
+        ),
+        (
+            "City Hall: 2.3 km, about 28 min on foot\nOr bus 2 to Westwood from Main & 2nd, \
+             120 m north\nGet off at Main & 30th: about 14 min",
+            "City Hall: 2.3 km, unos 28 min a pie\nO toma el autobús 2 a Westwood desde Main & \
+             2nd, a 120 m hacia el norte\nBaja en Main & 30th: unos 14 min",
+        ),
+        (
+            "Or tram to Sepulveda from here\nGet off near City Hall: about 9 min",
+            "O toma el tranvía a Sepulveda desde aquí\nBaja cerca de City Hall: unos 9 min",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}
+
+#[test]
 fn work_in_shops_is_told() {
     for (text, said) in [
         (
@@ -284,17 +318,18 @@ fn phrases(book: &str) -> impl Iterator<Item = (&str, &str)> {
 fn every_phrase_is_there_once_and_can_be_reached() {
     for (language, book) in [(Language::Spanish, SPANISH), (Language::Arabic, ARABIC)] {
         let mut seen = HashSet::new();
+        let mut wrong = Vec::new();
         for (phrase, said) in phrases(book) {
             assert!(seen.insert(phrase), "twice: {phrase}");
             let gaps = phrase.matches(GAP).count();
             assert_eq!(gaps, said.matches(GAP).count(), "gaps of {phrase}");
             let parts: Vec<String> = (1..=gaps).map(|gap| (gap * 11).to_string()).collect();
-            assert_eq!(
-                language.line(&fitted(phrase, &parts)),
-                fitted(said, &parts),
-                "{phrase}"
-            );
+            let (is, should) = (language.line(&fitted(phrase, &parts)), fitted(said, &parts));
+            if is != should {
+                wrong.push(format!("{phrase}: {is:?}, not {should:?}"));
+            }
         }
+        assert!(wrong.is_empty(), "{wrong:#?}");
         assert!(seen.len() > 700, "{} phrases", seen.len());
     }
 }
@@ -676,7 +711,7 @@ fn the_first_hour_is_in_every_book() {
                 todo: Todo {
                     practice: None,
                     steps,
-                    outings: vec!["Free play: 210 m".to_owned(); 9],
+                    ..Todo::default()
                 },
                 ..Whereabouts::default()
             };
@@ -687,12 +722,78 @@ fn the_first_hour_is_in_every_book() {
             if plays {
                 menu.press(Key::Digit6, &mut settings);
                 menu.lines(&settings).iter().for_each(|line| known(line));
+                menu.press(Key::Digit1, &mut settings);
+                menu.lines(&settings).iter().for_each(|line| known(line));
             }
         }
         known("You are in the world. Menu: Escape");
         known("1 Go on: 14 May, 15:20, Venice");
-        known("You know your way now. The menu has things to do");
+        known("You know your way now. The menu has things to do and how to play");
+        known("Venice. Things to do here: 7");
+        known("In other parts of the city");
+        known("Choose where to go");
+        known("2 More about it in the handbook");
+        known("Farther parts");
     }
+}
+
+#[test]
+fn the_handbook_and_the_ways_to_find_a_place_are_in_every_book() {
+    use crate::earth::{OutingKind, PlaceSort};
+    use crate::settings::{Menu, Settings, Todo, Whereabouts};
+    use ow_port_platform::Key;
+    use ow_session::PlayerActivity;
+    // No key by its name, so that only the words are left to be looked up.
+    let themes = crate::handbook::handbook(PlayerActivity::OnFoot, &|_, _| Some("7".to_owned()));
+    let mut phrases: Vec<String> = Vec::new();
+    for theme in &themes {
+        phrases.push(theme.title.clone());
+        for topic in &theme.topics {
+            phrases.push(topic.title.clone());
+            let words = topic.lines.iter();
+            phrases.extend(words.map(|line| line.trim_end_matches(": 7").to_owned()));
+        }
+    }
+    phrases.extend(OutingKind::ALL.iter().map(|it| it.words().to_owned()));
+    phrases.extend(PlaceSort::ALL.iter().map(|it| it.words().to_owned()));
+    phrases.extend(
+        [
+            "What was found",
+            "Type a name, or what you need, such as food or fuel",
+            "Nothing has that name",
+            "Enter leads there, the arrows choose, Escape closes",
+            "Find goes on to what was found",
+        ]
+        .map(str::to_owned),
+    );
+    let mut menu = Menu::new().at_places(Whereabouts {
+        plays: true,
+        todo: Todo {
+            led_to: Some("7".to_owned()),
+            ..Todo::default()
+        },
+        ..Whereabouts::default()
+    });
+    phrases.extend(menu.lines(&Settings::default()));
+    assert_eq!(
+        menu.press(Key::Digit2, &mut Settings::default()),
+        crate::settings::Pressed::NoWay
+    );
+    for language in [Language::Spanish, Language::Arabic] {
+        let missing: Vec<&String> = phrases
+            .iter()
+            .filter(|phrase| {
+                let bare = phrase.trim_start_matches(|it: char| it.is_ascii_digit() || it == ' ');
+                let said = language.line(phrase);
+                said == **phrase || language.whole_phrase(bare).is_none() && said.contains(bare)
+            })
+            .collect();
+        assert!(missing.is_empty(), "{language:?}: {missing:#?}");
+    }
+    assert_eq!(
+        Language::Spanish.line("How to play: Jetpack"),
+        "Cómo se juega: Mochila propulsora"
+    );
 }
 
 #[test]
@@ -720,7 +821,7 @@ fn what_was_done_is_in_every_book() {
         ..Default::default()
     });
     menu.press(Key::Digit6, &mut settings);
-    menu.press(Key::Digit3, &mut settings);
+    menu.press(Key::Digit4, &mut settings);
     let mut lines = menu.lines(&settings);
     menu.press(Key::Digit1, &mut settings);
     lines.extend(menu.lines(&settings));

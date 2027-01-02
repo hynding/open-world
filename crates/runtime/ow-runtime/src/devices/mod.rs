@@ -75,9 +75,13 @@ pub enum Spelling {
 }
 
 impl Spelling {
-    /// Whether it is written in the player's own language, and not in the letters of the map.
+    /// Whether it may be written in the letters of the player's own language: what there is to
+    /// do and to read is found by what it is called in that.
     pub fn is_in_own_language(self) -> bool {
-        matches!(self, Self::Saying | Self::Seeking | Self::Writing)
+        matches!(
+            self,
+            Self::Finding | Self::Saying | Self::Seeking | Self::Writing
+        )
     }
 }
 
@@ -141,6 +145,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) watching: bool,
     /// Whether the player is in a challenge that is timed.
     pub(crate) races: bool,
+    /// The map is open over the whole screen.
+    pub(crate) mapped: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
     /// Whether the player is told of what they look at, and may hold on to it.
@@ -187,6 +193,8 @@ pub(crate) struct Aside {
     pub(crate) watching: bool,
     /// The player is choosing how they look, and sees themselves move about in it.
     pub(crate) dressing: bool,
+    /// The map is open over the whole screen.
+    pub(crate) mapped: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
     /// Whether the player is told of what they look at, and may hold on to it.
@@ -274,6 +282,7 @@ impl<'a> Moment<'a> {
                 in_hand: aside.in_hand,
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
+                mapped: false,
                 making: false,
                 inspecting: false,
                 fights: false,
@@ -294,6 +303,7 @@ impl<'a> Moment<'a> {
             in_hand: false,
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
+            mapped: aside.mapped,
             making: aside.making,
             inspecting: aside.inspecting,
             fights: aside.fights,
@@ -351,10 +361,14 @@ impl<'a> Moment<'a> {
         }
     }
 
-    /// The number a prompt offers outside a list, as in "Press 3 to".
+    /// What a prompt offers outside a list that a gamepad has no button of its own for: a
+    /// number, as in "Press 3 to", or the phone while it rings.
     fn offered(&self) -> Option<Key> {
         let (_, after) = self.prompt.split_once("Press ")?;
-        digit_key(after.split_whitespace().next()?)
+        match after.split_whitespace().next()? {
+            "N" => Some(Key::N),
+            word => digit_key(word),
+        }
     }
 }
 
@@ -2051,6 +2065,23 @@ mod tests {
     }
 
     #[test]
+    fn an_open_map_has_the_screen_to_itself_unless_the_player_drives() {
+        let labels = |activity: PlayerActivity| -> Vec<String> {
+            let status = status(activity, "", &[]);
+            let aside = Aside {
+                mapped: true,
+                ..Aside::default()
+            };
+            let moment = Moment::of(Some(&status), Viewport::default(), &aside);
+            let keys = [Key::T, Key::M, Key::Escape, Key::Space];
+            let names = keys.map(|key| touch::name_of(key, &moment));
+            names.into_iter().flatten().collect()
+        };
+        assert_eq!(labels(PlayerActivity::OnFoot), ["Find", "Map", "Menu"]);
+        assert_eq!(labels(PlayerActivity::Driving).len(), 4);
+    }
+
+    #[test]
     fn a_screen_offers_the_way_into_the_world_and_out_of_it() {
         let labels = |status: Option<&PlayerStatus>, door: DoorStands| -> Vec<String> {
             let aside = Aside {
@@ -2131,5 +2162,29 @@ mod tests {
         // What has no button of its own is in there.
         assert_eq!(name(Key::Y).as_deref(), Some("Menu"));
         assert_eq!(name(Key::E).as_deref(), Some("Use"));
+    }
+
+    #[test]
+    fn a_call_is_answered_on_anything() {
+        let ringing = "Ada is calling. Press N to answer.";
+        let (told, size) = (Settings::default(), Viewport::default());
+        let walking = status(PlayerActivity::OnFoot, ringing, &[]);
+        let driving = status(PlayerActivity::Driving, ringing, &[]);
+        for status in [&walking, &driving] {
+            let mut pad = Devices::default();
+            let (keys, _) = read(&mut pad, status, &[button(GamepadButton::DpadRight, true)]);
+            assert_eq!(keys, [key(Key::N, true)]);
+            let asked = pad.reword(status, size, &told).unwrap().prompt;
+            assert_eq!(asked, "Ada is calling. Press D-pad right to answer.");
+            let asked = Devices::new(true).reword(status, size, &told);
+            assert_eq!(
+                asked.unwrap().prompt,
+                "Ada is calling. Tap Phone to answer."
+            );
+        }
+        let quiet = status(PlayerActivity::OnFoot, "", &[]);
+        let mut pad = Devices::default();
+        let (keys, _) = read(&mut pad, &quiet, &[button(GamepadButton::DpadRight, true)]);
+        assert_ne!(keys, [key(Key::N, true)]);
     }
 }

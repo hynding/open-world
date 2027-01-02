@@ -3,7 +3,7 @@
 
 use super::PlayServer;
 use crate::ServerContext;
-use ow_ocean::TideRules;
+use ow_ocean::Tide;
 use ow_port_telemetry::Severity;
 use ow_sky::{WorldTime, moon, sun_elevation_rad};
 use ow_wildlife::{GrunionNight, GrunionRules};
@@ -39,7 +39,7 @@ impl Runs {
 
 /// How long ago the sea was at its highest, in hours, if it has been falling since
 /// and that was not too long ago.
-fn since_high_hours(tide: &TideRules, now: WorldTime) -> Option<f64> {
+fn since_high_hours(tide: &Tide, now: WorldTime) -> Option<f64> {
     let hours_ago = |step: u32| f64::from(step) * STEP_HOURS;
     let level_m = |step: u32| {
         let then = now.plus_seconds(-hours_ago(step) * SECONDS_PER_HOUR);
@@ -88,7 +88,7 @@ mod tests {
 
     #[test]
     fn high_water_is_found_while_the_sea_falls() {
-        let tide = TideRules::default();
+        let tide = Tide::default();
         // The king tide of 23 December 2022, high at 8:12 in the morning there.
         let at = |hour, minute| WorldTime::from_utc(2022, 12, 23, hour, minute, 0.0);
         let hours = since_high_hours(&tide, at(18, 12)).unwrap();

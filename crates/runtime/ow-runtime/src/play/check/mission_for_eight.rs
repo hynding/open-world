@@ -141,6 +141,7 @@ fn goes_through(
             seen.scores.clone_from(&state.scores);
         }
         all_on |= state.friends + 1 == players;
+        let mut leads_at = None;
         for (who, (seat, pilot)) in table.seats.iter().zip(&mut pilots).enumerate() {
             let mut shared = lock(&seat.shared);
             let (Some(status), Some(at)) = (shared.status.clone(), shared.followed) else {
@@ -159,6 +160,13 @@ fn goes_through(
             let people = std::mem::take(&mut shared.people);
             let at = (at, shared.facing_rad);
             pilot.decide(&state, &status, at, (&traffic, &people), &mut shared.input);
+            if who == 0 {
+                leads_at = Some(at.0);
+            }
+        }
+        // Whoever took it on drives, and knows the way.
+        if let (Some(at), Some(pilot)) = (leads_at, pilots.first_mut()) {
+            pilot.looks_at_map(at, table.server.world_mut());
         }
         table.step();
         seen.told = (0..players).map(|seat| told(table, seat)).collect();

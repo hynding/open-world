@@ -1,6 +1,7 @@
 //! A region's climate: what the weather averages to, month by month.
 
 use crate::Coast;
+use ow_ocean::{SAMPLE_TIDE, TidePart};
 
 /// One month's averages.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,6 +60,8 @@ pub struct Climate {
     /// How fast changes of the weather cross the region, in metres per
     /// second.
     pub fronts_m_s: f64,
+    /// What the tide on the coast is made of, as published for the nearest gauge.
+    pub tide: &'static [TidePart],
 }
 
 impl Climate {
@@ -107,6 +110,7 @@ impl Climate {
             coast: Coast::sample(),
             fronts_from_rad: 290.0_f64.to_radians(),
             fronts_m_s: 11.0,
+            tide: SAMPLE_TIDE,
         }
     }
 

@@ -46,6 +46,7 @@ mod garland_mesh;
 mod golf_cart_mesh;
 mod groups;
 mod guises;
+mod handbook;
 mod health;
 mod heavy_helicopter_mesh;
 mod helicopter_mesh;

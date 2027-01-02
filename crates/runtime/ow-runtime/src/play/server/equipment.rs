@@ -17,7 +17,7 @@ use super::{CAR_REACH_M, PlayServer, Player, sea_map, terrain_at};
 use crate::{ServerContext, spawn_replicated};
 use ow_destruction::Material;
 use ow_entity::{Entity, World};
-use ow_flight::{Shot, ShotRules};
+use ow_flight::{Shot, ShotRules, Thin, speed_through};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::{Brittle, Catalogue, Effect, Inventory, Item, Look, LookShape, Strike, WornAt};
 use ow_math::{DVec3, Quat, Transform, Vec3};
@@ -60,6 +60,18 @@ const CLEAR_M: f64 = 0.01;
 const HEARD_ABOVE_M_S: f64 = 3.0;
 /// The share of its speed a ball keeps when it has hit someone.
 const KEPT_OFF_SOMEONE: f64 = 0.15;
+/// How far beyond where something meets a fence, and a vehicle, its far side is looked for, how
+/// thick either is at most to be gone through, and how thick the boards of a fence and the steel
+/// of a door are, in metres.
+const PANEL_REACHES_M: f64 = 1.6;
+const PANEL_MOST_M: f64 = 1.4;
+const VEHICLE_REACHES_M: f64 = 3.4;
+const VEHICLE_MOST_M: f64 = 3.0;
+const BOARDS_M: f64 = 0.018;
+const DOOR_STEEL_M: f64 = 0.0008;
+/// How near the side of a vehicle a place is on it, and how high over its wheels, in metres.
+const HULL_WITHIN_M: f64 = 0.45;
+const VEHICLE_HIGH_M: f64 = 3.0;
 /// How slowly a car goes over spikes without harm, in metres per second, and
 /// how near the height of the spikes a wheel's middle must be, in metres.
 const SPIKES_LEAST_M_S: f64 = 0.5;
@@ -102,6 +114,10 @@ pub struct EquipmentWatch {
     pub marks: usize,
     /// How many people nets have caught.
     pub netted: u32,
+    /// How many people pepper spray has stopped.
+    pub stung: u32,
+    /// How many times something went through a fence, a hedge or the side of a vehicle.
+    pub went_through: u32,
     /// How many people players have taken hold of.
     pub taken_hold: u32,
     /// How many of those struggled free.
@@ -137,6 +153,8 @@ struct Flying {
     mass_kg: f64,
     /// What it does to whoever it hits; `None` once it has hit someone.
     strike: Option<Strike>,
+    /// Whether it flies point first.
+    points: bool,
     color: [f32; 4],
     since_s: f64,
     /// The shop it belongs to, if nobody has paid for it.
@@ -296,6 +314,14 @@ fn facing_out(out: Vec3) -> Quat {
         axis.normalize_or(Vec3::X),
         Vec3::Y.dot(out).clamp(-1.0, 1.0).acos(),
     )
+}
+
+/// How something is turned that flies point first, ahead being -Z, along a velocity in a local
+/// frame.
+fn points_along(way: DVec3) -> Quat {
+    let heading_rad = way.x.atan2(-way.z);
+    let up_rad = way.y.atan2(way.x.hypot(way.z));
+    Quat::from_rotation_y(-heading_rad as f32) * Quat::from_rotation_x(up_rad as f32)
 }
 
 impl Equipment {
@@ -577,19 +603,28 @@ impl PlayServer {
         );
         let look = item.look.unwrap_or(PLAIN);
         let color = color_of_look(&look);
+        let points = look.shape == LookShape::Model(Prop::Arrow);
+        let turned = if points {
+            points_along(shot.velocity)
+        } else {
+            Quat::IDENTITY
+        };
         let (entity, _) = spawn_replicated(
             context.world,
             Transform::from_translation(frame.to_world(hand))
-                .with_rotation(frame.orientation().as_quat()),
+                .with_rotation(frame.orientation().as_quat() * turned),
             Appearance::Primitive {
-                // A ball flies as what it is, and anything else as a ball.
+                // A ball and an arrow fly as what they are, and anything else as a ball.
                 shape: match look.shape {
-                    LookShape::Model(Prop::TennisBall) => PrimitiveShape::Prop(Prop::TennisBall),
+                    LookShape::Model(prop @ (Prop::TennisBall | Prop::Arrow)) => {
+                        PrimitiveShape::Prop(prop)
+                    }
                     _ => is_good.map_or(PrimitiveShape::Sphere, PrimitiveShape::Prop),
                 },
-                size: match is_good {
-                    Some(_) => Vec3::from_array(look.size_m),
-                    None => Vec3::splat(flight.radius_m as f32 * 2.0),
+                size: if points || is_good.is_some() {
+                    Vec3::from_array(look.size_m)
+                } else {
+                    Vec3::splat(flight.radius_m as f32 * 2.0)
                 },
                 color,
             },
@@ -614,6 +649,7 @@ impl PlayServer {
             radius_m: flight.radius_m,
             mass_kg: item.mass_kg,
             strike: Some(flight.strike),
+            points,
             color,
             since_s: now,
             owed,
@@ -767,7 +803,7 @@ impl PlayServer {
                     };
                     let caught = self.shot_lands(flying.by, &arrival, context);
                     match arrival.strike {
-                        Strike::Paint => return false,
+                        Strike::Paint | Strike::Sting { .. } => return false,
                         Strike::Hold { .. } => {
                             if let Some(caught) = caught {
                                 self.wrap(&flying.item, caught, context.world);
@@ -794,7 +830,10 @@ impl PlayServer {
                 Met::Animal => {
                     self.equipment.watch.animals_hit += 1;
                     self.startle(flying.frame.to_world(at));
-                    if flying.strike.take() == Some(Strike::Paint) {
+                    if matches!(
+                        flying.strike.take(),
+                        Some(Strike::Paint | Strike::Sting { .. })
+                    ) {
                         return false;
                     }
                     flying.shot.velocity = going * -KEPT_OFF_SOMEONE;
@@ -832,6 +871,14 @@ impl PlayServer {
                     if going.length() > HEARD_ABOVE_M_S {
                         self.startle(flying.frame.to_world(at));
                     }
+                    if matches!(flying.strike, Some(Strike::Sting { .. })) {
+                        return false;
+                    }
+                    if let Some(body) = body
+                        && self.shot_passes(flying, (at, going), body, context)
+                    {
+                        return true;
+                    }
                     if let Some(body) = body {
                         let push = going * flying.mass_kg;
                         let push = flying.frame.direction_to_world(push).as_vec3();
@@ -849,6 +896,9 @@ impl PlayServer {
                     if flying.strike.is_some() {
                         let thrown = (flying.mass_kg, velocity);
                         self.room_is_hit((flying.by, world_at), thrown, context);
+                        if let Some(body) = body {
+                            self.thing_is_hit_by((flying.by, body, world_at), thrown, context);
+                        }
                     }
                     if self.shatters(flying, (at, normal), going.length(), context) {
                         return false;
@@ -879,8 +929,84 @@ impl PlayServer {
         }
         if let Some(transform) = context.world.get_mut::<Transform>(flying.entity) {
             transform.translation = flying.frame.to_world(flying.shot.position);
+            if flying.points {
+                let way = flying.shot.velocity;
+                let turned = points_along(way);
+                transform.rotation = flying.frame.orientation().as_quat() * turned;
+            }
         }
         true
+    }
+
+    /// Has something go through what it has met at `at`, in its frame, at the velocity `going`,
+    /// if that is thin and it is hard and fast enough. Returns whether it is on the far side.
+    fn shot_passes(
+        &mut self,
+        flying: &mut Flying,
+        (at, going): (DVec3, DVec3),
+        body: BodyId,
+        context: &mut ServerContext<'_>,
+    ) -> bool {
+        let is_solid = matches!(flying.strike, Some(Strike::Smart { .. }));
+        if self.equipment.rules.goes_through < 0.5 || !is_solid {
+            return false;
+        }
+        let way = going.normalize_or(DVec3::ZERO);
+        let here = flying.frame.to_world(at);
+        let way_out = flying.frame.direction_to_world(way);
+        let place = Geodetic::from_ecef(here);
+        let (reaches_m, most_m, is_vehicle) = match self.damage.thin_panel(body) {
+            Some(_) => (PANEL_REACHES_M, PANEL_MOST_M, false),
+            None if self.is_side_of_vehicle(place) => (VEHICLE_REACHES_M, VEHICLE_MOST_M, true),
+            None => return false,
+        };
+        // Back from beyond it, to find where its far side is.
+        let physics = context.ports.physics.as_ref();
+        let back = (-way_out).as_vec3();
+        let far = physics.raycast(here + way_out * reaches_m, back, reaches_m, None);
+        let Some(thick_m) = far
+            .filter(|hit| hit.body == body)
+            .map(|hit| reaches_m - hit.distance_m)
+            .filter(|thick_m| (0.0..=most_m).contains(thick_m))
+        else {
+            return false;
+        };
+        let (thin, material) = match self.damage.thin_panel(body) {
+            Some(Material::Plant) => (Thin::Leaves(thick_m), Material::Plant),
+            Some(material) => (Thin::Boards(BOARDS_M), material),
+            // In at one side and out at the other.
+            None => (Thin::Steel(DOOR_STEEL_M * 2.0), Material::Steel),
+        };
+        let speed_m_s = going.length();
+        let Some(left_m_s) = speed_through(thin, (flying.mass_kg, flying.radius_m), speed_m_s)
+        else {
+            return false;
+        };
+        flying.shot.velocity = way * left_m_s;
+        flying.shot.position = at + way * (thick_m + flying.radius_m + CLEAR_M);
+        self.equipment.watch.went_through += 1;
+        let lost_j = 0.5 * flying.mass_kg * (speed_m_s * speed_m_s - left_m_s * left_m_s);
+        self.noise
+            .make(NoiseKind::Struck(Material::Wood, material), here, lost_j);
+        self.startle(here);
+        let what = if is_vehicle {
+            "the side of a vehicle"
+        } else {
+            "a fence or a hedge"
+        };
+        let line =
+            format!("something fired goes through {what}, {speed_m_s:.0} to {left_m_s:.0} m/s");
+        context.ports.telemetry.log(Severity::Info, "play", &line);
+        true
+    }
+
+    /// Whether a place is at the side of a car, whoever drives it.
+    fn is_side_of_vehicle(&self, place: Geodetic) -> bool {
+        let hulls = self.all_hulls();
+        hulls.iter().any(|(_, hull)| {
+            let up_m = place.height_m - hull.place.height_m;
+            hull.off_m(place) < HULL_WITHIN_M && (0.0..VEHICLE_HIGH_M).contains(&up_m)
+        })
     }
 
     /// Has something fall from a place with a velocity, both in the world's axes, in metres and
@@ -926,6 +1052,7 @@ impl PlayServer {
             radius_m: flight.radius_m,
             mass_kg: item.mass_kg,
             strike: None,
+            points: false,
             color: color_of_look(&item.look.unwrap_or(PLAIN)),
             since_s: now,
             owed,

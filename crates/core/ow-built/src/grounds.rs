@@ -108,10 +108,12 @@ const FOOTBALL_M: Measures = Measures {
 const NEARLY: f64 = 0.2;
 /// The least a court may be shrunk for people to play on it.
 const PLAYED_FROM: f64 = 0.9;
-/// The same for a soccer field, which people play on however small it is.
+/// The same for a field of soccer or football, which people play on however small it is.
 const SOCCER_FROM: f64 = 0.3;
 /// The same for a diamond.
 const BASEBALL_FROM: f64 = 0.5;
+/// The least room to every side for people who throw a ball to one another, in metres.
+const CATCH_FROM_M: f64 = 2.0;
 /// How far it is from one base to the next on a full diamond, in metres.
 const FULL_BASE_M: f64 = 27.43;
 /// The most courts there are beside one another and after one another.
@@ -306,6 +308,82 @@ fn is_half_court(laid: &Laid<'_>) -> bool {
 /// A baseball field, by its home plate, as a court whose way runs to second base, and how far
 /// it is from one base to the next, in metres.
 fn diamond(laid: &Laid<'_>) -> Option<(Court, f64)> {
+    let cornered = cornered_diamond(laid);
+    if cornered
+        .as_ref()
+        .is_some_and(|(_, base_m)| *base_m > FULL_BASE_M * BASEBALL_FROM)
+    {
+        return cornered;
+    }
+    // One whose corner is cut off or round, as most are: where there is room for bases.
+    let fitted = fitted_diamond(laid);
+    let base_of = |found: &Option<(Court, f64)>| found.as_ref().map_or(0.0, |(_, base_m)| *base_m);
+    if base_of(&fitted) > base_of(&cornered) {
+        fitted
+    } else {
+        cornered
+    }
+}
+
+/// How many ways a diamond is turned to see where it fits, and how many steps across a ground
+/// its plate is tried at.
+const TURNED: u32 = 16;
+const TRIED: u32 = 12;
+/// How far beyond the bases and behind the plate there has to be ground, as shares of the way
+/// between bases.
+const BEYOND_BASES: f64 = 0.35;
+const BEHIND_PLATE: f64 = 0.3;
+
+/// The largest diamond that fits into a ground without a corner for its plate.
+fn fitted_diamond(laid: &Laid<'_>) -> Option<(Court, f64)> {
+    let (middle, half) = reach_of(laid);
+    let left = left_of(laid.along);
+    let most_m = (half.0.min(half.1) * 2.0 * 0.45).min(18.29);
+    let fits = |court: &Court, base_m: f64| {
+        let far = base_m * std::f64::consts::SQRT_2;
+        let beyond = 1.0 + BEYOND_BASES;
+        let corners = [
+            (-base_m * BEHIND_PLATE, 0.0),
+            (far * 0.5, far * 0.5 * beyond),
+            (far * 0.5, -far * 0.5 * beyond),
+            (far * beyond, 0.0),
+            (far * 0.9, far * 0.42),
+            (far * 0.9, -far * 0.42),
+        ];
+        corners.iter().all(|at| laid.outline.holds(court.on(*at)))
+    };
+    let mut best: Option<(Court, f64)> = None;
+    for turned in 0..TURNED {
+        let (sin, cos) = (f64::from(turned) * TAU / f64::from(TURNED)).sin_cos();
+        let along = (
+            laid.along.0 * cos + left.0 * sin,
+            laid.along.1 * cos + left.1 * sin,
+        );
+        for cell in 0..TRIED * TRIED {
+            let part = |index: u32| (f64::from(index) + 0.5) / f64::from(TRIED) * 2.0 - 1.0;
+            let (on, aside) = (part(cell % TRIED) * half.0, part(cell / TRIED) * half.1);
+            let at = (
+                middle.0 + laid.along.0 * on + left.0 * aside,
+                middle.1 + laid.along.1 * on + left.1 * aside,
+            );
+            let court = Court {
+                at,
+                along,
+                scale: 1.0,
+            };
+            // Only one that is clearly larger is better, so that the first of two alike stays.
+            let mut base_m = best.as_ref().map_or(2.0, |(_, base_m)| *base_m) + 0.5;
+            while base_m <= most_m && fits(&court, base_m) {
+                best = Some((court, base_m));
+                base_m += 0.5;
+            }
+        }
+    }
+    best
+}
+
+/// A diamond whose plate is in a corner of its ground.
+fn cornered_diamond(laid: &Laid<'_>) -> Option<(Court, f64)> {
     // Home is the corner nearest to a right one with long sides on both sides of it.
     let count = laid.corners.len();
     let corner = |index: usize| laid.corners.get(index % count.max(1)).copied();
@@ -832,15 +910,56 @@ pub(crate) fn add_grounds(mesh: &mut BuiltMesh, tile: &BuiltTile) {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameCourt {
     /// Which game: [`PavedKind::Tennis`], [`PavedKind::Volleyball`],
-    /// [`PavedKind::Basketball`], [`PavedKind::Soccer`] or [`PavedKind::Baseball`].
+    /// [`PavedKind::Basketball`], [`PavedKind::Soccer`], [`PavedKind::Football`] or
+    /// [`PavedKind::Baseball`].
     pub kind: PavedKind,
-    /// The middle of the court, of the end line under a basket, or the plate of a diamond.
+    /// The middle of the court, of the end line under a basket, or the plate of a diamond. Of
+    /// a ground without room for bases it is the middle.
     pub point: GeoPoint,
     /// The compass direction from one end of the court to the other, from under the basket into
     /// the court, or from the plate to second base, in radians.
     pub heading_rad: f64,
     /// How large it is, as a share of a full one.
     pub scale: f64,
+    /// How far there is room to every side of its middle, in metres, if it is meant for baseball
+    /// and has no room for bases.
+    pub ring_m: Option<f64>,
+}
+
+/// How far there is ground to every side of the middle of an outline, in metres, and the place
+/// with the most room near that middle.
+fn room_in(laid: &Laid<'_>) -> (Plan, f64) {
+    const STEPS: u32 = 7;
+    let (middle, half) = reach_of(laid);
+    let left = left_of(laid.along);
+    let most_m = half.0.min(half.1);
+    let room_m = |at: Plan| {
+        let holds = |far_m: f64| {
+            (0..8).all(|turned| {
+                let (sin, cos) = (f64::from(turned) * FRAC_PI_2 * 0.5).sin_cos();
+                laid.outline.holds((at.0 + cos * far_m, at.1 + sin * far_m))
+            })
+        };
+        let steps = (1..=(most_m / 0.5) as u32).map(|step| f64::from(step) * 0.5);
+        steps
+            .take_while(|far_m| holds(*far_m))
+            .last()
+            .unwrap_or(0.0)
+    };
+    let mut best = (middle, room_m(middle));
+    for cell in 0..STEPS * STEPS {
+        let part = |index: u32| (f64::from(index) + 0.5) / f64::from(STEPS) * 2.0 - 1.0;
+        let (on, aside) = (part(cell % STEPS) * half.0, part(cell / STEPS) * half.1);
+        let at = (
+            middle.0 + laid.along.0 * on + left.0 * aside,
+            middle.1 + laid.along.1 * on + left.1 * aside,
+        );
+        let room_m = room_m(at);
+        if room_m > best.1 + 1.0 {
+            best = (at, room_m);
+        }
+    }
+    best
 }
 
 /// The courts of a tile that are as large as their game wants them.
@@ -853,6 +972,7 @@ pub fn game_courts(tile: &BuiltTile) -> Vec<GameCourt> {
             PavedKind::Volleyball => courts(laid, &VOLLEYBALL_M),
             PavedKind::Basketball => hoops(laid),
             PavedKind::Soccer => courts(laid, &SOCCER_M),
+            PavedKind::Football => courts(laid, &FOOTBALL_M),
             PavedKind::Baseball => diamond(laid)
                 .map(|(court, base_m)| Court {
                     scale: base_m / FULL_BASE_M,
@@ -863,21 +983,32 @@ pub fn game_courts(tile: &BuiltTile) -> Vec<GameCourt> {
             _ => return,
         };
         let least = match kind {
-            PavedKind::Soccer => SOCCER_FROM,
+            PavedKind::Soccer | PavedKind::Football => SOCCER_FROM,
             PavedKind::Baseball => BASEBALL_FROM,
             _ => PLAYED_FROM,
         };
-        found.extend(
-            courts
-                .iter()
-                .filter(|court| court.scale > least)
-                .map(|court| GameCourt {
-                    kind,
-                    point: point_at(frame, court.at),
-                    heading_rad: court.along.0.atan2(court.along.1),
-                    scale: court.scale,
-                }),
-        );
+        let of = |court: &Court, ring_m: Option<f64>| GameCourt {
+            kind,
+            point: point_at(frame, court.at),
+            heading_rad: court.along.0.atan2(court.along.1),
+            scale: court.scale,
+            ring_m,
+        };
+        let large = courts.iter().filter(|court| court.scale > least);
+        let before = found.len();
+        found.extend(large.map(|court| of(court, None)));
+        if kind == PavedKind::Baseball && found.len() == before {
+            // Without room for bases, people throw a ball to one another.
+            let (at, room_m) = room_in(laid);
+            let court = Court {
+                at,
+                along: laid.along,
+                scale: 1.0,
+            };
+            if room_m >= CATCH_FROM_M {
+                found.push(of(&court, Some(room_m)));
+            }
+        }
     });
     found
 }
@@ -1485,8 +1616,10 @@ pub(crate) mod tests {
         assert_eq!(count(PavedKind::Volleyball, 23.0, 15.0), 1);
         assert_eq!(count(PavedKind::Soccer, 105.0, 68.0), 1);
         assert_eq!(count(PavedKind::Baseball, 90.0, 90.0), 1);
-        assert_eq!(count(PavedKind::Baseball, 20.0, 20.0), 0);
-        assert_eq!(count(PavedKind::Football, 112.0, 52.0), 0);
+        assert_eq!(count(PavedKind::Baseball, 20.0, 20.0), 1);
+        assert_eq!(count(PavedKind::Baseball, 3.0, 3.0), 0);
+        assert_eq!(count(PavedKind::Football, 112.0, 52.0), 1);
+        assert_eq!(count(PavedKind::Football, 30.0, 12.0), 0);
     }
 
     #[test]
@@ -1497,5 +1630,42 @@ pub(crate) mod tests {
         let (court, base_m) = home.unwrap();
         assert!((base_m - 27.43).abs() < 0.01);
         assert!((court.along.0.abs() - court.along.1.abs()).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_ground_too_small_for_bases_has_room_for_a_ring() {
+        let small = game_courts(&with_ground(PavedKind::Baseball, 14.0, 13.0));
+        let ring_m = small[0].ring_m.unwrap();
+        assert!((6.0..=7.0).contains(&ring_m), "{ring_m}");
+        let large = game_courts(&with_ground(PavedKind::Baseball, 90.0, 90.0));
+        assert_eq!(large[0].ring_m, None);
+    }
+
+    #[test]
+    fn a_field_with_round_corners_has_bases_all_the_same() {
+        let mut tile = with_ground(PavedKind::Baseball, 70.0, 70.0);
+        let corners: Vec<RoadPoint> = tile.areas[0].outline.clone();
+        let middle = |of: fn(&RoadPoint) -> f64| corners.iter().map(of).sum::<f64>() / 4.0;
+        let (east, north) = (
+            middle(|at| at.point.longitude_deg),
+            middle(|at| at.point.latitude_deg),
+        );
+        let (wide, high) = (
+            corners[1].point.longitude_deg - east,
+            corners[2].point.latitude_deg - north,
+        );
+        tile.areas[0].outline = (0..20)
+            .map(|step| {
+                let (sin, cos) = (f64::from(step) * TAU / 20.0).sin_cos();
+                RoadPoint {
+                    point: GeoPoint::new(east + wide * cos, north + high * sin),
+                    height_m: 30.0,
+                }
+            })
+            .collect();
+        let found = game_courts(&tile);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].ring_m.is_none(), "{found:?}");
+        assert!(found[0].scale * FULL_BASE_M > 17.0, "{found:?}");
     }
 }

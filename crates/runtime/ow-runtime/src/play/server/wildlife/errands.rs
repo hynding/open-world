@@ -400,7 +400,7 @@ impl PlayServer {
         physics: &dyn PhysicsPort,
     ) {
         let sea_m = self.config.ocean.level_m();
-        let is_low_tide = sea_m < self.swell.tide.mean_m;
+        let is_low_tide = sea_m < self.swell.tide.rules.mean_m;
         let skies = self.skies();
         let people = self.somebodies();
         let sands = Sands {

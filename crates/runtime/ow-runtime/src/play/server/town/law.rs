@@ -21,6 +21,7 @@ use super::indoors::{PLACES_A_TICK, Rooms, faces};
 use super::knock::PUSHED_HIGH;
 use super::{Town, apart, offset};
 use crate::play::GroundTiles;
+use crate::play::server::damage::Damage;
 use crate::play::server::noise::Hearsay;
 use crate::play::server::ragdoll::Fall;
 use crate::play::server::traffic::{BESIDE_ROAD_M, Responder, Service};
@@ -385,14 +386,15 @@ impl Officer {
         }
     }
 
-    /// Runs towards `target` for `dt` seconds, over the ground and round what is built. One
+    /// Runs towards `target` for `dt` seconds, over the ground and round what is built and what
+    /// large things stand about. One
     /// whom nothing gets any nearer goes through it in the end.
     pub(super) fn runs(
         &mut self,
         target: Geodetic,
         speed_m_s: f64,
         dt: f64,
-        ground: &GroundTiles,
+        (ground, damage): (&GroundTiles, &Damage),
         physics: &dyn PhysicsPort,
         world: &mut World,
     ) {
@@ -421,7 +423,7 @@ impl Officer {
                 let way = frame.direction_to_world(way).as_vec3();
                 let reach_m = FEELS_M.min(left_m);
                 let hit = physics.raycast(frame.to_world(feet), way, reach_m, None);
-                hit.is_none_or(|hit| !ground.is_town(hit.body))
+                hit.is_none_or(|hit| !ground.is_town(hit.body) && !damage.hides(hit.body))
             };
             let side = if self.looks.side == 0.0 {
                 1.0
@@ -1085,7 +1087,7 @@ impl PlayServer {
                 target,
                 rules.officer_m_s,
                 dt,
-                &self.ground,
+                (&self.ground, &self.damage),
                 context.ports.physics.as_ref(),
                 context.world,
             );
@@ -1203,6 +1205,48 @@ impl PlayServer {
             format!(" They look through your bag and take back: {what}.")
         };
         ((dollars * 100.0).round() as i64, said)
+    }
+
+    /// The officer on foot nearest a player who sees them and comes for them, within `reach_m`
+    /// metres, by their place in the list.
+    pub(super) fn officer_to_talk_to(
+        &self,
+        peer: PeerId,
+        here: Geodetic,
+        reach_m: f64,
+    ) -> Option<usize> {
+        let officers = self.town.officers.iter().enumerate();
+        officers
+            .filter(|(_, it)| {
+                it.peer == peer && it.sees && it.entity.is_some() && it.stays_s.is_none()
+            })
+            .map(|(index, it)| (index, apart(it.place, here)))
+            .filter(|(_, (away_m, up_m))| *away_m <= reach_m && up_m.abs() < STOPS_UP_M * 3.0)
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            .map(|(index, _)| index)
+    }
+
+    /// An officer is done with a player, and stays a moment; the others who were after them go.
+    pub(super) fn officer_ends_search(
+        &mut self,
+        peer: PeerId,
+        index: usize,
+        context: &mut ServerContext<'_>,
+    ) {
+        let mut officers = std::mem::take(&mut self.town.officers);
+        if let Some(officer) = officers.get_mut(index) {
+            officer.stays_s = Some(OFFICER_STAYS_S);
+            officer.grip = None;
+        }
+        officers.retain(|officer| {
+            let goes = officer.peer == peer && officer.stays_s.is_none();
+            if goes {
+                self.officer_goes(officer, context.world);
+            }
+            !goes
+        });
+        self.town.officers = officers;
+        self.town.last_seen.remove(&peer);
     }
 
     /// Whether an officer has hold of a player, or takes them to the station.

@@ -53,6 +53,11 @@ const ON_FOOT: &[Doing] = &[
 
 /// What can be done whatever else is.
 const ALWAYS: &[Doing] = &[
+    ("Belongings", &[Key::I], Use::Press),
+    ("Phone", &[Key::N], Use::Press),
+    ("Map", &[Key::M], Use::Press),
+    ("Find a place", &[Key::T], Use::Press),
+    ("Take a picture", &[Key::P], Use::Press),
     ("Change the view", &[Key::V], Use::Press),
     ("Speak to those nearby", &[Key::B], Use::Hold),
     ("Write to those nearby", &[Key::Enter], Use::Press),
@@ -64,7 +69,7 @@ const ALWAYS: &[Doing] = &[
 
 fn ways(activity: PlayerActivity) -> Ways {
     let (title, own): (&'static str, &'static [Doing]) = match activity {
-        PlayerActivity::OnFoot | PlayerActivity::Climbing | PlayerActivity::Down => {
+        PlayerActivity::OnFoot | PlayerActivity::Down => {
             return Ways {
                 title: "On foot",
                 own: &[
@@ -73,13 +78,19 @@ fn ways(activity: PlayerActivity) -> Ways {
                     ("Jump or climb", UP, Use::Hold),
                     ("Use what is near", USE, Use::Press),
                     ("Crouch or slide from a run", DOWN, Use::Hold),
-                    ("Roll on landing or hang off an edge", DOWN, Use::Hold),
                     ("Take cover by a wall and look out", COVER, Use::Hold),
-                    ("Leap to another edge while hanging", LEAP, Use::Hold),
                 ],
                 on_foot: true,
             };
         }
+        PlayerActivity::Climbing => (
+            "Climbing",
+            &[
+                ("Climb", MOVE, Use::Hold),
+                ("Roll on landing or hang off an edge", DOWN, Use::Hold),
+                ("Leap to another edge while hanging", LEAP, Use::Hold),
+            ],
+        ),
         PlayerActivity::Swimming | PlayerActivity::Diving => (
             "Swimming",
             &[
@@ -354,8 +365,13 @@ pub(crate) fn doable(
 ) -> (&'static str, Vec<Doable>) {
     let ways = ways(activity);
     let beside: &[Doing] = if ways.on_foot { ON_FOOT } else { &[] };
-    let all = ways.own.iter().chain(beside).chain(ALWAYS);
-    let doable = all
+    // A key that does something else at this activity is not told for what it does elsewhere.
+    let is_free = |(_, keys, _): &&Doing| {
+        let taken = |(_, own, _): &Doing| own.iter().any(|key| keys.contains(key));
+        !ways.own.iter().any(taken)
+    };
+    let others = beside.iter().chain(ALWAYS).filter(is_free);
+    let doable = (ways.own.iter().chain(others))
         .filter_map(|(words, keys, uses)| {
             let press = keys.first().copied().filter(|_| *uses == Use::Press);
             let words = match named(keys, name) {
@@ -412,6 +428,24 @@ mod tests {
 
     fn keyboard(key: Key) -> Option<String> {
         Some(key.words().to_owned())
+    }
+
+    #[test]
+    fn no_key_is_told_for_two_things_at_once() {
+        for activity in PlayerActivity::ALL.iter().copied() {
+            let (_, can) = doable(activity, &|key| Some(format!("{key:?}")));
+            let own = ways(activity).own.len();
+            for (at, one) in can.iter().enumerate().skip(own) {
+                let keys = one.words.rsplit_once(": ").map_or("", |(_, keys)| keys);
+                let is_told = |it: &Doable| {
+                    let (_, told) = it.words.rsplit_once(": ").unwrap_or_default();
+                    told.split(' ')
+                        .any(|key| keys.split(' ').any(|it| it == key && it != "and"))
+                };
+                let twice = can[..own.min(at)].iter().find(|it| is_told(it));
+                assert!(twice.is_none(), "{activity:?}: {one:?} and {twice:?}");
+            }
+        }
     }
 
     #[test]

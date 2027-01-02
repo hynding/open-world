@@ -28,6 +28,8 @@ const EARTH_RADIUS_M: f64 = 6_378_137.0;
 const MARGIN_PX: f32 = 14.0;
 /// The height of ordinary interface text, in logical pixels.
 const TEXT_PX: f32 = 18.0;
+/// The room between the way to a place and the bus that goes there, in pixels.
+const GUIDE_GAP_PX: f32 = 8.0;
 
 /// The colours of the small map, as red, green, blue and alpha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -156,6 +158,8 @@ const LINES_FIT: usize = 10;
 /// Below how much height a window is laid out like a phone's screen, in logical
 /// pixels.
 const LOW_SCREEN_PX: f32 = 480.0;
+/// A window narrower than this, in logical pixels, has no room for a list beside the map.
+const NARROW_SCREEN_PX: f32 = 480.0;
 const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
 /// How far above the bottom of the window talk begins, in pixels: clear
 /// of the credits.
@@ -688,7 +692,7 @@ pub struct Hud {
     /// Whether there is no room for everything at once, or the bottom right
     /// corner is taken by a touch screen's buttons.
     crowded: bool,
-    /// Whether another moment than the present is drawn.
+    /// Whether another moment than the present is drawn, or the map instead of the world.
     past: bool,
     /// How much smaller than usual the interface is drawn, as a share taken off it.
     smaller: f32,
@@ -939,7 +943,8 @@ impl Hud {
 
     /// Breaks the words in the lower middle of a window `wide_px` logical pixels wide, which
     /// has no small map, where they are wider than it, and keeps them clear of credits that
-    /// reach `credits_px` up it.
+    /// reach `credits_px` up it. What is told at the top and would begin outside the window is
+    /// written smaller, as it stands on a line of its own.
     pub fn break_words(widgets: &mut [PlacedWidget], wide_px: f32, credits_px: f32) {
         let room_px = (wide_px - 2.0 * MARGIN_PX).max(LEAST_ROOM_PX);
         for placed in widgets {
@@ -957,6 +962,16 @@ impl Hud {
                 let up_px = placed.offset_px[1].min(-credits_px - BESIDE_MAP_PX);
                 placed.offset_px = [-0.5 * widest_px, up_px];
                 *text = lines.join("\n");
+            } else if placed.anchor == Anchor::TopCenter
+                && let Widget::Text { text, size_px, .. } = &mut placed.widget
+            {
+                let begins_px = wide_px * 0.5 + placed.offset_px[0];
+                let long_px = block_width_px(text, *size_px);
+                let room_px = begins_px + long_px - MARGIN_PX;
+                if begins_px < MARGIN_PX && room_px > 0.0 && long_px > room_px {
+                    *size_px *= room_px / long_px;
+                    placed.offset_px[0] = MARGIN_PX - wide_px * 0.5;
+                }
             }
         }
     }
@@ -1800,8 +1815,9 @@ impl Hud {
         self.crowded = crowded;
     }
 
-    /// Says whether another moment than the present is drawn: how fast and how well the player
-    /// is now has nothing to do with it, and is left out.
+    /// Says whether another moment than the present is drawn, or the map over the whole screen:
+    /// how fast and how well the player is now has nothing to do with it, nor has the small
+    /// map, and they are left out.
     pub(crate) fn set_past(&mut self, past: bool) {
         self.past = past;
     }
@@ -1957,9 +1973,14 @@ impl Hud {
 
     /// Whether the interface has to be laid out for a phone: a touch screen's
     /// buttons are shown, or the window is too low for a list and the map one
-    /// over the other.
-    pub fn is_crowded(buttons: bool, viewport: Viewport) -> bool {
-        buttons || viewport.height_px as f32 / viewport.scale_factor.max(0.1) < LOW_SCREEN_PX
+    /// over the other, or too narrow for both side by side. Larger words need more of it:
+    /// `text_scale` is how much larger than usual they are.
+    pub fn is_crowded(buttons: bool, viewport: Viewport, text_scale: f32) -> bool {
+        let scale = viewport.scale_factor.max(0.1) * text_scale.max(0.1);
+        let logical_px = |side_px: u32| side_px as f32 / scale;
+        buttons
+            || logical_px(viewport.height_px) < LOW_SCREEN_PX
+            || logical_px(viewport.width_px) < NARROW_SCREEN_PX
     }
 
     /// Draws widgets larger, each as much farther from its anchor. Pictures
@@ -2047,13 +2068,20 @@ impl Hud {
         // The search, or the way to what was found, top middle, a line
         // down so that it clears the money however long it is.
         let finding = match typing {
+            // The list of what was found has it at its head.
+            Some(_) if !status.panel.is_empty() => String::new(),
             Some(name) => format!("Find: {name}_"),
             None => guidance.to_owned(),
         };
         // A long list on a low screen is where the news would be.
         let covered = self.crowded && status.panel.len() > LINES_FIT;
-        if !finding.is_empty() && !covered {
-            widgets.push(Self::told(finding));
+        if !covered {
+            // The way on foot, and under it the bus that is quicker.
+            for (row, line) in finding.lines().enumerate() {
+                let mut line = Self::told(line.to_owned());
+                line.offset_px[1] += row as f32 * (TEXT_PX + GUIDE_GAP_PX);
+                widgets.push(line);
+            }
         }
 
         // How the police stand to the player, over that.
@@ -2530,6 +2558,23 @@ mod tests {
     }
 
     #[test]
+    fn what_is_told_begins_inside_a_small_window() {
+        let words = "Or bus 2 to Ocean Avenue from Wilshire & 17th, 150 m south-east";
+        for wide_px in [800.0, 1_280.0] {
+            let mut widgets = [Hud::told(words.to_owned())];
+            Hud::break_words(&mut widgets, wide_px, 0.0);
+            let Widget::Text { text, size_px, .. } = &widgets[0].widget else {
+                panic!("no text");
+            };
+            let begins_px = wide_px * 0.5 + widgets[0].offset_px[0];
+            assert!(begins_px >= MARGIN_PX - 0.1, "{begins_px} of {wide_px}");
+            let ends_px = begins_px + text_width_px(text, *size_px);
+            assert!(ends_px <= wide_px * 0.5 + TOLD_ROOM_PX + 0.1, "{ends_px}");
+            assert_eq!(*size_px == TEXT_PX, wide_px > 1_000.0);
+        }
+    }
+
+    #[test]
     fn words_about_keys_are_broken_in_a_narrow_window_and_clear_of_the_credits() {
         let said = "Space takes the picture, V turns it round, P puts it away.\nG blurs.";
         let words = |wide_px, credits_px| {
@@ -2951,6 +2996,13 @@ mod tests {
         let shown = texts(&hud.widgets(&shopping, Some("pie"), "Pier: 400 m"));
         assert!(shown.contains(&"1 Bottle of water: $1.83".to_owned()));
         assert!(shown.contains(&"$248.17".to_owned()));
+        // The list of what is found has the words that are typed at its head already.
+        assert!(!shown.contains(&"Find: pie_".to_owned()));
+        let strolling = PlayerStatus {
+            panel: Vec::new(),
+            ..shopping.clone()
+        };
+        let shown = texts(&hud.widgets(&strolling, Some("pie"), "Pier: 400 m"));
         assert!(shown.contains(&"Find: pie_".to_owned()));
         assert!(!shown.contains(&"Pier: 400 m".to_owned()));
         let shown = texts(&hud.widgets(&shopping, None, "Pier: 400 m"));

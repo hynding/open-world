@@ -204,7 +204,8 @@ fn somebody_who_is_followed_is_not_given_away() {
     };
     runner.know(gil(34.0002, true));
     assert!(runner.observe(&tick(34.0)).is_empty());
-    assert_eq!(runner.marker(), None);
+    // Among others in a street nobody knows who it is but for the marker.
+    assert_eq!(runner.marker(), Some((34.0002, -118.0)));
     assert_eq!(runner.told(34.0, -118.0), "Follow him. (22 m north)");
     runner.know(gil(34.0008, true));
     let lost = ScenarioEvent::Failed("You lost him.".into());
@@ -488,4 +489,64 @@ fn mistakes_about_earlier_missions_are_told() {
     let tail = Scenario::parse(TAIL).unwrap();
     assert!(tail.asked_of_before().contains("ring/greedy"));
     assert!(Need::Done(String::new()).is_noted());
+}
+
+/// A drive with somebody who comes along, past a boat that is half under.
+const DRIVE: &str = "scenario drive\ntitle A drive\nstart 34 -118 0\n\
+    place car 34 -118 0\nplace boat 34.1 -118.1 45 low\nplace dinghy 34.2 -118.1 45 tow\n\
+    cast gil 34 -118 0 | Gil\nstep talk gil | Talk to Gil.\nsay Would you drive me?\n\
+    answer Yes.\ndo follow gil\nstep enter | Get in the car.\n\
+    step exit | Get out.\nstep reach 34.5 -118 5 | Go to the door.\nthen home\n\
+    end home | You are there.\n";
+
+#[test]
+fn a_drive_begins_once_whoever_comes_along_sits() {
+    let mut runner = Runner::new(Scenario::parse(DRIVE).unwrap());
+    let gil = |outside| Known {
+        cast: vec![KnownMember {
+            at: Some((34.0, -118.0)),
+            outside,
+            ..KnownMember::default()
+        }],
+        ..Known::default()
+    };
+    runner.answer(0);
+    let drives = Observation {
+        activity: Activity::Driving,
+        ..tick(34.0)
+    };
+    runner.know(gil(true));
+    assert!(runner.observe(&drives).is_empty());
+    runner.know(gil(false));
+    assert!(!runner.observe(&drives).is_empty());
+    // Who is on foot already, as after a crash on the way, has got out.
+    assert!(!runner.observe(&tick(34.0)).is_empty());
+    assert_eq!(runner.told(34.5, -118.0), "Go to the door. (0 m north)");
+}
+
+#[test]
+fn only_a_boat_lies_low() {
+    let drive = Scenario::parse(DRIVE).unwrap();
+    let low: Vec<bool> = drive.props.iter().map(|prop| prop.lies_low).collect();
+    assert_eq!(low, [false, true, false]);
+    assert!(drive.props[2].is_towed && !drive.props[1].is_towed);
+    assert_eq!(Scenario::parse(&drive.to_text()).unwrap(), drive);
+    let car = DRIVE.replace("place car 34 -118 0", "place car 34 -118 0 low");
+    let error = Scenario::parse(&car).unwrap_err();
+    assert!(error.reason.contains("only a boat"), "{}", error.reason);
+    let car = car.replace("0 low", "0 tow");
+    assert!(Scenario::parse(&car).is_err());
+}
+
+#[test]
+fn a_way_through_a_mission_takes_no_shortcut_past_what_can_be_done() {
+    let text = DRIVE.replace(
+        "| Get in the car.\n",
+        "| Get in the car.\nway door reach 34.5 -118 5\n",
+    );
+    let text = text.replace("step reach 34.5", "stage door\nstep reach 34.5");
+    let mission = Scenario::parse(&text).unwrap();
+    let route = mission.routes().remove(&0).unwrap();
+    let steps: Vec<usize> = route.iter().map(|(step, _)| *step).collect();
+    assert_eq!(steps, [0, 1, 2, 3]);
 }

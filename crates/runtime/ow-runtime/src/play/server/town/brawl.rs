@@ -248,7 +248,9 @@ impl Person {
         if self.ragdoll.is_some() {
             return;
         }
-        let wanted = if self.composure.is_held() {
+        let wanted = if self.is_cuffed {
+            StandIn::Person
+        } else if self.composure.is_held() {
             // Struggling.
             StandIn::Guarding
         } else if self.plays() {
@@ -473,7 +475,7 @@ impl PlayServer {
                 .is_none()
                 && !self.strike_room(peer, blow.heading_rad, context)
             {
-                self.strike_street(peer, blow.heading_rad, context);
+                self.strike_street(peer, (blow.heading_rad, false), context);
             }
             return;
         };
@@ -688,7 +690,7 @@ impl PlayServer {
 
     /// Whether a player has a first aid kit with them and is beside someone on the ground, who
     /// then comes before whatever stands there to ride or to open.
-    fn may_treat(&self, player: &super::Player) -> bool {
+    pub(super) fn may_treat(&self, player: &super::Player) -> bool {
         player.is_on_own_feet()
             && player.inventory.count(FIRST_AID_KIT) > 0
             && self.town.fallen_near(player.place).is_some()

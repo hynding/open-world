@@ -21,7 +21,9 @@ impl EarthViewer {
                 sea.seconds,
                 &ground_m,
             );
-            let tide = laws.tide.at_julian_day(self.sky.time().julian_day());
+            let tide = self
+                .tide_under(&laws)
+                .at_julian_day(self.sky.time().julian_day());
             self.kelp.update(
                 context.ports,
                 eye,
@@ -73,7 +75,7 @@ impl EarthViewer {
             if let Some(waves) = self.swash.at_sea() {
                 let day = self.sky.time().julian_day();
                 let mut before = self.tide_before.borrow_mut();
-                let high_m = before.highest_m(&TideRules::default(), day);
+                let high_m = before.highest_m(&Tide::of(self.tide_parts), day);
                 let now = (sea.seconds, high_m.max(self.sea_level_m));
                 self.wrack.update(context.ports, eye, now, &waves, &drawn_m);
             }

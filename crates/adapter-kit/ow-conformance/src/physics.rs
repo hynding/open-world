@@ -386,6 +386,42 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
         })
     });
 
+    check_bodies(port, &mut report);
+    check_forces(port, &mut report);
+    if !capabilities.shape_casts {
+        report.check("an adapter without sweeps says nothing was hit", || {
+            let hit = port.cast_shape(
+                &Shape::Sphere { radius_m: 0.5 },
+                Transform::from_translation(FAR_ORIGIN),
+                Vec3::new(0.0, -1.0, 0.0),
+                100.0,
+                None,
+            );
+            ensure(hit.is_none(), || "a sweep hit something".to_owned())
+        });
+    }
+    if capabilities.collisions {
+        check_touching(port, &mut report);
+        check_ray(port, &mut report);
+    }
+    if capabilities.joints {
+        check_joints(port, &mut report);
+    } else {
+        report.check("an adapter without joints says so", || {
+            let desc = arm_on_a_post(BodyId(1), BodyId(2), BALL);
+            ensure_err(port.create_joint(desc), "create_joint")?;
+            ensure_err(port.remove_joint(JointId(1)), "remove_joint")
+        });
+    }
+    if capabilities.collisions && capabilities.shape_casts {
+        check_sweep(port, &mut report);
+    }
+
+    report
+}
+
+/// Bodies by themselves: where they are, and how they go on.
+fn check_bodies(port: &mut dyn PhysicsPort, report: &mut Report) {
     report.check("bodies report the state they were created with", || {
         let transform = Transform::from_translation(FAR_ORIGIN + DVec3::new(3.0, 50.0, -2.0));
         let mut desc = BodyDesc::new(BodyKind::Kinematic, transform);
@@ -524,6 +560,26 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
         })
     });
 
+    report.check("stepping by a useless time changes nothing", || {
+        let start = FAR_ORIGIN + DVec3::new(0.0, 100.0, 0.0);
+        let mut desc = BodyDesc::new(BodyKind::Kinematic, Transform::from_translation(start));
+        desc.linear_velocity = Vec3::X;
+        let body = must(port.create_body(desc), "create_body")?;
+        port.step(0.0);
+        port.step(f32::NAN);
+        port.step(-1.0);
+        let end = must(port.body_state(body), "body_state")?
+            .transform
+            .translation;
+        must(port.remove_body(body), "remove_body")?;
+        ensure(end.approx_eq(start, 1e-6), || {
+            format!("body moved to {end:?}")
+        })
+    });
+}
+
+/// What forces do to a body.
+fn check_forces(port: &mut dyn PhysicsPort, report: &mut Report) {
     report.check("mass comes from the colliders", || {
         let at = FAR_ORIGIN + DVec3::new(40.0, 300.0, 40.0);
         let mut desc = BodyDesc::new(BodyKind::Dynamic, Transform::from_translation(at));
@@ -657,329 +713,295 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
             "a pure turning force moved the body".to_owned()
         })
     });
+}
 
-    if !capabilities.shape_casts {
-        report.check("an adapter without sweeps says nothing was hit", || {
-            let hit = port.cast_shape(
-                &Shape::Sphere { radius_m: 0.5 },
-                Transform::from_translation(FAR_ORIGIN),
-                Vec3::new(0.0, -1.0, 0.0),
-                100.0,
-                None,
-            );
-            ensure(hit.is_none(), || "a sweep hit something".to_owned())
-        });
-    }
-
-    if capabilities.collisions {
-        report.check("a falling sphere comes to rest on a static box", || {
-            let ground_at = FAR_ORIGIN + DVec3::new(200.0, 0.0, 200.0);
-            let ground = must(
-                port.create_body(BodyDesc::new(
-                    BodyKind::Static,
-                    Transform::from_translation(ground_at),
-                )),
-                "create ground",
-            )?;
-            let slab = Shape::Cuboid {
-                half_extents_m: Vec3::new(20.0, 0.5, 20.0),
-            };
-            must(
-                port.add_collider(ground, ColliderDesc::new(slab)),
-                "ground collider",
-            )?;
-            let ball = must(
-                port.create_body(BodyDesc::new(
-                    BodyKind::Dynamic,
-                    Transform::from_translation(ground_at + DVec3::new(0.0, 3.0, 0.0)),
-                )),
-                "create ball",
-            )?;
-            must(
-                port.add_collider(ball, ColliderDesc::new(Shape::Sphere { radius_m: 0.5 })),
-                "ball collider",
-            )?;
-            step_for(port, 4.0);
-            let state = must(port.body_state(ball), "body_state")?;
-            let height = state.transform.translation.y - ground_at.y;
-            must(port.remove_body(ball), "remove ball")?;
-            must(port.remove_body(ground), "remove ground")?;
-            ensure((height - 1.0).abs() < 0.05, || {
-                format!("ball centre rests {height} m above the slab centre, expected 1")
-            })?;
-            ensure(state.linear_velocity.length() < 0.05, || {
-                format!("ball still moving at {:?}", state.linear_velocity)
-            })
-        });
-
-        if capabilities.triangle_meshes {
-            report.check("a mesh worked out ahead holds what the mesh would", || {
-                let rests_at_m = |port: &mut dyn PhysicsPort, shape: Shape, east_m: f64| {
-                    let at = FAR_ORIGIN + DVec3::new(east_m, 0.0, -200.0);
-                    let place =
-                        |up_m: f64| Transform::from_translation(at + DVec3::new(0.3, up_m, 0.2));
-                    let ground = must(
-                        port.create_body(BodyDesc::new(
-                            BodyKind::Static,
-                            Transform::from_translation(at),
-                        )),
-                        "create the mesh's body",
-                    )?;
-                    must(
-                        port.add_collider(ground, ColliderDesc::new(shape)),
-                        "add the mesh",
-                    )?;
-                    let ball = must(
-                        port.create_body(BodyDesc::new(BodyKind::Dynamic, place(2.0))),
-                        "create a ball",
-                    )?;
-                    must(
-                        port.add_collider(ball, ColliderDesc::new(Shape::Sphere { radius_m: 0.5 })),
-                        "add the ball's shape",
-                    )?;
-                    step_for(port, 3.0);
-                    let rests = must(port.body_state(ball), "body_state")?;
-                    must(port.remove_body(ball), "remove the ball")?;
-                    must(port.remove_body(ground), "remove the mesh")?;
-                    Ok::<f64, String>(rests.transform.translation.y - at.y)
-                };
-                let mesh = Shape::TriangleMesh {
-                    vertices: vec![
-                        [-5.0, 0.0, -5.0],
-                        [-5.0, 0.0, 5.0],
-                        [5.0, 0.0, 5.0],
-                        [5.0, 0.0, -5.0],
-                    ],
-                    indices: vec![0, 1, 2, 0, 2, 3],
-                };
-                let maker = port.shape_maker();
-                let given = mesh.clone();
-                // On another thread, as it is meant to be used.
-                let ready = std::thread::spawn(move || maker(given))
-                    .join()
-                    .map_err(|_| "the shape maker panicked".to_owned())?;
-                let plain_m = rests_at_m(port, mesh, 0.0)?;
-                let ready_m = rests_at_m(port, ready, 0.0)?;
-                ensure((plain_m - 0.5).abs() < 0.05, || {
-                    format!("the ball rests {plain_m} m up on the plain mesh")
-                })?;
-                ensure((plain_m - ready_m).abs() < 1e-3, || {
-                    format!("{plain_m} m up on the plain mesh, {ready_m} m on the ready one")
-                })
-            });
-            report.check("a ready mesh comes back from its bytes", || {
-                let Some(packer) = port.shape_packer() else {
-                    return Ok(());
-                };
-                let mesh = Shape::TriangleMesh {
-                    vertices: vec![[-5.0, 0.0, -5.0], [-5.0, 0.0, 5.0], [5.0, 0.0, 5.0]],
-                    indices: vec![0, 1, 2],
-                };
-                let bytes =
-                    (packer.pack)(&port.shape_maker()(mesh)).ok_or("a ready mesh has no bytes")?;
-                let back = (packer.unpack)(&bytes).ok_or("its bytes are of nothing")?;
-                ensure((packer.pack)(&back).as_ref() == Some(&bytes), || {
-                    "it came back as another".to_owned()
-                })?;
-                ensure((packer.unpack)(&bytes[..bytes.len() / 2]).is_none(), || {
-                    "half of the bytes passed for a mesh".to_owned()
-                })?;
-                let body = must(
-                    port.create_body(BodyDesc::new(
-                        BodyKind::Static,
-                        Transform::from_translation(FAR_ORIGIN),
-                    )),
-                    "create a body",
-                )?;
-                must(
-                    port.add_collider(body, ColliderDesc::new(back)),
-                    "add what came back",
-                )?;
-                must(port.remove_body(body), "remove_body")
-            });
-            report.check("a bad mesh is refused after the maker as before it", || {
-                let bad = Shape::TriangleMesh {
-                    vertices: vec![[0.0; 3]; 3],
-                    indices: vec![0, 1, 7],
-                };
-                let made = port.shape_maker()(bad);
-                let body = must(
-                    port.create_body(BodyDesc::new(
-                        BodyKind::Static,
-                        Transform::from_translation(FAR_ORIGIN),
-                    )),
-                    "create a body",
-                )?;
-                ensure_err(
-                    port.add_collider(body, ColliderDesc::new(made)),
-                    "add_collider",
-                )?;
-                must(port.remove_body(body), "remove_body")
-            });
-        }
-
-        report.check("surfaces grip and bounce as the world says", || {
-            check_surfaces(port)
-        });
-        report.check("two surfaces meet halfway between theirs", || {
-            check_between(port)
-        });
-        report.check("a contact is told once, when it begins", || {
-            check_contacts(port)
-        });
-        report.check("a body pushes a loose one out of itself", || {
-            check_parting(port)
-        });
-        if capabilities.triangle_meshes {
-            report.check(
-                "a mesh is met from both sides and carries on its front",
-                || check_both_sides(port, capabilities.shape_casts),
-            );
-        }
-
-        report.check("shapes that cannot be are refused", || {
-            check_bad_shapes(port)
-        });
-
-        report.check("moving the origin leaves bodies where they are", || {
-            check_origin(port)
-        });
-
-        report.check("a ray finds the surface it points at", || {
-            let at = FAR_ORIGIN + DVec3::new(0.0, 0.0, -400.0);
-            let wall = must(
-                port.create_body(BodyDesc::new(
-                    BodyKind::Static,
-                    Transform::from_translation(at),
-                )),
-                "create",
-            )?;
-            must(
-                port.add_collider(
-                    wall,
-                    ColliderDesc::new(Shape::Cuboid {
-                        half_extents_m: Vec3::splat(1.0),
-                    }),
-                ),
-                "collider",
-            )?;
-            port.step(STEP_SECONDS);
-            let hit = port.raycast(
-                at + DVec3::new(0.0, 10.0, 0.0),
-                Vec3::new(0.0, -1.0, 0.0),
-                50.0,
-                None,
-            );
-            let miss = port.raycast(
-                at + DVec3::new(0.0, 10.0, 0.0),
-                Vec3::new(0.0, 1.0, 0.0),
-                50.0,
-                None,
-            );
-            let ignored = port.raycast(
-                at + DVec3::new(0.0, 10.0, 0.0),
-                Vec3::new(0.0, -1.0, 0.0),
-                50.0,
-                Some(wall),
-            );
-            must(port.remove_body(wall), "remove")?;
-            let hit = hit.ok_or("the ray missed the box below it")?;
-            ensure_eq(hit.body, wall, "the body hit")?;
-            ensure((hit.distance_m - 9.0).abs() < 0.01, || {
-                format!("hit distance {} m, expected 9", hit.distance_m)
-            })?;
-            ensure(hit.normal.approx_eq(Vec3::Y, 0.01), || {
-                format!("hit normal {:?}, expected up", hit.normal)
-            })?;
-            ensure(miss.is_none(), || {
-                "a ray pointing away still hit".to_owned()
-            })?;
-            ensure(ignored.is_none(), || {
-                "the ignored body was still hit".to_owned()
-            })
-        });
-    }
-
-    if capabilities.joints {
-        check_joints(port, &mut report);
-    } else {
-        report.check("an adapter without joints says so", || {
-            let desc = arm_on_a_post(BodyId(1), BodyId(2), BALL);
-            ensure_err(port.create_joint(desc), "create_joint")?;
-            ensure_err(port.remove_joint(JointId(1)), "remove_joint")
-        });
-    }
-
-    if capabilities.collisions && capabilities.shape_casts {
-        report.check("a swept shape stops where it touches", || {
-            let at = FAR_ORIGIN + DVec3::new(600.0, 0.0, -400.0);
-            let wall = must(
-                port.create_body(BodyDesc::new(
-                    BodyKind::Static,
-                    Transform::from_translation(at),
-                )),
-                "create",
-            )?;
-            must(
-                port.add_collider(
-                    wall,
-                    ColliderDesc::new(Shape::Cuboid {
-                        half_extents_m: Vec3::new(5.0, 5.0, 1.0),
-                    }),
-                ),
-                "collider",
-            )?;
-            port.step(STEP_SECONDS);
-            let capsule = Shape::Capsule {
-                half_height_m: 0.6,
-                radius_m: 0.3,
-            };
-            let from = Transform::from_translation(at + DVec3::new(0.0, 0.0, 10.0));
-            let hit = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 50.0, None);
-            let short = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 5.0, None);
-            let away = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, 1.0), 50.0, None);
-            let ignored =
-                port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 50.0, Some(wall));
-            must(port.remove_body(wall), "remove")?;
-            let hit = hit.ok_or("the sweep missed the wall ahead of it")?;
-            ensure_eq(hit.body, wall, "the body hit")?;
-            // The wall's face is at +1, the capsule's side 0.3 from its axis.
-            ensure((hit.distance_m - 8.7).abs() < 0.02, || {
-                format!("sweep distance {} m, expected 8.7", hit.distance_m)
-            })?;
-            ensure(hit.normal.approx_eq(Vec3::Z, 0.02), || {
-                format!("sweep normal {:?}, expected +Z", hit.normal)
-            })?;
-            ensure(short.is_none(), || {
-                "a sweep shorter than the gap still hit".to_owned()
-            })?;
-            ensure(away.is_none(), || {
-                "a sweep pointing away still hit".to_owned()
-            })?;
-            ensure(ignored.is_none(), || {
-                "the ignored body was still hit".to_owned()
-            })
-        });
-    }
-
-    report.check("stepping by a useless time changes nothing", || {
-        let start = FAR_ORIGIN + DVec3::new(0.0, 100.0, 0.0);
-        let mut desc = BodyDesc::new(BodyKind::Kinematic, Transform::from_translation(start));
-        desc.linear_velocity = Vec3::X;
-        let body = must(port.create_body(desc), "create_body")?;
-        port.step(0.0);
-        port.step(f32::NAN);
-        port.step(-1.0);
-        let end = must(port.body_state(body), "body_state")?
-            .transform
-            .translation;
-        must(port.remove_body(body), "remove_body")?;
-        ensure(end.approx_eq(start, 1e-6), || {
-            format!("body moved to {end:?}")
+/// Bodies that touch one another.
+fn check_touching(port: &mut dyn PhysicsPort, report: &mut Report) {
+    let capabilities = port.capabilities();
+    report.check("a falling sphere comes to rest on a static box", || {
+        let ground_at = FAR_ORIGIN + DVec3::new(200.0, 0.0, 200.0);
+        let ground = must(
+            port.create_body(BodyDesc::new(
+                BodyKind::Static,
+                Transform::from_translation(ground_at),
+            )),
+            "create ground",
+        )?;
+        let slab = Shape::Cuboid {
+            half_extents_m: Vec3::new(20.0, 0.5, 20.0),
+        };
+        must(
+            port.add_collider(ground, ColliderDesc::new(slab)),
+            "ground collider",
+        )?;
+        let ball = must(
+            port.create_body(BodyDesc::new(
+                BodyKind::Dynamic,
+                Transform::from_translation(ground_at + DVec3::new(0.0, 3.0, 0.0)),
+            )),
+            "create ball",
+        )?;
+        must(
+            port.add_collider(ball, ColliderDesc::new(Shape::Sphere { radius_m: 0.5 })),
+            "ball collider",
+        )?;
+        step_for(port, 4.0);
+        let state = must(port.body_state(ball), "body_state")?;
+        let height = state.transform.translation.y - ground_at.y;
+        must(port.remove_body(ball), "remove ball")?;
+        must(port.remove_body(ground), "remove ground")?;
+        ensure((height - 1.0).abs() < 0.05, || {
+            format!("ball centre rests {height} m above the slab centre, expected 1")
+        })?;
+        ensure(state.linear_velocity.length() < 0.05, || {
+            format!("ball still moving at {:?}", state.linear_velocity)
         })
     });
 
-    report
+    if capabilities.triangle_meshes {
+        check_ready_meshes(port, report);
+    }
+
+    report.check("surfaces grip and bounce as the world says", || {
+        check_surfaces(port)
+    });
+    report.check("two surfaces meet halfway between theirs", || {
+        check_between(port)
+    });
+    report.check("a contact is told once, when it begins", || {
+        check_contacts(port)
+    });
+    report.check("a body pushes a loose one out of itself", || {
+        check_parting(port)
+    });
+    if capabilities.triangle_meshes {
+        report.check(
+            "a mesh is met from both sides and carries on its front",
+            || check_both_sides(port, capabilities.shape_casts),
+        );
+    }
+
+    report.check("shapes that cannot be are refused", || {
+        check_bad_shapes(port)
+    });
+
+    report.check("moving the origin leaves bodies where they are", || {
+        check_origin(port)
+    });
+}
+
+/// Meshes that are worked out ahead, on another thread or in another place.
+fn check_ready_meshes(port: &mut dyn PhysicsPort, report: &mut Report) {
+    report.check("a mesh worked out ahead holds what the mesh would", || {
+        let rests_at_m = |port: &mut dyn PhysicsPort, shape: Shape, east_m: f64| {
+            let at = FAR_ORIGIN + DVec3::new(east_m, 0.0, -200.0);
+            let place = |up_m: f64| Transform::from_translation(at + DVec3::new(0.3, up_m, 0.2));
+            let ground = must(
+                port.create_body(BodyDesc::new(
+                    BodyKind::Static,
+                    Transform::from_translation(at),
+                )),
+                "create the mesh's body",
+            )?;
+            must(
+                port.add_collider(ground, ColliderDesc::new(shape)),
+                "add the mesh",
+            )?;
+            let ball = must(
+                port.create_body(BodyDesc::new(BodyKind::Dynamic, place(2.0))),
+                "create a ball",
+            )?;
+            must(
+                port.add_collider(ball, ColliderDesc::new(Shape::Sphere { radius_m: 0.5 })),
+                "add the ball's shape",
+            )?;
+            step_for(port, 3.0);
+            let rests = must(port.body_state(ball), "body_state")?;
+            must(port.remove_body(ball), "remove the ball")?;
+            must(port.remove_body(ground), "remove the mesh")?;
+            Ok::<f64, String>(rests.transform.translation.y - at.y)
+        };
+        let mesh = Shape::TriangleMesh {
+            vertices: vec![
+                [-5.0, 0.0, -5.0],
+                [-5.0, 0.0, 5.0],
+                [5.0, 0.0, 5.0],
+                [5.0, 0.0, -5.0],
+            ],
+            indices: vec![0, 1, 2, 0, 2, 3],
+        };
+        let maker = port.shape_maker();
+        let given = mesh.clone();
+        // On another thread, as it is meant to be used.
+        let ready = std::thread::spawn(move || maker(given))
+            .join()
+            .map_err(|_| "the shape maker panicked".to_owned())?;
+        let plain_m = rests_at_m(port, mesh, 0.0)?;
+        let ready_m = rests_at_m(port, ready, 0.0)?;
+        ensure((plain_m - 0.5).abs() < 0.05, || {
+            format!("the ball rests {plain_m} m up on the plain mesh")
+        })?;
+        ensure((plain_m - ready_m).abs() < 1e-3, || {
+            format!("{plain_m} m up on the plain mesh, {ready_m} m on the ready one")
+        })
+    });
+    report.check("a ready mesh comes back from its bytes", || {
+        let Some(packer) = port.shape_packer() else {
+            return Ok(());
+        };
+        let mesh = Shape::TriangleMesh {
+            vertices: vec![[-5.0, 0.0, -5.0], [-5.0, 0.0, 5.0], [5.0, 0.0, 5.0]],
+            indices: vec![0, 1, 2],
+        };
+        let bytes = (packer.pack)(&port.shape_maker()(mesh)).ok_or("a ready mesh has no bytes")?;
+        let back = (packer.unpack)(&bytes).ok_or("its bytes are of nothing")?;
+        ensure((packer.pack)(&back).as_ref() == Some(&bytes), || {
+            "it came back as another".to_owned()
+        })?;
+        ensure((packer.unpack)(&bytes[..bytes.len() / 2]).is_none(), || {
+            "half of the bytes passed for a mesh".to_owned()
+        })?;
+        let body = must(
+            port.create_body(BodyDesc::new(
+                BodyKind::Static,
+                Transform::from_translation(FAR_ORIGIN),
+            )),
+            "create a body",
+        )?;
+        must(
+            port.add_collider(body, ColliderDesc::new(back)),
+            "add what came back",
+        )?;
+        must(port.remove_body(body), "remove_body")
+    });
+    report.check("a bad mesh is refused after the maker as before it", || {
+        let bad = Shape::TriangleMesh {
+            vertices: vec![[0.0; 3]; 3],
+            indices: vec![0, 1, 7],
+        };
+        let made = port.shape_maker()(bad);
+        let body = must(
+            port.create_body(BodyDesc::new(
+                BodyKind::Static,
+                Transform::from_translation(FAR_ORIGIN),
+            )),
+            "create a body",
+        )?;
+        ensure_err(
+            port.add_collider(body, ColliderDesc::new(made)),
+            "add_collider",
+        )?;
+        must(port.remove_body(body), "remove_body")
+    });
+}
+
+/// A ray looks for what is in its way.
+fn check_ray(port: &mut dyn PhysicsPort, report: &mut Report) {
+    report.check("a ray finds the surface it points at", || {
+        let at = FAR_ORIGIN + DVec3::new(0.0, 0.0, -400.0);
+        let wall = must(
+            port.create_body(BodyDesc::new(
+                BodyKind::Static,
+                Transform::from_translation(at),
+            )),
+            "create",
+        )?;
+        must(
+            port.add_collider(
+                wall,
+                ColliderDesc::new(Shape::Cuboid {
+                    half_extents_m: Vec3::splat(1.0),
+                }),
+            ),
+            "collider",
+        )?;
+        port.step(STEP_SECONDS);
+        let hit = port.raycast(
+            at + DVec3::new(0.0, 10.0, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            50.0,
+            None,
+        );
+        let miss = port.raycast(
+            at + DVec3::new(0.0, 10.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            50.0,
+            None,
+        );
+        let ignored = port.raycast(
+            at + DVec3::new(0.0, 10.0, 0.0),
+            Vec3::new(0.0, -1.0, 0.0),
+            50.0,
+            Some(wall),
+        );
+        must(port.remove_body(wall), "remove")?;
+        let hit = hit.ok_or("the ray missed the box below it")?;
+        ensure_eq(hit.body, wall, "the body hit")?;
+        ensure((hit.distance_m - 9.0).abs() < 0.01, || {
+            format!("hit distance {} m, expected 9", hit.distance_m)
+        })?;
+        ensure(hit.normal.approx_eq(Vec3::Y, 0.01), || {
+            format!("hit normal {:?}, expected up", hit.normal)
+        })?;
+        ensure(miss.is_none(), || {
+            "a ray pointing away still hit".to_owned()
+        })?;
+        ensure(ignored.is_none(), || {
+            "the ignored body was still hit".to_owned()
+        })
+    });
+}
+
+/// A shape is swept along.
+fn check_sweep(port: &mut dyn PhysicsPort, report: &mut Report) {
+    report.check("a swept shape stops where it touches", || {
+        let at = FAR_ORIGIN + DVec3::new(600.0, 0.0, -400.0);
+        let wall = must(
+            port.create_body(BodyDesc::new(
+                BodyKind::Static,
+                Transform::from_translation(at),
+            )),
+            "create",
+        )?;
+        must(
+            port.add_collider(
+                wall,
+                ColliderDesc::new(Shape::Cuboid {
+                    half_extents_m: Vec3::new(5.0, 5.0, 1.0),
+                }),
+            ),
+            "collider",
+        )?;
+        port.step(STEP_SECONDS);
+        let capsule = Shape::Capsule {
+            half_height_m: 0.6,
+            radius_m: 0.3,
+        };
+        let from = Transform::from_translation(at + DVec3::new(0.0, 0.0, 10.0));
+        let hit = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 50.0, None);
+        let short = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 5.0, None);
+        let away = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, 1.0), 50.0, None);
+        let ignored = port.cast_shape(&capsule, from, Vec3::new(0.0, 0.0, -1.0), 50.0, Some(wall));
+        must(port.remove_body(wall), "remove")?;
+        let hit = hit.ok_or("the sweep missed the wall ahead of it")?;
+        ensure_eq(hit.body, wall, "the body hit")?;
+        // The wall's face is at +1, the capsule's side 0.3 from its axis.
+        ensure((hit.distance_m - 8.7).abs() < 0.02, || {
+            format!("sweep distance {} m, expected 8.7", hit.distance_m)
+        })?;
+        ensure(hit.normal.approx_eq(Vec3::Z, 0.02), || {
+            format!("sweep normal {:?}, expected +Z", hit.normal)
+        })?;
+        ensure(short.is_none(), || {
+            "a sweep shorter than the gap still hit".to_owned()
+        })?;
+        ensure(away.is_none(), || {
+            "a sweep pointing away still hit".to_owned()
+        })?;
+        ensure(ignored.is_none(), || {
+            "the ignored body was still hit".to_owned()
+        })
+    });
 }
 
 /// Half the length of the arm the joint checks hang on a post, in metres.

@@ -394,6 +394,12 @@ pub struct Prop {
     /// About how high what it stands on is, such as the deck of a pier, in
     /// metres above the ellipsoid; `None` for the ground.
     pub deck_m: Option<f64>,
+    /// Whether it is a boat that has taken in water and lies low. Nobody can
+    /// take it.
+    pub lies_low: bool,
+    /// Whether it is a boat that is to be brought in: it goes along on a line behind the
+    /// motorboat of a player who came up to it.
+    pub is_towed: bool,
 }
 
 /// A scenario: where it starts, the rules it changes and its steps.
