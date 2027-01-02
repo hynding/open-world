@@ -1,8 +1,8 @@
 //! What people sit and lie on behind their houses.
 
 use super::bits::{
-    BLUE, CREAM, DARK, LEAF, ORANGE, PANE, RED, YELLOW, corners, each, settle, stone, turned,
-    turns, two_sided, upright,
+    BLUE, CREAM, DARK, LEAF, ORANGE, PANE, RED, YELLOW, corners, cut_at_ground, each, settle,
+    stone, turned, turns, two_sided, upright,
 };
 use super::fits::{beads, boxes, cans, orbs, rods};
 use super::parts::{BARK, PINK, SAGE, crown, leafy};
@@ -18,8 +18,8 @@ pub(crate) fn corner_sofa_outdoors(it: &mut Solid, color: Color) {
         it,
         shade(WOOD, 0.8),
         &[
-            [-0.2, 0.05, 0.75, 2.5, 0.18, 0.85],
-            [-1.05, 0.05, -0.3, 0.85, 0.18, 1.25],
+            [-0.2, 0.0, 0.75, 2.5, 0.23, 0.85],
+            [-1.05, 0.0, -0.3, 0.85, 0.23, 1.25],
         ],
     );
     boxes(
@@ -69,6 +69,7 @@ pub(crate) fn corner_sofa_outdoors(it: &mut Solid, color: Color) {
     boxes(it, shade(WOOD, 0.8), &[[0.8, 0.0, -0.25, 0.06, 0.3, 0.55]]);
     cans(it, WHITE, &[[0.5, 0.35, -0.25, 0.1, 0.1]]);
     crown(it, at(0.5, 0.53, -0.25), at(0.25, 0.2, 0.25), 3, LEAF);
+    cut_at_ground(it);
     settle(it);
 }
 

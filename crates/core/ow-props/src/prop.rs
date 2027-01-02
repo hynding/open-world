@@ -4350,27 +4350,27 @@ props! {
     /// A wind turbine for one house.
     SmallWindTurbine "small-wind-turbine" (2.63, 7.28, 2.05) hilltops::small_wind_turbine;
     /// A heap of stones with a mark of the height.
-    StoneOfTheSummit "stone-of-the-summit" (1.48, 1.59, 1.59) hilltops::stone_of_the_summit;
+    StoneOfTheSummit "stone-of-the-summit" (1.48, 1.57, 1.59) hilltops::stone_of_the_summit;
     /// A small round house to watch the stars from.
     DomeForStars "dome-for-stars" (4.0, 4.2, 4.2) hilltops::dome_for_stars;
     /// A flat rock with holes worn by grinding acorns.
-    StoneWithGrindingHoles "stone-with-grinding-holes" (2.82, 0.761, 2.57) canyon_finds::stone_with_grinding_holes;
+    StoneWithGrindingHoles "stone-with-grinding-holes" (2.82, 0.729, 2.57) canyon_finds::stone_with_grinding_holes;
     /// A trickle of water that falls over rocks.
-    WaterOverRocks "water-over-rocks" (3.62, 2.67, 3.61) canyon_finds::water_over_rocks;
+    WaterOverRocks "water-over-rocks" (3.62, 2.53, 3.61) canyon_finds::water_over_rocks;
     /// A sign that says to look out for snakes.
     SnakeWarningSign "snake-warning-sign" (0.56, 1.61, 0.122) canyon_finds::snake_warning_sign;
     /// A sign that says what to do about big cats.
     BigCatSign "big-cat-sign" (1.15, 1.93, 0.3) canyon_finds::big_cat_sign;
     /// A hole in a bank where coyotes live.
-    CoyoteDen "coyote-den" (2.46, 1.06, 3.02) canyon_finds::coyote_den;
+    CoyoteDen "coyote-den" (2.46, 1.02, 3.02) canyon_finds::coyote_den;
     /// A bleached skull with antlers on a stone.
-    BleachedSkull "bleached-skull" (0.919, 1.23, 0.708) canyon_finds::bleached_skull;
+    BleachedSkull "bleached-skull" (0.919, 1.21, 0.708) canyon_finds::bleached_skull;
     /// A black tree that a fire left.
     BurntTree "burnt-tree" (1.88, 3.9, 2.18) canyon_finds::burnt_tree;
     /// A bent tree with a swing on a rope.
     RopeSwingTree "rope-swing-tree" (4.29, 4.42, 1.81) canyon_finds::rope_swing_tree;
     /// A fallen oak that one can walk over a stream on.
-    FallenOakOverAStream "fallen-oak-over-a-stream" (5.26, 1.64, 2.97) canyon_finds::fallen_oak_over_a_stream;
+    FallenOakOverAStream "fallen-oak-over-a-stream" (5.26, 1.61, 2.97) canyon_finds::fallen_oak_over_a_stream;
     /// Tall yellow mustard in flower.
     WildMustard "wild-mustard" (1.58, 1.49, 1.7) hill_plants::wild_mustard;
     /// Blue lupins in a patch.
@@ -4382,11 +4382,11 @@ props! {
     /// Buckwheat with round heads of dry flowers.
     WildBuckwheat "wild-buckwheat" (1.23, 0.743, 1.25) hill_plants::wild_buckwheat;
     /// A grey green bush of the dry hills.
-    CoyoteBrush "coyote-brush" (1.8, 1.28, 1.61) hill_plants::coyote_brush;
+    CoyoteBrush "coyote-brush" (1.8, 1.26, 1.61) hill_plants::coyote_brush;
     /// Tall golden grass of summer.
     TallDryGrass "tall-dry-grass" (1.59, 1.17, 1.63) hill_plants::tall_dry_grass;
     /// A vine with spiny fruit that climbs a dead bush.
-    WildCucumberVine "wild-cucumber-vine" (1.54, 1.2, 1.7) hill_plants::wild_cucumber_vine;
+    WildCucumberVine "wild-cucumber-vine" (1.54, 1.19, 1.7) hill_plants::wild_cucumber_vine;
     /// A young oak in a guard tube.
     OakSeedlingInATube "oak-seedling-in-a-tube" (0.8, 1.23, 0.8) hill_plants::oak_seedling_in_a_tube;
     /// A narrow bridge of logs with a rail.
@@ -4396,7 +4396,7 @@ props! {
     /// A large pair of glasses to look at the view with.
     LookerForACoin "looker-for-a-coin" (0.6, 1.61, 0.648) hill_walks::looker_for_a_coin;
     /// Steps of rough stone up a bank.
-    StepsOfRoughStone "steps-of-rough-stone" (2.17, 1.35, 2.13) hill_walks::steps_of_rough_stone;
+    StepsOfRoughStone "steps-of-rough-stone" (2.17, 1.27, 2.13) hill_walks::steps_of_rough_stone;
     /// A great boulder with chalk marks and a mat.
     BoulderWithChalkMarks "boulder-with-chalk-marks" (3.3, 2.42, 3.37) hill_walks::boulder_with_chalk_marks;
     /// A ramp of boards for mountain bikes.
@@ -4460,7 +4460,7 @@ props! {
     /// A roller with the cover of a pool.
     RollerForAPoolCover "roller-for-a-pool-cover" (3.17, 0.837, 0.86) yard_water::roller_for_a_pool_cover;
     /// The rails one climbs out of a pool by.
-    LadderAndRailOfAPool "ladder-and-rail-of-a-pool" (1.84, 0.916, 0.911) yard_water::ladder_and_rail_of_a_pool;
+    LadderAndRailOfAPool "ladder-and-rail-of-a-pool" (1.84, 0.88, 0.911) yard_water::ladder_and_rail_of_a_pool;
     /// A barrow full of soil with a spade in it.
     BarrowOfSoil "barrow-of-soil" (0.72, 1.46, 1.97) yard_work::barrow_of_soil;
     /// A drum on a frame that turns compost.
@@ -4494,7 +4494,7 @@ props! {
     /// Two small goals with a ball between them.
     RowOfLittleGoals "row-of-little-goals" (1.25, 0.829, 4.05) yard_play::row_of_little_goals;
     /// Poles under climbing beans with a way in.
-    TentOfBeans "tent-of-beans" (2.06, 2.22, 1.85) yard_play::tent_of_beans;
+    TentOfBeans "tent-of-beans" (2.06, 2.16, 1.85) yard_play::tent_of_beans;
     /// A playhouse with a porch and window boxes.
     PlayhouseWithAPorch "playhouse-with-a-porch" (2.02, 1.96, 2.15) yard_play::playhouse_with_a_porch;
     /// Chimes that hang from a tall iron hook.
@@ -4520,11 +4520,11 @@ props! {
     /// A red bridge bent like a bow.
     BridgeLikeABow "bridge-like-a-bow" (1.34, 1.51, 3.46) still_garden::bridge_like_a_bow;
     /// Gravel raked in lines round three stones.
-    GardenOfRakedGravel "garden-of-raked-gravel" (3.3, 0.716, 2.4) still_garden::garden_of_raked_gravel;
+    GardenOfRakedGravel "garden-of-raked-gravel" (3.3, 0.673, 2.4) still_garden::garden_of_raked_gravel;
     /// A small stone tower with five roofs.
     TowerOfStoneRoofs "tower-of-stone-roofs" (1.07, 2.4, 0.938) still_garden::tower_of_stone_roofs;
     /// A large calm face cut in stone.
-    CalmStoneFace "calm-stone-face" (0.993, 1.67, 0.78) still_garden::calm_stone_face;
+    CalmStoneFace "calm-stone-face" (0.993, 1.61, 0.78) still_garden::calm_stone_face;
     /// Three round cushions of moss and ferns.
     BallsOfMoss "balls-of-moss" (1.42, 0.468, 0.86) still_garden::balls_of_moss;
     /// A small open house for tea.
@@ -4536,7 +4536,7 @@ props! {
     /// A bed of gravel with cactus of three kinds.
     BedOfCactusAndGravel "bed-of-cactus-and-gravel" (2.4, 1.47, 1.6) before_house::bed_of_cactus_and_gravel;
     /// A boulder with soft grasses round it.
-    BoulderAndGrasses "boulder-and-grasses" (2.23, 0.95, 1.68) before_house::boulder_and_grasses;
+    BoulderAndGrasses "boulder-and-grasses" (2.23, 0.91, 1.68) before_house::boulder_and_grasses;
     /// A sign on the grass that says to vote.
     SignThatSaysVote "sign-that-says-vote" (0.62, 0.9, 0.021) before_house::sign_that_says_vote;
     /// A sign that is proud of a graduate.
@@ -4584,7 +4584,7 @@ props! {
     /// A sign with a star for a car wash.
     CarWashStarSign "car-wash-star-sign" (3.05, 6.8, 0.44) great_signs::car_wash_star_sign;
     /// A painted surfer as tall as a house.
-    GiantSurfer "giant-surfer" (2.69, 4.76, 3.3) great_signs::giant_surfer;
+    GiantSurfer "giant-surfer" (2.69, 4.51, 3.3) great_signs::giant_surfer;
     /// A pink star set in dark stone in the pavement.
     StarInThePavement "star-in-the-pavement" (1.0, 0.045, 1.0) film_town::star_in_the_pavement;
     /// A slab with the hands and shoes of a star.
@@ -4614,7 +4614,7 @@ props! {
     /// An old mission bell on a bent iron post.
     BellOnABentPost "bell-on-a-bent-post" (1.16, 3.55, 0.6) city_gates::bell_on_a_bent_post;
     /// A piece of wall painted with birds and suns.
-    WallOfPaintedBirds "wall-of-painted-birds" (3.6, 2.44, 0.246) city_gates::wall_of_painted_birds;
+    WallOfPaintedBirds "wall-of-painted-birds" (3.6, 2.4, 0.246) city_gates::wall_of_painted_birds;
     /// A stall hung with paper stars and animals.
     StallOfPaperStars "stall-of-paper-stars" (2.7, 2.45, 1.69) city_gates::stall_of_paper_stars;
     /// A stone lion that guards a door, on a drum.
@@ -4652,7 +4652,7 @@ props! {
     /// A belt that pours gravel on a heap.
     BeltAndHeap "belt-and-heap" (3.8, 2.67, 7.05) works_yard::belt_and_heap;
     /// Rusty scrap in a great heap.
-    HeapOfScrap "heap-of-scrap" (4.41, 2.35, 4.25) works_yard::heap_of_scrap;
+    HeapOfScrap "heap-of-scrap" (4.41, 1.87, 4.25) works_yard::heap_of_scrap;
     /// Old cars pressed flat and stacked.
     CarsPressedFlat "cars-pressed-flat" (2.3, 1.73, 4.48) works_yard::cars_pressed_flat;
     /// Heavy rolls of sheet steel on beams.
@@ -4748,7 +4748,7 @@ props! {
     /// A round tent with stars and a glass ball.
     TentOfAFortuneTeller "tent-of-a-fortune-teller" (2.84, 3.38, 2.92) fair_rides::tent_of_a_fortune_teller;
     /// A mermaid built of sand with shells.
-    MermaidOfSand "mermaid-of-sand" (2.2, 0.502, 3.07) beach_more::mermaid_of_sand;
+    MermaidOfSand "mermaid-of-sand" (2.2, 0.45, 3.07) beach_more::mermaid_of_sand;
     /// A red beach quad with a board on a rack.
     QuadOfTheLifeguards "quad-of-the-lifeguards" (1.39, 2.1, 1.99) beach_more::quad_of_the_lifeguards;
     /// The boards and the sign of a surf school.

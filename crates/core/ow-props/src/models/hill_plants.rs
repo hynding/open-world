@@ -1,7 +1,7 @@
 //! Wild plants of dry hills.
 
 use super::bits::{
-    CREAM, CRUST, EARTH, LEAF, SPRAY, at_each, blades, leaf, settle, turns, upright,
+    CREAM, CRUST, EARTH, LEAF, SPRAY, at_each, blades, cut_at_ground, leaf, settle, turns, upright,
 };
 use super::fits::{beads, boxes, cans, orbs, rods};
 use super::parts::{BARK, SAGE, VIOLET, boughs, crown, dotted, leafy, strewn};
@@ -107,6 +107,7 @@ pub(crate) fn sticky_monkey_flowers(it: &mut Solid, color: Color) {
         44,
         (0.07, color),
     );
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -167,6 +168,7 @@ pub(crate) fn wild_buckwheat(it: &mut Solid, color: Color) {
         }
     }
     crown(it, at(0.0, 0.2, 0.0), at(0.9, 0.38, 0.9), 6, SAGE);
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -195,6 +197,7 @@ pub(crate) fn coyote_brush(it: &mut Solid, color: Color) {
             &[[0.0, 0.0, 0.0, sin * 0.5, 0.5, cos * 0.45]],
         );
     }
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -287,6 +290,7 @@ pub(crate) fn wild_cucumber_vine(it: &mut Solid, color: Color) {
             );
         }
     }
+    cut_at_ground(it);
     settle(it);
 }
 

@@ -1,8 +1,8 @@
 //! Gates, bells and stands of the quarters of a city.
 
 use super::bits::{
-    BLUE, BRASS, CONCRETE, CREAM, CRUST, DARK, GREEN, LEAF, ORANGE, RED, YELLOW, at_each, each,
-    gay, settle, turns, two_sided, upright,
+    BLUE, BRASS, CONCRETE, CREAM, CRUST, DARK, GREEN, LEAF, ORANGE, RED, YELLOW, at_each,
+    cut_at_ground, each, gay, settle, turns, two_sided, upright,
 };
 use super::fits::{beads, boxes, cans, labels, orbs, plain, rods};
 use super::parts::{PINK, awning_stall, words};
@@ -302,6 +302,7 @@ pub(crate) fn wall_of_painted_birds(it: &mut Solid, color: Color) {
             ]],
         );
     }
+    cut_at_ground(it);
     settle(it);
 }
 

@@ -1,8 +1,8 @@
 //! What one comes across in a canyon.
 
 use super::bits::{
-    BASIN, CONCRETE, CREAM, CRUST, DARK, EARTH, LEAF, SPRAY, fan, leaf, oval, settle, stone, turns,
-    two_sided, upright,
+    BASIN, CONCRETE, CREAM, CRUST, DARK, EARTH, LEAF, SPRAY, cut_at_ground, fan, leaf, oval,
+    settle, stone, turns, two_sided, upright,
 };
 use super::fits::{beads, boxes, cans, labels, orbs, rings, rods};
 use super::parts::{BARK, SAGE, WARNING, crown, drawn, oblong, plate, strewn, words};
@@ -55,6 +55,7 @@ pub(crate) fn stone_with_grinding_holes(it: &mut Solid, color: Color) {
         9,
         shade(color, 1.2),
     );
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -121,6 +122,7 @@ pub(crate) fn water_over_rocks(it: &mut Solid, color: Color) {
             );
         }
     }
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -238,6 +240,7 @@ pub(crate) fn coyote_den(it: &mut Solid, color: Color) {
         ],
     );
     crown(it, at(0.8, 0.75, 0.5), at(0.8, 0.6, 0.7), 5, SAGE);
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -293,6 +296,7 @@ pub(crate) fn bleached_skull(it: &mut Solid, color: Color) {
             ],
         );
     }
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -508,5 +512,6 @@ pub(crate) fn fallen_oak_over_a_stream(it: &mut Solid, color: Color) {
             [-0.3, 0.84, 0.0, 0.5, 0.07, 0.2],
         ],
     );
+    cut_at_ground(it);
     settle(it);
 }

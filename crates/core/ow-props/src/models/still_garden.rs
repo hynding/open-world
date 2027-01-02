@@ -1,8 +1,8 @@
 //! Still corners of a garden, with water, moss and stone.
 
 use super::bits::{
-    BRASS, CONCRETE, CREAM, DARK, LEAF, RED, YELLOW, at_each, each, leaf, orb, settle, stone,
-    turned, turns, upright,
+    BRASS, CONCRETE, CREAM, DARK, LEAF, RED, YELLOW, at_each, cut_at_ground, each, leaf, orb,
+    settle, stone, turned, turns, upright,
 };
 use super::fits::{beads, boxes, cans, labels, orbs, plain, rings, rods};
 use super::parts::{BARK, crown};
@@ -159,6 +159,7 @@ pub(crate) fn garden_of_raked_gravel(it: &mut Solid, color: Color) {
             &[[x + s * 0.2, 0.1, z - s * 0.25, s * 0.6, 0.09, s * 0.4]],
         );
     }
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -277,6 +278,7 @@ pub(crate) fn calm_stone_face(it: &mut Solid, color: Color) {
             [0.3, 1.3, 0.2, 0.25, 0.15, 0.3],
         ],
     );
+    cut_at_ground(it);
     settle(it);
 }
 

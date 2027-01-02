@@ -2,8 +2,8 @@
 
 use super::bits::{
     BASIN, BLUE, BRASS, CONCRETE, CREAM, CRUST, DARK, EARTH, GREEN, LEAF, ORANGE, PANE, RED, SAND,
-    SPRAY, YELLOW, at_each, corners, each, fan, gable, gay, settle, stone, stone_as, turns,
-    two_sided, upright,
+    SPRAY, YELLOW, at_each, corners, cut_at_ground, each, fan, gable, gay, settle, stone, stone_as,
+    turns, two_sided, upright,
 };
 use super::fits::{beads, boxes, cans, labels, orbs, rings, rods};
 use super::parts::{PINK, words};
@@ -471,6 +471,7 @@ pub(crate) fn tent_of_beans(it: &mut Solid, color: Color) {
         }
     }
     rings(it, Vec3::Y, (0.07, 0.02), CREAM, &[[0.0, 2.06, 0.0]]);
+    cut_at_ground(it);
     settle(it);
 }
 

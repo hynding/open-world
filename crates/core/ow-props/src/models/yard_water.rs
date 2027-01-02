@@ -494,7 +494,7 @@ pub(crate) fn ladder_and_rail_of_a_pool(it: &mut Solid, color: Color) {
         );
     }
     boxes(it, BLUE, &[[0.0, 0.06, 0.6, 0.5, 0.012, 0.2]]);
-    words(it, at(0.0, 0.03, -0.155), 0.11, "DEEP", BLUE);
+    words(it, at(0.0, 0.03, -0.155), 0.05, "DEEP", BLUE);
     rings(
         it,
         at(0.0, 1.0, 0.3),

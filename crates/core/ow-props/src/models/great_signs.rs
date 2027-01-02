@@ -2,7 +2,7 @@
 
 use super::bits::{
     BLUE, CONCRETE, CREAM, CRUST, Cast, DARK, GREEN, PANE, RED, YELLOW, at_each, board_outline,
-    each, fan, settle, turns, upright,
+    cut_at_ground, each, fan, settle, turns, upright,
 };
 use super::fits::{beads, boxes, cans, orbs, rings, rods};
 use super::parts::{star, strewn, words};
@@ -415,7 +415,7 @@ pub(crate) fn car_wash_star_sign(it: &mut Solid, color: Color) {
 pub(crate) fn giant_surfer(it: &mut Solid, color: Color) {
     boxes(it, CONCRETE, &[[0.0, 0.0, 0.0, 2.0, 0.3, 1.4]]);
     it.turned(
-        (at(0.0, 0.3, 0.1), Vec3::X),
+        (at(0.0, 0.46, 0.1), Vec3::X),
         &[(-1.0, 0.25), (-0.4, 0.5), (0.5, 0.55), (1.0, 0.25)],
         12,
         color,
@@ -457,5 +457,6 @@ pub(crate) fn giant_surfer(it: &mut Solid, color: Color) {
     );
     boxes(it, RED, &[[0.0, 2.75, 0.1, 0.5, 0.55, 0.5]]);
     orbs(it, YELLOW, &[[0.1, 4.4, -0.12, 0.32, 0.22, 0.32]]);
+    cut_at_ground(it);
     settle(it);
 }

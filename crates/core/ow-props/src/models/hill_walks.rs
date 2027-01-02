@@ -1,8 +1,8 @@
 //! What there is on walks in the hills.
 
 use super::bits::{
-    BLUE, CONCRETE, CREAM, DARK, EARTH, PANE, RED, YELLOW, blades, settle, stone, stone_as, turned,
-    turns, upright,
+    BLUE, CONCRETE, CREAM, DARK, EARTH, PANE, RED, YELLOW, blades, cut_at_ground, settle, stone,
+    stone_as, turned, turns, upright,
 };
 use super::fits::{boxes, cans, labels, orbs, rods};
 use super::parts::{SAGE, strewn, words};
@@ -173,6 +173,7 @@ pub(crate) fn steps_of_rough_stone(it: &mut Solid, color: Color) {
             );
         }
     }
+    cut_at_ground(it);
     settle(it);
 }
 

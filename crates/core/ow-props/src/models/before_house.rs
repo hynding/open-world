@@ -1,8 +1,8 @@
 //! What is before a house.
 
 use super::bits::{
-    BLUE, CREAM, CRUST, DARK, EARTH, GREEN, LEAF, ORANGE, RED, SAND, YELLOW, at_each, blades, each,
-    fan, gay, settle, stone, stone_as, turned, turns, two_sided, upright,
+    BLUE, CREAM, CRUST, DARK, EARTH, GREEN, LEAF, ORANGE, RED, SAND, YELLOW, at_each, blades,
+    cut_at_ground, each, fan, gay, settle, stone, stone_as, turned, turns, two_sided, upright,
 };
 use super::fits::{beads, boxes, cans, labels, orbs, plain, rings, rods};
 use super::parts::{BARK, PINK, SAGE, VIOLET, crown, plate, star, words};
@@ -133,6 +133,7 @@ pub(crate) fn boulder_and_grasses(it: &mut Solid, color: Color) {
             );
         }
     }
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -402,6 +403,7 @@ pub(crate) fn goose_in_a_bonnet(it: &mut Solid, color: Color) {
         ],
     );
     beads(it, YELLOW, &[[0.0, 0.42, -0.19, 0.05, 0.05, 0.03]]);
+    cut_at_ground(it);
     settle(it);
 }
 

@@ -1,8 +1,8 @@
 //! More that lies on a beach.
 
 use super::bits::{
-    BLUE, BRASS, CREAM, DARK, GREEN, LEAF, ORANGE, PANE, SAND, YELLOW, board_outline, each, fan,
-    limb, settle, turned, turns, two_sided, upright,
+    BLUE, BRASS, CREAM, DARK, GREEN, LEAF, ORANGE, PANE, SAND, YELLOW, board_outline,
+    cut_at_ground, each, fan, limb, settle, turned, turns, two_sided, upright,
 };
 use super::fits::{beads, boxes, cans, labels, orbs, rings, rods, wheels};
 use super::parts::{PINK, star, strewn, words};
@@ -111,6 +111,7 @@ pub(crate) fn mermaid_of_sand(it: &mut Solid, color: Color) {
     turned(it, at(0.16, 0.4, -1.12), (Vec3::X, FRAC_PI_2), |it| {
         star(it, Vec3::ZERO, 0.08, PINK);
     });
+    cut_at_ground(it);
     settle(it);
 }
 
@@ -475,6 +476,7 @@ pub(crate) fn kite_and_its_board(it: &mut Solid, color: Color) {
             [1.15, 0.08, -0.8, 0.1, 0.07, 0.26],
         ],
     );
+    cut_at_ground(it);
     settle(it);
 }
 

@@ -1,8 +1,8 @@
 //! What stands on the tops of hills.
 
 use super::bits::{
-    BLUE, BRASS, CONCRETE, DARK, GREEN, PANE, RED, YELLOW, each, settle, stone, turned, turns,
-    two_sided, upright,
+    BLUE, BRASS, CONCRETE, DARK, GREEN, PANE, RED, YELLOW, cut_at_ground, each, settle, stone,
+    turned, turns, two_sided, upright,
 };
 use super::fits::{boxes, cans, labels, orbs, rings, rods};
 use super::parts::{PANEL_BLUE, WARNING, strewn};
@@ -447,6 +447,7 @@ pub(crate) fn stone_of_the_summit(it: &mut Solid, color: Color) {
     cans(it, color, &[[0.0, 0.8, 0.0, 0.16, 0.75]]);
     cans(it, BRASS, &[[0.0, 1.55, 0.0, 0.1, 0.02]]);
     labels(it, BRASS, &[[0.0, 1.3, -0.165, 0.2, 0.13]]);
+    cut_at_ground(it);
     settle(it);
 }
 

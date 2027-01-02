@@ -1,7 +1,8 @@
 //! What stands in the yards of works.
 
 use super::bits::{
-    BLUE, DARK, GREEN, RED, YELLOW, corners, each, settle, stone, turned, turns, two_sided, upright,
+    BLUE, DARK, GREEN, RED, YELLOW, corners, cut_at_ground, each, settle, stone, turned, turns,
+    two_sided, upright,
 };
 use super::fits::{boxes, cans, labels, orbs, plain, rings, rods, wheels};
 use super::parts::{WARNING, strewn, words};
@@ -409,6 +410,7 @@ pub(crate) fn heap_of_scrap(it: &mut Solid, color: Color) {
         STEEL,
         &[[-0.5, 1.5, -0.3]],
     );
+    cut_at_ground(it);
     settle(it);
 }
 
