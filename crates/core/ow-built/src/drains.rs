@@ -261,6 +261,7 @@ mod tests {
             height_m: 30.0,
             road: 0,
             along_m: index as f64 * 60.0,
+            pipe: Pipe::Drain,
             heading_rad: 0.0,
         });
         let links = (1..many).map(|index| (index - 1, index)).collect();

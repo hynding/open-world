@@ -160,6 +160,7 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
         PlayerActivity::InTree => &[("Down", Key::E), ("Jump", Key::Space)],
         PlayerActivity::InDrain | PlayerActivity::InSewer => &[("Use", Key::E)],
         PlayerActivity::OnBars => &[("Let go", Key::E)],
+        PlayerActivity::Exercising => &[("Stop", Key::E)],
         PlayerActivity::OnDome => &[("Down", Key::E)],
         PlayerActivity::Sleeping => &[("Get up", Key::E)],
         PlayerActivity::Surfing => &[("Jump", Key::Space), ("Off", Key::C)],

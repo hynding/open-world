@@ -53,6 +53,7 @@ mod drains;
 mod eclipses;
 mod equipment;
 mod escalators;
+mod exercise;
 mod far_rescue;
 mod fetch;
 mod fire;
@@ -224,6 +225,7 @@ pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
 pub use bells::{BellKind, BellWatch};
 pub use bridges::{BreakBridge, BridgeWatch, MendBridges};
 pub use drains::{BlockSewer, DrainWatch};
+pub use exercise::ExerciseWatch;
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use flowers::FlowerWatch;
 pub use garden::GardenWatch;
@@ -1559,6 +1561,7 @@ pub struct PlayServer {
     pier: pier::Pier,
     rings: rings::Rows,
     playgrounds: playground::Playgrounds,
+    exercise: exercise::Exercise,
     stunt_counts: ow_games::StuntCounts,
     treetops: treetops::Treetops,
     underground: drains::Underground,
@@ -1945,6 +1948,7 @@ impl PlayServer {
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut chess_rules = ow_games::ChessRules::default();
         let mut pier_rules = ow_games::PierRules::default();
+        let mut exercise_rules = ow_games::ExerciseRules::default();
         let mut playground_rules = ow_games::PlaygroundRules::default();
         let mut drain_rules = ow_assembly::DrainRules::default();
         let mut sewer_rules = ow_assembly::SewerRules::default();
@@ -2098,6 +2102,7 @@ impl PlayServer {
             .and_then(|()| pier_rules.apply(&rules))
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| playground_rules.apply(&rules))
+            .and_then(|()| exercise_rules.apply(&rules))
             .and_then(|()| drain_rules.apply(&rules))
             .and_then(|()| sewer_rules.apply(&rules))
             .and_then(|()| stunt_counts.apply(&rules))
@@ -2249,6 +2254,7 @@ impl PlayServer {
             pier,
             rings: rings::Rows::new(rings_rules),
             playgrounds: playground::Playgrounds::new(playground_rules),
+            exercise: exercise::Exercise::new(exercise_rules),
             stunt_counts,
             treetops: treetops::Treetops::default(),
             underground: drains::Underground::new(drain_rules, sewer_rules),
@@ -3886,6 +3892,9 @@ impl PlayServer {
             return;
         }
         if (self.players.get(&peer)).is_some_and(|player| player.at_play.is_some()) {
+            if self.use_mat(peer, context) {
+                return;
+            }
             self.use_playground(peer, context);
             return;
         }
@@ -4025,6 +4034,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_playground(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_mat(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_drain(peer, context) {
@@ -4358,7 +4370,9 @@ impl PlayServer {
             return self.drain_prompt(player).unwrap_or_default();
         }
         if player.at_play.is_some() {
-            return self.playground_prompt(player).unwrap_or_default();
+            return (self.exercise_prompt(player))
+                .or_else(|| self.playground_prompt(player))
+                .unwrap_or_default();
         }
         if let Some(prompt) = self.branch_prompt(player, seconds) {
             return prompt;
@@ -4494,6 +4508,7 @@ impl PlayServer {
                 .or_else(|| self.chess_prompt(player))
                 .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.playground_prompt(player))
+                .or_else(|| self.exercise_prompt(player))
                 .or_else(|| self.drain_prompt(player))
                 .or_else(|| self.tent_prompt(peer, player))
                 .or_else(|| self.detector_prompt(peer))
@@ -5571,6 +5586,7 @@ impl ServerModule for PlayServer {
             self.step_rings(&inputs, dt, context);
             self.step_playgrounds(&inputs, dt, context);
             self.step_treetops(&inputs, context);
+            self.step_exercise(&inputs, dt, context);
             self.step_drains(&inputs, dt, context);
             self.step_sewers(dt, context);
             self.step_camp(context);

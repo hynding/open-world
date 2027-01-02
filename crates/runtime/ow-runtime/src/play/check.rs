@@ -83,6 +83,7 @@ mod drive_lead;
 mod drop;
 mod equipment;
 mod escalator;
+mod exercise;
 mod far_rescue;
 mod fares;
 mod fence;
@@ -316,6 +317,7 @@ pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use escalator::{EscalatorReport, check_escalator};
+pub use exercise::{ExerciseReport, check_exercise};
 pub use far_rescue::{
     FarRescueReport, check_far_rescue, check_rescuers, check_rope_crew, check_stations,
 };

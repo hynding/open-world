@@ -279,6 +279,7 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Climb up, clear a way", USE, Use::Press),
             ],
         ),
+        PlayerActivity::Exercising => ("Exercising", &[("Stop", USE, Use::Press)]),
         PlayerActivity::OnBars => (
             "On the bars",
             &[("Swing", AHEAD, Use::Hold), ("Let go", USE, Use::Press)],

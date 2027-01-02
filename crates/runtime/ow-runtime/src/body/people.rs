@@ -767,7 +767,7 @@ fn standing(
         StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
             Pose::on(mount, turns_rad)
         }),
-        kind => Pose::of(kind),
+        kind => Pose::exercising(kind, turns_rad).unwrap_or_else(|| Pose::of(kind)),
     }
 }
 
@@ -988,6 +988,9 @@ impl Drawn {
         }
         if body.kind == StandIn::Struggling {
             self.turns_rad = (self.turns_rad + WAVES_PER_S * TAU * dt).rem_euclid(TAU);
+        }
+        if let Some(turns_per_s) = super::exercise::turns_per_s(body.kind) {
+            self.turns_rad = (self.turns_rad + turns_per_s * TAU * dt).rem_euclid(TAU);
         }
         if body.kind == StandIn::Dancing {
             self.turns_rad = (self.turns_rad + SWAYS_PER_S * TAU * dt).rem_euclid(TAU);

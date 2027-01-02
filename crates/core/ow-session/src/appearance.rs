@@ -509,11 +509,29 @@ pub enum StandIn {
     Rat,
     /// What has set hard in a sewer and blocks it: fat and rags, as wide and high as it.
     Blockage,
+    /// Somebody on a mat with both arms up, as in yoga.
+    YogaReaching,
+    /// Somebody on one leg with the other foot against it and the arms up.
+    YogaTree,
+    /// Somebody in a long step with the arms out.
+    YogaWarrior,
+    /// Somebody on hands and feet with the hips up.
+    YogaDownDog,
+    /// Somebody seated on a mat with the legs crossed.
+    YogaSeated,
+    /// Somebody who jumps with arms and legs out and in.
+    StarJumping,
+    /// Somebody who goes down with bent knees and up again.
+    Squatting,
+    /// Somebody who lets themselves down on their hands and pushes up again.
+    PushingUp,
+    /// Somebody who bends to one side and to the other.
+    SideBending,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 174] = [
+    pub const ALL: [Self; 183] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -688,6 +706,15 @@ impl StandIn {
         Self::SewerChamber,
         Self::Rat,
         Self::Blockage,
+        Self::YogaReaching,
+        Self::YogaTree,
+        Self::YogaWarrior,
+        Self::YogaDownDog,
+        Self::YogaSeated,
+        Self::StarJumping,
+        Self::Squatting,
+        Self::PushingUp,
+        Self::SideBending,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

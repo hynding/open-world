@@ -4,6 +4,7 @@
 
 mod coarse;
 mod dress;
+mod exercise;
 mod figure;
 mod form;
 mod hand;

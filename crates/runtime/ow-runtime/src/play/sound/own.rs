@@ -520,6 +520,7 @@ impl Own {
             | PlayerActivity::InTree
             | PlayerActivity::InDrain
             | PlayerActivity::InSewer
+            | PlayerActivity::Exercising
             | PlayerActivity::OnBars
             | PlayerActivity::OnDome
             | PlayerActivity::Sleeping

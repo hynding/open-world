@@ -7,6 +7,7 @@
 
 mod basketball;
 mod chess;
+mod exercise;
 mod golf;
 mod laps;
 mod pier;
@@ -20,6 +21,7 @@ pub use basketball::{
     Basketball, BasketballRules, HoopEvent, HoopHand, HoopPhase, SHOOTERS, Shooter,
 };
 pub use chess::{Chess, ChessMove, ChessPiece, ChessRules, ChessSide, ChessState, square_name};
+pub use exercise::{ExerciseRules, Meeting, Move};
 pub use golf::{Club, Golf, GolfEvent, GolfPhase, GolfRules, Links, Turf, putt_power, score_name};
 pub use laps::{LapClock, LapNews, LapRules, Runner};
 pub use pier::{

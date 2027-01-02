@@ -95,6 +95,7 @@ impl PlayServer {
             growth.rules,
             bridges.rules,
             underground.sewers.rules,
+            exercise.rules,
             supplies.rules,
             alarms.rules,
             meters.rules,

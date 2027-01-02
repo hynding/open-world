@@ -1221,6 +1221,15 @@ pub(crate) fn figure_mesh_of(
         | StandIn::SwingingOut
         | StandIn::SwingingBack
         | StandIn::GoingDown
+        | StandIn::YogaReaching
+        | StandIn::YogaTree
+        | StandIn::YogaWarrior
+        | StandIn::YogaDownDog
+        | StandIn::YogaSeated
+        | StandIn::StarJumping
+        | StandIn::Squatting
+        | StandIn::PushingUp
+        | StandIn::SideBending
         | StandIn::Struggling
         | StandIn::Floating
         | StandIn::Kneeling
