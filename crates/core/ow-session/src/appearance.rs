@@ -827,6 +827,23 @@ impl StandIn {
                 | Self::Floating
                 | Self::Kneeling
                 | Self::Hosing
+                | Self::Directing
+                | Self::YogaReaching
+                | Self::YogaTree
+                | Self::YogaWarrior
+                | Self::YogaDownDog
+                | Self::YogaSeated
+                | Self::StarJumping
+                | Self::Squatting
+                | Self::PushingUp
+                | Self::SideBending
+                | Self::Startled
+                | Self::Covering
+                | Self::Cheering
+                | Self::Clapping
+                | Self::Pointing
+                | Self::Gasping
+                | Self::Waving
                 | Self::Swimming
                 | Self::Surfer
                 | Self::Flier

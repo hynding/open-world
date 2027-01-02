@@ -169,6 +169,14 @@ pub fn check_company(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Compa
     // To the car, which stands ahead of the start, and off in it.
     super::traversal::walk_to(&mut session, "walking to the car", (1.5, 7.0), 0.5, 60.0)?;
     session.run("them catching up", 2.0)?;
+    // Whoever catches up may push past: back to the door.
+    super::traversal::walk_to(
+        &mut session,
+        "stepping up to the car",
+        (1.5, 7.0),
+        0.5,
+        20.0,
+    )?;
     session.set(|input| input.use_presses += 1);
     let from = session.until("getting in", 3.0, |m| m.activity == Driving)?;
     session.run("them getting in", 1.0)?;
