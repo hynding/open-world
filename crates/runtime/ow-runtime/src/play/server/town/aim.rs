@@ -184,7 +184,7 @@ impl PlayServer {
                 };
                 self.strike_player(peer, &blow, "Something thrown", &rules, context);
             }
-            Strike::Hold { .. } => {}
+            Strike::Hold { .. } | Strike::Sting { .. } => {}
         }
     }
 
@@ -207,6 +207,8 @@ impl PlayServer {
         if self.safety.covers(at) || self.is_kept_from_harming(shooter, now) {
             return None;
         }
+        let is_attacked = (self.town.people.get(index))
+            .is_some_and(|person| self.calming.has_come_at(shooter, person.id, now));
         let person = self.town.people.get_mut(index)?;
         let (id, entity) = (person.id, person.entity);
         let mut dealt = Dealt {
@@ -238,26 +240,42 @@ impl PlayServer {
                 }
                 None
             }
-            Strike::Hold { seconds } => {
+            Strike::Hold { seconds } | Strike::Sting { seconds } => {
+                let stings = matches!(arrival.strike, Strike::Sting { .. });
                 let (name, at) = (given(&person.identity).to_owned(), person.place);
                 if !self.town.hold(index, seconds) {
                     return None;
                 }
                 self.note_deed(shooter, id, Deed::Held);
-                self.equipment.watch.netted += 1;
+                let watch = &mut self.equipment.watch;
+                watch.netted += u32::from(!stings);
+                watch.stung += u32::from(stings);
                 self.town
                     .frighten(at, self.town.conflict.push_seen_within_m);
-                let follows = self.offend_by(shooter, id, ow_agents::Offence::Push, context);
+                // Whoever is come at may hold them back.
+                let follows = if is_attacked {
+                    ""
+                } else {
+                    self.offend_by(shooter, id, ow_agents::Offence::Push, context)
+                };
                 if let Some(player) = self.players.get_mut(&shooter) {
-                    player.said = Some((
-                        format!("The net has caught {name}.{follows}"),
-                        now + TOLD_FOR_S,
-                    ));
+                    let what = if stings {
+                        format!("{name} rubs their eyes.")
+                    } else {
+                        format!("The net has caught {name}.")
+                    };
+                    player.said = Some((format!("{what}{follows}"), now + TOLD_FOR_S));
                 }
-                context
-                    .ports
-                    .telemetry
-                    .log(Severity::Info, "play", "a net caught someone");
+                let line = if stings {
+                    "pepper spray stopped someone"
+                } else {
+                    "a net caught someone"
+                };
+                context.ports.telemetry.log(Severity::Info, "play", line);
+                if stings {
+                    self.noise.make(NoiseKind::Oof, at.to_ecef(), 0.0);
+                    return None;
+                }
                 let net_id = context.world.get::<Replicated>(entity)?.id;
                 Some((id, entity, net_id))
             }

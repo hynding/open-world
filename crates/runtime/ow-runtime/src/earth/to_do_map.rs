@@ -130,6 +130,7 @@ mod tests {
             length_m: 0.0,
             seconds: 0.0,
             by: crate::earth::By::Foot,
+            ride: None,
         };
         let you = Some(Geodetic::from_degrees(34.0040, -118.5, 0.0));
         let told = |guide: Option<&Guide>| {

@@ -326,6 +326,8 @@ pub(crate) struct DrawnBuilt {
     /// What is left of the buildings that have come down.
     ruins: Ruins,
     labels: Vec<Label>,
+    /// Where its streets cross, for what stops are called.
+    crossroads: Vec<ow_built::Crossroads>,
     /// The tile's roads, kept for the map; emptied for tiles coarser than
     /// the finest, which repeat the same roads with less detail.
     roads: Arc<Vec<Road>>,
@@ -2976,6 +2978,7 @@ fn made_of(making: Making) -> MadeBuilt {
             lights_down,
             lamps_out,
             labels: tile.labels,
+            crossroads: tile.crossroads,
             roads_extent: extent_of(tile.roads.iter().flat_map(points_of)),
             potholes,
             road_extents: (tile.roads.iter())
@@ -4445,6 +4448,26 @@ impl BuiltLayer {
             }
         }
         near
+    }
+
+    /// Where the streets of the tiles being drawn cross.
+    pub fn crossroads(&self) -> impl Iterator<Item = &ow_built::Crossroads> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.crossroads.iter())
+    }
+
+    /// Where buses stop in the tiles being drawn, at height 0.
+    pub fn bus_stops(&self) -> impl Iterator<Item = Geodetic> {
+        self.tiles
+            .held()
+            .filter(|(_, _, shown)| *shown)
+            .flat_map(|(_, drawn, _)| drawn.standing.iter())
+            .filter(|thing| thing.kind == ow_built::FittingKind::BusStop)
+            .map(|thing| {
+                Geodetic::from_degrees(thing.point.latitude_deg, thing.point.longitude_deg, 0.0)
+            })
     }
 
     /// The roads of the tiles being drawn, for a map.

@@ -27,6 +27,7 @@ fn problem(item: &Item) -> Option<String> {
     let strike = match item.flight.map(|flight| flight.strike) {
         Some(Strike::Smart { harm_times }) => ("the harm where it strikes", harm_times, 5.0),
         Some(Strike::Hold { seconds }) => ("the time it holds, in seconds,", seconds, 30.0),
+        Some(Strike::Sting { seconds }) => ("the time it stings, in seconds,", seconds, 30.0),
         Some(Strike::Paint) | None => ("", 0.0, 0.0),
     };
     let effect = match item.effect {

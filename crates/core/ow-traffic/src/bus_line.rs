@@ -83,6 +83,18 @@ impl BusLine {
         best
     }
 
+    /// The place so many metres from the first end, in Earth-centred metres, and the way the
+    /// line goes on there, one metre long.
+    pub fn at(&self, along_m: f64) -> Option<(DVec3, DVec3)> {
+        let last = self.way.len().checked_sub(2)?;
+        let piece = self.gone_m.partition_point(|gone_m| *gone_m <= along_m);
+        let piece = piece.saturating_sub(1).min(last);
+        let (a, b) = (*self.way.get(piece)?, *self.way.get(piece + 1)?);
+        let way = (b - a).normalize_or(DVec3::ZERO);
+        let on_m = (along_m - self.gone_m.get(piece)?).clamp(0.0, a.distance(b));
+        Some((a + way * on_m, way))
+    }
+
     /// How a stretch of road from `start` to `end`, in Earth-centred metres at height 0, is
     /// part of the line, if it is.
     pub fn runs_along(&self, start: DVec3, end: DVec3) -> Option<Along> {
@@ -150,6 +162,14 @@ mod tests {
             .map(|(x, z)| DVec3::new(x, 0.0, z))
             .to_vec();
         BusLine::new(2, ["Beach".to_owned(), "Hills".to_owned()], way).unwrap()
+    }
+
+    #[test]
+    fn a_place_along_the_line_is_found_with_the_way_it_goes_there() {
+        let (at, way) = line().at(1_200.0).unwrap();
+        assert_eq!((at.x, at.z, way.z), (1_000.0, 200.0, 1.0));
+        assert_eq!(line().at(9_000.0).unwrap().0.z, 500.0);
+        assert_eq!(line().at(-5.0).unwrap().0.x, 0.0);
     }
 
     #[test]

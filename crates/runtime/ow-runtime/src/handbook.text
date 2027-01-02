@@ -110,6 +110,7 @@ Some cars have an alarm, and owners may see you
 ? station railway metro ride line
 Wait at a stop or on a platform, and get on | E
 Get off where you like once it stands | E
+The way to a place names a bus or a tram that is quicker than walking
 Climb into the cab of a train to drive it yourself
 = Cabs and passengers
 @ Passenger
@@ -171,12 +172,13 @@ A wheel of what goes in the hand | Tab
 A heavy bag slows you down
 The boot of a car and a house of your own hold things too
 = Throw, strike and guard
-? fight punch weapon bat slingshot paint net
+? fight punch weapon bat slingshot paint net bow arrow
 Strike, throw or fire what you hold | R
 Guard | X
 Push | Q
 With your guard up, take hold of somebody | Q
 A first aid kit helps whoever you hurt
+An arrow goes through fences, hedges and car doors
 = Lines and grapples
 @ Swinging
 ? rope grappling hook winch line launcher swing tow
@@ -283,16 +285,19 @@ Horses wait at the stables for a ride | E
 Look for dolphins, whales, seals, owls and hummingbirds
 Keep away from snakes, skunks and bees
 = If the police look for you
-? wanted arrest station hide escape law
+? wanted arrest station hide escape law handcuffs pepper spray calm
 Only what somebody has seen counts
 Get out of their sight and stay there until they give up
 Hide indoors if you can: they search room by room
 If they take you, you pay and are let go at the station
+An officer on foot can be talked to | E
+Talk down whoever comes at you, or hold them back with pepper spray
 = Help people
-? rescue lifeguard stuck fire accident first aid
+? rescue lifeguard stuck fire accident first aid ladder roof
 Give first aid, and help up whoever has fallen | E
 Bring back lost dogs, wallets and hikers
 People stuck on cliffs or at sea need a rope or a boat
+A fire engine's ladder fetches people from roofs and windows
 
 == Games, sights and nature
 = Rides and games on the pier
@@ -302,11 +307,13 @@ Big wheel, roller coaster, carousel and drop tower | E
 Stalls and arcade machines give tickets for prizes
 Throw, roll or strike | Q
 = Sports
-? volleyball tennis basketball soccer baseball golf chess race
+? volleyball tennis basketball soccer baseball football catch golf chess race marathon
 Join in volleyball, tennis, basketball, soccer or baseball | E
+Football and catch are played on the sports fields too | E
 Golf is played on its courses from the first tee
 Chess tables stand by the beach
 Running tracks time your laps, and some mornings have a race
+Some Sunday mornings a race closes the streets: run along
 = Challenges
 ? race time trial record ghost
 Races and tests against the clock, with your best kept | U

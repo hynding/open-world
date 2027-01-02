@@ -15,6 +15,7 @@ mod block;
 mod booths;
 mod brawl;
 mod buskers;
+pub(super) mod calming;
 mod camp;
 mod chats;
 mod company;
@@ -722,6 +723,8 @@ struct Person {
     fighter: Fighter,
     /// The player they strike back at.
     foe: Option<PeerId>,
+    /// Whether they wear handcuffs.
+    is_cuffed: bool,
     /// Whom they go along with, if they are hired.
     hired: Option<Hired>,
     /// Where they were at each of the last ticks, for judging what a
@@ -1690,6 +1693,7 @@ impl Town {
                         treat: None,
                         fighter: Fighter::default(),
                         foe: None,
+                        is_cuffed: false,
                         hired: None,
                         trail: Trail::default(),
                         entity,

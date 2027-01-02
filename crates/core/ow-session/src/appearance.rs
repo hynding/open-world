@@ -551,6 +551,10 @@ pub enum StandIn {
     PushingUp,
     /// Somebody who bends to one side and to the other.
     SideBending,
+    /// A section of the ladder on a fire engine, as wide and high as its size and as long as
+    /// that is deep. The origin is the middle of its lower end, between its rails, and it goes
+    /// off along -Z.
+    RaisedLadder,
 }
 
 impl StandIn {
@@ -747,6 +751,7 @@ impl StandIn {
         Self::Squatting,
         Self::PushingUp,
         Self::SideBending,
+        Self::RaisedLadder,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

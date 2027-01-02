@@ -7,8 +7,10 @@
 
 mod baseball;
 mod basketball;
+mod catch;
 mod chess;
 mod exercise;
+mod football;
 mod golf;
 mod laps;
 mod pier;
@@ -27,8 +29,13 @@ pub use baseball::{
 pub use basketball::{
     Basketball, BasketballRules, HoopEvent, HoopHand, HoopPhase, SHOOTERS, Shooter,
 };
+pub use catch::{CATCHERS, Catch, CatchEvent, CatchHand, CatchRules, Catcher};
 pub use chess::{Chess, ChessMove, ChessPiece, ChessRules, ChessSide, ChessState, square_name};
 pub use exercise::{ExerciseRules, Meeting, Move};
+pub use football::{
+    Football, FootballEvent, FootballHand, FootballPhase, FootballRules, GRIDDERS, Gridder, SQUAD,
+    Stopped, squad_of,
+};
 pub use golf::{Club, Golf, GolfEvent, GolfPhase, GolfRules, Links, Turf, putt_power, score_name};
 pub use laps::{LapClock, LapNews, LapRules, Runner};
 pub use pier::{

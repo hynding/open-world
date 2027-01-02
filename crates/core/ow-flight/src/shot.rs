@@ -26,7 +26,44 @@ rule_struct! {
         /// Animals within this of where something comes down hard flee from
         /// it, in metres.
         startles_m: 18.0,
+        /// 1 has what is fast and hard enough go through thin things, such as boards, hedges
+        /// and the doors of cars; 0 has everything bounce off them.
+        goes_through: 1.0,
     }
+}
+
+/// A thin thing that something in the air can go through, with how thick it is, in metres.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Thin {
+    /// The leaves and twigs of a hedge.
+    Leaves(f64),
+    /// The boards of a fence.
+    Boards(f64),
+    /// Sheets of steel, as a car is made of: how thick they are together.
+    Steel(f64),
+}
+
+impl Thin {
+    /// How hard it holds against what pushes through it, in pascals, and how thick it is, in
+    /// metres.
+    fn holds(self) -> (f64, f64) {
+        match self {
+            Self::Leaves(thick_m) => (0.25e6, thick_m),
+            Self::Boards(thick_m) => (20.0e6, thick_m),
+            Self::Steel(thick_m) => (550.0e6, thick_m),
+        }
+    }
+}
+
+/// How fast something is once it has gone through something thin, in metres per second, or
+/// nothing if it does not: it weighs `mass_kg` kilograms, is `radius_m` metres in radius and
+/// comes at `speed_m_s`. It pushes a hole of its own width.
+pub fn speed_through(thin: Thin, (mass_kg, radius_m): (f64, f64), speed_m_s: f64) -> Option<f64> {
+    let (holds_pa, thick_m) = thin.holds();
+    let area_m2 = std::f64::consts::PI * radius_m * radius_m;
+    let takes_j = holds_pa * area_m2 * thick_m.max(0.0);
+    let has_j = 0.5 * mass_kg * speed_m_s * speed_m_s;
+    (has_j > takes_j && mass_kg > 0.0).then(|| (2.0 * (has_j - takes_j) / mass_kg).sqrt())
 }
 
 /// The longest step the flight is worked out in, in seconds.
@@ -159,6 +196,21 @@ mod tests {
             }
         }
         shot.position.x
+    }
+
+    #[test]
+    fn an_arrow_goes_through_boards_and_a_car_door_and_a_rubber_ball_does_not() {
+        let (arrow, ball, paint) = ((0.025, 0.004), (0.006, 0.01), (0.003, 0.0086));
+        let (fence, door, hedge) = (Thin::Boards(0.018), Thin::Steel(0.0016), Thin::Leaves(0.5));
+        let past_fence = speed_through(fence, arrow, 74.0).unwrap();
+        assert!((40.0..74.0).contains(&past_fence), "{past_fence}");
+        let past_door = speed_through(door, arrow, 74.0).unwrap();
+        assert!(past_door < past_fence, "{past_door}");
+        assert!(speed_through(door, arrow, 45.0).is_none(), "from far off");
+        assert!(speed_through(fence, ball, 38.0).is_none());
+        assert!(speed_through(door, ball, 38.0).is_none());
+        assert!(speed_through(hedge, paint, 80.0).is_none());
+        assert!(speed_through(hedge, arrow, 60.0).is_some());
     }
 
     #[test]

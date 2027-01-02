@@ -49,7 +49,7 @@ pub use rotor::{
     HeavyHelicopterRules, Helicopter, HelicopterControls, HelicopterMake, HelicopterReport,
     HelicopterRules,
 };
-pub use shot::{Shot, ShotRules, hits_person};
+pub use shot::{Shot, ShotRules, Thin, hits_person, speed_through};
 pub use slung::{BucketRules, SlingRules, SlungLoad};
 pub use steady::SteadyRules;
 pub use wing::{FlightControls, FlightReport, FloatRules, Flyer, PlaneRules, Wing, WingsuitRules};

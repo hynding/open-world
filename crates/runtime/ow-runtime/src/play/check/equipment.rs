@@ -139,7 +139,7 @@ fn fire_until(
 
 /// Goes after whoever is nearest with a guard up at the last, and takes hold
 /// of them.
-fn grip_someone(session: &mut Session) -> Result<bool, String> {
+pub(super) fn grip_someone(session: &mut Session) -> Result<bool, String> {
     let before = resource::<EquipmentWatch>(session).taken_hold;
     for frame in 0..(CHASE_SECONDS * super::RATE_HZ) as u32 {
         let Some(moment) = session.step()? else {
@@ -175,7 +175,7 @@ fn beside_m(session: &Session, at: &Moment) -> f64 {
 
 /// A session to begin from that carries one of everything, with a damaged
 /// car, and the frames making it took.
-fn packed(physics: Box<dyn PhysicsPort>) -> Result<(SaveGame, u32), String> {
+pub(super) fn packed(physics: Box<dyn PhysicsPort>) -> Result<(SaveGame, u32), String> {
     let mut before = Session::start(physics, Coast::with_town()?, |_| {})?;
     before.until("standing on the ground", 20.0, |m| {
         m.activity == PlayerActivity::OnFoot
