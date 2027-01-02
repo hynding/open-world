@@ -138,6 +138,7 @@ pub(in crate::play) use town::mail_on_foot;
 mod atop;
 mod charging;
 mod horses;
+mod on_the_ground;
 mod open_ground;
 mod pads;
 mod parts;
@@ -5801,6 +5802,7 @@ impl ServerModule for PlayServer {
             self.step_adrift(dt, context);
             self.step_pads(context);
             self.step_scooters(dt, context);
+            self.lay_places_on_the_ground(context);
             self.step_horses(context);
             self.step_yards(context);
             self.step_car_park_arms(dt, context);
