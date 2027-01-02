@@ -29,6 +29,8 @@ mod junctions;
 mod lefts;
 mod lines;
 mod near;
+mod onward;
+mod pace;
 mod parking;
 mod passing;
 mod patrol;
@@ -96,6 +98,7 @@ use ow_vehicles::{
     BOX_TRUCK_PAINTS, Build, CAR_CARRIER_PAINTS, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS,
     TOW_TRUCK_PAINTS, VAN_PAINTS,
 };
+use pace::OnTheWay;
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
 pub use pumps::RefuelWatch;
@@ -2266,47 +2269,9 @@ impl Traffic {
             .map(|thing| (thing.place.to_ecef(), thing))
             .collect();
         let of_a_car_m = (f64::from(shape.size.x) * 0.5, f64::from(shape.size.z) * 0.5);
-        let places: Vec<Placed> = self
-            .cars
-            .iter()
-            .map(|car| {
-                let signals = self.signals_to(car);
-                Placed {
-                    at: car.place.to_ecef(),
-                    heading_rad: car.heading_rad,
-                    speed_m_s: car.driver.speed_m_s,
-                    stays: car.goes_nowhere() || car.waits_aside(),
-                    to_right: signals == Some(Way::Right),
-                    to_left: signals == Some(Way::Left),
-                    half_m: car.half_m,
-                    room_m: car.wants_room_m(
-                        self.lanes
-                            .get(&car.tile)
-                            .and_then(|list| list.get(car.lane)),
-                    ),
-                }
-            })
-            .collect();
+        let places = self.placed();
         let sirens = self.sirens();
-        // And where it is in the line of cars along its lane.
-        let lined_up: Vec<LinedUp> = self
-            .cars
-            .iter()
-            .map(|car| {
-                let lane = self.lanes.get(&car.tile).and_then(|l| l.get(car.lane));
-                LinedUp {
-                    id: car.id,
-                    lane: (car.tile, car.lane),
-                    next: car.next,
-                    turning: car.turn.is_some(),
-                    gone_m: lane.map_or(0.0, |lane| lane.gone_m(car.driver.along_m)),
-                    left_m: lane.map_or(0.0, |lane| lane.left_m(car.driver.along_m)),
-                    speed_m_s: car.driver.speed_m_s,
-                    stays: car.goes_nowhere(),
-                    half_length_m: car.half_m.1,
-                }
-            })
-            .collect();
+        let lined_up = self.lined_up();
         // Which of them are anywhere near each car, and which are on each lane or about to be.
         let sorted = Sorted::of(places.iter().map(|placed| placed.at));
         let cars_near = sorted.near_each(&sorted);
@@ -2325,36 +2290,7 @@ impl Traffic {
             .filter(|thing| thing.driven)
             .map(|thing| (thing.place.to_ecef(), thing.speed_m_s))
             .collect();
-        // Where each car goes next, for those near the end of a lane that
-        // do not know yet.
-        for index in 0..self.cars.len() {
-            let Some(car) = self.cars.get(index) else {
-                continue;
-            };
-            let known = car
-                .next
-                .is_some_and(|(tile, _)| self.lanes.contains_key(&tile));
-            let near = self
-                .lanes
-                .get(&car.tile)
-                .and_then(|list| list.get(car.lane))
-                .is_some_and(|lane| lane.left_m(car.driver.along_m) < NEXT_WITHIN_M);
-            if known || !near || car.turn.is_some() {
-                continue;
-            }
-            let to_line = self.back_to_line(car);
-            if let Some((service, car)) = to_line.zip(self.cars.get_mut(index)) {
-                car.line = Some(service);
-            }
-            self.sets_out_for(index);
-            let Some(car) = self.cars.get(index) else {
-                continue;
-            };
-            let next = self.next_lane(car);
-            if let Some(car) = self.cars.get_mut(index) {
-                car.next = next;
-            }
-        }
+        self.choose_ways_on();
         let merging = self.merging();
         let mut junctions = Junctions::of(&self.cars, &self.lanes, &self.dark);
         junctions.directed.clone_from(&self.directed);
@@ -3090,55 +3026,19 @@ impl Traffic {
             };
             let mut ahead = ahead.map(|(found, _)| found);
             let weather = skies.at(car.place.to_ecef());
-            let usual = lane.class.speed_m_s()
-                * weather_speed_factor(
-                    weather.wetness,
-                    weather.visibility_m,
-                    lane.class.speed_m_s(),
-                    self.rules.braking_m_s2,
-                )
-                * self.pace;
-            let usual = if turn.is_some_and(|turn| turn.is_corner()) {
-                usual.min(self.rules.corner_m_s)
-            } else if corner {
-                usual.min(before_corner_m_s(
+            let usual = self.pace_m_s(
+                car,
+                (lane, next),
+                weather,
+                &OnTheWay {
                     left_m,
-                    self.rules.corner_m_s,
-                    &self.rules,
-                ))
-            } else {
-                usual
-            };
-            let usual = match (lane.ring, next.and_then(|next| next.ring)) {
-                (Some(ring), _) => usual.min(ring.speed_m_s()),
-                (None, Some(ring)) if turn.is_none() => {
-                    usual.min(before_corner_m_s(left_m, ring.speed_m_s(), &self.rules))
-                }
-                _ => usual,
-            };
-            let usual = usual
-                .min(car.ride.fastest_m_s(&self.rules))
-                .min(self.round_m_s(car, lane))
-                .min(over_holes_m_s)
-                .min(self.strolls_m_s(car, lane))
-                .min(self.sweeps_m_s(car, lane))
-                .min(self.past_school_m_s(lane))
-                .min(self.past_works_m_s(car.place.to_ecef()))
-                .min(car.to_a_pump_m_s(lane, &self.refuel, &self.rules));
-            let usual = if car.is_flat {
-                usual.min(self.rules.flat_tyres_m_s.max(0.0))
-            } else {
-                usual
-            };
-            let usual = if stands_aside {
-                usual.min(PULLS_OVER_M_S)
-            } else if hurries && lane.stop.is_some() && front_m < ACROSS_BEFORE_M {
-                usual.min(self.emergency.across_m_s.max(1.0))
-            } else if hurries {
-                usual * self.emergency.hurry.max(0.1)
-            } else {
-                usual
-            };
+                    front_m,
+                    corner,
+                    over_holes_m_s,
+                    hurries,
+                    stands_aside,
+                },
+            );
             let lane_length = lane.length_m;
             // Whether there is room to pass what is slow, and where: the
             // middle of the way past it.
@@ -3384,104 +3284,9 @@ impl Traffic {
         self.count_swept(dt);
         self.show_windows(world);
 
-        // Cars at the end of their lanes carry on along another, or go.
-        self.watch.towed += towed.len() as u32;
-        let mut leaving: Vec<usize> = towed;
-        let mut through: Vec<Option<u64>> = Vec::new();
-        for index in finished {
-            let next = self.cars.get(index).and_then(|car| {
-                car.next
-                    .filter(|(tile, _)| self.lanes.contains_key(tile))
-                    .or_else(|| self.next_lane(car))
-            });
-            let came_by = self
-                .cars
-                .get(index)
-                .and_then(|car| self.lanes.get(&car.tile)?.get(car.lane)?.stop);
-            let junction = came_by.map(|stop| stop.junction);
-            let from = self
-                .cars
-                .get(index)
-                .and_then(|car| self.lanes.get(&car.tile)?.get(car.lane));
-            let Some(car) = self.cars.get_mut(index) else {
-                continue;
-            };
-            let Some(lane) = next.and_then(|(tile, number)| {
-                self.lanes
-                    .get(&tile)
-                    .and_then(|list| list.get(number))
-                    .map(|lane| (tile, number, lane))
-            }) else {
-                leaving.push(index);
-                continue;
-            };
-            let (tile, number, lane) = lane;
-            let keeps_m = car.ride.keeps_m(lane);
-            let enters_m = lane.entry_from_m(from);
-            let on_or_off = from.is_some_and(|from| from.ring.is_some() != lane.ring.is_some());
-            let entry = lane.place(enters_m, car.place.height_m);
-            // One who is on the way round something where the road goes
-            // straight on stays out: it may stand by the end of the lane.
-            let stays_out_m = entry
-                .filter(|(_, heading)| {
-                    car.rounding
-                        && ow_math::wrap_angle(heading - car.heading_rad).abs() < GOES_ON_RAD
-                })
-                .map(|(place, heading)| {
-                    let from = LocalFrame::at(place).to_local(car.place.to_ecef());
-                    (from.x * heading.cos() + from.z * heading.sin())
-                        .clamp(-ROUND_MOST_M, ROUND_MOST_M)
-                });
-            let aside_m = stays_out_m.unwrap_or(keeps_m);
-            car.goes = entry.map(|(_, to_rad)| Movement {
-                from_rad: car.heading_rad,
-                to_rad,
-            });
-            let middle_m = from.map_or(0.0, |from| from.side_m + car.aside_m);
-            car.turn = entry
-                .map(|(place, heading)| (moved_aside(place, heading, aside_m), heading))
-                .filter(|(place, _)| place.to_ecef().distance(car.place.to_ecef()) > ACROSS_FROM_M)
-                .map(|to| Turn::between(junction, (car.place, car.heading_rad), to, aside_m))
-                .map(|turn| if on_or_off { turn.of_a_ring() } else { turn });
-            car.waits_at_m = car
-                .turn
-                .filter(|_| came_by.is_some_and(|stop| stop.waits_within()))
-                .map(|turn| turn.waits_at_m(car.half_m, middle_m));
-            self.watch.crossed += u32::from(junction.is_some());
-            self.watch.queued_through += u32::from(car.has_queued);
-            car.has_queued = false;
-            through.push(junction);
-            // Where the car is already has in it how far out of its lane
-            // it was.
-            (car.aside_m, car.lean_rad, car.rounding) = (aside_m, 0.0, stays_out_m.is_some());
-            car.passing = None;
-            car.came_by = came_by;
-            car.stuck_s = 0.0;
-            car.next = None;
-            car.from = Some((car.tile, car.lane));
-            car.slowed_s = 0.0;
-            car.waited_s = 0.0;
-            car.let_go = false;
-            car.bus = car.bus.map(|_| BusRun::default());
-            car.tile = tile;
-            car.lane = number;
-            car.lanes_driven += 1;
-            car.driver.along_m = enters_m;
-            car.driver.forward = lane.forward;
-            let moved_m = Self::show(car, lane, ground, world, physics);
-            self.watch.largest_step_m = self.watch.largest_step_m.max(moved_m);
-        }
+        let through = self.carry_on(finished, towed, ground, world, physics);
         for junction in through {
             self.note_through(junction);
-        }
-        leaving.sort_unstable();
-        for index in leaving.into_iter().rev() {
-            if index >= self.cars.len() {
-                continue;
-            }
-            let mut car = self.cars.remove(index);
-            Self::remove(&mut car, world, physics);
-            self.frees_place_of(&car);
         }
     }
 

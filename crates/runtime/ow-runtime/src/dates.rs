@@ -22,6 +22,12 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
+/// The hours by the sun at a place since the beginning of 1970, from the world's own seconds
+/// since then and the place's longitude in degrees.
+pub(crate) fn local_hours(unix_seconds: f64, longitude_deg: f64) -> f64 {
+    unix_seconds / 3_600.0 + longitude_deg / 15.0
+}
+
 /// The name of a month, from 1 to 12.
 pub(crate) fn month_name(month: u32) -> &'static str {
     MONTHS

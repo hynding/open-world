@@ -832,7 +832,10 @@ mod tests {
     fn each_species_that_flies_has_a_sort_of_its_own_and_its_span() {
         let mut motion = Motion::new(NetId(1));
         motion.beats = 0.0;
-        let birds = Species::ALL.into_iter().filter(|species| species.flies());
+        let birds = Species::ALL
+            .iter()
+            .copied()
+            .filter(|species| species.flies());
         for species in birds {
             let size = size_of(species);
             let sort = Sort::of(size, species.color());

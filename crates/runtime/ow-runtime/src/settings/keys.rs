@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 /// Everything a key can be chosen for: what it is called, its name where
 /// settings are kept, and the key it is on unless the player chose another.
-pub const ACTIONS: [(&str, &str, Key); 30] = [
+pub const ACTIONS: &[(&str, &str, Key)] = &[
     ("Forward", "forward", Key::W),
     ("Back", "back", Key::S),
     ("Left", "left", Key::A),
@@ -146,7 +146,7 @@ impl KeyMap {
 
     /// Writes a line for each action that is on another key than usual.
     pub(super) fn write(&self, text: &mut String) {
-        for (_, name, usual) in ACTIONS {
+        for &(_, name, usual) in ACTIONS {
             let key = self.key_for(usual);
             if key != usual {
                 let _ = writeln!(text, "key {name} {}", key.words());
@@ -157,8 +157,8 @@ impl KeyMap {
     /// Takes in the end of such a line, as `use J`.
     pub(super) fn read(&mut self, line: &str) {
         let action = line.split_once(' ').and_then(|(name, words)| {
-            let (_, _, usual) = ACTIONS.into_iter().find(|(_, known, _)| *known == name)?;
-            Some((usual, Key::from_words(words.trim())?))
+            let (_, _, usual) = ACTIONS.iter().find(|(_, known, _)| *known == name)?;
+            Some((*usual, Key::from_words(words.trim())?))
         });
         if let Some((usual, key)) = action {
             self.bind(usual, key);
@@ -186,7 +186,7 @@ mod tests {
         keys.sort_by_key(|key| key.words());
         keys.dedup();
         assert_eq!(keys.len(), count);
-        for (_, _, usual) in ACTIONS {
+        for &(_, _, usual) in ACTIONS {
             assert_eq!(map.meant(map.key_for(usual)), usual);
         }
         map.bind(Key::E, Key::E);
@@ -229,7 +229,7 @@ mod tests {
         for line in text.lines() {
             read.read(line.strip_prefix("key ").unwrap());
         }
-        for (_, _, usual) in ACTIONS {
+        for &(_, _, usual) in ACTIONS {
             assert_eq!(read.key_for(usual), map.key_for(usual), "{text}");
         }
     }
