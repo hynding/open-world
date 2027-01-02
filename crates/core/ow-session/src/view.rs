@@ -883,6 +883,13 @@ impl ClientView {
         Some(self.held.get(&id)?.samples.back()?.place_m)
     }
 
+    /// Everything that is held: where it was when the server last spoke of it, in Earth-centred
+    /// metres, at which tick that was, and how it looks as a number.
+    pub fn newest(&self) -> impl Iterator<Item = (NetId, DVec3, u64, u64)> + '_ {
+        let held = self.held.iter();
+        held.filter_map(|(id, it)| Some((*id, it.samples.back()?.place_m, it.heard, it.look)))
+    }
+
     /// The server's ticks in a second, as it last said.
     pub fn tick_hz(&self) -> f64 {
         self.tick_hz

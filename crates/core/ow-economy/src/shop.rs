@@ -546,6 +546,19 @@ impl Shop {
         Some(((stock.price_cents as f64 * share).round() as i64).max(1))
     }
 
+    /// What the shop asks somebody for a thing off its shelves that is on no line of its stock
+    /// and usually costs so many cents.
+    pub fn asks_off_the_shelf(&self, price_cents: i64, of: Customer, rules: &EconomyRules) -> i64 {
+        let theirs = match of {
+            Customer::Anybody => 1.0,
+            Customer::Regular => 1.0 - rules.regular_share,
+            Customer::Owner(share) => share,
+        };
+        let least = rules.buy_back.clamp(0.0, 1.0);
+        let share = theirs.min(1.0 - self.all_off).clamp(least, 1.0);
+        ((price_cents as f64 * share).round() as i64).max(1)
+    }
+
     /// Sells a pack of the stock line `line`, counted from 0, to `customer`.
     /// Nothing changes unless the whole trade can happen. The next pack is
     /// dearer.

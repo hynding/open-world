@@ -3,9 +3,10 @@
 //! that whoever comes behind them goes by on the right.
 
 use super::junctions::{GOES_ON_RAD, Junctions, Stop, Turn, is_left};
+use super::timing::LightsNow;
 use super::{Lane, Ride, TrafficCar};
 use ow_geo::LocalFrame;
-use ow_traffic::{Ahead, Lamp, TrafficRules};
+use ow_traffic::{Ahead, Lamp};
 
 /// How far before a junction drivers take their side of a wide lane, in metres.
 const TAKES_SIDE_WITHIN_M: f64 = 45.0;
@@ -82,16 +83,20 @@ impl TrafficCar {
         &self,
         turn: &Turn,
         junctions: &Junctions,
-        rules: &TrafficRules,
-        (seconds, stop): (f64, Stop),
+        now: &LightsNow,
+        stop: Stop,
     ) -> Option<Ahead> {
+        let rules = &now.rules;
         let goes = self.goes?;
         let waits_at_m = self.waits_at_m.filter(|at_m| turn.at_m <= at_m + 0.5)?;
         if !is_left(goes.from_rad, goes.to_rad) {
             return None;
         }
+        if stop.arrow(now) == Some(Lamp::Green) {
+            return None;
+        }
         // Once the light changes those who still stand stay where they are.
-        let ending = match stop.lamp(rules, seconds) {
+        let ending = match stop.lamp(now) {
             Some(lamp) => lamp != Lamp::Green,
             None => !stop.goes_first(),
         };
@@ -119,6 +124,25 @@ impl TrafficCar {
         }
         let to_side_m = room_m.min(MOST_TO_SIDE_M);
         Some(if is_left { -to_side_m } else { to_side_m })
+    }
+
+    /// How far right of the middle of its lane it drives where there is a lane for turning left
+    /// beside it or to get into, in metres, if it is where there is one: `keeps_m` where there
+    /// is none, or farther out. `is_left` is whether it turns left.
+    pub(super) fn bends_to_m(&self, lane: &Lane, is_left: bool, keeps_m: f64) -> Option<f64> {
+        // Who rides a bicycle keeps to the edge of the road, but for turning left.
+        if self.ride == Ride::Bicycle && !is_left {
+            return None;
+        }
+        let to_m = lane.bends_to_m(self.driver.along_m, is_left)?;
+        Some(if to_m < 0.0 { to_m } else { to_m.max(keeps_m) })
+    }
+
+    /// Where a car that comes onto a lane `along_m` along its line drives there, in the same way.
+    pub(super) fn enters_to_m(&self, lane: &Lane, along_m: f64, keeps_m: f64) -> f64 {
+        let bends_to_m = lane.bends_to_m(along_m, false);
+        (bends_to_m.filter(|_| self.ride != Ride::Bicycle))
+            .map_or(keeps_m, |to_m| to_m.max(keeps_m))
     }
 
     /// How much of its speed to the side a car has as it takes its side before a junction.

@@ -2,6 +2,7 @@
 //! air, and whoever was on a part that fell stays on it.
 
 use super::Traffic;
+use super::shut::lanes_by;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Transform, hypot};
@@ -52,18 +53,18 @@ impl Traffic {
 
     /// Adds the lanes that are shut for a gap to those that are for another reason.
     pub(super) fn find_gaps(&mut self) {
-        for (tile, lanes) in &self.lanes {
-            for (number, lane) in lanes.iter().enumerate() {
-                let is_shut = self.gaps.iter().any(|(at, height_m, within_m)| {
-                    let local = lane.frame.to_local(*at);
-                    let (away_m, along_m) = beside_m(&lane.line, (local.x, -local.z));
-                    away_m <= *within_m && (lane.height_m(along_m) - height_m).abs() < SAME_LEVEL_M
-                });
-                if is_shut {
-                    self.shut.insert((*tile, number));
-                }
-            }
-        }
+        let gaps = &self.gaps;
+        let places: Vec<(DVec3, f64)> = gaps
+            .iter()
+            .map(|(at, _, within_m)| (*at, *within_m))
+            .collect();
+        let found = lanes_by(&self.lanes, &places, |lane, index, at| {
+            gaps.get(index).is_some_and(|(_, height_m, within_m)| {
+                let (away_m, along_m) = beside_m(&lane.line, at);
+                away_m <= *within_m && (lane.height_m(along_m) - height_m).abs() < SAME_LEVEL_M
+            })
+        });
+        self.shut.extend(found);
     }
 
     /// Everything that drives: its number, where it is, and what is seen of it.

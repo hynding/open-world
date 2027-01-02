@@ -1,12 +1,14 @@
 //! How each sound is made.
 
 mod blows;
+mod calls;
 mod care;
 mod crowds;
 mod digging;
 mod errands;
 mod fair;
 mod festival;
+mod fields;
 mod gardens;
 mod handling;
 mod indoors;
@@ -30,6 +32,8 @@ mod surprises;
 mod timber;
 mod town;
 mod troubles;
+mod uses;
+mod wares;
 mod weather;
 mod yards;
 
@@ -242,6 +246,7 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         TentUp => places::tent_up(),
         Zip => places::zip(),
         RainOnTent => places::rain_on_tent(),
+        Hail => weather::hail(),
         Culvert => places::culvert(),
         Mortar => places::mortar(),
         Crackle => places::crackle(),
@@ -303,6 +308,66 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         GasFills => yards::gas_fills(),
         SkinStrains => yards::skin_strains(),
         WhistlePips => yards::whistle_pips(),
+        PianoBars => errands::piano_bars(),
+
+        GlassUp => wares::glass_up(),
+        PacketUp => wares::packet_up(),
+        BottleBreaks => wares::bottle_breaks(),
+        CrockeryBreaks => wares::crockery_breaks(),
+        FoodSplats => wares::food_splats(),
+        GoesOver => wares::goes_over(),
+        TillRings => wares::till(),
+        HeyThere => wares::hey_there(),
+        CoolerGlugs => uses::cooler_glugs(),
+        CupFills => uses::cup_fills(),
+        VendingDrops => uses::vending_drops(),
+        OrganBars => uses::organ_bars(),
+        HarpRuns => uses::harp_runs(),
+        CelloBars => uses::cello_bars(),
+        BandBars => uses::band_bars(),
+        RopeBell => uses::rope_bell(),
+        HandBells => uses::hand_bells(),
+        BeltRuns => uses::belt_runs(),
+        FlywheelSpins => uses::flywheel(),
+        WeightsClank => uses::weights_clank(),
+        BagThuds => uses::bag_thuds(),
+        RopesSlap => uses::ropes_slap(),
+        BarCreaks => uses::bar_creaks(),
+        Trampoline => uses::trampoline(),
+        SoftBounce => uses::soft_bounce(),
+        PagesTurn => uses::pages_turn(),
+        HandsWashed => uses::hands_washed(),
+        ShowerRuns => uses::shower_runs(),
+        SaunaHisses => uses::sauna_hisses(),
+        HeaterLights => uses::heater_lights(),
+        HandsRubbed => uses::hands_rubbed(),
+        ScaleSettles => uses::scale_settles(),
+        CashKeys => uses::cash_keys(),
+        Photocopies => uses::photocopies(),
+        Shreds => uses::shreds(),
+        Prints => uses::prints(),
+        CoinsCounted => uses::coins_counted(),
+        ProjectorWhirrs => uses::projector_whirrs(),
+        OldComputer => uses::old_computer(),
+        Treadle => uses::treadle(),
+        IceTumbles => uses::ice_tumbles(),
+        GreatHorn => uses::great_horn(),
+        StageWind => uses::stage_wind(),
+        FootKick => fields::foot_kick(),
+        GlovesHold => fields::gloves_hold(),
+        NetCatches => fields::net_catches(),
+        BallOnGrass => fields::ball_on_grass(),
+        WantsBall => fields::wants_ball(),
+        BatCracks => fields::bat_cracks(),
+        MittPops => fields::mitt_pops(),
+        UmpireCalls => fields::umpire_calls(),
+        PhoneRings => calls::phone_rings(),
+        PhoneTalk => calls::phone_talk(),
+        PhoneAsks => calls::phone_asks(),
+        PhoneDials => calls::phone_dials(),
+        CallEnds => calls::call_ends(),
+        HullSinks => calls::hull_sinks(),
+        FireWarning => calls::fire_warning(),
 
         SpanCracks => troubles::span_cracks(),
         SpanFalls => troubles::span_falls(),

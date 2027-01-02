@@ -3,11 +3,13 @@
 use crate::change::{Borrow, Change, MOST_CHANGES};
 use crate::event::{Event, MOST_EVENTS, MOST_PANELS, Panel};
 use crate::files::{Files, check};
+use crate::mission;
 use crate::permission::Permission;
 use crate::things::{MOST_MODELS, MOST_THINGS_BYTES, Things, ThingsReader};
 use crate::words::{ends, id, shown};
 use ow_inventory::Catalogue;
 use ow_rules::{RuleError, RuleSet};
+use ow_scenario::Scenario;
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -120,7 +122,10 @@ pub struct Mod {
     pub events: Vec<Event>,
     /// The panels its script shows.
     pub panels: Vec<Panel>,
-    /// What its script may change.
+    /// The missions its people offer. One with the name of one the world has stands in its
+    /// place.
+    pub missions: Vec<Scenario>,
+    /// What its script and its missions may change.
     pub may: BTreeSet<Permission>,
     /// The rules it asks for. [`crate::allowed_rules`] says which of them it
     /// may have.
@@ -188,6 +193,7 @@ impl Mod {
         // The line of each event, and the mods that have to be told of, with the line that says
         // so and whether they have to be there.
         let mut event_lines = Vec::new();
+        let mut mission_lines = Vec::new();
         let mut relies_on: Vec<(usize, String, bool)> = Vec::new();
         let mut open: Option<Block<'_>> = None;
         for (index, raw) in text.lines().enumerate() {
@@ -278,6 +284,12 @@ impl Mod {
                             return Err(within(0, why));
                         }
                         read.panels.push(panel);
+                    }
+                    "mission" => {
+                        let mission = mission::parse(block.of, &inside)
+                            .map_err(|(line, why)| within(line, why))?;
+                        mission::add(&mut read.missions, mission).map_err(|why| within(0, why))?;
+                        mission_lines.push(block_line);
                     }
                     _ => {
                         if inside.len() > LONGEST_SCRIPT {
@@ -403,6 +415,7 @@ impl Mod {
                 "change" => open = Some(block("change")),
                 "event" => open = Some(block("event")),
                 "panel" => open = Some(block("panel")),
+                "mission" => open = Some(block("mission")),
                 _ => return Err(at(format!("unknown line {line:?}"))),
             }
         }
@@ -437,6 +450,9 @@ impl Mod {
                 line,
                 reason: format!("for this it has to say \"needs {of}\"{or_after}"),
             });
+        }
+        for (mission, line) in read.missions.iter().zip(mission_lines) {
+            mission::check(mission, &read.may).map_err(|reason| ModError { line, reason })?;
         }
         for (event, line) in read.events.iter().zip(event_lines) {
             let place = event.near.as_ref().map(|(place, _)| place);

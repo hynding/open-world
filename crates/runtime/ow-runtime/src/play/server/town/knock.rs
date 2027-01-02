@@ -22,6 +22,9 @@ use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
 use ow_session::Appearance;
 
+/// How slow a vehicle has to be for those who go along with its driver to keep clear of it, in
+/// metres per second.
+const KEEPS_CLEAR_BELOW_M_S: f64 = 5.0;
 /// How many people are looked at, at most, for one whom an ambulance can reach.
 const TRIES_TO_FALL_ILL: usize = 6;
 
@@ -269,7 +272,11 @@ impl Town {
         for vehicle in vehicles.iter().filter(|vehicle| !vehicle.in_traffic) {
             let speed_m_s = vehicle.speed_m_s();
             for person in &mut self.people {
-                if !person.composure.can_be_knocked()
+                // Whoever is about to get in keeps clear of a car that moves off without them.
+                let is_awaited = speed_m_s < KEEPS_CLEAR_BELOW_M_S
+                    && vehicle.by.is_some_and(|by| person.is_with(by));
+                if is_awaited
+                    || !person.composure.can_be_knocked()
                     || !vehicle.strikes(person.place.to_ecef(), dt)
                     || !person.composure.knock(speed_m_s, rules)
                 {

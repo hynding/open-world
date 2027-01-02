@@ -52,6 +52,14 @@ impl EarthViewer {
             let divers = bay::divers(context.snapshot, eye);
             self.bay
                 .update(context.ports, eye, (now, season), &divers, &ground_m);
+            let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+            self.shoals.update(
+                context.ports,
+                eye,
+                seconds,
+                (sea, self.sea_level_m),
+                &ground_m,
+            );
             let drawn_m = terrain.drawn_height_m();
             let near = crawlers::who_is_near(context.snapshot, eye);
             self.crawlers
@@ -124,6 +132,7 @@ impl EarthViewer {
             telemetry.gauge("sea.crawlers", self.crawlers.count() as f64);
             telemetry.gauge("sea.on_rocks", self.tide_pools.count() as f64);
             telemetry.gauge("sea.fish", self.bay.count() as f64);
+            telemetry.gauge("sea.shoals", self.shoals.count() as f64);
             telemetry.gauge("sea.grunion", self.grunion.count() as f64);
         }
     }

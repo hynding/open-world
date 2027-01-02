@@ -256,6 +256,7 @@ fn can_be_looked_into(kind: StandIn, size: Vec3) -> bool {
         kind,
         StandIn::Car | StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere
     ) && car_mesh::has_cabin(CarKind::of_size(size))
+        || car_mesh::has_cab(kind, size)
 }
 
 /// Has tyres, seals and bumpers have no coat over them, as a [`Finish::Lacquer`] reads it.
@@ -522,7 +523,13 @@ impl Presenter {
             (Shape::Panes { kind, key, dents }, _) => {
                 let [w, h, l, red, green, blue, opaque, drop] = key.map(f32::from_bits);
                 let (size, color) = (Vec3::new(w, h, l), [red, green, blue, opaque]);
-                let of = (Looks::of(0), Fineness::Middle);
+                // The panes of a car are the same from any distance, those of a bus are not.
+                let fineness = if car_mesh::has_cab(kind, size) {
+                    Fineness::Whole
+                } else {
+                    Fineness::Middle
+                };
+                let of = (Looks::of(0), fineness);
                 let mut mesh = figure_mesh_of(kind, size, color, drop, of, dents);
                 car_mesh::take_panes(&mut mesh)
             }
@@ -748,13 +755,16 @@ impl Presenter {
     /// Where an animal is drawn that is at `placed`: off the ground in a bound, or leaning
     /// into its turn. Everything else is drawn where it is.
     fn posed(drawn: &Drawn, placed: &Transform) -> Transform {
-        let Appearance::Figure { kind, size, .. } = drawn.appearance else {
+        let Appearance::Figure {
+            kind, size, color, ..
+        } = drawn.appearance
+        else {
             return *placed;
         };
         if !beasts::is_beast(kind) {
             return *placed;
         }
-        on(placed, &beasts::posed(kind, size, &drawn.motion))
+        on(placed, &beasts::posed(kind, size, color, &drawn.motion))
     }
 
     /// The parts of a figure that move by themselves, and where on it each is by now: a
@@ -878,7 +888,10 @@ impl Presenter {
     /// people who go with the car. Nobody is drawn round the eye itself.
     fn driver_of(&self, id: NetId, drawn: &Drawn) -> Option<(Shape, Transform)> {
         let Appearance::Figure {
-            size, ground_drop, ..
+            kind,
+            size,
+            ground_drop,
+            ..
         } = &drawn.appearance
         else {
             return None;
@@ -892,7 +905,8 @@ impl Presenter {
             .copied()
             .unwrap_or(FIGURE_MATERIAL);
         let tall = Vec3::new(DRIVER_M * 0.3, DRIVER_M, DRIVER_M * 0.2);
-        let seat = driver_in(*size, -*ground_drop, SITS_TALL * DRIVER_M)?;
+        let seat = car_mesh::driver_at(*kind, *size, -*ground_drop)
+            .or_else(|| driver_in(*size, -*ground_drop, SITS_TALL * DRIVER_M))?;
         if self.is_within && self.umbrellas.own == Some(id) {
             return None;
         }

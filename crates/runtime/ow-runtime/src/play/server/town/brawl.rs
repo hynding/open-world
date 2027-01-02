@@ -470,7 +470,13 @@ impl PlayServer {
             return;
         }
         let Some((index, _)) = person_m else {
-            let _ = self.beat_panel(peer, (blow.heading_rad, false), context);
+            if self
+                .beat_panel(peer, (blow.heading_rad, false), context)
+                .is_none()
+                && !self.strike_room(peer, blow.heading_rad, context)
+            {
+                self.strike_street(peer, blow.heading_rad, context);
+            }
             return;
         };
         let Some(person) = self.town.people.get_mut(index) else {

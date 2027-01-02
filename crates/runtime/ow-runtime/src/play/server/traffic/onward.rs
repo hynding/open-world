@@ -16,6 +16,12 @@ impl Traffic {
                     stays: car.goes_nowhere() || car.waits_aside(),
                     to_right: signals == Some(Way::Right),
                     to_left: signals == Some(Way::Left),
+                    id: car.id,
+                    is_over: (self.lanes.get(&car.tile))
+                        .and_then(|list| list.get(car.lane))
+                        .is_some_and(|lane| car.is_over(lane)),
+                    lets_by: car.lets_by,
+                    backs: car.backs,
                     half_m: car.half_m,
                     room_m: car.wants_room_m(
                         self.lanes
@@ -81,7 +87,7 @@ impl Traffic {
     }
 
     /// Has the cars that are at the end of their lanes carry on along another, or go, and takes
-    /// those away that were towed. Answers for each that carries on which junction it is by.
+    /// those away that were towed, as the lights are `now`. Answers for each that carries on which junction it is by.
     pub(super) fn carry_on(
         &mut self,
         finished: Vec<usize>,
@@ -89,6 +95,7 @@ impl Traffic {
         ground: &GroundTiles,
         world: &mut World,
         physics: &mut dyn PhysicsPort,
+        now: &LightsNow,
     ) -> Vec<Option<u64>> {
         self.watch.towed += towed.len() as u32;
         let mut leaving: Vec<usize> = towed;
@@ -123,6 +130,7 @@ impl Traffic {
             let (tile, number, lane) = lane;
             let keeps_m = car.ride.keeps_m(lane);
             let enters_m = lane.entry_from_m(from);
+            let keeps_m = car.enters_to_m(lane, enters_m, keeps_m);
             let on_or_off = from.is_some_and(|from| from.ring.is_some() != lane.ring.is_some());
             let entry = lane.place(enters_m, car.place.height_m);
             // One who is on the way round something where the road goes
@@ -142,7 +150,13 @@ impl Traffic {
                 from_rad: car.heading_rad,
                 to_rad,
             });
-            let middle_m = from.map_or(0.0, |from| from.side_m + car.aside_m);
+            let own_m = from.map_or(0.0, |from| from.side_m + car.aside_m);
+            // From a lane in the middle of the street they come out over that.
+            let is_in_middle = from.is_some_and(|from| from.pocket_ahead.is_some());
+            let middle_m = match came_by.filter(|_| is_in_middle) {
+                Some(stop) => own_m + stop.faces_m.max(car.half_m.0 + FROM_MIDDLE_LEAST_M),
+                None => own_m,
+            };
             car.turn = entry
                 .map(|(place, heading)| (moved_aside(place, heading, aside_m), heading))
                 .filter(|(place, _)| place.to_ecef().distance(car.place.to_ecef()) > ACROSS_FROM_M)
@@ -154,6 +168,12 @@ impl Traffic {
                 .map(|turn| turn.waits_at_m(car.half_m, middle_m));
             self.watch.crossed += u32::from(junction.is_some());
             self.watch.queued_through += u32::from(car.has_queued);
+            let turns_left = (car.goes).is_some_and(|goes| is_left(goes.from_rad, goes.to_rad));
+            if is_in_middle && turns_left {
+                let arrow = came_by.and_then(|stop| stop.run(&self.dark).arrow(now));
+                self.watch.from_left_lane += 1;
+                self.watch.by_arrow += u32::from(arrow == Some(Lamp::Green));
+            }
             car.has_queued = false;
             through.push(junction);
             // Where the car is already has in it how far out of its lane

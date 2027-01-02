@@ -1,6 +1,7 @@
 //! A player plays tennis, shoots hoops, plays soccer, football and baseball and throws a ball
 //! to others on courts and fields of the map.
 
+use super::sound::heard_in;
 use super::{Coast, Session, expect};
 use crate::play::SportWatch;
 use ow_built::PavedKind;
@@ -8,6 +9,7 @@ use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity;
+use ow_sound::NoiseKind;
 
 /// Where the middle of either court is, in metres east and north of the start, and how long
 /// and wide the ground of each is, in metres.
@@ -200,9 +202,17 @@ pub fn check_sport(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SportRe
     frames += session.frames;
     let mut session = beside(physics(), (PavedKind::Soccer, FIELD_M), &[])?;
     let field = joins(&mut session, "soccer")?;
+    let heard = [NoiseKind::FootKick, NoiseKind::NetCatches, NoiseKind::Cheer];
+    heard_in(&session, &heard)?;
     frames += session.frames;
     let mut session = beside(physics(), (PavedKind::Baseball, DIAMOND_M), &[])?;
     let diamond = joins(&mut session, "baseball")?;
+    let heard = [
+        NoiseKind::BatCracks,
+        NoiseKind::MittPops,
+        NoiseKind::UmpireCalls,
+    ];
+    heard_in(&session, &heard)?;
     frames += session.frames;
     let mut session = beside(physics(), (PavedKind::Football, FOOTBALL_M), &[])?;
     let gridiron = joins(&mut session, "football")?;

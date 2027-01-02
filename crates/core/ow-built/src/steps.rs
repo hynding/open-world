@@ -531,10 +531,35 @@ fn add_side(
     }
 }
 
+/// Whether a place may be on a flight of steps, going by latitude and longitude alone. This is
+/// asked for everybody who walks and drives in every step of a session, and nearly always the
+/// answer is no.
+fn may_be_on(flight: &Road, at: GeoPoint) -> bool {
+    /// Less than there are metres in a degree of latitude anywhere.
+    const LEAST_METRES_A_DEGREE: f64 = 110_000.0;
+    /// Room for what the two ways of measuring differ by, in metres.
+    const ROOM_M: f64 = 1.0;
+    let reach_m = f64::from(flight.width_m) * 0.5 + CHEEK_M.0 + ROOM_M;
+    let north_deg = reach_m / LEAST_METRES_A_DEGREE;
+    let corners = || flight.points.iter().map(|corner| corner.point);
+    let is_between = |here: f64, of: fn(GeoPoint) -> f64, room: f64| {
+        corners().any(|corner| of(corner) <= here + room)
+            && corners().any(|corner| of(corner) >= here - room)
+    };
+    is_between(at.latitude_deg, |corner| corner.latitude_deg, north_deg) && {
+        let narrow = at.latitude_deg.to_radians().cos().max(0.01);
+        is_between(
+            at.longitude_deg,
+            |corner| corner.longitude_deg,
+            north_deg / narrow,
+        )
+    }
+}
+
 /// How high the tread of a flight of steps is that somebody at a place stands on, in metres
 /// above the ellipsoid, if it is no higher than `below_m`. `None` where no steps are.
 pub fn step_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64> {
-    let flights = tile.roads.iter().filter(|road| road.steps);
+    let flights = (tile.roads.iter()).filter(|road| road.steps && may_be_on(road, at));
     flights
         .filter_map(|road| {
             let first = road.points.first()?;

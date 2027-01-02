@@ -17,6 +17,8 @@ use ow_session::Guise;
 
 /// What the line to the report of the last stop says.
 const STOPPED: &str = "The game stopped by itself last time";
+/// The line that leads to all the credits.
+const CREDITS: &str = "Whose work the map is";
 /// How many keys are on a page of them.
 const KEYS_A_PAGE: usize = 5;
 /// How many things that can be done are on a page.
@@ -47,6 +49,8 @@ enum Page {
     Look(usize),
     /// What the player can do just now, from a number on.
     Here(usize),
+    /// Whose work the map is, which stands below it.
+    Credits,
     /// The settings.
     Main,
     Screen,
@@ -444,6 +448,10 @@ impl Menu {
                 if !at.in_browser {
                     ways.push(out("Leave the game", Pressed::Leave));
                 }
+                // The settings of the screen lead there too, should the page be full.
+                if ways.len() < 9 {
+                    ways.push(page(CREDITS, Page::Credits));
+                }
             }
             (Page::Saves, plays) => {
                 if plays {
@@ -501,6 +509,8 @@ impl Menu {
             Page::Report if self.root == Page::Game && self.whereabouts.plays => Some(Page::More),
             Page::Report => Some(self.root),
             Page::Speed => Some(Page::Screen),
+            Page::Credits if self.root == Page::Game => Some(Page::More),
+            Page::Credits => Some(Page::Speed),
             Page::Mouse | Page::Gamepad | Page::Touch | Page::Help | Page::Rigs => {
                 Some(Page::Controls)
             }
@@ -514,6 +524,11 @@ impl Menu {
     /// Whether the player is choosing how they look, and wants to see it.
     pub(crate) fn shows_look(&self) -> bool {
         matches!(self.page, Page::Look(_))
+    }
+
+    /// Whether the player wants to read whose work the map is.
+    pub(crate) fn shows_credits(&self) -> bool {
+        self.page == Page::Credits
     }
 
     /// How the player looks now.
@@ -672,8 +687,10 @@ impl Menu {
                         "Corners round what you can use: {}",
                         settings.framing.words()
                     ),
+                    CREDITS.to_owned(),
                 ],
             ),
+            Page::Credits => (CREDITS, "All of it is named below", Vec::new()),
             Page::Sound => (
                 "Settings: sound",
                 "Choose a line again for its next value",
@@ -1254,6 +1271,7 @@ impl Menu {
             (Page::Screen, 9) => self.page = Page::Speed,
             (Page::Speed, 1) => settings.shows_speed = !settings.shows_speed,
             (Page::Speed, 4) => settings.framing = settings.framing.next(),
+            (Page::Speed, 5) => self.page = Page::Credits,
             (Page::Speed, 2) => settings.spares_battery = !settings.spares_battery,
             (Page::Sound, 1) => louder(&mut volumes.effects),
             (Page::Sound, 2) => louder(&mut volumes.ambience),
@@ -1395,6 +1413,18 @@ mod tests {
         assert_eq!(lines[2], "1 Steering wheel and pedals: set up");
         press(&mut menu, &mut settings, &[Key::Digit3]);
         assert_eq!(settings.rigs, Rigs::default());
+    }
+
+    #[test]
+    fn whose_work_the_map_is_can_be_read_again() {
+        let (mut menu, mut settings) = (Menu::new(), Settings::default());
+        let to_credits = [Key::Digit1, Key::Digit9, Key::Digit5];
+        press(&mut menu, &mut settings, &to_credits);
+        assert!(menu.shows_credits());
+        assert_eq!(menu.lines(&settings)[0], "Whose work the map is");
+        press(&mut menu, &mut settings, &[Key::Digit0]);
+        assert!(!menu.shows_credits());
+        assert_eq!(menu.lines(&settings)[0], "Settings: more for the screen");
     }
 
     #[test]
@@ -1696,8 +1726,13 @@ mod tests {
         // Whoever plays in a page closes the page.
         let mut menu = open(DoorStands::Shut, true);
         press(&mut menu, &mut settings, &[Key::Digit9]);
-        let nothing = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit7]);
-        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 9));
+        let nothing = press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit8]);
+        assert_eq!((nothing, menu.lines(&settings).len()), (Pressed::Open, 10));
+        // There the page has room for the way to the credits.
+        press(&mut menu, &mut settings, &[Key::Digit7]);
+        assert!(menu.shows_credits());
+        press(&mut menu, &mut settings, &[Key::Digit0]);
+        assert_eq!(menu.lines(&settings).len(), 10);
         // Opened by themselves the settings close at once.
         let closed = press(&mut Menu::new(), &mut settings, &[Key::Escape]);
         assert_eq!(closed, Pressed::Closed);

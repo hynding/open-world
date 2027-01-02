@@ -32,7 +32,8 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, Quarter, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, MeshPacker,
-    MeshSender, Relief, RenderError, RenderPort, Slabs, TextureData, TextureFormat, TextureHandle,
+    MeshSender, Relief, RenderError, RenderPort, Rooms, Slabs, TextureData, TextureFormat,
+    TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_props::Prop;
@@ -90,6 +91,15 @@ const WALL_RELIEF: Relief = Relief {
     level: ow_built::WALL_STANDS,
     moves_m: [22.0, 32.0],
     fades_m: [45.0, 70.0],
+    rooms: Some(Rooms {
+        cells: [
+            ow_built::PICTURE_CELLS[0] as f32,
+            ow_built::PICTURE_CELLS[1] as f32,
+        ],
+        deep_m: 4.2,
+        fades_m: [45.0, 75.0],
+        varies: 0.16,
+    }),
 };
 /// The share of the tier's tile memory the built layer may use; the terrain
 /// has its own full share.
@@ -105,9 +115,9 @@ const LIT_BOARD: [f32; 4] = [0.6, 0.58, 0.52, 1.0];
 /// How brightly a street lamp's glass shines, in candela per square metre,
 /// as red, green and blue: a warm white.
 const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
-/// How brightly the ground under a street lamp shines, in candela per
+/// How brightly the ground under a street lamp would shine if its light were not as thin as it is, in candela per
 /// square metre, as red, green and blue.
-const POOL_CD_M2: [f32; 3] = [2.6, 1.8, 0.95];
+const POOL_CD_M2: [f32; 3] = [9.0, 6.2, 3.2];
 /// How far above the top of its doorway a shop's name is shown, in metres: clear of its awning,
 /// which has the name on it too.
 const SIGN_ABOVE_DOOR_M: f64 = 1.5;
@@ -308,6 +318,8 @@ pub(crate) struct DrawnBuilt {
     breached: Breached,
     /// The same as they are to be drawn next, when that has changed since.
     wanted: Option<Breached>,
+    /// What is gone from its rooms: see [`lost_in_rooms`].
+    rooms_lost: Vec<(u32, u64)>,
     /// Whether its trees are to be drawn again.
     replant: bool,
     /// What is left of the buildings that have come down.
@@ -751,7 +763,7 @@ fn lights_down_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
         tile.iter()
             .filter(|(key, condition)| key.kind == ObjectKind::Prop && condition.is_destroyed())
             .map(|(key, _)| key.index)
-            .filter(|number| !is_a_pile(*number))
+            .filter(|number| !is_a_pile(*number) && room_thing(*number).is_none())
             .collect()
     })
 }
@@ -762,7 +774,9 @@ fn lamps_out_in(damage: &DamageBook, id: TileId) -> Vec<u32> {
     damage.tile(id).map_or_else(Vec::new, |tile| {
         tile.iter()
             .filter(|(key, condition)| {
-                key.kind == ObjectKind::Prop && condition.wall_is_lost(LAMP_GLASS)
+                key.kind == ObjectKind::Prop
+                    && room_thing(key.index).is_none()
+                    && condition.wall_is_lost(LAMP_GLASS)
             })
             .map(|(key, _)| key.index)
             .collect()
@@ -922,6 +936,19 @@ fn breached_in(damage: &DamageBook, id: TileId) -> Breached {
         .map(|(key, _)| key.index);
     found.walls.extend(lost_piles(down));
     found
+}
+
+/// What is gone from the rooms of a tile, in the order of the numbers of its things: what has
+/// been taken off the stands of shops, and what has been knocked over there and in halls. It is
+/// kept apart from what of the buildings is broken, which is made again only when that changes.
+fn lost_in_rooms(damage: &DamageBook, id: TileId) -> Vec<(u32, u64)> {
+    let all = damage.tile(id).into_iter().flat_map(|tile| tile.iter());
+    let of_rooms =
+        all.filter(|(key, _)| key.kind == ObjectKind::Prop && room_thing(key.index).is_some());
+    of_rooms
+        .map(|(key, condition)| (key.index, condition.record()))
+        .filter(|(_, record)| *record != 0)
+        .collect()
 }
 
 /// Gives a mesh of streets texture coordinates in metres east and north of
@@ -2020,11 +2047,13 @@ impl DrawnBuilt {
         let shops = within(within_m, &now.shops);
         let near = within(near_m, &now.near);
         let is_shop = |index: &u32| shops.binary_search(index).is_ok();
-        let breached = self
-            .breached
-            .walls
-            .iter()
-            .filter(|(index, _)| is_shop(index));
+        let of_shops = self.breached.walls.iter();
+        let of_shops = of_shops.filter(|(index, _)| is_shop(index));
+        // The numbers of what is in rooms come after those of all buildings.
+        let in_shops = self.rooms_lost.iter().filter(|(number, _)| {
+            room_thing(*number).is_some_and(|(building, _)| is_shop(&building))
+        });
+        let breached = of_shops.chain(in_shops);
         ShownGoods {
             breached: Breached {
                 walls: breached.copied().collect(),
@@ -2913,6 +2942,7 @@ fn made_of(making: Making) -> MadeBuilt {
             changed: tile.changed,
             ruins: Ruins::of(&tile.buildings, &breached),
             wanted: None,
+            rooms_lost: Vec::new(),
             replant: false,
             trees: Arc::new(tile.trees),
             mapped_trees: None,
@@ -3096,6 +3126,7 @@ impl TileContent for BuiltContent {
             let _ = self.place_models(render, &mut drawn, false, models);
         }
         self.note_ruins(id, &drawn.buildings);
+        drawn.rooms_lost = lost_in_rooms(&self.damage, id);
         // Something may have come down, or been put back, while the tile was
         // being made. These do nothing when it has not.
         let _ = self.redraw_trees(render, id, &mut drawn, false);
@@ -3208,6 +3239,9 @@ pub struct BuiltLayer {
     has_new_changes: bool,
     /// How often each tile has been made anew because the changes were others.
     renewals: BTreeMap<TileId, u32>,
+    /// Whether the lamps are lit after dark, and in which quarters they have no power.
+    shines: bool,
+    dark: BTreeSet<Quarter>,
 }
 
 impl BuiltLayer {
@@ -3230,6 +3264,8 @@ impl BuiltLayer {
             falling: Falling::default(),
             has_new_changes: false,
             renewals: BTreeMap::new(),
+            shines: false,
+            dark: BTreeSet::new(),
         }
     }
 
@@ -3407,6 +3443,7 @@ impl BuiltLayer {
             drawn.replant |= has_felled;
             let _ = content.redraw_lights(render, id, drawn, shown);
             // Buildings take long, so a job makes them: see `detail_near`.
+            drawn.rooms_lost = lost_in_rooms(&content.damage, id);
             let breached = content.breached(id, &drawn.buildings);
             drawn.wanted = (breached != drawn.breached).then_some(breached);
             if drawn.wanted.is_some() || has_felled || drawn.lights_down != before {
@@ -3692,6 +3729,8 @@ impl BuiltLayer {
         dark: &BTreeSet<Quarter>,
     ) {
         let mut changed = false;
+        self.shines = on;
+        self.dark.clone_from(dark);
         self.tiles.rework_content(|content| {
             changed = content.lit != on || content.dark != *dark;
             content.lit = on;
@@ -3779,6 +3818,11 @@ impl BuiltLayer {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(most);
         near.into_iter().map(|(_, at)| at).collect()
+    }
+
+    /// Whether the lamps of a quarter shine now.
+    pub(crate) fn shines_in(&self, quarter: Quarter) -> bool {
+        self.shines && !self.dark.contains(&quarter)
     }
 
     /// The fronts of the houses that are drawn.

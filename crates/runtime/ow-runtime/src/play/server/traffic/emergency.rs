@@ -481,11 +481,20 @@ impl Traffic {
             .and_then(|list| list.get(from.1))
             .filter(|_| (car.tile, car.lane) == from && car.turn.is_none())
             .map_or(0.0, |lane| lane.gone_m(car.driver.along_m) + car.half_m.1);
+        let is_beside = |goal: LaneKey| {
+            let lane = |number: usize| self.lanes.get(&from.0)?.get(number);
+            goal.0 == from.0
+                && lane(goal.1)
+                    .zip(lane(from.1))
+                    .is_some_and(|(goal, from)| goal.is_beside(from))
+        };
         let mut soonest: Option<(f64, LaneKey, f64)> = None;
         self.lane_beside((to, beside_m), |goal, ways| {
             // Every one is looked at, and none taken yet.
             let gone_m = ways.get(&goal).copied().unwrap_or(0.0);
-            let is_behind = goal == from && gone_m < front_m;
+            // It gets over from a lane beside that one, but does not back up.
+            let is_same_way = goal == from || is_beside(goal);
+            let is_behind = is_same_way && gone_m < front_m;
             if let Some(way_m) = ways.get(&from).filter(|_| !is_behind)
                 && soonest.is_none_or(|(least_m, ..)| *way_m < least_m)
             {

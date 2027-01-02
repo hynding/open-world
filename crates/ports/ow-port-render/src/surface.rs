@@ -281,10 +281,15 @@ pub struct Bluffs {
 }
 
 /// The part of a surface with [`Grain`] that is laid of slabs, with a dark
-/// joint between one and the next: a pavement.
+/// joint between one and the next: a pavement, which has cracks here and there and spots that
+/// were trodden into it.
+///
+/// Where u is less than 0 the surface is a street of asphalt, and u and v say where on the plan a
+/// place is: there are stones in it, cracks, lines of tar over older cracks and stains of oil,
+/// and what is painted on it is worn.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Slabs {
-    /// Slabs lie where u is at least this. There u goes along the pavement,
+    /// Slabs lie where u is at least this, which is above 0. There u goes along the pavement,
     /// and a joint is where what it is over this is a whole number of slabs.
     pub from_u: f32,
     /// How long a slab is along u, in metres, above 0.
@@ -330,6 +335,37 @@ pub struct Relief {
     /// How far from the camera light starts to fall on the surface as if it were flat, and from
     /// where on it does, in metres.
     pub fades_m: [f32; 2],
+    /// The rooms behind the panes of the surface, if it has windows that are looked into.
+    pub rooms: Option<Rooms>,
+}
+
+/// Rooms behind the windows of a wall, which no mesh has. What is seen of one through its pane
+/// is worked out for each pixel, and moves as the eye does: its floor and ceiling, its walls and
+/// what stands in it.
+///
+/// The picture of the wall is made of cells of one size, each a bay wide and a storey high with
+/// one room behind it. The blue channel of [`MaterialDesc::roughness_texture`] says where a pane
+/// is clear: 0 for the wall, a blind or a curtain, and from [`Rooms::CLEAR`] to 1 for a room that
+/// is the better lit at night the more it is. That light has the colour of
+/// [`MaterialDesc::emissive`]; what is not clear gives off what
+/// [`MaterialDesc::emissive_texture`] says.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Rooms {
+    /// How many cells the picture is wide and high, both above 0.
+    pub cells: [f32; 2],
+    /// How deep a room is, in metres, above 0.
+    pub deep_m: f32,
+    /// How far from the camera rooms start to be drawn as flat pictures of themselves, and from
+    /// where on all are, in metres.
+    pub fades_m: [f32; 2],
+    /// The share of windows with a light that are dark on one building and lit on the next, so
+    /// that two walls with one picture are not lit alike: 0 to 1.
+    pub varies: f32,
+}
+
+impl Rooms {
+    /// What the picture says where a pane is clear and the room behind it is dark at night.
+    pub const CLEAR: f32 = 64.0 / 255.0;
 }
 
 /// What a surface is of, for what is seen of it from close by. Places on it are those of the
@@ -565,13 +601,21 @@ impl MaterialDesc {
                 "the grain of a material has a number that cannot be".to_owned(),
             ));
         }
+        let goes_on =
+            |[from, to]: &[f32; 2]| from.is_finite() && to.is_finite() && 0.0 <= *from && from < to;
         let is_sound = self.relief.is_none_or(|relief| {
             self.roughness_texture.is_some()
                 && relief.deep_m.is_finite()
                 && relief.deep_m > 0.0
                 && (0.0..=1.0).contains(&relief.level)
-                && [relief.moves_m, relief.fades_m].iter().all(|[from, to]| {
-                    from.is_finite() && to.is_finite() && 0.0 <= *from && from < to
+                && [relief.moves_m, relief.fades_m].iter().all(goes_on)
+                && relief.rooms.is_none_or(|rooms| {
+                    let [across, down] = rooms.cells;
+                    [across, down, rooms.deep_m]
+                        .iter()
+                        .all(|number| number.is_finite() && *number > 0.0)
+                        && goes_on(&rooms.fades_m)
+                        && (0.0..=1.0).contains(&rooms.varies)
                 })
         });
         if !is_sound {

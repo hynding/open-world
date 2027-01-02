@@ -1,14 +1,15 @@
 //! How a fire engine is drawn.
 
+use crate::car_mesh::{CAB_GLASS, push_pane};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 
 /// How far behind its nose the cab ends, as a share of its length.
-const CAB_SHARE: f32 = 0.27;
+pub(crate) const CAB_SHARE: f32 = 0.27;
 /// How high the body is over the road where it begins, and how high the roof of the
 /// cab and the top of the body are, as shares of its height.
-const FOOT: f32 = 0.16;
+pub(crate) const FOOT: f32 = 0.16;
 const ROOF: f32 = 0.88;
 const BODY: f32 = 0.8;
 
@@ -29,7 +30,6 @@ pub(crate) fn fire_engine_lights(size: Vec3, ground_drop: f32) -> ([Vec3; 2], Ve
 /// roller shutters, a pump panel between them, a ladder on its roof and a pale
 /// stripe all along it.
 pub(crate) fn push_fire_engine(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
-    const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
     const DARK: [f32; 4] = [0.07, 0.07, 0.08, 1.0];
     const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
     const TAIL: [f32; 4] = [0.7, 0.05, 0.04, 1.0];
@@ -69,20 +69,8 @@ pub(crate) fn push_fire_engine(mesh: &mut MeshData, size: Vec3, floor: f32, colo
         [w * 0.5, h * 0.14, 0.04],
         DARK,
     );
-    part(
-        [0.0, foot + h * 0.48, nose + 0.11],
-        [w * 0.88, h * 0.28, 0.04],
-        GLASS,
-    );
     for side in [-1.0_f32, 1.0] {
         let face = side * w * 0.48;
-        for window in [0.3, 0.74] {
-            part(
-                [face, foot + h * 0.48, body_from - cab_l * (1.0 - window)],
-                [0.03, h * 0.24, cab_l * 0.34],
-                GLASS,
-            );
-        }
         part(
             [face, foot + h * 0.22, 0.05],
             [0.04, h * 0.05, l * 0.94],
@@ -153,6 +141,17 @@ pub(crate) fn push_fire_engine(mesh: &mut MeshData, size: Vec3, floor: f32, colo
     let (halves, half) = fire_engine_lights(size, -floor);
     for (at, color) in halves.into_iter().zip(LIGHTS) {
         part(at.to_array(), half.to_array(), color);
+    }
+    let screen = Vec3::new(0.0, foot + h * 0.48, nose + 0.11);
+    let pane = (screen, Vec3::new(w * 0.88, h * 0.28, 0.04));
+    push_pane(mesh, pane, Vec3::Z * -1.0, CAB_GLASS);
+    for side in [-1.0_f32, 1.0] {
+        for window in [0.3, 0.74] {
+            let z = body_from - cab_l * (1.0 - window);
+            let middle = Vec3::new(side * w * 0.48, foot + h * 0.48, z);
+            let pane = (middle, Vec3::new(0.03, h * 0.24, cab_l * 0.34));
+            push_pane(mesh, pane, Vec3::X * side, CAB_GLASS);
+        }
     }
     for side in [-1.0, 1.0] {
         for end in [-0.32, 0.24] {

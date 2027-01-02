@@ -137,6 +137,22 @@ pub(super) struct Hull {
 }
 
 impl Hull {
+    /// The ground that a thing which is no car takes up, `half_m` from its middle each way, in
+    /// metres.
+    pub(super) fn of_a_thing(place: Geodetic, half_m: f64) -> Self {
+        Self {
+            place,
+            heading_rad: 0.0,
+            half_m: (half_m, half_m),
+            speed_m_s: 0.0,
+            is_electric: false,
+            fuel: 0.0,
+            has_driver: false,
+            flaming: Flaming::CAR,
+            on_land: true,
+        }
+    }
+
     /// Whether it is in the air.
     fn is_up(&self) -> bool {
         self.flaming.flies && !self.on_land
@@ -453,6 +469,7 @@ impl PlayServer {
         }
         let looks = tick.is_multiple_of(LOOK_EVERY_TICKS);
         self.sink_burnt_boats(dt, context);
+        self.warn_of_fire(tick);
         if looks {
             self.sea_puts_crafts_out();
         }

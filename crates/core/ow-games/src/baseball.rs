@@ -157,8 +157,15 @@ pub enum BaseballPhase {
 /// Something that happened.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum BaseballEvent {
-    /// The ball was thrown or caught.
-    Ball,
+    /// The ball was thrown.
+    Thrown,
+    /// It was caught in a glove, or picked up with one.
+    Caught,
+    /// It came down on the grass.
+    Bounced {
+        /// How fast it came down, in metres per second.
+        m_s: f64,
+    },
     /// Somebody hit it.
     Hit {
         /// Who, 0 to 3 of those who bat.
@@ -497,7 +504,7 @@ impl Baseball {
             let off_s = self.rules.swings_off_s;
             pitch_s + self.rng.range(-off_s, off_s)
         });
-        events.push(BaseballEvent::Ball);
+        events.push(BaseballEvent::Thrown);
     }
 
     /// The pitch flies, and whoever is up swings at it or does not.
@@ -524,6 +531,7 @@ impl Baseball {
             }
         }
         if along >= 1.25 {
+            events.push(BaseballEvent::Caught);
             self.strike(false, events);
         }
     }
@@ -626,7 +634,7 @@ impl Baseball {
         } else {
             fly(&mut self.ball, dt);
             if self.ball.at.2 <= self.rules.ball_m {
-                self.bounce(dt);
+                self.bounce(dt, events);
             }
             let far_m = self.ball.at.0.hypot(self.ball.at.1);
             if !self.is_grounded && far_m > self.base_m * OVER_THE_FENCE {
@@ -660,13 +668,14 @@ impl Baseball {
         self.seat_next();
     }
 
-    fn bounce(&mut self, dt: f64) {
+    fn bounce(&mut self, dt: f64, events: &mut Vec<BaseballEvent>) {
         self.is_grounded = true;
         self.ball.at.2 = self.rules.ball_m;
         let (x, y, z) = self.ball.velocity;
         if z < -1.2 {
             let (up, on) = BOUNCE_KEEPS;
             self.ball.velocity = (x * on, y * on, -z * up);
+            events.push(BaseballEvent::Bounced { m_s: -z });
             return;
         }
         let m_s = x.hypot(y);
@@ -692,7 +701,7 @@ impl Baseball {
         }
         self.holder = Some(fielder);
         self.held_s = 0.0;
-        events.push(BaseballEvent::Ball);
+        events.push(BaseballEvent::Caught);
         if !self.is_grounded {
             let by = self.up;
             // Everybody goes back to the base they came from.
@@ -731,7 +740,7 @@ impl Baseball {
         }
         self.holder = None;
         self.thrown_to = Some(base);
-        events.push(BaseballEvent::Ball);
+        events.push(BaseballEvent::Thrown);
     }
 
     fn throw_flies(&mut self, base: u8, dt: f64, events: &mut Vec<BaseballEvent>) {
@@ -743,7 +752,7 @@ impl Baseball {
             self.thrown_to = None;
             self.holder = Some(keeper);
             self.held_s = 0.0;
-            events.push(BaseballEvent::Ball);
+            events.push(BaseballEvent::Caught);
             return;
         }
         // Over a long way it goes in an arc.
@@ -866,6 +875,7 @@ mod tests {
             let mut game = Baseball::new(BaseballRules::default(), scale, seed);
             let (mut hits, mut strikes, mut caught, mut outs) = (0, 0, 0, 0);
             let (mut runs, mut innings, mut home_runs) = (0, 0, 0);
+            let (mut thrown, mut held, mut bounces) = (0, 0, 0);
             let mut since_pitch_s = 0.0_f64;
             let mut up = [0; BATTERS];
             for _ in 0..(60 * 60 * 60) {
@@ -886,7 +896,12 @@ mod tests {
                         BaseballEvent::Run { .. } => runs += 1,
                         BaseballEvent::Inning { .. } => innings += 1,
                         BaseballEvent::HomeRun { .. } => home_runs += 1,
-                        BaseballEvent::Ball => {}
+                        BaseballEvent::Thrown => thrown += 1,
+                        BaseballEvent::Caught => held += 1,
+                        BaseballEvent::Bounced { m_s } => {
+                            assert!((1.0..40.0).contains(&m_s), "{m_s}");
+                            bounces += 1;
+                        }
                     }
                 }
                 let ups = game.batting().iter().filter(|it| **it == Batting::Up);
@@ -911,6 +926,9 @@ mod tests {
                  {runs} runs, {home_runs} home, {innings} innings, {up:?}"
             );
             assert!(hits > 60 && strikes > 60 && innings > 10, "{told}");
+            // What is thrown is held or hit.
+            assert!(held > 100 && bounces > 20, "{held}, {bounces}");
+            assert!(held + hits >= thrown - 1, "{held}, {hits} of {thrown}");
             assert!(caught > 5 && outs > caught + 20 && runs > 10, "{told}");
             assert!(home_runs * 4 < hits, "{told}");
             assert!(up.iter().all(|count| *count > 8), "{told}");

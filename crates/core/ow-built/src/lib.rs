@@ -45,6 +45,7 @@ mod garage;
 mod garden;
 mod glass;
 mod golf;
+mod goods;
 mod grounds;
 mod grove;
 mod hall;
@@ -85,6 +86,7 @@ mod roof_things;
 mod room;
 mod ruin;
 mod runoff;
+mod shine;
 mod shop_doors;
 mod shopfront;
 mod solar;
@@ -105,6 +107,8 @@ mod terrace;
 mod tile;
 mod tree;
 mod trim;
+mod turn_lanes;
+mod uses;
 mod verge;
 mod wares;
 mod wings;
@@ -151,7 +155,8 @@ pub use entrance::{
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{
-    BARE_WALL_UV, FACADE_CELLS, FacadePictures, RELIEF_M, WALL_STANDS, facade_pictures,
+    BARE_WALL_UV, CLEAR, FACADE_CELLS, FacadePictures, PICTURE_CELLS, RELIEF_M, WALL_STANDS,
+    facade_pictures,
 };
 pub use fittings::{
     FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fitting_models,
@@ -170,11 +175,15 @@ pub use garage::{
 pub use garden::{Blossom, Flower, gardens_look_alike};
 pub use glass::{WindowPane, reach_of, window_panes};
 pub use golf::{GolfGround, golf_grounds, golf_pin};
+pub use goods::{
+    Good, Island, MOST_GOODS, RoomThing, ShopStand, ShopStands, comes_off, furniture_number,
+    good_number, next_shop_stand, room_thing, stand_number,
+};
 pub use grounds::{GameCourt, RunningTrack, game_courts, running_tracks};
 pub use grove::{Grove, GroveChange, PlantedBy, Young, grown_share, settle, trees_with};
 pub use hall::{
-    HALL_FLOOR_LIFT_M, Hall, HallDesk, HallDoor, HallInside, HallSeat, hall_inside, hall_looks,
-    hall_room_m, halls,
+    Furniture, HALL_FLOOR_LIFT_M, Hall, HallDesk, HallDoor, HallInside, HallSeat, hall_furniture,
+    hall_inside, hall_looks, hall_room_m, halls,
 };
 pub use hedge::{blossoms, hedges_mesh};
 pub use hillside::{Stilts, stand_on_stilts};
@@ -209,8 +218,8 @@ pub use ow_math::polygon::{signed_area_m2, triangulate};
 pub use own_walls::bells;
 pub use pads::PAD_RADIUS_M;
 pub use paint::{
-    BOARD_M, BOARDED_DECK, PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside, is_street_on_foot,
-    laid_over_m, streets_mesh,
+    ASPHALT_TO_U, BOARD_M, BOARDED_DECK, PAVED_FROM_U, RoadMark, SLAB_M, is_paving_beside,
+    is_street_on_foot, laid_over_m, streets_mesh,
 };
 pub use parking::{
     PARKED_CAR_M, ParkingPlace, ParkingRoom, loading_places_near, parked_out_m, parking_places,
@@ -227,6 +236,7 @@ pub use roof_things::{is_on_roof_of, roof_things};
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use runoff::runoff_mesh;
+pub use shine::{LampFront, shine_mesh};
 pub use shop_doors::shop_door_things;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use span::{BridgePart, bridge_parts};
@@ -249,6 +259,8 @@ pub use tile::{
 };
 pub use tree::{Perch, TREE_LIMBS, hides_climbers, limb_at, perch_in, trunk_tapers};
 pub use trim::balconies;
+pub use turn_lanes::{LeftLane, Pocket, Ways};
+pub use uses::{Use, use_of};
 pub use verge::{Planting, planting_at, verge_beside_m};
 pub use wares::Wares;
 pub use wings::{

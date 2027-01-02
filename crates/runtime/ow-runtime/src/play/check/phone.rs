@@ -29,6 +29,9 @@ const JAMMED_S: f64 = 3.0;
 /// How a warning of the weather begins.
 const WARNING: &str = "Weather warning: ";
 
+/// How many other places a cab goes to are nearer, which is more than one page of them.
+const NEARER_STOPS: u32 = 9;
+
 /// What the check of the phone measured.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PhoneReport {
@@ -47,8 +50,16 @@ pub(super) fn start(physics: Box<dyn PhysicsPort>, dollars: f64) -> Result<Sessi
         place: coast.place(STOP_M.0, STOP_M.1),
         heading_rad: 0.0,
     };
+    // More than are on one page are nearer.
+    let nearer: Vec<CabStop> = (1..=NEARER_STOPS)
+        .map(|number| CabStop {
+            name: format!("Stop {number}"),
+            place: coast.place(STOP_M.0, STOP_M.1 * 0.5 + f64::from(number)),
+            heading_rad: 0.0,
+        })
+        .collect();
     let mut session = Session::start(physics, coast, |config| {
-        config.cab_stops = vec![stop];
+        config.cab_stops = nearer.into_iter().chain([stop]).collect();
         let _ = config.rules.set("economy.starting_money", dollars);
         let _ = config.rules.set("ecology.plants", 0.0);
         let _ = config.rules.set("signal.jammed_s", JAMMED_S);
@@ -94,6 +105,8 @@ pub fn check_phone(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PhoneRe
     let before = session.status().money_cents;
     let line = choice_for(&session.status(), "cab")?;
     let offers = choose(&mut session, line)?;
+    let line = choice_for(&offers, "Farther places")?;
+    let offers = choose(&mut session, line)?;
     let line = choice_for(&offers, "The far end")?;
     choose(&mut session, line)?;
     let there = session.until("the cab taking them there", 40.0, |m| {
@@ -117,6 +130,8 @@ pub fn check_phone(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<PhoneRe
     // With nothing in the pocket there is no ride.
     let mut session = start(physics(), 0.0)?;
     let line = choice_for(&session.status(), "cab")?;
+    let offers = choose(&mut session, line)?;
+    let line = choice_for(&offers, "Farther places")?;
     let offers = choose(&mut session, line)?;
     let line = choice_for(&offers, "The far end")?;
     has(&choose(&mut session, line)?, "You are short")?;

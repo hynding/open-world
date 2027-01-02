@@ -27,6 +27,8 @@ const SAWS_FROM_M: f64 = 1.1;
 const SAWS_EVERY_S: f64 = 1.0;
 /// How often it is looked for fires, in ticks.
 const EVERY_TICKS: u64 = 60;
+/// A car on fire that came no farther than this since it was looked at last, in metres, stands.
+const STANDS_WITHIN_M: f64 = 1.5;
 /// The numbers fire engines have, which no place on a lane is likely to have.
 const ENGINE_IDS: u64 = 0x6669_7265_0000_0000;
 
@@ -93,6 +95,8 @@ enum Stage {
 /// A fire that has been reported.
 struct Call {
     place: Geodetic,
+    /// The number of the car that burns, if it is one: it may roll on before it stands.
+    car: Option<u32>,
     since_s: f64,
     stage: Stage,
 }
@@ -197,6 +201,10 @@ impl PlayServer {
         self.brigade.watch.reported += 1;
         self.brigade.call = Some(Call {
             place: fire.place,
+            car: match fire.at {
+                At::Car(number) => Some(number),
+                _ => None,
+            },
             since_s: 0.0,
             stage: Stage::Reported,
         });
@@ -227,6 +235,17 @@ impl PlayServer {
             Stage::Reported => {
                 if call.since_s > rules.gives_up_after_s {
                     return None;
+                }
+                if looks && let Some(number) = call.car {
+                    let alight = self.cars_alight().into_iter();
+                    let mut here = alight.filter(|(of, _)| *of == number);
+                    // The engine is sent to where it stands, not to where it began to smoke.
+                    if let Some((_, at)) = here.next()
+                        && apart(at, call.place).0 > STANDS_WITHIN_M
+                    {
+                        call.place = at;
+                        return Some(call);
+                    }
                 }
                 if looks && call.since_s >= rules.sets_out_after_s {
                     if self.fires_within_reach(call.place).is_empty() {

@@ -94,9 +94,14 @@ pub(crate) fn beast_parts(
                 .into();
         }
         let wings = sort.build().wings(size, motion);
-        return wings
+        let mut parts: Vec<(BeastPart, Transform)> = wings
             .map(|(part, at)| (BeastPart::Wing(sort, part), at))
             .into();
+        if sort.build().is_standing(motion) {
+            let legs = sort.build().shanks(size, motion);
+            parts.extend(legs.map(|(is_right, at)| (BeastPart::Shank(sort, is_right), at)));
+        }
+        return parts;
     }
     if let Some(swimmer) = Swimmer::of(kind) {
         let parts = swimmer.body().parts(size, motion);
@@ -114,9 +119,9 @@ pub(crate) fn beast_parts(
 
 /// Where the whole of an animal is, from where it is said to be: off the ground in a bound,
 /// leaning into a turn, or tipping as its tail beats.
-pub(crate) fn posed(kind: StandIn, size: Vec3, motion: &Motion) -> Transform {
+pub(crate) fn posed(kind: StandIn, size: Vec3, color: [f32; 4], motion: &Motion) -> Transform {
     if kind == StandIn::Bird {
-        return motion.leaning();
+        return birds::Sort::of(size, color).build().posed(size, motion);
     }
     if let Some(swimmer) = Swimmer::of(kind) {
         return swimmer.body().posed(motion);

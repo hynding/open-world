@@ -157,9 +157,21 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn players_are_told_what_breaks_and_not_all_that_is_broken_again() {
+            let report = check_busy_world($engine).unwrap();
+            assert!(report.changes_bytes < report.whole_bytes, "{report:?}");
+        }
+
+        #[test]
         fn a_cab_comes_and_drives_a_player() {
             let report = check_cab(|| $engine).unwrap();
             assert!(report.took_s.1 > 10.0, "{report:?}");
+        }
+
+        #[test]
+        fn somebody_rings_up_about_what_came_of_an_earlier_mission() {
+            let report = check_calls(|| $engine).unwrap();
+            assert_ne!(report.endings[0], report.endings[1], "{report:?}");
         }
 
         #[test]
@@ -279,6 +291,12 @@ macro_rules! play_checks {
         fn whatever_a_player_moves_in_answers_at_once() {
             let report = check_craft_lead(|| $engine).unwrap();
             assert_eq!(report.legs.len(), 7, "{report:?}");
+        }
+
+        #[test]
+        fn motorcycles_boats_and_aircraft_burn() {
+            let report = check_craft_fire(|| $engine).unwrap();
+            assert!(report.sank_after_s > 14.0, "{report:?}");
         }
 
         #[test]
@@ -603,6 +621,15 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn goods_are_taken_paid_for_stolen_and_broken() {
+            let report = check_goods(|| $engine).unwrap();
+            assert!(
+                report.paid_cents > 0 && report.hall.toppled > 0,
+                "{report:?}"
+            );
+        }
+
+        #[test]
         fn sand_is_dug_sooner_than_clay_and_rock_stops_a_spade() {
             let report = check_ground_below(|| $engine).unwrap();
             assert!(report.sand > report.clay, "{report:?}");
@@ -843,6 +870,12 @@ macro_rules! play_checks {
         fn whoever_leaves_in_the_middle_of_work_can_go_on_with_it() {
             let report = check_left_at_work(|| $engine).unwrap();
             assert!(report.lifted && report.boxes > 0, "{report:?}");
+        }
+
+        #[test]
+        fn whoever_turns_left_has_a_lane_and_an_arrow_for_it() {
+            let report = check_left_lanes(|| $engine).unwrap();
+            println!("{report:?}");
         }
 
         #[test]
@@ -1274,9 +1307,9 @@ macro_rules! play_checks {
         }
 
         #[test]
-        fn police_and_an_ambulance_crew_put_up_tape() {
+        fn crews_close_places_off() {
             let report = check_scenes(|| $engine).unwrap();
-            assert!(report.police_lengths > 0, "{report:?}");
+            assert!(report.police_lengths >= 5, "{report:?}");
         }
 
         #[test]
@@ -1489,6 +1522,12 @@ macro_rules! play_checks {
         fn a_swimmer_sees_their_own_stroke_at_once() {
             let report = check_swim_lead(|| $engine).unwrap();
             assert!(report.swum_m > 0.0, "{report:?}");
+        }
+
+        #[test]
+        fn whoever_lies_in_a_street_has_tape_put_round_them() {
+            let lengths = check_tape($engine).unwrap();
+            println!("{lengths} lengths of tape");
         }
 
         #[test]

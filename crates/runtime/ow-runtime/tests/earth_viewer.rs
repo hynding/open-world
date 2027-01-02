@@ -627,10 +627,16 @@ fn sea_tiles_get_a_water_surface_and_dry_tiles_do_not() {
     // material.
     let wild = viewer.lock().unwrap().flora_stats().meshes;
     let heavens = viewer.lock().unwrap().heavens_stats();
-    let meshes = loaded + 4 + wild + heavens.meshes;
+    // A shoal of fish at the top of that sea is a dark patch and the white of its splashes.
+    let shoals = 2 * viewer.lock().unwrap().shoals().min(1);
+    let meshes = loaded + 4 + wild + heavens.meshes + shoals;
     assert_eq!(stats.meshes, meshes, "{stats:?}");
     assert_eq!(stats.instances, meshes, "{stats:?}");
-    assert_eq!(stats.materials, loaded + 2 + heavens.materials, "{stats:?}");
+    assert_eq!(
+        stats.materials,
+        loaded + 2 + heavens.materials + shoals,
+        "{stats:?}"
+    );
 }
 
 /// An interface that keeps what it was last given to draw.

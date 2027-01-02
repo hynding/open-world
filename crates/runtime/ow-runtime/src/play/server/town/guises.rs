@@ -7,14 +7,14 @@ use ow_math::Vec3;
 use ow_session::{Age, Appearance, Feature, Frame, Guise, Print, StandIn};
 
 /// Given names that most often go with one frame or the other. The rest go with either.
-const CURVED: [&str; 24] = [
+const CURVED: [&str; 26] = [
     "Ana", "Carla", "Elena", "Grace", "Imani", "Keiko", "Maya", "Priya", "Rosa", "Tara", "Uma",
     "Ximena", "Zoe", "Bianca", "Fiona", "Hana", "Jade", "Lena", "Nia", "Cleo", "Ines", "June",
-    "Nell", "Odile",
+    "Nell", "Odile", "Marisol", "Tamsin",
 ];
-const BROAD: [&str; 20] = [
+const BROAD: [&str; 22] = [
     "Ben", "Dev", "Farid", "Hiro", "Jonas", "Luis", "Omar", "Victor", "Yusuf", "Andre", "Cole",
-    "Emeka", "Gabe", "Ivan", "Kofi", "Mateo", "Milo", "Theo", "Vern", "Wes",
+    "Emeka", "Gabe", "Ivan", "Kofi", "Mateo", "Milo", "Theo", "Vern", "Wes", "Dex", "Ivo",
 ];
 /// From which age on somebody looks middle-aged, and old, in years.
 const AGES: (u8, u8) = (36, 61);

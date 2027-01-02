@@ -141,6 +141,10 @@ pub const LINES: &[LineGroup] = &[
                 "it fires another item, at metres per second, once in so many seconds",
             ),
             line(
+                "breaks glass|pottery|plastic|wood|food",
+                "it breaks when it lands hard enough, as what it is made of does",
+            ),
+            line(
                 "effect none",
                 "using it only calls the script, as without this line",
             ),
@@ -325,8 +329,12 @@ pub const LINES: &[LineGroup] = &[
 ];
 
 /// The blocks a mod may have whose lines are not among [`LINES`], with what is in each.
-pub const OTHER_BLOCKS: [(&str, &str); 2] = [
+pub const OTHER_BLOCKS: [(&str, &str); 3] = [
     ("items", "items, each from an \"item NAME\" line on"),
+    (
+        "mission NAME",
+        "a mission, line for line as a scenario file has it after its first line",
+    ),
     (
         "script",
         "the script, in Rhai or as a WebAssembly module in its text format",

@@ -56,8 +56,10 @@ impl Traffic {
                     continue;
                 }
                 let stop = lane.stop.map(|stop: Stop| stop.run(&self.dark));
+                let right_m = lane.beside(at).map_or(off_m, |(_, right_m)| right_m);
+                let in_left_lane = lane.is_in_left_lane(gone_m, right_m);
                 let is_red = |seconds: f64| {
-                    stop.and_then(|stop| stop.lamp(&self.rules, seconds))
+                    stop.and_then(|stop| stop.lamp_for(in_left_lane, &self.lights_at(seconds)))
                         .map(|lamp| lamp == Lamp::Red)
                 };
                 let light = is_red(seconds).map(|now| {

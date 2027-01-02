@@ -8,7 +8,7 @@ use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_inspect::Readout;
 use ow_math::{DVec3, Quat};
-use ow_wildlife::{Animal, Species};
+use ow_wildlife::{Animal, Errand};
 
 /// Below this speed an animal stands, in metres per second.
 const STANDS_BELOW_M_S: f64 = 0.1;
@@ -17,7 +17,8 @@ const STANDS_BELOW_M_S: f64 = 0.1;
 const KNOCKED_AT_M_S: f32 = 7.0;
 
 /// What an animal does, and why.
-fn doing(species: Species, animal: &Animal, beast: &Beast) -> (&'static str, String) {
+fn doing(unit: &GroupUnit, animal: &Animal, beast: &Beast) -> (&'static str, String) {
+    let species = unit.group.species;
     if beast.down.is_some() {
         return (
             "lies there",
@@ -44,6 +45,23 @@ fn doing(species: Species, animal: &Animal, beast: &Beast) -> (&'static str, Str
             "leaps out of the water",
             "it does when it is at ease".to_owned(),
         );
+    }
+    let errand = match unit.group.errand() {
+        Errand::Rests(rest) if animal.is_settled() && rest.feeds => {
+            Some(("picks at the ground", "there is something to eat here"))
+        }
+        Errand::Rests(_) if animal.is_settled() => {
+            Some(("stands on the sand", "it rests, with its head to the wind"))
+        }
+        Errand::Rests(_) => Some(("comes down", "the flock means to rest here")),
+        Errand::Feeds(_) => Some(("is after fish", "there is a shoal at the top of the water")),
+        Errand::Goes(_) => Some(("goes off", "its time of day or its weather is over")),
+        Errand::Along(..) => Some(("rides at the bow", "the boat pushes it along")),
+        Errand::Circles(_) => Some(("goes round somebody", "it wants to see who swims here")),
+        Errand::Roams => None,
+    };
+    if let Some((doing, why)) = errand {
+        return (doing, why.to_owned());
     }
     if animal.is_spent() {
         return (
@@ -95,7 +113,7 @@ impl Wildlife {
         let (unit, index) = self.beast_of(entity)?;
         let species = unit.group.species;
         let (animal, beast) = (unit.group.animals.get(index)?, unit.beasts.get(index)?);
-        let (doing, why) = doing(species, animal, beast);
+        let (doing, why) = doing(unit, animal, beast);
         let mut readout = Readout::of(format!("a wild {}", species.name()), doing);
         readout.because(why);
         readout.fact("speed", format!("{:.1} m/s", animal.velocity.length()));

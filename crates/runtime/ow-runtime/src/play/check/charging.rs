@@ -130,6 +130,10 @@ pub fn check_charging(
     session.set(|input| input.use_presses += 1);
     session.run("looking the car over", 0.3)?;
     let before = session.status();
+    // E closes the list now and gets into nothing.
+    expect(!before.prompt.contains("Press E"), || {
+        format!("over an open list it says {:?}", before.prompt)
+    })?;
     let line = choice_for(&before, "Charge it, it is 10% full")?;
     choose(&mut session, line)?;
     session.run("charging", 20.0)?;
