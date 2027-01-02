@@ -862,6 +862,39 @@ mod tests {
     }
 
     #[test]
+    fn a_passage_over_a_street_has_posts_at_its_corners_alone() {
+        let mut tile = hillside(1);
+        let building = &mut tile.buildings[0];
+        building.base_m = 25.0;
+        building.ground_m = vec![0.0; 4];
+        building.stilts = Some(Stilts {
+            under_m: vec![5.0; 4],
+            deck: None,
+        });
+        assert!(building.stilts.as_ref().unwrap().goes_over());
+        let site = Site::at(building.footprint[0], 0.0);
+        for mesh in [
+            buildings_solid(&tile, &|_| 0),
+            buildings_mesh_as(&tile, &|_| 0),
+        ] {
+            let mut lowest_m = f64::MAX;
+            for position in &mesh.positions {
+                let [x, y, z] = position.map(f64::from);
+                let place = Geodetic::from_ecef(mesh.center + ow_math::DVec3::new(x, y, z));
+                let at = GeoPoint::new(
+                    place.longitude_rad.to_degrees(),
+                    place.latitude_rad.to_degrees(),
+                );
+                let (east, north, _) = site.local(at, 0.0);
+                lowest_m = lowest_m.min(place.height_m);
+                let off_m = east.min(12.0 - east).max(north.min(9.0 - north));
+                assert!(place.height_m > 24.0 || off_m < 1.0, "{east} {north}");
+            }
+            assert!(lowest_m < 21.0, "{lowest_m}");
+        }
+    }
+
+    #[test]
     fn a_house_with_its_garage_down_the_hill_stays_on_the_ground() {
         use crate::tile::{Road, RoadKind, RoadPoint};
         let mut tile = hillside(16);
