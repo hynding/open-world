@@ -6,7 +6,7 @@ use crate::car_mesh::{GLASS, LAMP, TAIL, push_face, push_line};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
-use ow_vehicles::car_part;
+use ow_vehicles::{CarKind, car_part};
 
 pub(crate) const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const RIM: [f32; 4] = [0.42, 0.43, 0.45, 1.0];
@@ -93,6 +93,17 @@ const TRUCK: Plan = Plan {
 const BOX_FROM: f32 = 0.285;
 const BOX_FLOOR: f32 = 0.31;
 
+/// How the cab of a kind of car is laid out, if it has one built as a van's is.
+pub(crate) fn plan_of(kind: CarKind) -> Option<&'static Plan> {
+    match kind {
+        CarKind::Van => Some(&VAN),
+        CarKind::BoxTruck => Some(&TRUCK),
+        CarKind::TowTruck => Some(&crate::tow_truck_mesh::TOW_TRUCK),
+        CarKind::CarCarrier => Some(&crate::car_carrier_mesh::CAR_CARRIER),
+        _ => None,
+    }
+}
+
 /// Places on a body of a size that stands on `floor`.
 pub(crate) struct Body {
     pub(crate) plan: &'static Plan,
@@ -110,7 +121,7 @@ impl Body {
     }
 
     /// How far back the front is and how far out the sides are so high up, in metres.
-    fn at(&self, up: f32) -> (f32, f32) {
+    pub(crate) fn at(&self, up: f32) -> (f32, f32) {
         let levels = self.plan.levels;
         let mut found = levels.last().copied().unwrap_or((1.0, 0.0, 1.0));
         if let Some(first) = levels.first().filter(|first| up <= first.0) {

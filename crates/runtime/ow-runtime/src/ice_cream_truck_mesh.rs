@@ -1,6 +1,7 @@
 //! An ice cream truck: a white van with a window on its right side and a cone on its roof.
 
 use crate::car_mesh::push_face;
+use crate::car_mesh::{CAB_GLASS, push_pane};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
@@ -37,7 +38,6 @@ const CREAM_M: [(f32, f32, f32, f32); 3] = [
 /// How many sides the cone has.
 const SIDES: u8 = 10;
 
-const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
 const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const STEEL: [f32; 4] = [0.42, 0.43, 0.45, 1.0];
 const INSIDE: [f32; 4] = [0.5, 0.52, 0.52, 1.0];
@@ -68,11 +68,32 @@ pub(crate) fn push_ice_cream_truck(
 ) {
     let first = mesh.positions.len();
     push_as_built(mesh, color, is_open);
+    push_windows(mesh);
     let own = ICE_CREAM_TRUCK_M;
     for position in mesh.positions.iter_mut().skip(first) {
         position[0] *= size.x / own.x;
         position[1] = floor + position[1] * size.y / own.y;
         position[2] *= size.z / own.z;
+    }
+}
+
+/// Adds its windows. Each is told by how far out, up and back from its front it reaches, in
+/// metres, and the way it faces.
+fn push_windows(mesh: &mut MeshData) {
+    let (half_w, long) = (ICE_CREAM_TRUCK_M.x * 0.5, ICE_CREAM_TRUCK_M.z);
+    let (wide, narrow, out) = (half_w * 0.88, half_w * 0.6, half_w + 0.008);
+    let (front, back) = (BONNET_M - 0.02, long + 0.005);
+    let beside = ((1.4, 2.25), (BONNET_M + 0.15, BONNET_M + 0.85));
+    let panes = [
+        ((-wide, wide), (1.38, 2.3), (front, front), Vec3::Z * -1.0),
+        ((-narrow, narrow), (1.4, 2.15), (back, back), Vec3::Z),
+        ((-out, -out), beside.0, beside.1, Vec3::X * -1.0),
+        ((out, out), beside.0, beside.1, Vec3::X),
+    ];
+    for (x, y, z, toward) in panes {
+        let from = Vec3::new(x.0, y.0, z.0 - long * 0.5);
+        let to = Vec3::new(x.1, y.1, z.1 - long * 0.5);
+        push_pane(mesh, ((from + to) * 0.5, to - from), toward, CAB_GLASS);
     }
 }
 
@@ -125,20 +146,8 @@ fn push_as_built(mesh: &mut MeshData, color: [f32; 4], is_open: bool) {
         color,
     );
     part(both(half_w * 0.5), (0.6, 1.0), (0.03, 0.06), DARK);
-    part(
-        both(half_w * 0.88),
-        (1.38, 2.3),
-        (BONNET_M - 0.02, BONNET_M + 0.01),
-        GLASS,
-    );
     part(both(half_w), (low, 0.56), (0.0, 0.12), STEEL);
     part(both(half_w), (low, 0.52), (long - 0.02, long), STEEL);
-    part(
-        both(half_w * 0.6),
-        (1.4, 2.15),
-        (long - 0.01, long + 0.005),
-        GLASS,
-    );
     // The horn of the loudspeaker that its tune comes from.
     part(
         (-0.18, 0.18),
@@ -160,8 +169,7 @@ fn push_as_built(mesh: &mut MeshData, color: [f32; 4], is_open: bool) {
             AMBER,
         );
         let out = (half_w - 0.01, half_w + 0.008);
-        // The window of the cab, and the band along the body.
-        beside(out, (1.4, 2.25), (BONNET_M + 0.15, BONNET_M + 0.85), GLASS);
+        // The band along the body.
         beside(out, (0.62, 0.95), (BONNET_M + 0.02, long - 0.02), BAND);
         beside(
             (half_w, half_w + 0.18),

@@ -1,6 +1,7 @@
 //! A street sweeper: a small truck with round brushes by its front wheels, a mouth under its
 //! middle, and a hopper for what it takes up.
 
+use crate::car_mesh::{CAB_GLASS, push_pane};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
@@ -23,7 +24,6 @@ const BRUSH_AT_M: (f32, f32) = (0.72, 2.45);
 /// How many boxes a brush is made of, each across it and turned from the last.
 const BRUSH_ARMS: u8 = 4;
 
-const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
 const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const STEEL: [f32; 4] = [0.3, 0.31, 0.33, 1.0];
 const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
@@ -36,11 +36,30 @@ const BRISTLES: [f32; 4] = [0.55, 0.36, 0.06, 1.0];
 pub(crate) fn push_sweeper(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     let first = mesh.positions.len();
     push_as_built(mesh, color);
+    push_windows(mesh);
     let own = SWEEPER_M;
     for position in mesh.positions.iter_mut().skip(first) {
         position[0] *= size.x / own.x;
         position[1] = floor + position[1] * size.y / own.y;
         position[2] *= size.z / own.z;
+    }
+}
+
+/// Adds its windows. Each is told by how far out, up and back from its front it reaches, in
+/// metres, and the way it faces.
+fn push_windows(mesh: &mut MeshData) {
+    let (out, long) = (SWEEPER_M.x * 0.45, SWEEPER_M.z);
+    let (up, along) = ((1.2, 2.35), (0.1, CAB_M - 0.15));
+    let panes = [
+        ((-out, out), up, (along.0, along.0), Vec3::Z * -1.0),
+        ((-out, out), up, (along.1, along.1), Vec3::Z),
+        ((-out, -out), up, along, Vec3::X * -1.0),
+        ((out, out), up, along, Vec3::X),
+    ];
+    for (x, y, z, toward) in panes {
+        let from = Vec3::new(x.0, y.0, z.0 - long * 0.5);
+        let to = Vec3::new(x.1, y.1, z.1 - long * 0.5);
+        push_pane(mesh, ((from + to) * 0.5, to - from), toward, CAB_GLASS);
     }
 }
 
@@ -62,7 +81,6 @@ fn push_as_built(mesh: &mut MeshData, color: [f32; 4]) {
         (0.06, CAB_M - 0.05),
         color,
     );
-    part(both(half_w * 0.9), (1.2, 2.35), (0.1, CAB_M - 0.15), GLASS);
     part(both(half_w * 0.94), (2.35, 2.5), (0.04, CAB_M), color);
     part(both(half_w * 0.9), (0.42, 0.62), (0.0, 0.3), STEEL);
     // The hopper, with its door, the pipe that goes up into it, and the box of its fan.

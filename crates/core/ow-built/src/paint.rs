@@ -20,7 +20,7 @@ use crate::verge::{add_pits, add_verge, verge_beside_m};
 use crate::worn::{ROUND_COVER_M, covers_along, gutters, seed_of, worn};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::{holds_point, triangulate};
-use ow_math::{DVec3, hypot, length_2d};
+use ow_math::{DVec3, Vec3, hypot, length_2d};
 use std::collections::BTreeMap;
 
 /// The coarsest tile level whose streets are painted. In coarser tiles the
@@ -954,6 +954,9 @@ fn dashes_in(stretch: (f64, f64), dash: (f64, f64)) -> Vec<(f64, f64)> {
 /// where that of anything else in a tile's streets can be, and near enough that a 32-bit
 /// number still tells millimetres apart at twice it.
 pub const PAVED_FROM_U: f32 = 4_000.0;
+/// How much less than how far east of its tile's middle a place on asphalt is its first texture
+/// coordinate is, in metres: more than half of the width of a tile with pavements.
+pub const ASPHALT_TO_U: f32 = 2_000.0;
 /// From how wide to how wide a footpath is laid of slabs, in metres: the strips that streets
 /// for people on foot are made of. Other paths are narrower and cycleways wider.
 const PAVED_PATH_M: (f64, f64) = (2.05, 4.0);
@@ -990,8 +993,9 @@ const BOARDS_LIFT_M: f64 = 0.012;
 ///
 /// The texture coordinates of a pavement are how far along and across it a
 /// place is, in metres, the first over [`PAVED_FROM_U`]. Those of a deck of boards
-/// are the same along the pier, over twice that; all others are 0. Without either there are
-/// none.
+/// are the same along the pier, over twice that. Those of asphalt and what is painted on it are
+/// how far east and north of the tile's middle a place is, the first less
+/// [`ASPHALT_TO_U`] and so below 0. Without pavements and boards there are none.
 ///
 /// `marks` are the ends of roads where cars stop. The tile does not say
 /// which those are: whoever runs the traffic does.
@@ -1009,8 +1013,23 @@ pub fn streets_mesh(tile: &BuiltTile, marks: &[RoadMark]) -> BuiltMesh {
     add_flights(&mut mesh, tile);
     if !mesh.uvs.is_empty() {
         mesh.uvs.resize(mesh.positions.len(), [0.0; 2]);
+        lie_on_the_plan(&mut mesh, tile);
     }
     mesh
+}
+
+/// Gives all of a mesh that has no texture coordinates of its own, which are not 0, those of its
+/// place on the plan.
+fn lie_on_the_plan(mesh: &mut BuiltMesh, tile: &BuiltTile) {
+    let frame = LocalFrame::at(tile.id.bounds().center());
+    let center = mesh.center;
+    for (uv, place) in mesh.uvs.iter_mut().zip(&mesh.positions) {
+        if *uv == [0.0; 2] {
+            let at = frame.to_local(center + Vec3::from_array(*place).as_dvec3());
+            let east = (at.x - f64::from(ASPHALT_TO_U)).min(-1.0);
+            *uv = [east as f32, -at.z as f32];
+        }
+    }
 }
 
 /// Lays boards on the decks of the piers of a tile, across the longest side of each.
