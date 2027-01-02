@@ -318,17 +318,18 @@ fn phrases(book: &str) -> impl Iterator<Item = (&str, &str)> {
 fn every_phrase_is_there_once_and_can_be_reached() {
     for (language, book) in [(Language::Spanish, SPANISH), (Language::Arabic, ARABIC)] {
         let mut seen = HashSet::new();
+        let mut wrong = Vec::new();
         for (phrase, said) in phrases(book) {
             assert!(seen.insert(phrase), "twice: {phrase}");
             let gaps = phrase.matches(GAP).count();
             assert_eq!(gaps, said.matches(GAP).count(), "gaps of {phrase}");
             let parts: Vec<String> = (1..=gaps).map(|gap| (gap * 11).to_string()).collect();
-            assert_eq!(
-                language.line(&fitted(phrase, &parts)),
-                fitted(said, &parts),
-                "{phrase}"
-            );
+            let (is, should) = (language.line(&fitted(phrase, &parts)), fitted(said, &parts));
+            if is != should {
+                wrong.push(format!("{phrase}: {is:?}, not {should:?}"));
+            }
         }
+        assert!(wrong.is_empty(), "{wrong:#?}");
         assert!(seen.len() > 700, "{} phrases", seen.len());
     }
 }

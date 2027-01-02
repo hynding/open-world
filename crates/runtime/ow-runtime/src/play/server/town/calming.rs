@@ -313,7 +313,7 @@ impl PlayServer {
         if let Some(player) = self.players.get_mut(&peer) {
             let _ = player.inventory.add(HANDCUFFS, 1, &self.town.catalogue);
         }
-        format!("You take the handcuffs off {name}, who walks off.")
+        format!("The handcuffs are off {name}.")
     }
 
     /// One tick of those who are angry with players and those who wear handcuffs.
