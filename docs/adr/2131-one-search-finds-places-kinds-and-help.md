@@ -16,6 +16,9 @@ choose and Enter leads there. On a touch screen or a gamepad the answers open as
 An empty search opens the kinds of places. A shop's sign says what sort it is (`PlaceSort`), and the
 world that is put together gives the places that have no sign of their own, such as hospitals.
 
+Streets come after places that fit, unless their whole name was typed: "pier" is looked for more
+often than Pier Avenue. Well-known places are given too, so that a pilot finds them from afar.
+
 Words are compared in the player's language as well as in the world's, without accents.
 
 ## Consequences

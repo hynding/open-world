@@ -4,7 +4,7 @@
 use crate::earth::guide::{ShopSign, flat_distance_m};
 use crate::earth::welcome::{Outing, far};
 use crate::handbook::Theme;
-use ow_built::{Hall, Label};
+use ow_built::{Hall, Label, LabelKind};
 use ow_economy::ShopKind;
 use ow_geo::Geodetic;
 use ow_port_platform::Key;
@@ -117,6 +117,12 @@ fn fit(name: &str, typed: &str) -> Option<u8> {
     } else {
         None
     }
+}
+
+/// The same for the name of a street. Streets are called after what people look for, so that
+/// they come after the places, unless the whole name was typed.
+fn fit_street(name: &str, typed: &str) -> Option<u8> {
+    fit(name, typed).map(|rank| if rank == 0 { 0 } else { 3 })
 }
 
 /// What was typed as it stands after another word.
@@ -245,6 +251,10 @@ impl Seek {
                 f64::from(label.height_m),
             );
             // Names in the map are the same in every language.
+            let fit = match label.kind {
+                LabelKind::Road => fit_street,
+                _ => fit,
+            };
             Some((fit(&folded(&label.text), &wanted)?, label.text.clone(), at))
         });
         let mut found: Vec<(u8, f64, String, Geodetic)> = of_signs
@@ -265,6 +275,10 @@ impl Seek {
             );
             let is_known = |one: &(u8, f64, String, Geodetic)| {
                 one.2.starts_with(&place.name) && flat_distance_m(one.3, at) < SAME_WITHIN_M
+            };
+            let fit = match place.kind {
+                PlaceKind::Street => fit_street,
+                _ => fit,
             };
             let Some(rank) = fit(&folded(&place.name), &wanted).filter(|_| is_place) else {
                 continue;
@@ -370,7 +384,7 @@ pub(super) fn by_sort<'a>(
 mod tests {
     use super::*;
     use crate::handbook::handbook;
-    use ow_built::{GeoPoint, LabelKind};
+    use ow_built::GeoPoint;
     use ow_session::PlayerActivity;
 
     fn here() -> Geodetic {
@@ -425,10 +439,12 @@ mod tests {
     #[test]
     fn names_are_found_and_then_what_a_place_is_for_and_the_handbook() {
         let plain = |typed: &str| found(typed, &|_| {});
+        // A street is called after something, which goes before it.
         assert_eq!(
             plain("ocean")[..2],
-            ["Ocean Avenue: 1.7 km", "Ocean Grill: 2.2 km"]
+            ["Ocean Grill: 2.2 km", "Ocean Avenue: 1.7 km"]
         );
+        assert_eq!(plain("ocean avenue")[0], "Ocean Avenue: 1.7 km");
         // The nearest of two of one name, and no other.
         assert_eq!(plain("blue co"), ["Blue Coffee: 1.1 km"]);
         assert_eq!(plain("ana")[0], "Ana: 5.5 km");
