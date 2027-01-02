@@ -121,6 +121,20 @@ pub(super) struct Hull {
 }
 
 impl Hull {
+    /// The ground that a thing which is no car takes up, `half_m` from its middle each way, in
+    /// metres.
+    pub(super) fn of_a_thing(place: Geodetic, half_m: f64) -> Self {
+        Self {
+            place,
+            heading_rad: 0.0,
+            half_m: (half_m, half_m),
+            speed_m_s: 0.0,
+            is_electric: false,
+            fuel: 0.0,
+            has_driver: false,
+        }
+    }
+
     /// How far from its side a place is, in metres: 0 inside it.
     pub(super) fn off_m(&self, place: Geodetic) -> f64 {
         let (right, ahead) = self.seen_from_it(place);
