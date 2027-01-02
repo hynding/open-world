@@ -34,8 +34,7 @@ fn met(mesh: &MeshData, from: Vec3, way: Vec3, most_m: f32) -> Option<(Vec3, Vec
         Some(Vec3::new(at[0], at[1], at[2]))
     };
     let mut nearest: Option<(f32, Vec3)> = None;
-    for triangle in mesh.indices.chunks_exact(3) {
-        let &[a, b, c] = triangle else { continue };
+    for &[a, b, c] in mesh.indices.as_chunks::<3>().0 {
         let (Some(a), Some(b), Some(c)) = (corner(a), corner(b), corner(c)) else {
             continue;
         };
