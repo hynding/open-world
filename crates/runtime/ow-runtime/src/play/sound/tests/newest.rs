@@ -184,3 +184,29 @@ fn a_car_wash_is_said_each_second_and_who_counts_has_a_voice() {
     assert!(NoiseKind::Coaches.is_spoken() && NoiseKind::Guides.is_spoken());
     assert!(!NoiseKind::SingingBowl.is_spoken());
 }
+
+#[test]
+fn a_boat_goes_down_once_and_a_caller_keeps_their_own_voice() {
+    let mut listener = Listener::new(PlayerActivity::OnFoot);
+    // Somebody else stands right there, whose voice it is not.
+    let person = Vec3::new(0.5, 1.75, 0.3);
+    listener.put(20, StandIn::Person, person, aside(1.0));
+    for kind in [NoiseKind::HullSinks, NoiseKind::PhoneTalk] {
+        assert!(!kind.is_spoken(), "{kind:?}");
+    }
+    for kind in [NoiseKind::HeyThere, NoiseKind::WantsBall] {
+        assert!(kind.is_spoken(), "{kind:?}");
+    }
+    let mut says = |kind: NoiseKind, away_m: f64, energy_j: f32, for_s: f64| {
+        let at = aside(away_m);
+        listener.noises = vec![Noise { kind, at, energy_j }];
+        listener.run(for_s);
+    };
+    for _ in 0..4 {
+        says(NoiseKind::HullSinks, 9.0, 0.0, 1.0);
+    }
+    says(NoiseKind::PhoneTalk, 0.5, 0.8, 0.5);
+    // Each second of it goes on from the one before.
+    assert_eq!(listener.times(Recipe::HullSinks), 4);
+    assert_eq!(listener.times(Recipe::PhoneTalk), 1);
+}

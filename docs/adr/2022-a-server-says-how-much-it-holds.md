@@ -16,6 +16,10 @@ minutes. On a server that runs for days with players who come and go it only gro
 - **`play/server/forget.rs` lets go of a player who has left** wherever something is remembered by
   player. Whatever remembers players in a map of its own, and does not look who is still there,
   gets a line there.
+- **No more than 64 cars that somebody drove and left stand about.** They were written down only
+  once nobody was within 600 m, which on a busy server never happens: in two hours 61 became 138,
+  and each keeps the trees round it solid. The town tows away those left the longest, out of
+  sight, never one by its owner's home, and one with something in its boot last.
 - What was taken from flower beds, trees and drawers is held for the day and two before it.
 
 ## Consequences

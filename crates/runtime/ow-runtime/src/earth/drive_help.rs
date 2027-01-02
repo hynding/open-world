@@ -45,6 +45,8 @@ const STOPS_BEFORE_LIGHT_M: f64 = 4.0;
 const OVER_LINE_M: f64 = 2.5;
 /// How far right of the way the light for it stands at the most, in metres.
 const LIGHT_BESIDE_M: f64 = 14.0;
+/// How far that is at the least for a car in the lane for turning left, in metres.
+const LEFT_LANE_FROM_M: f64 = 4.2;
 /// How near the place to stop at a sign the car stands to have stopped for it, in metres, and
 /// how long it stands there, in seconds.
 const AT_SIGN_M: f64 = 5.0;
@@ -154,6 +156,8 @@ pub(super) struct Signal {
     pub faces_rad: f64,
     /// What it shows.
     pub lamp: Lamp,
+    /// What its arrow shows those who turn left from the middle of the street, if it has one.
+    pub arrow: Option<Lamp>,
 }
 
 /// Whether one of `others` comes round from the left to a give way sign that faces `faces_rad`,
@@ -190,7 +194,8 @@ fn stop_at_m(path: &[Flat], signals: &[(Flat, Signal)], speed_m_s: f64) -> Optio
                 && (0.0..LIGHT_BESIDE_M).contains(&right_m)
                 && on_m.abs() < 2.0 * STEP_M;
             let stop_m = index as f64 * STEP_M + on_m - STOPS_BEFORE_LIGHT_M;
-            let stops = match signal.lamp {
+            let arrow = signal.arrow.filter(|_| right_m > LEFT_LANE_FROM_M);
+            let stops = match arrow.map_or(signal.lamp, |arrow| arrow.max(signal.lamp)) {
                 Lamp::Green => false,
                 Lamp::Red => stop_m > -OVER_LINE_M,
                 Lamp::Yellow => stop_m > speed_m_s * speed_m_s / (2.0 * BRAKES_M_S2),
@@ -747,6 +752,7 @@ mod tests {
             place: place(east_m, north_m),
             faces_rad,
             lamp,
+            arrow: None,
         };
         let south = std::f64::consts::PI;
         let turning = |seconds: f64| {
@@ -786,6 +792,7 @@ mod tests {
             place: place(east_m, north_m),
             faces_rad,
             lamp: Lamp::Red,
+            arrow: None,
         };
         // Ours, and that of those who come the other way.
         let signs = [sign(4.8, 72.0, std::f64::consts::PI), sign(-4.8, 88.0, 0.0)];

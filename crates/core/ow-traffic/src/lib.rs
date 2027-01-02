@@ -30,6 +30,7 @@ mod rails;
 mod refuel;
 mod school;
 mod signal_fault;
+mod signals;
 mod works;
 
 pub use breakdown::{BreakdownRules, Fault};
@@ -45,10 +46,11 @@ pub use flow::{
 };
 pub use ice_cream::IceCreamRules;
 pub use journey::{Journeys as JourneyRules, NO_WAY, RoadNet, Step};
-pub use junction::{Arm, Control, Lamp, Movement, controls};
+pub use junction::{Arm, Control, Movement, controls};
 pub use line::{height_on, length_of, place_on};
 pub use rails::{Consist, Leg, PieceId, PointsAhead, Rails, Route, TrackLine};
 pub use refuel::{RefuelRules, cruising_w};
 pub use school::{SchoolRules, is_school_holiday};
 pub use signal_fault::SignalFaultRules;
+pub use signals::{Lamp, SignalPlan, SignalSite, Signals};
 pub use works::WorksRules;

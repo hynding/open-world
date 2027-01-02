@@ -1,6 +1,7 @@
 //! A garbage truck that lifts bins with an arm on its right side.
 
 use crate::bin_mesh::{REST, push_wheeled_bin};
+use crate::car_mesh::{CAB_GLASS, push_pane};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::{Quat, Vec3};
 use ow_port_render::MeshData;
@@ -26,7 +27,6 @@ const HOPPER_ENDS_M: f32 = 4.1;
 const WHEEL_M: (f32, f32) = (0.52, 0.32);
 const AXLES_M: [f32; 3] = [1.35, 6.3, 7.5];
 
-const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
 const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const STEEL: [f32; 4] = [0.3, 0.31, 0.33, 1.0];
 const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
@@ -63,11 +63,29 @@ pub(crate) fn push_garbage_truck(
 ) {
     let first = mesh.positions.len();
     push_as_built(mesh, color, arm);
+    push_windows(mesh);
     let grown = by_its_own(size);
     for position in mesh.positions.iter_mut().skip(first) {
         position[0] *= grown.x;
         position[1] = floor + position[1] * grown.y;
         position[2] *= grown.z;
+    }
+}
+
+/// Adds its windows. Each is told by how far out, up and back from its front it reaches, in
+/// metres, and the way it faces.
+fn push_windows(mesh: &mut MeshData) {
+    let (out, long) = (GARBAGE_TRUCK_M.x * 0.5 + 0.012, GARBAGE_TRUCK_M.z);
+    let wide = GARBAGE_TRUCK_M.x * 0.47;
+    let panes = [
+        ((-wide, wide), (1.75, 2.7), (0.064, 0.1), Vec3::Z * -1.0),
+        ((-out, -out), (1.8, 2.65), (0.35, 1.45), Vec3::X * -1.0),
+        ((out, out), (1.8, 2.65), (0.35, 1.45), Vec3::X),
+    ];
+    for (x, y, z, toward) in panes {
+        let from = Vec3::new(x.0, y.0, z.0 - long * 0.5);
+        let to = Vec3::new(x.1, y.1, z.1 - long * 0.5);
+        push_pane(mesh, ((from + to) * 0.5, to - from), toward, CAB_GLASS);
     }
 }
 
@@ -84,8 +102,6 @@ fn push_as_built(mesh: &mut MeshData, color: [f32; 4], arm: Arm) {
     // The frame, the cab with its windows, and the bumper with its lamps.
     part(both(0.5), FRAME_M, (0.3, long - 0.1), DARK);
     part(both(half_w), (0.75, 2.95), (0.08, CAB_M), color);
-    part(both(half_w * 0.94), (1.75, 2.7), (0.04, 0.1), GLASS);
-    part(both(half_w + 0.004), (1.8, 2.65), (0.35, 1.45), GLASS);
     part(both(half_w * 0.55), (0.95, 1.45), (0.05, 0.1), DARK);
     part(both(half_w), (0.42, 0.75), (0.0, 0.4), STEEL);
     part(both(half_w * 0.5), (2.95, 3.05), (0.5, 0.75), AMBER);

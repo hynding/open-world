@@ -9,7 +9,7 @@ use super::knock::hunt_south_of;
 use super::strike::resource;
 use super::town::{choice_for, choose};
 use super::{Coast, Session, expect};
-use crate::play::{HurtWatch, MedicsWatch, Refuge};
+use crate::play::{CordonWatch, HurtWatch, MedicsWatch, Refuge};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
 
@@ -17,6 +17,11 @@ use ow_session::{PlayerActivity, SaveGame};
 const DROP_FROM_M: f64 = 40.0;
 /// Where the made-up hospital is, in metres east and north of the start.
 const HOSPITAL_AT_M: (f64, f64) = (20.0, 100.0);
+/// Where a player lies beside a road and where in the middle of one, in the same way.
+const BESIDE_ROAD_AT_M: (f64, f64) = (20.0, 50.0);
+const IN_ROAD_AT_M: (f64, f64) = (-20.0, 62.0);
+/// How many lengths of tape are put up round them there at the least.
+const LENGTHS_LEAST: usize = 5;
 /// How long an ambulance and its crew are given, in seconds.
 const COMES_WITHIN_S: f64 = 150.0;
 /// How long the player waits for one here, in seconds.
@@ -37,15 +42,24 @@ pub struct HurtReport {
     pub frames: u32,
 }
 
-/// Has a player fall from too high.
+/// Has a player fall from too high beside a road.
 fn falls(physics: Box<dyn PhysicsPort>, has_hospital: bool) -> Result<Session, String> {
+    falls_at(physics, has_hospital, BESIDE_ROAD_AT_M)
+}
+
+/// The same so many metres east and north of the start.
+fn falls_at(
+    physics: Box<dyn PhysicsPort>,
+    has_hospital: bool,
+    (east_m, north_m): (f64, f64),
+) -> Result<Session, String> {
     let coast = Coast::with_crossroads()?;
     let hospital = Refuge {
         name: "the made-up hospital".to_owned(),
         place: coast.place(HOSPITAL_AT_M.0, HOSPITAL_AT_M.1),
         heading_rad: 1.0,
     };
-    let start = coast.place(20.0, 50.0);
+    let start = coast.place(east_m, north_m);
     let mut session = Session::start(physics, coast, |config| {
         config.start = start;
         config.aloft_m = Some(DROP_FROM_M);
@@ -227,6 +241,35 @@ pub fn check_ways_on(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<u32, 
     Ok(frames)
 }
 
+/// Has a player lie badly hurt in the middle of a street on `physics`, and reports how many
+/// lengths of tape the crew of the ambulance puts up round them, or says what went wrong.
+pub fn check_tape(physics: Box<dyn PhysicsPort>) -> Result<usize, String> {
+    let mut session = falls_at(physics, true, IN_ROAD_AT_M)?;
+    let (mut lengths, mut lay_s) = (0, 0.0);
+    while resource::<HurtWatch>(&session).to_hospital == 0 {
+        session.run("waiting for an ambulance", 0.25)?;
+        lay_s += 0.25;
+        let tape: CordonWatch = resource(&session);
+        let medics: MedicsWatch = resource(&session);
+        expect(medics.arrived == 1 || tape.closed == 0, || {
+            format!("there was tape before anybody was there to put it up: {tape:?}")
+        })?;
+        lengths = lengths.max(tape.lengths);
+        expect(lay_s < COMES_WITHIN_S, || {
+            format!("no ambulance had fetched them after {lay_s} s: {medics:?}")
+        })?;
+    }
+    expect(lengths >= LENGTHS_LEAST, || {
+        format!("only {lengths} lengths of tape were put up round somebody in the street")
+    })?;
+    session.run("the crew driving off", 5.0)?;
+    let tape: CordonWatch = resource(&session);
+    expect(tape.closed == 0 && tape.lengths == 0, || {
+        format!("the street was not opened again: {tape:?}")
+    })?;
+    Ok(lengths)
+}
+
 /// Has a player badly hurt three times and somebody run down on `physics`, and reports how
 /// they fared, or says what went wrong.
 pub fn check_hurt(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<HurtReport, String> {
@@ -356,6 +399,12 @@ mod tests {
     fn the_badly_hurt_choose_how_they_go_on() {
         let frames = check_ways_on(|| Box::new(NullPhysics::new())).unwrap();
         assert!(frames > 0);
+    }
+
+    #[test]
+    fn whoever_lies_in_a_street_has_tape_put_round_them() {
+        let lengths = check_tape(Box::new(NullPhysics::new())).unwrap();
+        assert!(lengths >= LENGTHS_LEAST, "{lengths}");
     }
 
     #[test]

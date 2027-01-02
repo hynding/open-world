@@ -25,7 +25,7 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, StandIn};
-use ow_sound::NoiseKind;
+use ow_sound::{Noise, NoiseKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// People come to a court when a player is this near, in metres, and go when the last player has
@@ -263,6 +263,15 @@ impl Match {
         }
     }
 
+    /// Where whoever has a place on a field is.
+    fn at_seat(&self, seat: usize) -> (f64, f64) {
+        match self {
+            Self::Soccer(game) => game.players()[seat % KICKERS].at,
+            Self::Baseball(game) => game.players()[seat % BALL_PLAYERS].at,
+            Self::Tennis(_) | Self::Hoops(_) => self.be_at(seat),
+        }
+    }
+
     /// How near to where they can join or go on playing somebody is, in metres: to the middle
     /// of a court, which lies at `middle`, to the lines of a field, or to the infield of a
     /// diamond. 0 is on it.
@@ -461,10 +470,39 @@ fn why(fault: TennisFault) -> &'static str {
 /// What came of a tick of one game.
 #[derive(Default)]
 struct News {
-    noises: Vec<NoiseKind>,
+    /// What is heard where the ball is, and how hard in joules where that is heard.
+    noises: Vec<(NoiseKind, f64)>,
+    /// What those at some places call out.
+    calls: Vec<(usize, NoiseKind)>,
     /// What each place is told.
     told: Vec<(usize, String)>,
 }
+
+impl News {
+    /// Something is heard where the ball is.
+    fn heard(&mut self, kind: NoiseKind) {
+        self.noises.push((kind, 0.0));
+    }
+
+    /// The same of a ball of so many kilograms that is hit to, or comes down at, a speed in
+    /// metres per second.
+    fn heard_hit(&mut self, kind: NoiseKind, mass_kg: f64, m_s: f64) {
+        self.noises.push((kind, 0.5 * mass_kg * m_s * m_s));
+    }
+}
+
+/// What the balls weigh, in kilograms, how fast one is pushed on by who runs with it, and how
+/// fast a bat sends one off, in metres per second.
+const SOCCER_BALL_KG: f64 = 0.43;
+const BASEBALL_KG: f64 = 0.145;
+const PUSHED_ON_M_S: f64 = 4.0;
+const BATTED_M_S: f64 = 36.0;
+/// Who crouches behind the plate, and so calls what a pitch was, as there is no umpire to be seen.
+const CATCHER: usize = 1;
+/// How long it takes until what a pitch was is called, in ticks.
+const JUDGES_TICKS: u64 = 36;
+/// How high over the ground people call from, in metres.
+const MOUTH_M: f64 = 1.6;
 
 fn news_of_tennis(events: &[TennisEvent], game: &Tennis, watch: &mut SportWatch) -> News {
     let mut news = News::default();
@@ -474,7 +512,7 @@ fn news_of_tennis(events: &[TennisEvent], game: &Tennis, watch: &mut SportWatch)
             TennisEvent::Struck { by } => {
                 watch.struck.0 += 1;
                 watch.struck.1 += u32::from(players[*by].taken);
-                news.noises.push(NoiseKind::Ball);
+                news.heard(NoiseKind::Ball);
             }
             TennisEvent::Bounced => {}
             TennisEvent::Point { to, fault } => {
@@ -487,7 +525,7 @@ fn news_of_tennis(events: &[TennisEvent], game: &Tennis, watch: &mut SportWatch)
             TennisEvent::Game { to, games } => {
                 let other = (to + 1) % RALLIERS;
                 let (own, their) = (games[*to], games[other]);
-                news.noises.push(NoiseKind::Cheer);
+                news.heard(NoiseKind::Cheer);
                 news.told
                     .push((*to, format!("Your game. Games: {own} to {their}.")));
                 news.told
@@ -503,7 +541,7 @@ fn news_of_hoops(events: &[HoopEvent], game: &Basketball, watch: &mut SportWatch
     let players = game.players();
     for event in events {
         match event {
-            HoopEvent::Bounced | HoopEvent::Rang => news.noises.push(NoiseKind::Ball),
+            HoopEvent::Bounced | HoopEvent::Rang => news.heard(NoiseKind::Ball),
             HoopEvent::Shot { by } => {
                 watch.shots.0 += 1;
                 watch.shots.1 += u32::from(players[*by].taken);
@@ -520,7 +558,7 @@ fn news_of_hoops(events: &[HoopEvent], game: &Basketball, watch: &mut SportWatch
             }
             HoopEvent::Missed { by } => news.told.push((*by, "Missed.".to_owned())),
             HoopEvent::Won { by, points } => {
-                news.noises.push(NoiseKind::Cheer);
+                news.heard(NoiseKind::Cheer);
                 news.told
                     .push((*by, format!("You won with {points} points.")));
             }
@@ -534,13 +572,21 @@ fn news_of_soccer(events: &[SoccerEvent], game: &Soccer, watch: &mut SportWatch)
     let players = game.players();
     for event in events {
         match event {
-            SoccerEvent::Kicked { by } => {
+            SoccerEvent::Kicked { by, m_s } => {
                 watch.kicked.0 += 1;
                 watch.kicked.1 += u32::from(players[*by].taken);
-                news.noises.push(NoiseKind::Ball);
+                news.heard_hit(NoiseKind::FootKick, SOCCER_BALL_KG, *m_s);
             }
-            SoccerEvent::Held { .. } => news.noises.push(NoiseKind::Ball),
+            SoccerEvent::Touched => {
+                news.heard_hit(NoiseKind::FootKick, SOCCER_BALL_KG, PUSHED_ON_M_S);
+            }
+            SoccerEvent::Bounced { m_s } => {
+                news.heard_hit(NoiseKind::BallOnGrass, SOCCER_BALL_KG, *m_s);
+            }
+            SoccerEvent::Wanted { by } => news.calls.push((*by, NoiseKind::WantsBall)),
+            SoccerEvent::Held { .. } => news.heard(NoiseKind::GlovesHold),
             SoccerEvent::Out { to } => {
+                news.heard(NoiseKind::Whistle);
                 for seat in 0..KICKERS {
                     let words = if side_of(seat) == *to {
                         "Out: your ball."
@@ -554,7 +600,8 @@ fn news_of_soccer(events: &[SoccerEvent], game: &Soccer, watch: &mut SportWatch)
                 watch.goals.0 += 1;
                 let is_own = side_of(*by) != *to;
                 watch.goals.1 += u32::from(players[*by].taken && !is_own);
-                news.noises.push(NoiseKind::Cheer);
+                news.heard(NoiseKind::NetCatches);
+                news.heard(NoiseKind::Cheer);
                 for seat in 0..KICKERS {
                     let words = match side_of(seat) == *to {
                         true if seat == *by => "Goal! You scored.",
@@ -565,6 +612,7 @@ fn news_of_soccer(events: &[SoccerEvent], game: &Soccer, watch: &mut SportWatch)
                 }
             }
             SoccerEvent::Won { side, goals } => {
+                news.heard(NoiseKind::WhistlePips);
                 for seat in 0..KICKERS {
                     let own = side_of(seat);
                     let (ours, theirs) = (goals[own], goals[1 - own]);
@@ -600,11 +648,16 @@ fn news_of_baseball(events: &[BaseballEvent], game: &Baseball, watch: &mut Sport
     };
     for event in events {
         match *event {
-            BaseballEvent::Ball => news.noises.push(NoiseKind::Ball),
+            // An arm that throws is not heard from where anybody else stands.
+            BaseballEvent::Thrown => {}
+            BaseballEvent::Caught => news.heard(NoiseKind::MittPops),
+            BaseballEvent::Bounced { m_s } => {
+                news.heard_hit(NoiseKind::BallOnGrass, BASEBALL_KG, m_s);
+            }
             BaseballEvent::Hit { by } => {
                 watch.hits.0 += 1;
                 watch.hits.1 += taken(by);
-                news.noises.push(NoiseKind::Ball);
+                news.heard_hit(NoiseKind::BatCracks, BASEBALL_KG, BATTED_M_S);
                 news.told
                     .push((FIELDERS + by, "You hit it! Run to first base!".to_owned()));
             }
@@ -613,6 +666,7 @@ fn news_of_baseball(events: &[BaseballEvent], game: &Baseball, watch: &mut Sport
                 strikes,
                 is_foul,
             } => {
+                news.calls.push((CATCHER, NoiseKind::UmpireCalls));
                 let words = if is_foul {
                     format!("Outside the lines: strike {strikes}.")
                 } else {
@@ -622,6 +676,7 @@ fn news_of_baseball(events: &[BaseballEvent], game: &Baseball, watch: &mut Sport
             }
             BaseballEvent::Out { by, is_caught, .. } => {
                 watch.outs += 1;
+                news.calls.push((CATCHER, NoiseKind::UmpireCalls));
                 let words = if is_caught {
                     "They caught it: you are out."
                 } else {
@@ -636,12 +691,12 @@ fn news_of_baseball(events: &[BaseballEvent], game: &Baseball, watch: &mut Sport
                 news.told.push((FIELDERS + by, words));
             }
             BaseballEvent::HomeRun { by } => {
-                news.noises.push(NoiseKind::Cheer);
+                news.heard(NoiseKind::Cheer);
                 news.told
                     .push((FIELDERS + by, "Out of the field: a home run!".to_owned()));
             }
             BaseballEvent::Inning { runs } => {
-                news.noises.push(NoiseKind::Cheer);
+                news.heard(NoiseKind::Cheer);
                 for seat in FIELDERS..BALL_PLAYERS {
                     let words = format!("Three are out. Your side made {runs}.");
                     news.told.push((seat, words));
@@ -1188,8 +1243,23 @@ impl PlayServer {
             })
         };
         let ball_at = stands(one.lie.place(x, y, z), z);
-        for noise in news.noises {
-            self.noise.make(noise, ball_at, 0.0);
+        for (kind, energy_j) in news.noises {
+            self.noise.make(kind, ball_at, energy_j);
+        }
+        for (seat, kind) in news.calls {
+            let at = one.game.at_seat(seat);
+            let mouth = stands(one.lie.place(at.0, at.1, MOUTH_M), MOUTH_M);
+            if kind == NoiseKind::UmpireCalls {
+                // Whoever judges has to see it first.
+                let call = Noise {
+                    kind,
+                    at: mouth,
+                    energy_j: 0.0,
+                };
+                self.noise.make_later(call, JUDGES_TICKS);
+            } else {
+                self.noise.make(kind, mouth, 0.0);
+            }
         }
         for (seat, said) in news.told {
             let peer = one.taken.get(seat).copied().flatten();

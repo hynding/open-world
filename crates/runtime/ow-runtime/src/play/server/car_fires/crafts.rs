@@ -5,6 +5,7 @@
 use super::{Hull, PlayServer, SOOT_STEP, charred};
 use crate::ServerContext;
 use crate::play::server::craft::{Craft, CraftUnit, GearRules};
+use crate::play::server::noise::is_said_anew;
 use ow_destruction::{CarFireRules, Flaming};
 use ow_entity::World;
 use ow_flight::{HelicopterMake, PlaneMake};
@@ -12,6 +13,7 @@ use ow_geo::Geodetic;
 use ow_math::{DVec3, Transform};
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, NetId};
+use ow_sound::NoiseKind;
 
 /// How deep the middle of a boat is when nothing of it is to be seen any more, in metres.
 const GONE_DEPTH_M: f64 = 2.2;
@@ -117,6 +119,20 @@ impl PlayServer {
         !self.car_fires.alight_among(&[unit.net_id]).is_empty()
     }
 
+    /// Rings the bell in the cockpit of whoever flies something that burns, about once a second.
+    pub(super) fn warn_of_fire(&mut self, tick: u64) {
+        if !is_said_anew(tick) || self.car_fires.cases.is_empty() {
+            return;
+        }
+        for unit in &self.crafts {
+            let flies = matches!(unit.craft, Craft::Plane { .. } | Craft::Helicopter { .. });
+            if flies && unit.rider.is_some() && self.is_craft_alight(unit) {
+                let at = unit.place.to_ecef();
+                self.noise.make(NoiseKind::FireWarning, at, 0.0);
+            }
+        }
+    }
+
     /// Takes the strength of one that burns and blackens it: `spread` of it burns, and `black`
     /// of its paint is gone, both 0 to 1.
     pub(super) fn burn_craft(&mut self, id: NetId, (spread, black): (f64, f64), world: &mut World) {
@@ -128,6 +144,11 @@ impl PlayServer {
             && let Craft::Plane { wrecked, .. } | Craft::Helicopter { wrecked, .. } =
                 &mut unit.craft
         {
+            // It coughs once more and is still.
+            if !*wrecked {
+                self.noise
+                    .make(NoiseKind::Sputter, unit.place.to_ecef(), 0.0);
+            }
             *wrecked = true;
         }
         if black < SOOT_STEP {
@@ -193,6 +214,9 @@ impl PlayServer {
             return;
         }
         unit.sunk_m = Some(0.0);
+        let for_s = self.car_fires.rules.sinks_s.clamp(1.0, 600.0).ceil() as u32;
+        let at = unit.place.to_ecef();
+        self.noise.goes_on(NoiseKind::HullSinks, at, 0, for_s);
         if let Some(peer) = unit.rider {
             self.helm_put_out(peer, index);
         }

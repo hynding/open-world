@@ -1,5 +1,7 @@
 //! How a traffic light is drawn: a steel pole beside the road, an arm that reaches over the
-//! lanes, and two heads of three lenses, one at the end of the arm and one on the pole. Two
+//! lanes, and two heads of three lenses, one at the end of the arm and one on the pole. Where
+//! there is a lane for turning left the arm reaches as far as that, with a head of two arrows
+//! over it. Two
 //! small heads show people on foot a walking figure or a raised hand: one those who cross the
 //! road it stands on, and one those who cross the road beside it.
 //!
@@ -36,6 +38,20 @@ const FOOT_M: (f32, f32) = (0.42, 0.07);
 /// the pole it begins, in metres.
 const ARM_M: (f32, f32) = (4.3, 0.25);
 const ARM_UNDER_TOP_M: f32 = 0.35;
+/// The same where it reaches over a lane for turning left, and how far from the end of it the
+/// head over the lanes beside that is then, in metres.
+const LONG_ARM_M: (f32, f32) = (6.35, 0.3);
+const BESIDE_LEFT_M: f32 = 3.4;
+/// The heights of the arrows of the head for turning left from the middle of the lenses of the
+/// others, which are yellow and green, and its height, in metres.
+const ARROW_HEAD_M: f32 = 0.7;
+/// An arrow to the left as a driver sees it: lines and how thick each is, as shares of the
+/// radius of a lens to the right and up from its middle.
+const ARROW_BARS: [Bar; 3] = [
+    ([0.72, 0.0], [-0.55, 0.0], 0.26),
+    ([-0.72, -0.08], [-0.06, 0.58], 0.26),
+    ([-0.72, 0.08], [-0.06, -0.58], 0.26),
+];
 /// The middle of the head on the arm, as metres from the end of the arm; and the height of the
 /// middle of the one on the pole.
 const FROM_END_M: f32 = 0.35;
@@ -106,12 +122,24 @@ fn push_sign(mesh: &mut MeshData, (middle, faces): (Vec3, Vec3), walk: bool, bef
     let right = Vec3::Y.cross(faces);
     let half_m = WALK_BOX_M.y * 0.5;
     let face = middle + faces * (WALK_BOX_M.z * 0.5 + before_m);
-    let place = |across: f32, up: f32| face + (right * across + Vec3::Y * up) * half_m;
     let (bars, color) = if walk {
         (&WALKER_BARS[..], WALKER)
     } else {
         (&HAND_BARS[..], HAND)
     };
+    push_bars(mesh, (face, right, faces), half_m, bars, color);
+}
+
+/// Adds thick lines about a middle that are seen from one way, `faces`, where `right` is to the
+/// right, with a length of so many metres for 1.
+fn push_bars(
+    mesh: &mut MeshData,
+    (middle, right, faces): (Vec3, Vec3, Vec3),
+    one_m: f32,
+    bars: &[Bar],
+    color: [f32; 4],
+) {
+    let place = |across: f32, up: f32| middle + (right * across + Vec3::Y * up) * one_m;
     for &([ax, ay], [bx, by], thick) in bars {
         let long = (bx - ax).hypot(by - ay).max(1e-6);
         let side = [
@@ -138,17 +166,58 @@ fn lens_of(lamp: Lamp) -> usize {
     }
 }
 
+/// How far the arm of a light reaches and how much it rises, in metres.
+fn arm_m(shows: Shows) -> (f32, f32) {
+    if shows.arrow.is_some() {
+        LONG_ARM_M
+    } else {
+        ARM_M
+    }
+}
+
+/// Where the middle of a head is that hangs on the arm so far from its end, in metres, over a
+/// floor, for a pole of a height.
+fn on_arm(high_m: f32, floor: f32, arm_m: (f32, f32), from_end_m: f32) -> Vec3 {
+    let arm_y = floor + high_m - ARM_UNDER_TOP_M + arm_m.1;
+    Vec3::new(
+        arm_m.0 - from_end_m,
+        arm_y - 0.1,
+        -ARM_THICK_M - HEAD_M.z * 0.5,
+    )
+}
+
 /// Where the middles of the two heads are, over a floor, for a pole of a height.
-fn heads(high_m: f32, floor: f32) -> [Vec3; 2] {
-    let arm_y = floor + high_m - ARM_UNDER_TOP_M + ARM_M.1;
+fn heads(high_m: f32, floor: f32, shows: Shows) -> [Vec3; 2] {
+    let from_end_m = if shows.arrow.is_some() {
+        BESIDE_LEFT_M
+    } else {
+        FROM_END_M
+    };
     [
-        Vec3::new(
-            ARM_M.0 - FROM_END_M,
-            arm_y - 0.1,
-            -ARM_THICK_M - HEAD_M.z * 0.5,
-        ),
+        on_arm(high_m, floor, arm_m(shows), from_end_m),
         Vec3::new(0.0, floor + LOW_HEAD_M, -POLE_M.0 - HEAD_M.z * 0.5),
     ]
+}
+
+/// Where the middles of the yellow and the green arrow of the head for turning left are, over a
+/// floor, for a pole of a height, and the middle of that head.
+fn arrows(high_m: f32, floor: f32) -> (Vec3, [Vec3; 2]) {
+    let head = on_arm(high_m, floor, LONG_ARM_M, FROM_END_M);
+    let at = [0.25, -0.25]
+        .map(|share: f32| head + Vec3::new(0.0, ARROW_HEAD_M * share, -HEAD_M.z * 0.5 - 0.004));
+    (head, at)
+}
+
+/// Adds an arrow to the left, as the drivers see it.
+fn push_arrow(mesh: &mut MeshData, middle: Vec3, color: [f32; 4]) {
+    // To their right is this way.
+    push_bars(
+        mesh,
+        (middle, -Vec3::X, -Vec3::Z),
+        LENS_M,
+        &ARROW_BARS,
+        color,
+    );
 }
 
 /// The middle of a lens of a head, counted from the top.
@@ -242,7 +311,8 @@ pub(crate) fn push_signal(mesh: &mut MeshData, high_m: f32, floor: f32, shows: S
     let lit = shows.lamp.map(lens_of);
     push_pole(mesh, high_m, floor);
     let from = Vec3::new(0.0, floor + high_m - ARM_UNDER_TOP_M, 0.0);
-    let to = from + Vec3::new(ARM_M.0, ARM_M.1, 0.0);
+    let arm_m = arm_m(shows);
+    let to = from + Vec3::new(arm_m.0, arm_m.1, 0.0);
     push_line(mesh, ARM_THICK_M, (from, to), STEEL);
     push_box(
         mesh,
@@ -268,24 +338,41 @@ pub(crate) fn push_signal(mesh: &mut MeshData, high_m: f32, floor: f32, shows: S
             push_sign(mesh, head, walk, LIT_BEFORE_M);
         }
     }
-    for head in heads(high_m, floor) {
-        let past = Vec3::new(PLATE_PAST_M, PLATE_PAST_M, 0.0) * 2.0;
-        push_box(
-            mesh,
-            head + Vec3::Z * HEAD_M.z * 0.3,
-            Vec3::new(HEAD_M.x, HEAD_M.y, 0.02) + past,
-            PLATE,
-        );
-        push_box(mesh, head, HEAD_M, HOUSING);
+    for head in heads(high_m, floor, shows) {
+        push_housing(mesh, head, HEAD_M);
         for (index, lens) in LENSES.iter().enumerate() {
-            let bright = if Some(index) == lit { 1.0 } else { UNLIT };
-            let [r, g, b, a] = *lens;
-            let color = [r * bright, g * bright, b * bright, a];
             let at = lens_at(head, index);
-            push_lens(mesh, at, color);
+            push_lens(mesh, at, dimmed(*lens, Some(index) == lit));
             push_hood(mesh, at);
         }
     }
+    if let Some(arrow) = shows.arrow {
+        let (head, at) = arrows(high_m, floor);
+        push_housing(mesh, head, Vec3::new(HEAD_M.x, ARROW_HEAD_M, HEAD_M.z));
+        for (at, lamp) in at.into_iter().zip([Lamp::Yellow, Lamp::Green]) {
+            let color = dimmed(LENSES[lens_of(lamp)], arrow == lamp);
+            push_arrow(mesh, at, color);
+            push_hood(mesh, at);
+        }
+    }
+}
+
+/// The colour of a lens that is lit, or is not.
+fn dimmed([r, g, b, a]: [f32; 4], is_lit: bool) -> [f32; 4] {
+    let bright = if is_lit { 1.0 } else { UNLIT };
+    [r * bright, g * bright, b * bright, a]
+}
+
+/// Adds the box of a head of a size, in metres, with the plate behind it.
+fn push_housing(mesh: &mut MeshData, head: Vec3, size_m: Vec3) {
+    let past = Vec3::new(PLATE_PAST_M, PLATE_PAST_M, 0.0) * 2.0;
+    push_box(
+        mesh,
+        head + Vec3::Z * size_m.z * 0.3,
+        Vec3::new(size_m.x, size_m.y, 0.02) + past,
+        PLATE,
+    );
+    push_box(mesh, head, size_m, HOUSING);
 }
 
 /// The light of what is lit alone, to be drawn over it, for a traffic light `high_m` metres
@@ -299,9 +386,22 @@ pub(crate) fn signal_light_mesh(high_m: f32, floor: f32, shows: Shows) -> MeshDa
         push_sign(&mut mesh, head, walk, LIT_BEFORE_M * 2.0);
     }
     let color = LENSES.get(lit).copied().unwrap_or(LENSES[0]);
-    for head in heads(high_m, floor) {
+    for head in heads(high_m, floor, shows) {
         let at = lens_at(head, lit) - Vec3::Z * LIT_BEFORE_M;
         push_lens(&mut mesh, at, color);
+    }
+    let (_, [yellow, green]) = arrows(high_m, floor);
+    let lit_arrow = match shows.arrow {
+        Some(lamp @ Lamp::Yellow) => Some((yellow, lamp)),
+        Some(lamp @ Lamp::Green) => Some((green, lamp)),
+        _ => None,
+    };
+    if let Some((at, lamp)) = lit_arrow {
+        push_arrow(
+            &mut mesh,
+            at - Vec3::Z * LIT_BEFORE_M,
+            LENSES[lens_of(lamp)],
+        );
     }
     mesh
 }
@@ -321,6 +421,34 @@ mod tests {
         let farthest = mesh.positions.iter().map(|at| at[0]).fold(0.0, f32::max);
         assert!((3.8..5.0).contains(&farthest), "{farthest}");
         assert!(mesh.indices.len() / 3 < 900, "{}", mesh.indices.len() / 3);
+    }
+
+    #[test]
+    fn an_arrow_is_over_the_lane_for_turning_left_and_lit_when_it_says_so() {
+        let shows = |arrow| Shows::new(Some(Lamp::Red), false).with_arrow(arrow);
+        let lit = |arrow| signal_light_mesh(5.6, 0.0, shows(arrow));
+        let dark = lit(Some(Lamp::Red));
+        for lamp in [Lamp::Yellow, Lamp::Green] {
+            let light = lit(Some(lamp));
+            light.validate().unwrap();
+            let arrow = &light.positions[dark.positions.len()..];
+            assert_eq!(arrow.len(), ARROW_BARS.len() * 4);
+            // The light stands at the right edge of a street 9 to 10.5 m wide.
+            assert!(
+                arrow.iter().all(|at| (5.0..6.3).contains(&at[0])),
+                "{arrow:?}"
+            );
+            // Its tip is to the left of the drivers, who look the other way.
+            let middle = arrow.iter().map(|at| at[0]).sum::<f32>() / arrow.len() as f32;
+            let farthest = arrow.iter().map(|at| at[0]).fold(0.0, f32::max);
+            let nearest = arrow.iter().map(|at| at[0]).fold(f32::MAX, f32::min);
+            assert!(farthest - middle < middle - nearest, "{arrow:?}");
+            let normals = &light.normals[dark.normals.len()..];
+            assert!(normals.iter().all(|normal| normal[2] < -0.9));
+        }
+        let mut mesh = MeshData::default();
+        push_signal(&mut mesh, 5.6, 0.0, shows(Some(Lamp::Green)));
+        mesh.validate().unwrap();
     }
 
     #[test]

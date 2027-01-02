@@ -15,6 +15,7 @@ use super::halls::HallKey;
 use super::{NOWHERE, Player, ShopUnit, apart, given};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
+use crate::play::server::heard_of;
 use crate::play::server::offered::Sight;
 use ow_agents::{Deed, Offence};
 use ow_built::{
@@ -412,6 +413,7 @@ impl PlayServer {
             return false;
         };
         let owed = self.owed_for(Some(player), which, &item);
+        let heard = heard_of::taken(&item);
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         let catalogue = &self.town.catalogue;
         let Some(player) = self.players.get_mut(&peer) else {
@@ -435,7 +437,7 @@ impl PlayServer {
         player.said = Some((said, until_s));
         self.take_off_stand(place);
         self.town.goods.watch.taken += 1;
-        self.noise.make(NoiseKind::BoxUp, at, 0.0);
+        self.noise.make(heard, at, 0.0);
         let line = format!("a player took something off a shelf: {}", item.id);
         context.ports.telemetry.log(Severity::Info, "play", &line);
         true
@@ -503,6 +505,8 @@ impl PlayServer {
                     "a player paid {price} for {has} things off the shelves, and {broke} broken"
                 ),
             );
+            self.noise
+                .make(NoiseKind::TillRings, unit.counter.to_ecef(), 0.0);
             format!("That is {price}. Thank you!")
         };
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
@@ -702,6 +706,8 @@ impl PlayServer {
                 let who = given(&unit.keeper);
                 format!("{who}: Hey! You have not paid for that. Come back!")
             });
+            // They call from behind their counter.
+            let calls_from = calls.map(|unit| unit.counter.to_ecef());
             let shop = left.map(|(shop, _)| shop);
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -712,8 +718,9 @@ impl PlayServer {
                     player.unpaid.out_since_s = Some(now);
                     if let Some(words) = words {
                         player.said = Some((words, now + TOLD_FOR_S));
-                        self.noise
-                            .make(NoiseKind::Yelp, player.place.to_ecef(), 0.0);
+                        if let Some(at) = calls_from {
+                            self.noise.make(NoiseKind::HeyThere, at, 0.0);
+                        }
                     }
                 }
                 (Some(shop), Some(since_s)) if now - since_s >= grace_s => late.push((peer, shop)),

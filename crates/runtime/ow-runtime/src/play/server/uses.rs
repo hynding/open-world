@@ -5,6 +5,7 @@
 //! is right before a player, and only when nothing else is to be done there.
 
 use super::carpentry::from_box_m;
+use super::heard_of;
 use super::offered::Sight;
 use super::{PlayServer, Player};
 use crate::ServerContext;
@@ -66,8 +67,6 @@ const SET_WARMS_C: f64 = 0.12;
 /// second.
 const BOUNCES_M_S: f64 = 6.2;
 const BOUNCES_ALONG_M_S: f64 = 1.6;
-/// How hard somebody lands on its springs, in joules.
-const SPRINGS_J: f64 = 300.0;
 /// The share of full health that something to eat gives back.
 const EATEN_HEALS: f64 = 0.03;
 /// What a machine for snacks sells, by what stands on shelves.
@@ -205,23 +204,21 @@ impl PlayServer {
         if !works || now < player.uses_from_s {
             return true;
         }
-        let noise = match of {
-            Use::Drink | Use::Wash => NoiseKind::Pours,
-            Use::Eat => NoiseKind::Crunch,
-            Use::Snack => NoiseKind::Clank,
-            Use::Play => NoiseKind::PianoBars,
-            Use::Ring => NoiseKind::PrizeBell,
-            Use::Train => NoiseKind::Ratchet,
-            Use::Bounce => NoiseKind::SpringsLand,
-            Use::Read | Use::Weigh => NoiseKind::Picks,
-            Use::Warm => NoiseKind::Charges,
-            Use::Bank => NoiseKind::Beep,
-            Use::Try => NoiseKind::Buzz,
-        };
-        let energy_j = if of == Use::Bounce { SPRINGS_J } else { 0.0 };
         let at = usable.foot + LocalFrame::at_ecef(usable.foot).up;
+        let money_cents = player.inventory.money_cents;
+        let has_breath = player.character.stamina_s >= SET_TAKES_S;
         let said = self.what_comes_of(peer, usable);
-        self.noise.make(noise, at, energy_j);
+        let paid =
+            (self.players.get(&peer)).is_some_and(|it| it.inventory.money_cents < money_cents);
+        let heard = match of {
+            // A machine that sells nothing only says no, and who is out of breath does nothing.
+            Use::Snack if !paid => Some((NoiseKind::Beep, 0.0)),
+            Use::Train if !has_breath => None,
+            _ => heard_of::used(of, usable.prop),
+        };
+        if let Some((kind, energy_j)) = heard {
+            self.noise.make(kind, at, energy_j);
+        }
         if let Some(player) = self.players.get_mut(&peer) {
             player.uses_from_s = now + AGAIN_AFTER_S;
             if !said.is_empty() {

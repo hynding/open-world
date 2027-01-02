@@ -35,22 +35,30 @@ impl Traffic {
             let to_right = car.signals_at_pumps(lane, SIGNALS_WITHIN_M)?;
             return Some(if to_right { Way::Right } else { Way::Left });
         }
+        if car.turn.is_none()
+            && at_kerb.is_none_or(|lane| lane.left_m(car.driver.along_m) > SIGNALS_WITHIN_M)
+        {
+            return None;
+        }
+        self.way_ahead(car).filter(|way| *way != Way::On)
+    }
+
+    /// Which way a car goes on at the end of its lane, or goes now, once its driver knows.
+    pub(super) fn way_ahead(&self, car: &TrafficCar) -> Option<Way> {
+        let here = (car.tile, car.lane);
         let (from, to) = match car.turn {
             Some(_) => (car.from?, here),
             None => (here, car.next?),
         };
         let lane_at = |(tile, number)| self.lanes.get(&tile)?.get::<usize>(number);
         let (lane, onward) = (lane_at(from)?, lane_at(to)?);
-        if car.turn.is_none() && lane.left_m(car.driver.along_m) > SIGNALS_WITHIN_M {
-            return None;
-        }
         let ahead = lane.end_direction()?;
         let right = ahead.cross(LocalFrame::at_ecef(onward.start).up);
         let turned_rad = onward
             .start_direction
             .dot(right)
             .atan2(onward.start_direction.dot(ahead));
-        Some(Way::of(turned_rad)).filter(|way| *way != Way::On)
+        Some(Way::of(turned_rad))
     }
 
     /// The cars near a place that signal, the nearest first.

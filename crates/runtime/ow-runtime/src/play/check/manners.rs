@@ -30,7 +30,7 @@ pub fn check_manners(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Manne
         for (rule, value) in [
             ("time.fixed_hour", 12.0),
             ("traffic.density", 3.0),
-            ("traffic.bicycle_share", 0.3),
+            ("traffic.bicycle_share", 0.5),
         ] {
             let _ = config.rules.set(rule, value);
         }

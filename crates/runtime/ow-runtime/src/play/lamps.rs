@@ -13,28 +13,61 @@ pub(crate) struct Shows {
     /// Whether people on foot may set off: with a red lamp across the road it stands on,
     /// with a green one across the road beside it.
     pub(crate) walk: bool,
+    /// The arrow for those who turn left from a lane of their own, where there is one: dark as
+    /// red, since the lamp counts for them then.
+    pub(crate) arrow: Option<Lamp>,
 }
 
 impl Shows {
     /// Everything a light may show.
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 16] = [
         Self::new(Some(Lamp::Red), false),
         Self::new(Some(Lamp::Red), true),
         Self::new(Some(Lamp::Yellow), false),
         Self::new(Some(Lamp::Green), false),
         Self::new(Some(Lamp::Green), true),
         Self::new(None, false),
+        Self::new(Some(Lamp::Red), false).with_arrow(Some(Lamp::Red)),
+        Self::new(Some(Lamp::Red), true).with_arrow(Some(Lamp::Red)),
+        Self::new(Some(Lamp::Yellow), false).with_arrow(Some(Lamp::Red)),
+        Self::new(Some(Lamp::Green), false).with_arrow(Some(Lamp::Red)),
+        Self::new(Some(Lamp::Green), true).with_arrow(Some(Lamp::Red)),
+        Self::new(None, false).with_arrow(Some(Lamp::Red)),
+        Self::new(Some(Lamp::Red), false).with_arrow(Some(Lamp::Yellow)),
+        Self::new(Some(Lamp::Red), false).with_arrow(Some(Lamp::Green)),
+        Self::new(Some(Lamp::Green), false).with_arrow(Some(Lamp::Yellow)),
+        Self::new(Some(Lamp::Green), false).with_arrow(Some(Lamp::Green)),
     ];
 
     /// A lamp, and whether people may walk.
     pub(crate) const fn new(lamp: Option<Lamp>, walk: bool) -> Self {
-        Self { lamp, walk }
+        Self {
+            lamp,
+            walk,
+            arrow: None,
+        }
+    }
+
+    /// The same with an arrow, or without one.
+    pub(crate) const fn with_arrow(mut self, arrow: Option<Lamp>) -> Self {
+        self.arrow = arrow;
+        self
     }
 }
 
 /// The colour a light is given for what it shows. The figure draws the
 /// lamp of that colour lit.
 pub(crate) fn lamp_color(shows: Shows) -> [f32; 4] {
+    if let Some(arrow) = shows.arrow {
+        // Every one of these is a mark of its own, well apart from the others.
+        let step = |lamp: Lamp| match lamp {
+            Lamp::Red => 0.2,
+            Lamp::Yellow => 0.4,
+            Lamp::Green => 0.6,
+        };
+        let walk = if shows.walk { 0.6 } else { 0.2 };
+        return [shows.lamp.map_or(0.8, step), step(arrow), walk, 1.0];
+    }
     match (shows.lamp, shows.walk) {
         (Some(Lamp::Red), false) => [1.0, 0.08, 0.05, 1.0],
         (Some(Lamp::Red), true) => [1.0, 0.08, 0.5, 1.0],
