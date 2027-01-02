@@ -5,7 +5,8 @@ use super::mesh::Part;
 use super::worn::Costume;
 use ow_port_render::Finish;
 use ow_session::{
-    Bag, Beard, Bottom, Feature, Footwear, Frame, Glasses, Guise, Hair, Hat, Print, Top,
+    Bag, Beard, Bottom, Feature, Footwear, Frame, Glasses, Guise, Hair, Hat, Neckwear, Print, Top,
+    Wristwear,
 };
 
 /// The colours of helmets and hats, as linear red, green and blue.
@@ -19,6 +20,24 @@ const HELMETS: [[f32; 3]; 5] = [
 /// The colours of the hard hats of whoever builds, as linear red, green and blue.
 const HARD_HATS: [[f32; 3]; 3] = [[0.85, 0.6, 0.03], [0.8, 0.8, 0.78], [0.8, 0.3, 0.02]];
 const STRAW: [f32; 3] = [0.62, 0.46, 0.25];
+/// The colours of hats of felt and of wool, and of what is tied or wound round a head or a neck.
+const FELTS: [[f32; 3]; 5] = [
+    [0.2, 0.11, 0.055],
+    [0.05, 0.035, 0.028],
+    [0.42, 0.3, 0.17],
+    [0.13, 0.13, 0.135],
+    [0.02, 0.02, 0.022],
+];
+const SCARVES: [[f32; 3]; 8] = [
+    [0.5, 0.04, 0.045],
+    [0.03, 0.07, 0.24],
+    [0.68, 0.45, 0.08],
+    [0.62, 0.58, 0.5],
+    [0.04, 0.24, 0.2],
+    [0.3, 0.05, 0.2],
+    [0.07, 0.07, 0.075],
+    [0.66, 0.3, 0.34],
+];
 const BAGS: [[f32; 3]; 5] = [
     [0.03, 0.03, 0.035],
     [0.17, 0.075, 0.03],
@@ -167,7 +186,14 @@ impl Looks {
             .with(Feature::HairColor, color)
             .with(Feature::Beard, Beard::Shaved as u8)
             .with(Feature::Glasses, Glasses::Bare as u8)
+            .with(Feature::Neckwear, Neckwear::Bare as u8)
+            .with(Feature::Wristwear, Wristwear::Bare as u8)
             .with(Feature::Top, top as u8);
+        let guise = match guise.bag() {
+            Bag::Bare | Bag::Satchel | Bag::WaistBag => guise,
+            Bag::Camera => guise.with(Feature::Bag, Bag::Bare as u8),
+            _ => guise.with(Feature::Bag, Bag::Backpack as u8),
+        };
         Self {
             guise,
             is_child: true,
@@ -373,11 +399,22 @@ impl Looks {
             return None;
         }
         let hair = self.guise.hair();
-        let is_pressed = self.hat() != Hat::Bare || self.costume == Some(Costume::Witch);
+        let hat = self.hat();
+        if matches!(hat, Hat::Turban | Hat::Headscarf) {
+            return None;
+        }
+        // A band presses down no more than what stands out far.
+        let is_open = matches!(hat, Hat::Visor | Hat::Headband);
+        let is_pressed = !is_open && hat != Hat::Bare || self.costume == Some(Costume::Witch);
         Some(match hair {
             Hair::Bald => return None,
+            Hair::Full if is_open => Hair::Curls,
             Hair::Swept | Hair::Bun | Hair::Receding if is_pressed => Hair::Short,
-            Hair::Full | Hair::Curls if is_pressed => Hair::Cropped,
+            Hair::Full | Hair::Curls | Hair::FlatTop | Hair::TwoBuns | Hair::Crest
+                if is_pressed =>
+            {
+                Hair::Cropped
+            }
             hair => hair,
         })
     }
@@ -408,7 +445,11 @@ impl Looks {
         if self.helmet || self.is_covered() {
             Glasses::Bare
         } else {
-            self.guise.glasses()
+            match self.guise.glasses() {
+                // There is no room for them on a hat.
+                Glasses::PushedUp if self.hat() != Hat::Bare => Glasses::Dark,
+                own => own,
+            }
         }
     }
 
@@ -418,6 +459,38 @@ impl Looks {
         } else {
             self.guise.beard()
         }
+    }
+
+    /// What is round the neck: nothing that hangs over a uniform or a costume, and little of it
+    /// from afar.
+    pub(super) fn neck(&self) -> Option<Neckwear> {
+        let has_none = self.suit
+            || self.uniform
+            || self.builds
+            || self.helmet
+            || self.costume.is_some()
+            || self.hat() == Hat::Headscarf;
+        let worn = self.guise.neckwear();
+        let is_small = matches!(
+            worn,
+            Neckwear::Beads | Neckwear::Chain | Neckwear::Lanyard | Neckwear::BowTie
+        );
+        let is_seen = worn != Neckwear::Bare && !has_none && (self.is_close || !is_small);
+        is_seen.then_some(worn)
+    }
+
+    /// What is round the wrist on a side, 0 for the left one: only seen from close by, and not
+    /// under a sleeve.
+    pub(super) fn wrist(&self, side: usize) -> Option<Wristwear> {
+        let worn = self.guise.wristwear();
+        let is_on_it = match worn {
+            Wristwear::Bare => false,
+            Wristwear::Watch => side == 0,
+            Wristwear::Bangles => side == 1,
+            Wristwear::Sweatbands => true,
+        };
+        let is_seen = self.is_close && !self.has_long_sleeves() && !self.is_covered();
+        (is_on_it && is_seen).then_some(worn)
     }
 
     pub(super) fn bag(&self) -> Bag {
@@ -460,6 +533,16 @@ impl Looks {
             Cloth::Helmet if self.builds && !self.helmet => {
                 pick(&HARD_HATS, kind(Feature::HairColor))
             }
+            Cloth::Helmet if !self.helmet && is_of_felt(self.hat()) => {
+                pick(&FELTS, kind(Feature::Face) + kind(Feature::BottomColor))
+            }
+            Cloth::Helmet if !self.helmet && is_of_cloth(self.hat()) => {
+                pick(&SCARVES, kind(Feature::Face) + kind(Feature::BottomColor))
+            }
+            Cloth::Neck => pick(
+                &SCARVES,
+                kind(Feature::Shoes) + kind(Feature::BottomColor) * 3,
+            ),
             Cloth::Helmet => pick(
                 &HELMETS,
                 kind(Feature::HairColor) + kind(Feature::BottomColor),
@@ -475,6 +558,19 @@ impl Looks {
             Cloth::Trousers => of(Feature::BottomColor),
         }
     }
+}
+
+/// Whether a hat is of felt or wool, which comes in quiet colours.
+fn is_of_felt(hat: Hat) -> bool {
+    matches!(hat, Hat::Felt | Hat::Cowboy | Hat::FlatCap)
+}
+
+/// Whether a hat is of thin cloth, which comes in bright ones.
+fn is_of_cloth(hat: Hat) -> bool {
+    matches!(
+        hat,
+        Hat::Beret | Hat::Bandana | Hat::Headband | Hat::Turban | Hat::Headscarf | Hat::Bucket
+    )
 }
 
 /// How bright a linear colour is, from 0 to 1.
@@ -495,6 +591,8 @@ pub(crate) enum Cloth {
     /// Helmets and hats.
     Helmet,
     Bag,
+    /// What is round the neck.
+    Neck,
     Umbrella,
     /// Nothing of theirs: it has colours of its own.
     Own,
