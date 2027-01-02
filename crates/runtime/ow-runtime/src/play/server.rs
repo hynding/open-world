@@ -358,6 +358,9 @@ const CAR_ROOM_M: f64 = 2.6;
 /// How far from the side of the sleepers of a track whatever is put out for a new player
 /// stands, besides the room it takes, in metres: trains and trams are wider than their track.
 const TRACK_ROOM_M: f64 = 0.8;
+/// How far under the middle of a car the ground beside it is at most for whoever gets out to
+/// step onto it, in metres. From higher up they fall.
+const STEPS_DOWN_M: f64 = 1.8;
 /// How far along the way the player looks a place for it is looked for when all those round
 /// about are taken, and in what steps, in metres.
 const ALONG_WITHIN_M: f64 = 40.0;
@@ -1801,6 +1804,18 @@ pub struct PlayServer {
 /// A colour of red, green and blue as one that nothing shows through.
 fn opaque([red, green, blue]: [f32; 3]) -> [f32; 4] {
     [red, green, blue, 1.0]
+}
+
+/// Where somebody is who gets out of a car to a place beside its middle, and whether they fall
+/// from there: a car may hang from balloons, or stand on a floor of a garage that the map does
+/// not know as ground.
+fn steps_down(ground: &GroundTiles, beside: DVec3) -> (Geodetic, bool) {
+    let place = Geodetic::from_ecef(beside);
+    let ground_m = ground.surface_m(place.latitude_rad, place.longitude_rad, place.height_m);
+    let height_m = ground_m.filter(|ground_m| place.height_m - ground_m < STEPS_DOWN_M);
+    let falls = height_m.is_none() && ground_m.is_some();
+    let height_m = height_m.unwrap_or(place.height_m);
+    (Geodetic { height_m, ..place }, falls)
 }
 
 impl PlayServer {
@@ -4299,10 +4314,12 @@ impl PlayServer {
 
     /// Where somebody stands who gets out of a car, in the Earth's frame in metres: on its left
     /// or its right as asked for, or on the other side when something is close by there.
-    /// Nothing while it goes too fast.
+    /// Nothing while it goes too fast; how fast it goes up, under balloons, holds nobody in it.
     fn way_out_of(&self, car: BodyId, by_left: bool, physics: &dyn PhysicsPort) -> Option<DVec3> {
         let state = physics.body_state(car).ok()?;
-        if state.linear_velocity.length() > EXIT_SPEED_M_S {
+        let up = state.transform.translation.normalize_or(DVec3::Y).as_vec3();
+        let rises_m_s = state.linear_velocity.dot(up).max(0.0);
+        if (state.linear_velocity - up * rises_m_s).length() > EXIT_SPEED_M_S {
             return None;
         }
         let left = state.transform.rotation.rotate(-Vec3::X);
@@ -4366,16 +4383,15 @@ impl PlayServer {
         else {
             return;
         };
-        let mut place = Geodetic::from_ecef(beside);
-        place.height_m = self
-            .ground
-            .surface_m(place.latitude_rad, place.longitude_rad, place.height_m)
-            .unwrap_or(place.height_m);
+        let (place, falls) = steps_down(&self.ground, beside);
         let facing = player.character.facing_rad;
         let (health, stamina_s) = (player.character.health, player.character.stamina_s);
         player.character = Character::new(DVec3::ZERO, facing, &self.character_rules);
         player.character.health = health;
         player.character.stamina_s = stamina_s;
+        if falls {
+            player.character.mode = Mode::Falling;
+        }
         player.place = place;
         player.driving = None;
         unit.driver = None;

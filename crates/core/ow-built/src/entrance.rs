@@ -496,20 +496,42 @@ fn wall_on(
 /// themselves already in `mesh` it gives what
 /// [`buildings_look_as`](crate::buildings_look_as) does.
 pub fn add_entrances(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
-    let from_index = mesh.indices.len();
-    add_on_walls(mesh, tile, lost_walls);
-    clear_ruins(mesh, from_index, tile, lost_walls);
+    for part in 0..ENTRANCE_PARTS {
+        add_entrances_part(mesh, tile, part, lost_walls);
+    }
 }
 
-fn add_on_walls(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
+/// How many parts [`add_entrances_part`] adds its things in.
+pub const ENTRANCE_PARTS: usize = 3;
+
+/// Adds one part of what [`add_entrances`] does, for who shares that out over several frames.
+/// Adding them all in turn, from 0 to less than [`ENTRANCE_PARTS`], gives the same.
+pub fn add_entrances_part(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    part: usize,
+    lost_walls: &dyn Fn(u32) -> u64,
+) {
     if tile.id.level < PAINT_FROM_LEVEL {
         return;
     }
-    add_balconies(mesh, tile, lost_walls);
-    add_trims(mesh, tile, lost_walls);
-    add_billboards(mesh, tile, true);
-    add_solar_tables(mesh, tile, lost_walls, true);
-    add_murals(mesh, tile, lost_walls);
+    let from_index = mesh.indices.len();
+    match part {
+        0 => add_balconies(mesh, tile, lost_walls),
+        1 => {
+            add_trims(mesh, tile, lost_walls);
+            add_billboards(mesh, tile, true);
+            add_solar_tables(mesh, tile, lost_walls, true);
+            add_murals(mesh, tile, lost_walls);
+        }
+        _ => add_ways_in(mesh, tile, lost_walls),
+    }
+    clear_ruins(mesh, from_index, tile, lost_walls);
+}
+
+/// Adds the doors and garages of the buildings that have no place of business in them, and the
+/// doors of halls.
+fn add_ways_in(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
     let Some(streets) = Streets::of(tile) else {
         return;
     };

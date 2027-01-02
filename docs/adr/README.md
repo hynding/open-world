@@ -748,6 +748,20 @@ core crate, and any exception to the engineering standards.
 | [1870](1870-a-part-of-a-bridge-falls-as-a-change-to-the-map.md) | A part of a bridge falls as a change to the map |
 | [1871](1871-the-larger-streets-have-sewers.md) | Under the larger streets lie sewers, and under the others storm drains |
 | [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |
+| [1880](1880-a-material-says-what-it-is-of.md) | A material says what it is of |
+| [1881](1881-cars-near-by-can-be-looked-into.md) | Cars near by can be looked into |
+| [1890](1890-instruments-play-in-strides.md) | Instruments play in strides and turn in whole numbers |
+| [1891](1891-costly-looks-come-last.md) | What is costly to ask is asked last |
+| [1892](1892-corners-of-cut-trees-are-dropped.md) | Corners that only cut trees had are dropped |
+| [1893](1893-detail-is-tried-again-on-a-steady-screen.md) | Detail is tried again on a screen that waits for its next picture |
+| [1894](1894-what-was-sent-is-gone-through-once.md) | What a client was sent is gone through once |
+| [1895](1895-what-is-on-walls-is-made-in-three-steps.md) | What is on a tile's walls is made in three steps |
+| [1900](1900-letters-of-another-script-have-a-key.md) | Letters of another script have a key on the board |
+| [1901](1901-a-fight-brings-up-the-button-to-guard.md) | A fight brings up the button to guard |
+| [1902](1902-a-phone-held-upright-has-room-for-its-words.md) | A phone held upright has room for its words |
+| [1910](1910-who-sits-beside-fares-like-who-drives.md) | Who sits beside fares like who drives |
+| [1920](1920-troubles-lawns-and-garages-are-heard.md) | Bridges, sewers, lawns, garages and burning cars have sounds of their own |
+| [1950](1950-what-is-drawn-in-beds-is-planted-by-the-plot.md) | What is drawn in beds is planted by the plot |
 | [1970](1970-goods-on-shelves-can-be-taken.md) | What stands on the shelves of shops can be taken, paid for, stolen and broken |
 | [1971](1971-furniture-goes-over.md) | Furniture of halls and shops goes over, and so does what stands loose out of doors |
 | [1972](1972-things-are-used-by-kind.md) | What a thing can be used for goes by its kind |

@@ -542,7 +542,8 @@ impl AtlasLayer {
             ));
         }
         found.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.text.cmp(b.1.text)));
-        fit_names(found.into_iter().map(|(_, named)| named), covered, viewport)
+        let names = found.into_iter().map(|(_, named)| named);
+        fit_names(names, covered, viewport, &|_| true)
     }
 
     /// Where a place is, in words: the part of town, or the town that is near.

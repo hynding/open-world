@@ -63,6 +63,11 @@ impl Fineness {
         }
     }
 
+    /// Whether cloth, skin and hair can be told apart on somebody drawn this fine.
+    pub(crate) fn shows_finish(self) -> bool {
+        self != Self::Far
+    }
+
     /// The mesh of a part of somebody drawn this fine. What is on a head lies close over what
     /// is under it, and is drawn a little finer to stay there.
     ///
