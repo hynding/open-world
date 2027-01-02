@@ -1798,6 +1798,24 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn a_lantern_hangs_where_no_window_and_no_end_of_the_wall_is() {
+        let room = (0.0, 6.0);
+        let before = |from: f64, to: f64| (from, to, 0.9, 2.0);
+        assert_eq!(lantern_by(&[], 3.0, room), Some(LANTERN_M.0));
+        // What is on the right of whoever looks out is nearer the start of the wall.
+        let right = before(1.0, 2.3);
+        assert_eq!(lantern_by(&[right], 3.0, room), Some(-LANTERN_M.0));
+        let left = before(3.7, 5.0);
+        assert_eq!(lantern_by(&[right, left], 3.0, room), None);
+        assert_eq!(lantern_by(&[], 0.8, room), Some(-LANTERN_M.0));
+        // A low one is under it.
+        assert_eq!(
+            lantern_by(&[(1.0, 2.3, 0.2, 1.2)], 3.0, room),
+            Some(LANTERN_M.0)
+        );
+    }
+
+    #[test]
     fn a_house_says_where_its_door_is_and_a_shop_has_none() {
         let tile = street();
         let doors = house_doors(&tile);

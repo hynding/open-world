@@ -1461,6 +1461,7 @@ mod tests {
             assert_eq!(at(&pictures.color, uv), 255);
             assert_eq!(at(&pictures.light, uv), 0);
             assert_eq!(rough_at(uv), 255);
+            assert_eq!(at(&pictures.rough[2..], uv), 0);
         }
         // Every window is darker than the wall, and some are lit.
         let cells = FACADE_CELLS as usize;
@@ -1478,6 +1479,25 @@ mod tests {
             })
             .count();
         assert!((10..40).contains(&lit), "{lit} windows are lit");
+    }
+
+    #[test]
+    fn rooms_are_seen_through_some_windows_but_not_through_those_of_shops() {
+        let pictures = facade_pictures();
+        let wide = pictures.width_px as usize;
+        let cell = wide / PICTURE_CELLS[0] as usize;
+        let clear = |place: usize| pictures.rough[place * 4 + 2];
+        let all = wide * pictures.height_px as usize;
+        let (dark, lit) = (0..all).fold((0, 0), |(dark, lit), place| match clear(place) {
+            CLEAR => (dark + 1, lit),
+            it if it > CLEAR => (dark, lit + 1),
+            _ => (dark, lit),
+        });
+        assert!(dark > all / 50 && lit > all / 50, "{dark} {lit} of {all}");
+        assert!((dark + lit) * 2 < all);
+        // The first window is what those of shops are cut from.
+        let first = (0..cell).flat_map(|down| (0..cell).map(move |along| down * wide + along));
+        assert!(first.into_iter().all(|place| clear(place) == 0));
     }
 
     #[test]
