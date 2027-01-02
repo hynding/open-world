@@ -195,6 +195,8 @@ pub struct MissionState {
     pub tasks: Vec<Option<Goal>>,
     /// How many of the tasks of the step are done.
     pub tasks_done: usize,
+    /// Where each of its vehicles is.
+    pub vehicles: Vec<Geodetic>,
     /// How whole each of its objects is, from 0 to 1.
     pub objects: Vec<f64>,
     /// The points of each team.
@@ -220,6 +222,8 @@ pub struct MissionWatch {
     /// Each of them that is offered, as it stands with the first of those who are on it or, if
     /// nobody is, as it last ended; and after them those that players made.
     pub missions: Vec<MissionState>,
+    /// Each of them that is offered, as it stands there for whoever has not taken it on.
+    pub offered: Vec<MissionState>,
     /// Each that somebody is on now, for everybody who took one on: several groups may be on
     /// the same.
     pub runs: Vec<MissionState>,
@@ -650,6 +654,17 @@ impl PlayServer {
             Some(with) => self.players.get(&with.lead)?.jobs.begun(),
             None => player.jobs.begun(),
         }
+    }
+
+    /// Who took on the mission that asks a player to get into a vehicle now, if one does.
+    pub(in crate::play::server) fn is_to_get_in(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Option<PeerId> {
+        let goal = self.on_mission(player)?.runner.goal_for(player.jobs.who);
+        let on_foot = player.driving.is_none() && player.riding.is_none();
+        (on_foot && goal == Some(Goal::Enter)).then(|| self.lead_of(peer))
     }
 
     /// The same, or the one they are being asked about.
@@ -2081,6 +2096,9 @@ impl PlayServer {
         let runs = runs.filter(|(_, offer)| offer.by.is_some());
         let watch = MissionWatch {
             missions: told.collect(),
+            offered: (0..missions.standing)
+                .filter_map(|index| self.mission_state(index))
+                .collect(),
             runs: runs
                 .filter_map(|(index, _)| self.mission_state(index))
                 .collect(),
@@ -2132,6 +2150,7 @@ impl PlayServer {
                 let tasks = runner.tasks();
                 tasks.iter().filter(|(_, is_done)| *is_done).count()
             }),
+            vehicles: (offer.by).map_or_else(Vec::new, |lead| self.own_vehicles(lead)),
             objects: runner.map_or_else(Vec::new, |runner| {
                 objects.map(|object| runner.whole(object)).collect()
             }),

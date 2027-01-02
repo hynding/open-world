@@ -31,5 +31,9 @@ people found the story taken. Missions that players make were already separate f
   everybody shares is 2162, and how a run goes on over a restart or to another server is 2163.
 - What a mission costs a server grows with the groups on it. Its people are put out only near those who
   are on the run, so groups far apart cost little to one another.
+- Measured on a real town with automatic players on one mission that all began at one place: eight in one
+  group took 1.8 ms a step and 41 kB/s each, eight by themselves 1.9 ms and 40 kB/s, and sixteen by
+  themselves 2.8 ms and 40 kB/s, and all of them came to its end. So 16 is what the rule begins with.
+  `attempt_mission_by_groups` does this for any mission.
 - When whoever offered a mission stands at their place at the end of a run, they offer it again at once.
   Otherwise they go about their day, and the group does not meet a second one of them meanwhile.

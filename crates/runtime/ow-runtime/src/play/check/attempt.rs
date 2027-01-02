@@ -341,7 +341,10 @@ impl Autopilot {
             input.use_presses += u32::from(speed < STANDS_BELOW_M_S && self.presses());
             return;
         }
-        if goal == Some(Goal::Enter) && !in_vehicle && away_m < 2.0 && self.presses() {
+        // Whoever comes up to a car from its end stands farther from its middle.
+        let is_at_its_end = away_m < 3.5 && self.stuck_s > 0.3;
+        let is_there = away_m < 2.0 || is_at_its_end;
+        if goal == Some(Goal::Enter) && !in_vehicle && is_there && self.presses() {
             input.use_presses += 1;
         }
         let mut blocked = false;

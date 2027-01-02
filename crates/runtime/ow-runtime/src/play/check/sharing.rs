@@ -41,6 +41,24 @@ pub(super) fn befriend(table: &mut Table) -> Result<(), String> {
     Ok(())
 }
 
+/// Has the player in one seat ask the one in another into their group, each given with their
+/// name, and them go in.
+pub(super) fn comes_to(
+    table: &mut Table,
+    (host, its_name): (usize, &str),
+    (seat, name): (usize, &str),
+) -> Result<(), String> {
+    ask(table, host, &GroupAsk::Invite(name.to_owned()));
+    table.until("somebody being asked", ANSWER_S, |table| {
+        table.seats[seat].client.session().group.asked_by == [its_name]
+    })?;
+    ask(table, seat, &GroupAsk::Join(its_name.to_owned()));
+    table.until("their being a friend", ANSWER_S, |table| {
+        !table.seats[seat].client.session().group.members.is_empty()
+    })?;
+    Ok(())
+}
+
 /// Two players in one world.
 pub(super) struct Two {
     pub(super) table: Table,
@@ -85,21 +103,6 @@ impl Two {
     /// Has Ada ask Bo into her group, and Bo go in.
     pub(super) fn make_friends(&mut self) -> Result<(), String> {
         befriend(&mut self.table)
-    }
-
-    /// Has Ada ask somebody else into her group, by their name, and them go in.
-    pub(super) fn comes_into_the_group(&mut self, seat: usize, name: &str) -> Result<(), String> {
-        ask(&mut self.table, ADA, &GroupAsk::Invite(name.to_owned()));
-        self.table
-            .until("somebody being asked", ANSWER_S, |table| {
-                table.seats[seat].client.session().group.asked_by == ["Ada"]
-            })?;
-        ask(&mut self.table, seat, &GroupAsk::Join("Ada".to_owned()));
-        self.table
-            .until("their being a friend", ANSWER_S, |table| {
-                !table.seats[seat].client.session().group.members.is_empty()
-            })?;
-        Ok(())
     }
 
     pub(super) fn status(&self, seat: usize) -> PlayerStatus {

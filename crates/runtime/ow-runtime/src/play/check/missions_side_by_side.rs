@@ -14,6 +14,7 @@ use super::together::{Table, table_on};
 use super::{Coast, expect, lock};
 use crate::play::{Lasting, MissionState, MissionWatch, PlayConfig};
 use crate::{SECRETS_KEPT, Secrets};
+use ow_geo::Geodetic;
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_scenario::Scenario;
@@ -25,6 +26,9 @@ const CY: usize = 2;
 const VERA_M: (f64, f64) = (-9.0, 8.0);
 const BAG_M: (f64, f64) = (-16.0, 20.0);
 const TREE_M: (f64, f64) = (-24.0, 6.0);
+/// Where the car of each stands that are on it, and how near to each other two may be, in metres.
+const CAR_M: (f64, f64) = (30.0, 30.0);
+const CARS_APART_M: f64 = 3.0;
 /// Where Cy stands and looks on.
 const LOOKS_ON_M: (f64, f64) = (-4.0, 12.0);
 const TALKS_WITHIN_M: f64 = 1.8;
@@ -36,6 +40,7 @@ const PAID_CENTS: i64 = 2_000;
 const TOGETHER_WITHIN_S: f64 = 20.0;
 
 const BAG: &str = "scenario bag\ntitle The blue bag\n\
+    place car {D} 90\n\
     cast vera {A} 180 | Vera Fennimore\n\
     thing bag {B} | the blue bag\n\
     step talk vera | Talk to Vera.\n\
@@ -119,7 +124,7 @@ fn with_secrets(table: &mut Table, from: u128) {
 pub fn check_missions_side_by_side(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<MissionsSideBySideReport, String> {
-    let mission = on_the_coast(BAG, &[VERA_M, BAG_M, TREE_M])?;
+    let mission = on_the_coast(BAG, &[VERA_M, BAG_M, TREE_M, CAR_M])?;
     let (paid_cents, at_once, first) = two_at_once(&mission, physics())?;
     let second = over_a_restart(&mission, &physics)?;
     let third = over_to_the_next_server(&mission, &physics)?;
@@ -153,6 +158,16 @@ fn two_at_once(
     expect(at_once == 2, || {
         format!("{at_once} are on the mission that two have taken on")
     })?;
+    two.run(1.0);
+    let cars: Vec<Geodetic> = (watch(&two.table).runs.iter())
+        .flat_map(|run| run.vehicles.clone())
+        .collect();
+    let are_apart =
+        |one: &Geodetic, other: &Geodetic| one.to_ecef().distance(other.to_ecef()) >= CARS_APART_M;
+    expect(
+        matches!(cars.as_slice(), [one, other] if are_apart(one, other)),
+        || format!("the cars of the two stand at {cars:?}"),
+    )?;
     finds_the_bag(&mut two, ADA)?;
     two.run(1.0);
     expect(

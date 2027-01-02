@@ -39,12 +39,16 @@ const BOAT_NEEDS_M: f64 = 0.8;
 /// How far from its place a vehicle may be found and still be left there
 /// as the scenario begins again, in metres.
 const IN_PLACE_M: f64 = 1.0;
-/// How much room a player's own vehicle needs to any other, in metres, and how many places
-/// beside its own are tried for it, in each of so many rows that lie so far apart, in metres.
-const VEHICLE_ROOM_M: f64 = 3.5;
-const VEHICLE_PLACES: u32 = 9;
-const VEHICLE_ROWS: u32 = 3;
-const VEHICLE_ROW_M: f64 = 8.0;
+/// How many places side by side are tried for a player's own vehicle, and how many one behind the
+/// other.
+const VEHICLES_ABREAST: u32 = 9;
+const VEHICLES_BEHIND: u32 = 5;
+/// How high over the ground a place for a vehicle is looked at for something that stands there,
+/// in metres.
+const LOOKED_AT_M: f64 = 0.7;
+/// How near to those of others, in metres, a player's own vehicle has a marker to tell it from
+/// them.
+const AMONG_WITHIN_M: f64 = 60.0;
 /// How much higher or lower than its own place one beside it may be, in metres.
 const VEHICLE_LEVEL_M: f64 = 1.5;
 
@@ -180,6 +184,14 @@ impl Stage {
         })
     }
 
+    /// The vehicles that were put out for a player, each in the place it was to have and as what
+    /// it is now.
+    fn own(&self, owner: PeerId) -> impl Iterator<Item = (Geodetic, Option<Made>)> + '_ {
+        let own = self.props.iter();
+        let own = own.filter(move |placed| placed.owner == Some(owner) && !placed.going);
+        own.map(|placed| (place_of(&placed.prop), placed.made))
+    }
+
     /// Has a vehicle that is gone be put out once more.
     pub(super) fn put_out_anew(&mut self, id: NetId) {
         for placed in &mut self.props {
@@ -210,6 +222,24 @@ impl Stage {
 
 /// How long a player is told that there is no room for their vehicle, in seconds.
 const TOLD_FOR_S: f64 = 8.0;
+
+/// How much room a vehicle needs to any other, in metres: beside it, and ahead of it.
+fn room_m(kind: PropKind) -> (f64, f64) {
+    match kind {
+        PropKind::Motorcycle | PropKind::DirtBike | PropKind::Bicycle => (1.8, 3.5),
+        PropKind::Car
+        | PropKind::Boat
+        | PropKind::Dinghy
+        | PropKind::JetSki
+        | PropKind::Paddleboard
+        | PropKind::Windsurfer
+        | PropKind::Kayak => (3.5, 8.0),
+        // A rotor, or wings.
+        PropKind::Helicopter => (14.0, 16.0),
+        PropKind::HeavyHelicopter => (22.0, 24.0),
+        PropKind::Aeroplane | PropKind::Seaplane | PropKind::Jet => (16.0, 20.0),
+    }
+}
 
 /// Whether a vehicle is put out on the water, and on no deck.
 fn floats(kind: PropKind) -> bool {
@@ -321,9 +351,16 @@ impl PlayServer {
     }
 
     /// Where a player's own vehicle can stand: in its place, where the ground is at `ground_m`, or
-    /// beside it where another vehicle is there already, such as the same one of another group
-    /// on the same mission.
-    fn clear_of_vehicles(&self, prop: Prop, ground_m: f64, sea_m: f64) -> Prop {
+    /// near it where another vehicle is there already, such as the same one of another group on
+    /// the same mission. Cars stand one behind the other, as they do along a street, and all
+    /// else side by side.
+    fn clear_of_vehicles(
+        &self,
+        prop: Prop,
+        ground_m: f64,
+        sea_m: f64,
+        physics: &dyn PhysicsPort,
+    ) -> Prop {
         let frame = LocalFrame::at(place_of(&prop));
         let near = |place: Geodetic| {
             let at = frame.to_local(place.to_ecef());
@@ -336,26 +373,32 @@ impl PlayServer {
             .collect();
         let ahead = ow_character::heading_vector(prop.heading_deg.to_radians());
         let right = DVec3::new(-ahead.z, 0.0, ahead.x);
-        // Out to either side, then the same a row behind and a row ahead.
-        let places = (0..VEHICLE_ROWS).flat_map(|row| (0..VEHICLE_PLACES).map(move |at| (row, at)));
-        let out_m = |number: u32, each_m: f64| {
-            let out_m = f64::from(number.div_ceil(2)) * each_m;
-            if number.is_multiple_of(2) {
+        let (wide_m, long_m) = room_m(prop.kind);
+        let in_rows = (0..VEHICLES_BEHIND)
+            .flat_map(|behind| (0..VEHICLES_ABREAST).map(move |abreast| (behind, abreast)));
+        let mut places: Vec<(u32, u32)> = in_rows.collect();
+        if prop.kind == PropKind::Car {
+            places.sort_by_key(|(behind, abreast)| (*abreast, *behind));
+        }
+        let at = |shift: DVec3| Geodetic::from_ecef(frame.to_world(shift));
+        let shifts = places.into_iter().map(|(behind, abreast)| {
+            // Out to either side in turn.
+            let out_m = f64::from(abreast.div_ceil(2)) * wide_m;
+            let out_m = if abreast.is_multiple_of(2) {
                 -out_m
             } else {
                 out_m
-            }
-        };
-        let mut beside = places
-            .map(|(row, at)| right * out_m(at, VEHICLE_ROOM_M) - ahead * out_m(row, VEHICLE_ROW_M));
-        let at = |shift: DVec3| Geodetic::from_ecef(frame.to_world(shift));
+            };
+            right * out_m - ahead * (f64::from(behind) * long_m)
+        });
         let is_clear = |shift: &DVec3| {
-            let has_room = others
-                .iter()
-                .all(|other| other.distance(*shift) >= VEHICLE_ROOM_M * 0.9);
-            has_room && (*shift == DVec3::ZERO || self.suits(&prop, at(*shift), ground_m, sea_m))
+            let mut others = others.iter();
+            others.all(|other| other.distance(*shift) >= wide_m * 0.9)
+                && (*shift == DVec3::ZERO
+                    || self.suits(&prop, at(*shift), ground_m, sea_m)
+                        && self.is_empty(&prop, at(*shift), physics))
         };
-        match beside.find(is_clear) {
+        match shifts.into_iter().find(is_clear) {
             Some(shift) if shift != DVec3::ZERO => {
                 let place = at(shift);
                 Prop {
@@ -369,20 +412,49 @@ impl PlayServer {
     }
 
     /// Whether a vehicle whose own place has the ground at `ground_m` can as well stand at
-    /// another: what floats where it is deep enough, and the rest about as high up.
+    /// another: what floats where it is deep enough, and the rest about as high up and outside
+    /// of houses.
     fn suits(&self, prop: &Prop, at: Geodetic, ground_m: f64, sea_m: f64) -> bool {
+        let is_afloat = floats(prop.kind);
+        if !is_afloat && !self.is_clear_of_buildings(at, room_m(prop.kind).0 * 0.5) {
+            return false;
+        }
         // What stands on a deck finds out there.
-        if prop.deck_m.is_some() && !floats(prop.kind) {
+        if prop.deck_m.is_some() && !is_afloat {
             return true;
         }
         let there_m = (self.ground).surface_m(at.latitude_rad, at.longitude_rad, f64::MAX / 4.0);
         there_m.is_some_and(|there_m| {
-            if floats(prop.kind) {
+            if is_afloat {
                 sea_m - there_m >= BOAT_NEEDS_M
             } else {
                 (there_m - ground_m).abs() <= VEHICLE_LEVEL_M
             }
         })
+    }
+
+    /// Whether nothing solid is where a vehicle is to stand, such as a tree or a parked car.
+    fn is_empty(&self, prop: &Prop, at: Geodetic, physics: &dyn PhysicsPort) -> bool {
+        let ground_m = (self.ground).surface_m(at.latitude_rad, at.longitude_rad, f64::MAX / 4.0);
+        let (Some(ground_m), false) = (ground_m, prop.deck_m.is_some() || floats(prop.kind)) else {
+            return true;
+        };
+        let middle = Geodetic::new(at.latitude_rad, at.longitude_rad, ground_m + LOOKED_AT_M);
+        let frame = LocalFrame::at(middle);
+        let ahead = ow_character::heading_vector(prop.heading_deg.to_radians());
+        let right = DVec3::new(-ahead.z, 0.0, ahead.x);
+        let (wide_m, long_m) = room_m(prop.kind);
+        let (half_wide, half_long) = (right * (wide_m * 0.3), ahead * (long_m * 0.3));
+        // Lines along it and across it.
+        let is_met = |along: DVec3, side: DVec3| {
+            (-2..=2).any(|line| {
+                let from = frame.to_world(side * (f64::from(line) * 0.5) - along);
+                let to = frame.to_world(side * (f64::from(line) * 0.5) + along);
+                let way = (to - from).as_vec3();
+                (physics.raycast(from, way, along.length() * 2.0, None)).is_some()
+            })
+        };
+        !is_met(half_long, half_wide) && !is_met(half_wide, half_long)
     }
 
     /// Is done with the vehicles that were put out for a player: each goes as soon as nobody
@@ -452,7 +524,7 @@ impl PlayServer {
                 continue;
             };
             let prop = if owner.is_some() {
-                self.clear_of_vehicles(prop, ground_m, sea_m)
+                self.clear_of_vehicles(prop, ground_m, sea_m, context.ports.physics.as_ref())
             } else {
                 prop
             };
@@ -600,9 +672,9 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         for (peer, player) in &self.players {
             let work = self.work_told(*peer, player, seconds);
-            if let Some((latitude, longitude)) =
-                player.marked(self.on_mission(player), work.as_ref(), &self.missions)
-            {
+            let marked = player.marked(self.on_mission(player), work.as_ref(), &self.missions);
+            let marked = marked.or_else(|| self.own_among_others(*peer, player));
+            if let Some((latitude, longitude)) = marked {
                 let at = (latitude, longitude);
                 match wanted.iter_mut().find(|(it, ..)| *it == at) {
                     Some((.., of)) => of.push(*peer),
@@ -659,6 +731,45 @@ impl PlayServer {
                 }
             }
         }
+    }
+
+    /// Where the vehicles are that were put out for a player, in the order of the scenario.
+    pub(super) fn own_vehicles(&self, owner: PeerId) -> Vec<Geodetic> {
+        let own = self.stage.own(owner);
+        own.map(|(place, made)| {
+            let now = match made {
+                Some(Made::Car(id)) => {
+                    let mut cars = self.cars.iter();
+                    cars.find(|unit| unit.net_id == id).map(|unit| unit.place)
+                }
+                Some(Made::Craft(id)) => {
+                    let mut crafts = self.crafts.iter();
+                    crafts.find(|unit| unit.net_id == id).map(|unit| unit.place)
+                }
+                None => None,
+            };
+            now.unwrap_or(place)
+        })
+        .collect()
+    }
+
+    /// Which vehicle is theirs, for a player who is to get into one that stands among those of
+    /// other groups on the same mission: a latitude and a longitude in degrees.
+    fn own_among_others(&self, peer: PeerId, player: &Player) -> Option<(f64, f64)> {
+        let owner = self.is_to_get_in(peer, player)?;
+        let others = self.stage.props.iter();
+        let others: Vec<DVec3> = (others)
+            .filter(|placed| placed.owner.is_some_and(|it| it != owner))
+            .map(|placed| place_of(&placed.prop).to_ecef())
+            .collect();
+        let here = player.place.to_ecef();
+        let own = self.own_vehicles(owner).into_iter().min_by(|a, b| {
+            let away = |at: &Geodetic| at.to_ecef().distance(here);
+            away(a).total_cmp(&away(b))
+        })?;
+        let at = own.to_ecef();
+        let is_among = others.iter().any(|it| it.distance(at) < AMONG_WITHIN_M);
+        is_among.then(|| (own.latitude_deg(), own.longitude_deg()))
     }
 
     /// The markers that not everybody is shown, and who is not: whoever is asked to go there

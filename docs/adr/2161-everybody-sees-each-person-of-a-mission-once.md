@@ -27,7 +27,9 @@ places.
 - **What there is one of is there for everybody.** A group's Vera who walks through the town with no
   double near is seen by all, and can be got in the way of, as before.
 - **Vehicles are always there for everybody**, as they move, collide and carry people. Each run has its
-  own, put down beside what stands there. Nobody but the group and its friends can take it.
+  own. Where one stands already, the next car stands behind it, and a boat or a helicopter beside it, as
+  far off as its kind needs, where no house, tree or other car is. Nobody but the group and its friends
+  can take it, and a marker shows them which is theirs while others are near.
 - **Somebody who offers a mission is put out only if somebody near would see them**, and the people of a
   run only near those who are on it.
 - **The marker of where to go** is shown to those who are asked to go there and to their friends. Before,
