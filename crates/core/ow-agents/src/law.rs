@@ -390,6 +390,27 @@ impl Attention {
         }
     }
 
+    /// An officer who was after the player has heard them out and lets it stay at a warning: what
+    /// they did is not forgotten before that has faded. Returns the worst of it.
+    pub fn is_let_off(&mut self, rules: &LawRules) -> Option<Offence> {
+        let worst = self.worst();
+        *self = Self {
+            heat: rules.warn_at.clamp(0.0, rules.sought_at.max(0.0)),
+            did: self.did,
+            ..Self::default()
+        };
+        worst
+    }
+
+    /// The player has come to an officer by themselves. Returns what it costs them, in cents, of
+    /// which `share` is asked, from 0 to 1, and the worst of what they did.
+    pub fn gives_up(&mut self, share: f64, rules: &LawRules) -> (i64, Option<Offence>) {
+        let penalty = self.penalty_cents(rules) as f64 * share.clamp(0.0, 1.0);
+        let worst = self.worst();
+        *self = Self::default();
+        (penalty.round() as i64, worst)
+    }
+
     /// What being stopped now costs, in cents.
     pub fn penalty_cents(&self, rules: &LawRules) -> i64 {
         let each = Offence::ALL.iter().zip(self.did);
@@ -483,6 +504,23 @@ mod tests {
             is_seen: false,
             is_there,
         })
+    }
+
+    #[test]
+    fn whoever_talks_to_an_officer_is_warned_or_pays_less() {
+        let rules = LawRules::default();
+        let mut attention = Attention::default();
+        for _ in 0..4 {
+            attention.commit(Offence::Push, 1.0, &rules);
+        }
+        assert!(matches!(attention.standing(&rules), Standing::Sought(_)));
+        let mut other = attention;
+        let full_cents = attention.penalty_cents(&rules);
+        assert_eq!(attention.is_let_off(&rules), Some(Offence::Push));
+        assert_eq!(attention.standing(&rules), Standing::Warned);
+        let (cents, worst) = other.gives_up(0.5, &rules);
+        assert_eq!((cents * 2, worst), (full_cents, Some(Offence::Push)));
+        assert_eq!(other.standing(&rules), Standing::Unnoticed);
     }
 
     #[test]

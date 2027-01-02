@@ -111,7 +111,7 @@ const CHILDREN: [usize; 4] = [11, 14, 18, 21];
 const CHILD_SHARE: f32 = 0.7;
 
 /// Up one side of a street, round, and down the other.
-struct Loop {
+pub(in crate::play::server) struct Loop {
     frame: LocalFrame,
     /// The middle of the street in metres east and north, with how far along it each point is.
     line: Vec<((f64, f64), f64)>,
@@ -119,7 +119,7 @@ struct Loop {
 }
 
 impl Loop {
-    fn new(route: &Route) -> Option<Self> {
+    pub(in crate::play::server) fn new(route: &Route) -> Option<Self> {
         let frame = LocalFrame::at(*route.middle.first()?);
         let mut line: Vec<((f64, f64), f64)> = Vec::new();
         for at in &route.middle {
@@ -139,16 +139,35 @@ impl Loop {
     }
 
     /// How long the street is, and how long it is all the way round, in metres.
-    fn long_m(&self) -> f64 {
+    pub(in crate::play::server) fn long_m(&self) -> f64 {
         self.line.last().map_or(0.0, |(_, along_m)| *along_m)
     }
 
-    fn round_m(&self) -> f64 {
+    pub(in crate::play::server) fn round_m(&self) -> f64 {
         2.0 * (self.long_m() + PI * self.lane_m)
     }
 
+    /// How far a place is from the middle of the street, and how far along it, in metres.
+    pub(in crate::play::server) fn nearest(&self, at: Geodetic) -> (f64, f64) {
+        let local = self.frame.to_local(at.to_ecef());
+        let at = (local.x, -local.z);
+        let from_piece = |pair: &[((f64, f64), f64)]| {
+            let ((from, from_m), (to, to_m)) = (pair[0], pair[1]);
+            let way = (to.0 - from.0, to.1 - from.1);
+            let long = (way.0 * way.0 + way.1 * way.1).max(1e-9);
+            let share = ((at.0 - from.0) * way.0 + (at.1 - from.1) * way.1) / long;
+            let share = share.clamp(0.0, 1.0);
+            let off = (at.0 - from.0 - way.0 * share, at.1 - from.1 - way.1 * share);
+            (hypot(off.0, off.1), from_m + (to_m - from_m) * share)
+        };
+        let pieces = self.line.windows(2).map(from_piece);
+        pieces.fold((f64::INFINITY, 0.0), |best, one| {
+            if one.0 < best.0 { one } else { best }
+        })
+    }
+
     /// The middle of the street so far along it, and the way it goes there, in radians.
-    fn middle(&self, along_m: f64) -> ((f64, f64), f64) {
+    pub(in crate::play::server) fn middle(&self, along_m: f64) -> ((f64, f64), f64) {
         let next = self.line.partition_point(|(_, at_m)| *at_m <= along_m);
         let next = next.clamp(1, self.line.len() - 1);
         let ((from, from_m), (to, to_m)) = (self.line[next - 1], self.line[next]);
@@ -162,7 +181,7 @@ impl Loop {
 
     /// The place so far round, and so far to the right of whoever goes there, in metres, with
     /// the way they go, in radians.
-    fn place(&self, round_m: f64, aside_m: f64) -> ((f64, f64), f64) {
+    pub(in crate::play::server) fn place(&self, round_m: f64, aside_m: f64) -> ((f64, f64), f64) {
         let round_m = round_m.rem_euclid(self.round_m());
         let (long_m, turn_m) = (self.long_m(), PI * self.lane_m);
         let beside = |at: (f64, f64), way_rad: f64, right_m: f64| {
@@ -190,7 +209,7 @@ impl Loop {
         }
     }
 
-    fn world(&self, at: (f64, f64)) -> Geodetic {
+    pub(in crate::play::server) fn world(&self, at: (f64, f64)) -> Geodetic {
         Geodetic::from_ecef(self.frame.to_world(DVec3::new(at.0, 0.0, -at.1)))
     }
 }
