@@ -153,13 +153,19 @@ impl PlayServer {
         self.seat_away_m(player).is_some()
     }
 
-    /// How far off the free seat is that a player stands right at, in metres, if there is one.
+    /// How far off the free seat is that a player stands right at, in metres, if there is one:
+    /// by the seat itself, or where one stands to sit down on it, which a table or a wall may
+    /// push farther off.
     pub(super) fn seat_away_m(&self, player: &Player) -> Option<f64> {
         const RIGHT_AT_M: f64 = 0.8;
+        const WHERE_ONE_STANDS_M: f64 = 0.35;
         let (bench, end) = self.bench_near(player)?;
-        let seat = seat_at(&bench, end).place.to_ecef();
-        let away_m = seat.distance(player.place.to_ecef());
-        (away_m <= RIGHT_AT_M).then_some(away_m)
+        let seat = seat_at(&bench, end);
+        let here = player.place.to_ecef();
+        let away_m = seat.place.to_ecef().distance(here);
+        let is_beside = matches!(bench.way, BenchWay::Chair { .. })
+            && seat.before.to_ecef().distance(here) <= WHERE_ONE_STANDS_M;
+        (away_m <= RIGHT_AT_M || is_beside).then_some(away_m)
     }
 
     /// The bench a player may sit down on, and which end of it is free.
