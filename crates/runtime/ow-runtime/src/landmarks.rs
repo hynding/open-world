@@ -363,6 +363,7 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
         }));
         tile.barriers.push(ow_built::Barrier {
             kind: ow_built::BarrierKind::Fence,

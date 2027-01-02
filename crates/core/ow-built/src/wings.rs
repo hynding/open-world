@@ -443,6 +443,7 @@ pub fn standing_parts(building: &Building, lost_walls: u64) -> Vec<Building> {
         parts.push(Building {
             footprint: footprint.collect(),
             ground_m: Vec::new(),
+            courts: Vec::new(),
             ..building.clone()
         });
     }

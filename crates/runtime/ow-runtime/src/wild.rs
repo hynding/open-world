@@ -649,6 +649,7 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
         };
         let house = block(vec![
             point(0.0, 0.0),

@@ -482,6 +482,7 @@ mod tests {
                 purpose: crate::Purpose::House,
                 style: crate::Style::Plain,
                 ground_m: Vec::new(),
+                courts: Vec::new(),
             });
         }
         tile

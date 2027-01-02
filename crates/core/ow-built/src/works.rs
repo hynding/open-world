@@ -231,6 +231,7 @@ fn choose(tile: &BuiltTile, index: usize, one_in: u64) -> Option<Chosen> {
     let building = tile.buildings.get(index)?;
     let size = building.footprint.len();
     if building.roof != Roof::Flat
+        || !building.courts.is_empty()
         || !(HEIGHT_M.0..=HEIGHT_M.1).contains(&building.height_m)
         || !(4..=CORNERS_AT_MOST).contains(&size)
     {
@@ -607,6 +608,7 @@ fn beam(
         purpose: crate::Purpose::Other,
         style: crate::Style::Plain,
         ground_m: Vec::new(),
+        courts: Vec::new(),
     }
 }
 
@@ -743,6 +745,7 @@ mod tests {
             purpose: crate::Purpose::Other,
             style: crate::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
         });
         let on = |east: f64| RoadPoint {
             point: at(east, -14.0),

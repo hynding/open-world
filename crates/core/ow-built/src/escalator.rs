@@ -320,6 +320,7 @@ mod tests {
             purpose: crate::Purpose::Other,
             style: crate::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
         };
         let mut buildings = vec![slab(0.0, 40.0, 4.0, 6.0)];
         for step in 0..steps {

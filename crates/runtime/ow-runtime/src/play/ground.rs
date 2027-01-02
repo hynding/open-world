@@ -21,7 +21,7 @@ use ow_built::{
     StreetLight, StreetRoom, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid,
     door_steps, drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks,
     house_doors, is_fallen, kerb_bins_in, lay_supplies, lifts, manholes, potholes, reach_of,
-    settle, shop_windows, solid_as, standing_cranes, street_lights_in,
+    settle, shop_windows, solid_as, standing_cranes, step_height_m, street_lights_in,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -1621,6 +1621,9 @@ impl GroundTiles {
                 looked.push(tile.id);
                 if let Some(deck_m) = deck_height_m(tile, at, below_m) {
                     highest_m = highest_m.max(deck_m);
+                }
+                if let Some(step_m) = step_height_m(tile, at, below_m) {
+                    highest_m = highest_m.max(step_m);
                 }
             }
         }

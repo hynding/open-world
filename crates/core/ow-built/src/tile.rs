@@ -1,6 +1,7 @@
 //! The built tile and its file format.
 
 use crate::changes::Changed;
+use crate::court::Court;
 use crate::fittings::FittingKind;
 use crate::letting::Letting;
 use crate::outdoors::{FIRST_CODE, OutdoorKind};
@@ -11,7 +12,9 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 26;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 46;
+/// The bit of a building's style, as written, that says that its courts follow.
+const WITH_COURTS: u8 = 128;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -30,7 +33,7 @@ pub const BUILT_TILE_FORMAT_VERSION: u32 = 26;
 /// before 21 nothing that stands in yards, in parks and on building sites, and versions before 23
 /// nothing of what stands on beaches and quays, nor more than a few statues and no carts, and versions before 24
 /// no more kinds of things than one byte can number, and versions before 26 no fruit trees but
-/// those of oranges.
+/// those of oranges, and versions before 46 no courts of buildings nor steps.
 const OLDEST_READABLE_VERSION: u32 = 1;
 /// The steps in which the height of the ground at a corner is kept, in metres.
 const GROUND_STEP_M: f32 = 0.1;
@@ -144,6 +147,9 @@ pub struct Building {
     /// How high the ground is at each corner of the outline, in metres above the base. Empty
     /// where it is under all windows, or not known.
     pub ground_m: Vec<f32>,
+    /// The courts it stands round, whose outline is then counter-clockwise. Courts that do not
+    /// fit its walls are left out of a file.
+    pub courts: Vec<Court>,
 }
 
 impl Building {
@@ -233,6 +239,9 @@ pub struct Road {
     /// The roundabout it is part of, if it is. Its cars go round the middle against the clock,
     /// so that it is on their left, and the centre line runs as they do.
     pub round: Option<Round>,
+    /// Whether it is a flight of steps, which people on foot alone use. Its surface is the
+    /// plane through the edges of its treads.
+    pub steps: bool,
 }
 
 /// A roundabout: the ring that cars go round on.
@@ -256,6 +265,8 @@ const PASSENGERS: u8 = 8;
 /// that the roundabout it is part of does.
 const CROWNS: u8 = 16;
 const ROUND: u8 = 32;
+/// The bit that says of a way that it goes up in steps.
+const STEPS: u8 = 64;
 /// The steps in which a crown is kept, and the most there is, as metres down for each metre
 /// across.
 const CROWN_STEP: f32 = 0.001;
@@ -623,6 +634,8 @@ pub enum BuiltTileError {
     BadSlope,
     /// A style that nobody knows, or one of a building the tile does not have.
     BadStyle,
+    /// A court of a building the tile does not have, or one that does not fit its walls.
+    BadCourt,
 }
 
 impl fmt::Display for BuiltTileError {
@@ -636,6 +649,7 @@ impl fmt::Display for BuiltTileError {
             Self::BadPurpose => write!(f, "built tile says what a building is for that it has not"),
             Self::BadSlope => write!(f, "built tile says how a building stands that it has not"),
             Self::BadStyle => write!(f, "built tile gives a building a style that is none"),
+            Self::BadCourt => write!(f, "built tile has a court that no building stands round"),
             Self::BadPlace => write!(f, "built tile has a place with no wall to put its door in"),
         }
     }
@@ -1208,6 +1222,7 @@ impl BuiltTile {
                     || road.trains != Trains::None
                     || !road.crowns.is_empty()
                     || road.round.is_some()
+                    || road.steps
             })
             .collect();
         w.varint(further.len() as u64);
@@ -1225,7 +1240,8 @@ impl BuiltTile {
                 | flag(leans, LEANS)
                 | trains
                 | flag(crowns, CROWNS)
-                | flag(road.round.is_some(), ROUND));
+                | flag(road.round.is_some(), ROUND)
+                | flag(road.steps, STEPS));
             w.varint(road.bridges.len() as u64);
             for (first, last) in &road.bridges {
                 w.varint(u64::from(*first));
@@ -1329,20 +1345,31 @@ impl BuiltTile {
             }
             next = index + 1;
         }
-        // And which are in a style, as what they are for is written.
-        let styled: Vec<(usize, Style)> = self
+        // And which are in a style or stand round courts, as what they are for is written.
+        let has_courts =
+            |building: &Building| !building.courts.is_empty() && building.has_sound_courts();
+        let styled: Vec<(usize, &Building)> = self
             .buildings
             .iter()
             .enumerate()
-            .filter(|(_, building)| building.style != Style::Plain)
-            .map(|(index, building)| (index, building.style))
+            .filter(|(_, building)| building.style != Style::Plain || has_courts(building))
             .collect();
         w.varint(styled.len() as u64);
         let mut next = 0;
-        for (index, style) in styled {
+        for (index, building) in styled {
             w.varint((index - next) as u64);
-            w.u8(style.code());
             next = index + 1;
+            if !has_courts(building) {
+                w.u8(building.style.code());
+                continue;
+            }
+            w.u8(building.style.code() | WITH_COURTS);
+            w.varint(building.courts.len() as u64);
+            for court in &building.courts {
+                w.varint(u64::from(court.into));
+                w.varint(u64::from(court.out));
+                write_height(&mut w, court.way_m);
+            }
         }
         w.into_bytes()
     }
@@ -1398,6 +1425,7 @@ impl BuiltTile {
                 purpose: Purpose::Other,
                 style: Style::Plain,
                 ground_m: Vec::new(),
+                courts: Vec::new(),
             });
         }
 
@@ -1473,6 +1501,7 @@ impl BuiltTile {
                 let road = roads.get_mut(index).ok_or(BuiltTileError::BadRoad)?;
                 let says = r.u8()?;
                 road.one_way = says & 1 != 0;
+                road.steps = says & STEPS != 0;
                 road.trains = match (says & TRAINS != 0, says & PASSENGERS != 0) {
                     (false, _) => Trains::None,
                     (true, false) => Trains::Freight,
@@ -1616,8 +1645,32 @@ impl BuiltTile {
             let mut rest = buildings.iter_mut();
             for _ in 0..r.count(2)? {
                 let between = usize::try_from(r.varint()?).unwrap_or(usize::MAX);
-                let style = Style::from_code(r.u8()?).ok_or(BuiltTileError::BadStyle)?;
-                rest.nth(between).ok_or(BuiltTileError::BadStyle)?.style = style;
+                let code = r.u8()?;
+                let has_courts = version >= 46 && code & WITH_COURTS != 0;
+                let code = if has_courts {
+                    code & !WITH_COURTS
+                } else {
+                    code
+                };
+                let style = Style::from_code(code).ok_or(BuiltTileError::BadStyle)?;
+                let building = rest.nth(between).ok_or(BuiltTileError::BadStyle)?;
+                building.style = style;
+                if !has_courts {
+                    continue;
+                }
+                // At least 3 bytes each.
+                for _ in 0..r.count(3)? {
+                    let wall =
+                        |number: u64| u16::try_from(number).map_err(|_| BuiltTileError::BadCourt);
+                    building.courts.push(Court {
+                        into: wall(r.varint()?)?,
+                        out: wall(r.varint()?)?,
+                        way_m: read_height(&mut r)?,
+                    });
+                }
+                if !building.has_sound_courts() {
+                    return Err(BuiltTileError::BadCourt);
+                }
             }
         }
         Ok(Self {
@@ -1665,6 +1718,7 @@ pub(crate) mod tests {
                 purpose: Purpose::Other,
                 style: Style::Plain,
                 ground_m: Vec::new(),
+                courts: Vec::new(),
             }],
             roads: vec![Road {
                 points: vec![

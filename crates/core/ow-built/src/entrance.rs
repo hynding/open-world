@@ -445,20 +445,22 @@ pub(crate) struct Wall {
 /// nearest street, or on the nearest alley.
 fn wall_on(
     streets: &Streets,
-    first: GeoPoint,
+    building: &Building,
     corners: &[Plan],
     shortest_m: f64,
     alleys: bool,
 ) -> Option<Wall> {
+    let first = building.footprint.first().copied()?;
     let offset = streets.plan(first);
     let around = streets.around(offset, corners, alleys);
     let walls: Vec<Wall> = corners
         .iter()
         .zip(corners.iter().cycle().skip(1))
-        .filter_map(|(from, to)| {
+        .enumerate()
+        .filter_map(|(wall, (from, to))| {
             let way = (to.0 - from.0, to.1 - from.1);
             let length_m = hypot(way.0, way.1);
-            if length_m < shortest_m {
+            if length_m < shortest_m || !building.looks_out(wall) {
                 return None;
             }
             let along = (way.0 / length_m, way.1 / length_m);
@@ -572,9 +574,9 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
     let look = building.style.look();
     let door_m = if house { DOOR_M } else { DOUBLE_DOOR_M };
     let shortest_m = door_m.0 + DOOR_WALL_M - DOOR_M.0;
-    let front = wall_on(streets, first, corners, shortest_m, false);
+    let front = wall_on(streets, building, corners, shortest_m, false);
     let alley = house
-        .then(|| wall_on(streets, first, corners, GARAGE_WALL_M, true))
+        .then(|| wall_on(streets, building, corners, GARAGE_WALL_M, true))
         .flatten()
         // A wall may look on a street and on an alley. The front door goes there, and the garage
         // beside it if there is room, not over it.

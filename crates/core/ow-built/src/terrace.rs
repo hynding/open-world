@@ -408,6 +408,7 @@ mod tests {
             purpose: Purpose::Other,
             style: crate::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
         }];
         tile.places = vec![Place {
             building: 0,
