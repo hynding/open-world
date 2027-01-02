@@ -1835,6 +1835,52 @@ mod tests {
     }
 
     #[test]
+    fn a_pickup_carries_its_load_along_unless_it_was_met_close_by() {
+        let pickup = |dents: Dents| Appearance::Figure {
+            kind: StandIn::Car,
+            size: Vec3::new(1.84, 1.73, 5.04),
+            color: [0.5, 0.1, 0.1, 1.0],
+            ground_drop: 0.52,
+            dents,
+        };
+        let loaded = (1..)
+            .find(|id| car_loads::load_of(NetId(*id), &pickup(Dents::NONE)).is_some())
+            .unwrap();
+        let mut render = NullRender::new();
+        let mut show = |presenter: &mut Presenter, x: f64, eye: f64, dents: Dents| {
+            presenter.look_from(Some(DVec3::new(eye, 0.0, 0.0)), 0.1);
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![entity(loaded, x, pickup(dents))],
+            };
+            presenter.sync(&snapshot, &mut render).unwrap();
+            let places = render.instances().map(|(_, drawn)| drawn.transform);
+            let nearest = places.map(|at| at.translation.x).fold(f64::MIN, f64::max);
+            (render.stats().instances, nearest)
+        };
+        let mut presenter = Presenter::new();
+        let whole = Dents::NONE;
+        assert_eq!(show(&mut presenter, 0.0, 200.0, whole).0, 2);
+        let (many, nearest) = show(&mut presenter, -90.0, 200.0, whole);
+        assert_eq!(many, 2);
+        assert!(nearest < -89.0, "both went");
+        let crushed = Dents::of(0.9, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(show(&mut presenter, -90.0, 200.0, crushed).0, 1);
+
+        let mut render = NullRender::new();
+        let mut met = Presenter::new();
+        for eye in [10.0, 200.0] {
+            met.look_from(Some(DVec3::new(eye, 0.0, 0.0)), 0.1);
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![entity(loaded, 0.0, pickup(whole))],
+            };
+            met.sync(&snapshot, &mut render).unwrap();
+        }
+        assert_eq!(render.stats().instances, 1, "it stays as it was met");
+    }
+
+    #[test]
     fn nothing_shows_what_it_is_of_where_everything_is_drawn_plainly() {
         let mut render = NullRender::new();
         let mut materials = HashMap::new();

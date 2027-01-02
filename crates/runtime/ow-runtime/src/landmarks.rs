@@ -157,6 +157,9 @@ pub(crate) fn make_room(tile: &mut BuiltTile, cleared: &[Cleared]) {
 /// A landmark in place of a block larger than this, in square metres, is open to the sky within,
 /// as a stadium is.
 const OPEN_FROM_M2: f64 = 40_000.0;
+/// How far round its middle it reaches, as a share of the side of a square as large: it is
+/// longer than it is wide.
+const OPEN_REACH: f64 = 0.6;
 
 /// Where nothing wild grows, since a landmark stands there that is open above: the middle of
 /// each, and how far round it in metres. Within any other what grows is under its floors.
@@ -169,7 +172,7 @@ pub(crate) fn bare_within(landmarks: &[PlacedLandmark]) -> Vec<(Geodetic, f64)> 
         .iter()
         .map(|landmark| (landmark.foot, largest_m2(landmark)))
         .filter(|(_, block_m2)| *block_m2 > OPEN_FROM_M2)
-        .map(|(foot, block_m2)| (foot, block_m2.sqrt() * 0.5))
+        .map(|(foot, block_m2)| (foot, block_m2.sqrt() * OPEN_REACH))
         .collect()
 }
 
@@ -378,7 +381,7 @@ mod tests {
         };
         assert_eq!(
             bare_within(&[placed(900.0), placed(62_500.0)]),
-            [(foot, 125.0)]
+            [(foot, 150.0)]
         );
     }
 
