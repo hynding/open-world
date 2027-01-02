@@ -41,6 +41,10 @@ enum Page {
     Welcome,
     /// So many pages into what there is to do.
     Todo(usize),
+    /// So many pages into the other parts of the world.
+    Parts(usize),
+    /// So many pages into what there is to do in one of them, by its place in the list.
+    Part(usize, usize),
     /// What the player has done so far.
     Deeds,
     /// What they can still come to.
@@ -150,17 +154,27 @@ const PRACTISED: &str = "Leave the practice area, with all that is yours";
 pub(crate) const OUTINGS_FIRST: usize = 2;
 const OUTINGS_AFTER: usize = 8;
 
-/// Which outings are on a page, from and up to.
-fn outings_of(turned: usize) -> (usize, usize) {
-    let to = OUTINGS_FIRST + turned * OUTINGS_AFTER;
-    (
-        to.saturating_sub(if turned == 0 {
-            OUTINGS_FIRST
-        } else {
-            OUTINGS_AFTER
-        }),
-        to,
-    )
+/// Which outings are on a page, from and up to. Where there are other parts of the world to go
+/// to, their line takes the place of one on the second page.
+fn outings_of(turned: usize, has_parts: bool) -> (usize, usize) {
+    let less = usize::from(has_parts);
+    match turned {
+        0 => (0, OUTINGS_FIRST),
+        1 => (OUTINGS_FIRST, OUTINGS_FIRST + OUTINGS_AFTER - less),
+        _ => {
+            let to = OUTINGS_FIRST + turned * OUTINGS_AFTER - less;
+            (to - OUTINGS_AFTER, to)
+        }
+    }
+}
+
+/// Another part of the world, and what there is to do in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Elsewhere {
+    /// What it is called and how far off it is.
+    pub(crate) words: String,
+    /// What there is to do there: its number among all that is offered, and a line for it.
+    pub(crate) outings: Vec<(usize, String)>,
 }
 
 /// What there is to do in the world.
@@ -172,6 +186,8 @@ pub(crate) struct Todo {
     pub(crate) practice: Option<Stands>,
     /// What else there is near by, a line each.
     pub(crate) outings: Vec<String>,
+    /// What there is in other parts of the world, the nearest part first.
+    pub(crate) elsewhere: Vec<Elsewhere>,
 }
 
 /// What the way to everything in the game depends on, when it is opened.
@@ -383,7 +399,11 @@ impl Menu {
                         ways.push(press("What is on in town, on your phone", Key::N));
                     }
                 }
-                let (from, to) = outings_of(turned);
+                let has_parts = !at.todo.elsewhere.is_empty();
+                if has_parts && turned == 1 {
+                    ways.push(page("In other parts of the city", Page::Parts(0)));
+                }
+                let (from, to) = outings_of(turned, has_parts);
                 let outings = at.todo.outings.iter().enumerate();
                 ways.extend(
                     outings
@@ -391,8 +411,28 @@ impl Menu {
                         .skip(from)
                         .map(|(place, words)| (words.clone(), Way::Out(Pressed::Outing(place)))),
                 );
-                if at.todo.outings.len() > to {
+                if at.todo.outings.len() > to || (has_parts && turned == 0) {
                     ways.push(page("More things to do", Page::Todo(turned + 1)));
+                }
+            }
+            (Page::Parts(turned), _) => {
+                let parts = at.todo.elsewhere.iter().enumerate();
+                let shown = parts.skip(turned * OUTINGS_AFTER).take(OUTINGS_AFTER);
+                ways.extend(shown.map(|(part, it)| page(&it.words, Page::Part(part, 0))));
+                if at.todo.elsewhere.len() > (turned + 1) * OUTINGS_AFTER {
+                    ways.push(page("Farther parts", Page::Parts(turned + 1)));
+                }
+            }
+            (Page::Part(part, turned), _) => {
+                let there = at.todo.elsewhere.get(part);
+                let there = there.map_or(&[][..], |part| &part.outings);
+                let shown = there.iter().skip(turned * OUTINGS_AFTER);
+                ways.extend(
+                    (shown.take(OUTINGS_AFTER))
+                        .map(|(place, words)| out(words, Pressed::Outing(*place))),
+                );
+                if there.len() > (turned + 1) * OUTINGS_AFTER {
+                    ways.push(page("More things to do", Page::Part(part, turned + 1)));
                 }
             }
             (Page::Game, true) => ways.extend([
@@ -500,6 +540,10 @@ impl Menu {
             Page::Save(_) => Some(Page::Saves),
             Page::Saves if self.whereabouts.plays => Some(Page::More),
             Page::Todo(turned) if turned > 0 => Some(Page::Todo(turned - 1)),
+            Page::Parts(0) => Some(Page::Todo(1)),
+            Page::Parts(turned) => Some(Page::Parts(turned - 1)),
+            Page::Part(part, 0) => Some(Page::Parts(part / OUTINGS_AFTER)),
+            Page::Part(part, turned) => Some(Page::Part(part, turned - 1)),
             Page::Deeds => Some(Page::Todo(0)),
             Page::Milestones => Some(Page::Deeds),
             Page::Here(_) | Page::More | Page::Main | Page::Saves | Page::Todo(_) => {
@@ -580,6 +624,16 @@ impl Menu {
             ),
             Page::Todo(_) => (
                 "Things to do",
+                "Choose one to be shown the way",
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
+            Page::Parts(_) => (
+                "In other parts of the city",
+                "Choose where to go",
+                self.ways().into_iter().map(|(words, _)| words).collect(),
+            ),
+            Page::Part(..) => (
+                "Things to do there",
                 "Choose one to be shown the way",
                 self.ways().into_iter().map(|(words, _)| words).collect(),
             ),
@@ -1095,6 +1149,8 @@ impl Menu {
         match self.page {
             Page::Welcome
             | Page::Todo(_)
+            | Page::Parts(_)
+            | Page::Part(..)
             | Page::Game
             | Page::More
             | Page::Saves
@@ -1931,6 +1987,7 @@ mod tests {
                     steps,
                     practice: (steps == Stands::On).then_some(Stands::Off),
                     outings: (0..15).map(|n| format!("Outing {n}: 210 m")).collect(),
+                    elsewhere: Vec::new(),
                 },
                 ..whereabouts(true, DoorStands::Inside, false)
             })
@@ -1971,6 +2028,53 @@ mod tests {
         press(&mut Menu::new(), &mut settings, &[Key::Digit5]);
         assert!(settings.first_steps.is_on());
         assert_eq!(settings.deeds.on_foot_m, 6_000);
+    }
+
+    #[test]
+    fn what_there_is_to_do_in_other_parts_has_pages_of_its_own() {
+        let mut settings = Settings::default();
+        let part = |part: usize| Elsewhere {
+            words: format!("Part {part}: 9.0 km"),
+            outings: (0..10)
+                .map(|n| (100 + part * 10 + n, format!("Thing {n}")))
+                .collect(),
+        };
+        let at = Whereabouts {
+            todo: Todo {
+                outings: (0..15).map(|n| format!("Outing {n}: 210 m")).collect(),
+                elsewhere: (0..11).map(part).collect(),
+                ..Todo::default()
+            },
+            ..whereabouts(true, DoorStands::Inside, false)
+        };
+        let mut menu = Menu::new().at_game(at);
+        press(&mut menu, &mut settings, &[Key::Digit6, Key::Digit7]);
+        let lines = menu.lines(&settings);
+        assert_eq!(
+            (lines[2].as_str(), lines.len()),
+            ("1 In other parts of the city", 12)
+        );
+        assert_eq!(lines[3], "2 Outing 2: 210 m");
+        // None is left out between two pages, and the last is there.
+        press(&mut menu, &mut settings, &[Key::Digit9]);
+        assert_eq!(menu.lines(&settings)[2], "1 Outing 9: 210 m");
+        let last = press(&mut menu, &mut settings, &[Key::Digit6]);
+        assert_eq!(last, Pressed::Outing(14));
+        // The tenth part is on the second page of them, and so is its ninth thing.
+        press(
+            &mut menu,
+            &mut settings,
+            &[Key::Digit0, Key::Digit1, Key::Digit9],
+        );
+        assert_eq!(menu.lines(&settings)[3], "2 Part 9: 9.0 km");
+        press(&mut menu, &mut settings, &[Key::Digit2, Key::Digit9]);
+        let there = press(&mut menu, &mut settings, &[Key::Digit1]);
+        assert_eq!(there, Pressed::Outing(198));
+        // And back the same way.
+        press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[3], "2 Part 9: 9.0 km");
+        press(&mut menu, &mut settings, &[Key::Digit0, Key::Digit0]);
+        assert_eq!(menu.lines(&settings)[2], "1 In other parts of the city");
     }
 
     #[test]

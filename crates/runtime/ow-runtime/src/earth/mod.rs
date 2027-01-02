@@ -163,6 +163,6 @@ pub use terrain::{TerrainLayer, TerrainStats};
 pub use tiles::{LayerStats, TileInbox};
 pub use tour::{Tour, TourStop};
 pub use viewer::{EarthViewer, EarthViewerConfig};
-pub use welcome::{Newcomers, Outing};
+pub use welcome::{District, Newcomers, Outing};
 pub use wheels::WheelLayer;
 pub(crate) use wisps::wisps_picture;

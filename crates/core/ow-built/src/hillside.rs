@@ -27,6 +27,19 @@ pub struct Stilts {
     pub deck: Option<u16>,
 }
 
+/// A building whose ground is at least so far under every corner goes over something, in metres:
+/// a street, mostly.
+const GOES_OVER_M: f32 = 3.5;
+
+impl Stilts {
+    /// Whether the building stands over a street rather than on a slope: a passage from one
+    /// building to another, or the roof of a gate. It has posts at its corners alone, so that
+    /// there is room to drive through, and no door.
+    pub fn goes_over(&self) -> bool {
+        !self.under_m.is_empty() && self.under_m.iter().all(|under_m| *under_m >= GOES_OVER_M)
+    }
+}
+
 /// How much a slope falls from one corner of a house to another for it to be on stilts, in
 /// metres: at least, and at most.
 const FALLS_M: (f64, f64) = (2.0, 9.0);
@@ -357,7 +370,11 @@ pub(crate) fn add_stilts(mesh: &mut BuiltMesh, site: &Site, building: &Building,
         if side.long_m < 1.0 || side.under_m.0.max(side.under_m.1) < OPEN_FROM_M {
             continue;
         }
-        let spans = ((side.long_m - in_m * 2.0) / apart_m).ceil().max(1.0) as usize;
+        let spans = if stilts.goes_over() {
+            1
+        } else {
+            ((side.long_m - in_m * 2.0) / apart_m).ceil().max(1.0) as usize
+        };
         let along = |span: usize| in_m + (side.long_m - in_m * 2.0) * span as f64 / spans as f64;
         for span in 0..spans {
             let (start, end) = (along(span), along(span + 1));
@@ -368,7 +385,11 @@ pub(crate) fn add_stilts(mesh: &mut BuiltMesh, site: &Site, building: &Building,
             // The next wall has the post at the corner unless it is not open there.
             // And people walk in under it in the middle.
             let is_braced = span == 0 || (spans > 2 && span + 1 == spans);
-            if !is_braced || left_m.min(right_m) < BRACED_FROM_M || end - start < 1.2 {
+            if !is_braced
+                || stilts.goes_over()
+                || left_m.min(right_m) < BRACED_FROM_M
+                || end - start < 1.2
+            {
                 continue;
             }
             // Two braces across, from the foot of one post to the head of the other.
@@ -404,8 +425,10 @@ pub(crate) fn add_stilts(mesh: &mut BuiltMesh, site: &Site, building: &Building,
         );
     }
     // And posts in the middle of a wide house.
-    for (at, under_m) in posts_within(stored, &stilts.under_m) {
-        add_post(mesh, at, (1.0, 0.0), under_m);
+    if !stilts.goes_over() {
+        for (at, under_m) in posts_within(stored, &stilts.under_m) {
+            add_post(mesh, at, (1.0, 0.0), under_m);
+        }
     }
     let deck = stilts.deck.and_then(|wall| sides.get(usize::from(wall)));
     if let Some((side, (start, end))) = deck.and_then(|side| Some((side, side.deck()?))) {
@@ -836,6 +859,39 @@ mod tests {
         assert!(crosses((4.5, 8.5), (4.5, 9.5), 25.5));
         let drawn = buildings_mesh_as(&tile, &|_| 0);
         assert!(drawn.triangle_count() > 100);
+    }
+
+    #[test]
+    fn a_passage_over_a_street_has_posts_at_its_corners_alone() {
+        let mut tile = hillside(1);
+        let building = &mut tile.buildings[0];
+        building.base_m = 25.0;
+        building.ground_m = vec![0.0; 4];
+        building.stilts = Some(Stilts {
+            under_m: vec![5.0; 4],
+            deck: None,
+        });
+        assert!(building.stilts.as_ref().unwrap().goes_over());
+        let site = Site::at(building.footprint[0], 0.0);
+        for mesh in [
+            buildings_solid(&tile, &|_| 0),
+            buildings_mesh_as(&tile, &|_| 0),
+        ] {
+            let mut lowest_m = f64::MAX;
+            for position in &mesh.positions {
+                let [x, y, z] = position.map(f64::from);
+                let place = Geodetic::from_ecef(mesh.center + ow_math::DVec3::new(x, y, z));
+                let at = GeoPoint::new(
+                    place.longitude_rad.to_degrees(),
+                    place.latitude_rad.to_degrees(),
+                );
+                let (east, north, _) = site.local(at, 0.0);
+                lowest_m = lowest_m.min(place.height_m);
+                let off_m = east.min(12.0 - east).max(north.min(9.0 - north));
+                assert!(place.height_m > 24.0 || off_m < 1.0, "{east} {north}");
+            }
+            assert!(lowest_m < 21.0, "{lowest_m}");
+        }
     }
 
     #[test]
