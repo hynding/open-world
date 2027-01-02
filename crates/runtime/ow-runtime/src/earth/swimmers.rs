@@ -13,6 +13,7 @@ use crate::ClientPorts;
 use crate::body::{Fineness, Looks, Pose, STROKES_M, body_mesh};
 use crate::earth::built::BuiltLayer;
 use crate::earth::lawn::Covers;
+use crate::play::sound::SmallCall;
 use crate::play::{lies_open, rider_on};
 use crate::sea::{sea_map, swell_trains, waves};
 use crate::surfboard_mesh::push_surfboard;
@@ -25,6 +26,8 @@ use ow_port_render::{
     SeaDesc,
 };
 use ow_session::{Appearance, NetId, Snapshot, StandIn};
+use ow_sound::Recipe;
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -39,6 +42,9 @@ const FINE_WITHIN_M: f64 = 55.0;
 const SETTLED_WITHIN_M: f64 = 60.0;
 /// How many squares are looked over in a frame.
 const LOOKED_OVER: usize = 12;
+/// How many looks that nobody had before are made in a frame. A beach that comes into sight all at
+/// once would make a dozen bodies in one.
+const LOOKS_MADE: usize = 1;
 /// A square is looked over again once the sea stands so much higher or lower, in metres.
 const TIDE_M: f64 = 0.25;
 /// How deep the sea is where somebody stands in it, where somebody swims, and where surfers wait
@@ -83,6 +89,11 @@ const STEPS: u64 = 12;
 const FAR_STEPS: u64 = 3;
 /// A surfboard's width, thickness and length, in metres.
 const BOARD_M: Vec3 = Vec3::new(0.55, 0.07, 2.1);
+/// How far off people in the sea are heard, in metres, and how high over their feet.
+const HEARD_WITHIN_M: f64 = 90.0;
+const HEAD_UP_M: f64 = 1.5;
+/// How often whoever plays in the shallows shrieks, in seconds.
+const SHRIEKS_EVERY_S: f64 = 37.0;
 /// What swimmers wear, linear, and the wetsuit of surfers.
 const CLOTHS: [[f32; 4]; 4] = [
     [0.55, 0.06, 0.05, 1.0],
@@ -173,6 +184,8 @@ pub(crate) struct Swimmers {
     trains: Vec<SwellTrain>,
     /// When they were last shown, in seconds of the sea.
     shown_s: f64,
+    /// What was heard of them since it was last asked for.
+    calls: Vec<SmallCall>,
 }
 
 /// The place so many metres east and north of another.
@@ -517,6 +530,11 @@ impl Ridge {
 }
 
 impl Swimmers {
+    /// What was heard of them since this was last asked.
+    pub(crate) fn take_calls(&mut self) -> Vec<SmallCall> {
+        std::mem::take(&mut self.calls)
+    }
+
     /// How many are drawn, and how many of them are surfers.
     pub(crate) fn count(&self) -> (usize, usize) {
         let there = self
@@ -607,8 +625,13 @@ impl Swimmers {
             if !is_known {
                 continue;
             }
-            let mut covers = Covers::default();
-            if let Some(built) = built {
+            // What is built there is gone through only where somebody could be in the sea at all:
+            // most squares round a player in the town have none of it.
+            let built_over = || {
+                let mut covers = Covers::default();
+                let Some(built) = built else {
+                    return covers;
+                };
                 let area = GeoRect {
                     west_rad: longitude,
                     south_rad: latitude,
@@ -619,9 +642,12 @@ impl Swimmers {
                 built.built_in(&area, &mut |buildings, roads| {
                     covers.add(&area, buildings, roads);
                 });
-            }
+                covers
+            };
+            let covers = OnceCell::new();
             // Nobody swims among the piles of a pier.
             let is_clear = |at: Geodetic| {
+                let covers: &Covers = covers.get_or_init(built_over);
                 [(0.0, 0.0), (8.0, 0.0), (-8.0, 0.0), (0.0, 8.0), (0.0, -8.0)]
                     .into_iter()
                     .all(|(east_m, north_m)| {
@@ -657,6 +683,7 @@ impl Swimmers {
         let Some(material) = once(&mut self.material, render, cloth) else {
             return;
         };
+        let mut made = 0;
         for (id, square) in &mut self.squares {
             let Some(person) = square.person else {
                 continue;
@@ -670,6 +697,7 @@ impl Swimmers {
                 square.surf = Surf::Waits;
                 continue;
             }
+            let was = (square.surf, square.drawn.map(|(look, _)| look));
             if person.is_surfer {
                 square.surfs(&person, &ridges, &water, ground_m, dt);
             }
@@ -679,13 +707,30 @@ impl Swimmers {
                 goes(render, square);
                 continue;
             };
+            if far_m < HEARD_WITHIN_M {
+                let now = (square.surf, look);
+                let call = person.heard(was, now, (self.shown_s - dt, self.shown_s));
+                self.calls.extend(call.map(|recipe| SmallCall {
+                    recipe,
+                    at: place.translation + place.translation.normalize_or(DVec3::Y) * HEAD_UP_M,
+                    pitch: person.voice(recipe),
+                }));
+            }
             if let Some((_, instance)) = square.drawn.filter(|(was, _)| *was == look) {
                 let _ = render.set_instance_transform(instance, place);
                 continue;
             }
             let mesh = match self.meshes.get(&look) {
                 Some(mesh) => *mesh,
+                None if made >= LOOKS_MADE => {
+                    // Until its turn comes, whoever is there goes on in the look they have.
+                    if let Some((_, instance)) = square.drawn {
+                        let _ = render.set_instance_transform(instance, place);
+                    }
+                    continue;
+                }
                 None => {
+                    made += 1;
                     // Whoever cannot be drawn is left out.
                     let Ok(mesh) = render.create_mesh(mesh_of(look)) else {
                         continue;
@@ -695,8 +740,8 @@ impl Swimmers {
                 }
             };
             goes(render, square);
-            let made = render.spawn_instance(InstanceDesc::new(mesh, material, place));
-            square.drawn = made.ok().map(|instance| (look, instance));
+            let spawned = render.spawn_instance(InstanceDesc::new(mesh, material, place));
+            square.drawn = spawned.ok().map(|instance| (look, instance));
         }
         if self.squares.values().all(|square| square.drawn.is_none()) {
             self.forget_looks(render);
@@ -712,6 +757,48 @@ impl Swimmers {
 }
 
 impl Person {
+    /// What is heard of them between two moments of the sea, in seconds: a stroke each time an arm
+    /// comes round, a whoop from whoever is up on a wave, a splash as it ends, and now and then a
+    /// shriek from the shallows. `was` and `now` are how they rode and what they looked like.
+    fn heard(
+        &self,
+        was: (Surf, Option<Look>),
+        now: (Surf, Look),
+        (from_s, until_s): (f64, f64),
+    ) -> Option<Recipe> {
+        let rides = |surf: Surf| matches!(surf, Surf::Rides(..));
+        match (rides(was.0), rides(now.0)) {
+            // Not everybody whoops.
+            (false, true) => return (self.seed % 5 < 3).then_some(Recipe::Whoops),
+            (true, false) => return Some(Recipe::Splash),
+            _ => {}
+        }
+        let (does, _, step, _) = now.1;
+        match does {
+            Does::Swims | Does::Paddles => {
+                let (was_does, _, was_step, _) = was.1?;
+                let arm = |step: u64| step * 2 / STEPS;
+                (was_does == does && arm(was_step) != arm(step)).then_some(Recipe::Stroke)
+            }
+            Does::Stands => {
+                let turn =
+                    |seconds: f64| ((seconds + (self.seed % 991) as f64) / SHRIEKS_EVERY_S).floor();
+                let is_young = (self.seed >> 8).is_multiple_of(3);
+                (is_young && turn(until_s) > turn(from_s)).then_some(Recipe::Shrieks)
+            }
+            _ => None,
+        }
+    }
+
+    /// How fast what is heard of them is played: each has a voice and a stroke of their own.
+    fn voice(&self, recipe: Recipe) -> f32 {
+        let own = (self.seed >> 20) % 100;
+        match recipe {
+            Recipe::Splash => 1.0,
+            _ => 0.86 + 0.28 * own as f32 / 100.0,
+        }
+    }
+
     /// Whether they are in the sea when such shares of swimmers and of surfers are.
     fn is_there(&self, (swimmers, surfers): (f64, f64)) -> bool {
         self.from_share < if self.is_surfer { surfers } else { swimmers }
@@ -804,14 +891,17 @@ mod tests {
 
     fn there(day: BeachDay) -> (usize, usize) {
         let (mut ports, mut swimmers) = (ClientPorts::null(), Swimmers::default());
-        for frame in 0..60 {
+        for frame in 0..120 {
             let seconds = 100.0 + f64::from(frame) / 30.0;
+            let looks = swimmers.meshes.len();
             look(
                 (&mut ports, &mut swimmers),
                 day,
                 &Snapshot::default(),
                 seconds,
             );
+            // However many come into sight, a frame makes few bodies.
+            assert!(swimmers.meshes.len() <= looks + LOOKS_MADE);
         }
         swimmers.count()
     }
@@ -880,5 +970,29 @@ mod tests {
                 assert!((least..most).contains(&over_m), "{does:?} {over_m}");
             }
         }
+    }
+
+    #[test]
+    fn they_are_heard_as_they_swim_and_ride() {
+        let person = Person {
+            at: at(-60.0, 0.0),
+            seed: 1,
+            is_surfer: true,
+            from_share: 0.0,
+        };
+        let look = |does: Does, step: u64| (does, 0, step, true);
+        let (waits, rides) = (Surf::Waits, Surf::Rides(NetId(3), 0.0));
+        let heard = |was: (Surf, Look), now: (Surf, Look)| {
+            person.heard((was.0, Some(was.1)), now, (10.0, 10.1))
+        };
+        let sits = (waits, look(Does::Waits, 0));
+        let stands = (rides, look(Does::Rides, 0));
+        assert_eq!(heard(sits, stands), Some(Recipe::Whoops));
+        assert_eq!(heard(stands, stands), None);
+        assert_eq!(heard(stands, sits), Some(Recipe::Splash));
+        let swims = |step: u64| (waits, look(Does::Swims, step));
+        let strokes = (0..STEPS)
+            .filter(|step| heard(swims(*step), swims((*step + 1) % STEPS)) == Some(Recipe::Stroke));
+        assert_eq!(strokes.count(), 2, "one for each arm");
     }
 }

@@ -4,7 +4,7 @@
 //! two channels, for they sit in a half circle before whoever listens.
 
 use super::SCORE_HZ;
-use crate::radio::tones::{Wave, hiss, look_up, summed, thin_hiss};
+use crate::radio::tones::{Dying, STRIDE, TURN, Wave, hiss, summed, thin_hiss};
 use std::f32::consts::FRAC_PI_4;
 use std::sync::OnceLock;
 
@@ -99,11 +99,40 @@ impl Turns {
     }
 }
 
+/// The bits of a whole turn that say where in a wave it is, and what is left of them: how far
+/// it is between two samples of the wave.
+const PLACE_BITS: u32 = TURN.trailing_zeros();
+const BETWEEN_BITS: u32 = u32::BITS - PLACE_BITS;
+/// Turns as they are counted in a [`Round`]: what is over a whole one falls off the top.
+const WHOLE_TURN: f64 = 4_294_967_296.0;
+
+/// What a wave is at a place in its turn, counted as in a [`Round`].
+#[inline]
+fn look_up(wave: &Wave, turn: u32) -> f32 {
+    let index = (turn >> BETWEEN_BITS) as usize;
+    let along = (turn & ((1 << BETWEEN_BITS) - 1)) as f32 * (1.0 / (1_u32 << BETWEEN_BITS) as f32);
+    let (Some(a), Some(b)) = (wave.get(index), wave.get(index + 1)) else {
+        return 0.0;
+    };
+    a + (b - a) * along
+}
+
+/// So many turns, fewer than half of one either way, to add to a place.
+#[inline]
+fn aside(turns: f32) -> u32 {
+    (turns * WHOLE_TURN as f32) as i32 as u32
+}
+
+/// So many turns, of which only what is over whole ones counts.
+fn place(turns: f64) -> u32 {
+    (turns.rem_euclid(1.0) * WHOLE_TURN) as u32
+}
+
 /// A wave that goes round: where it is in its turn, and how far it goes each sample.
 #[derive(Clone, Copy)]
 struct Round {
-    at: f32,
-    step: f32,
+    at: u32,
+    step: u32,
 }
 
 impl Round {
@@ -111,24 +140,52 @@ impl Round {
     fn new(hz: f64, age: u64, at: f64) -> Self {
         let step = hz / f64::from(SCORE_HZ);
         Self {
-            at: (at + step * age as f64).fract() as f32,
-            step: step as f32,
+            at: place(at + step * age as f64),
+            step: place(step),
         }
     }
 
-    fn next(&mut self) -> f32 {
+    #[inline]
+    fn next(&mut self) -> u32 {
         let now = self.at;
-        self.at += self.step;
-        if self.at >= 1.0 {
-            self.at -= 1.0;
-        }
+        self.at = self.at.wrapping_add(self.step);
         now
     }
 }
 
-/// Rises in `rises_s`, then dies to a third every `dies_s`.
-fn dying(t: f32, rises_s: f32, dies_s: f32) -> f32 {
-    (t / rises_s).min(1.0) * (-t / dies_s).exp()
+/// A few samples of a note, left and right.
+type Stretch = [[f32; 2]; STRIDE as usize];
+
+/// How much of a note is left at each of the samples of a stretch.
+struct Edge {
+    rises_s: f32,
+    rings_s: f32,
+    whole_s: f32,
+    /// When something else breaks in.
+    cut_s: Option<f32>,
+}
+
+impl Edge {
+    /// Whether all of it is there from one time to another, in seconds after it began.
+    fn is_whole(&self, from_s: f32, to_s: f32) -> bool {
+        from_s >= self.rises_s
+            && to_s <= self.whole_s - self.rings_s
+            && self.cut_s.is_none_or(|cut_s| to_s <= cut_s)
+    }
+
+    fn at(&self, t: f32) -> f32 {
+        let rises = (t / self.rises_s).min(1.0);
+        let falls = ((self.whole_s - t) / self.rings_s).clamp(0.0, 1.0);
+        let cut = (self.cut_s).map_or(1.0, |cut_s| (1.0 - (t - cut_s) / CUT_S).clamp(0.0, 1.0));
+        // A straight line down is heard to end, a bent one is not.
+        rises * falls * falls * cut
+    }
+}
+
+/// How long after its beginning a sample is, in seconds.
+#[inline]
+fn seconds(age: u64) -> f32 {
+    age as u32 as f32 / RATE
 }
 
 impl Note {
@@ -164,43 +221,46 @@ impl Note {
         let Some(out) = out.get_mut(skip..until) else {
             return;
         };
-        let age = (at + skip as u64).saturating_sub(self.from);
         let (rises_s, rings_s) = self.edges_s();
-        let cut_s = self
-            .cut
-            .map(|cut| cut.saturating_sub(self.from) as f32 / RATE);
-        let whole_s = self.held_s + rings_s;
-        let edge = |t: f32| {
-            let rises = (t / rises_s).min(1.0);
-            let falls = ((whole_s - t) / rings_s).clamp(0.0, 1.0);
-            let cut = cut_s.map_or(1.0, |cut_s| (1.0 - (t - cut_s) / CUT_S).clamp(0.0, 1.0));
-            // A straight line down is heard to end, a bent one is not.
-            rises * falls * falls * cut
+        let edge = Edge {
+            rises_s,
+            rings_s,
+            whole_s: self.held_s + rings_s,
+            cut_s: (self.cut).map(|cut| seconds(cut.saturating_sub(self.from))),
         };
         // As loud in the middle as at the sides.
         let (right, left) = ((self.side.clamp(-1.0, 1.0) + 1.0) * FRAC_PI_4).sin_cos();
         let (left, right) = (left * self.loud, right * self.loud);
-        self.sound(turns, age, out.len(), &mut |index, t, sample| {
-            let edge = edge(t);
-            if let Some([to_left, to_right]) = out.get_mut(index) {
-                *to_left += sample[0] * edge * left;
-                *to_right += sample[1] * edge * right;
+        let mut stretch = [[0.0; 2]; STRIDE as usize];
+        let (mut age, mut rest) = ((at + skip as u64).saturating_sub(self.from), out);
+        while !rest.is_empty() {
+            // What dies away is worked out anew where a stride begins, whoever asks for how much.
+            let many = ((STRIDE - age % STRIDE) as usize).min(rest.len());
+            let (out, after) = rest.split_at_mut(many);
+            self.sound(turns, age, &mut stretch, many);
+            let after_age = age + many as u64;
+            if edge.is_whole(seconds(age), seconds(after_age)) {
+                for (out, sample) in out.iter_mut().zip(&stretch) {
+                    out[0] += sample[0] * left;
+                    out[1] += sample[1] * right;
+                }
+            } else {
+                for ((out, sample), age) in out.iter_mut().zip(&stretch).zip(age..) {
+                    let edge = edge.at(seconds(age));
+                    out[0] += sample[0] * edge * left;
+                    out[1] += sample[1] * edge * right;
+                }
             }
-        });
+            (age, rest) = (after_age, after);
+        }
     }
 
-    /// Works out `many` samples of it from `age` on, and hands on the number of each, how long
-    /// after the beginning it is in seconds, and what it is on the left and on the right.
-    fn sound(
-        &self,
-        turns: &Turns,
-        age: u64,
-        many: usize,
-        hand_on: &mut dyn FnMut(usize, f32, [f32; 2]),
-    ) {
+    /// Works out `many` samples of it from `age` on, which are all of one stride.
+    fn sound(&self, turns: &Turns, age: u64, out: &mut Stretch, many: usize) {
         let hz = f64::from(self.hz);
-        let seconds = |index: usize| (age + index as u64) as f32 / RATE;
         let round = |ratio: f64, at: f64| Round::new(hz * ratio, age, at);
+        let dying = |dies_s: f32| Dying::from(age, dies_s);
+        let out = out.iter_mut().take(many).zip(age..);
         match self.voice {
             Voice::Strings => {
                 let wave = turns.bowed_up_to(self.hz);
@@ -210,34 +270,32 @@ impl Note {
                     round(1.0 + APART, 0.71),
                 );
                 let mut hand = Round::new(SHAKES.0, age, 0.0);
-                for index in 0..many {
-                    let t = seconds(index);
+                for (out, age) in out {
+                    let t = seconds(age);
                     // The hand comes to rest on the string first.
                     let shakes =
                         look_up(&turns.sine, hand.next()) * SHAKES.1 * (t - 0.3).clamp(0.0, 1.0);
+                    let shakes = aside(shakes);
                     // A bow is drawn harder in the middle of its stroke.
                     let along = (t / self.held_s).min(1.0);
-                    let drawn = 0.72 + 1.12 * along * (1.0 - along);
-                    let middle = look_up(wave, mid.next() + shakes) * 0.5;
-                    let sides = [
-                        look_up(wave, low.next() + shakes),
-                        look_up(wave, high.next() - shakes),
-                    ];
-                    hand_on(index, t, sides.map(|side| (side + middle) * drawn * 0.72));
+                    let drawn = (0.72 + 1.12 * along * (1.0 - along)) * 0.72;
+                    let middle = look_up(wave, mid.next().wrapping_add(shakes)) * 0.5;
+                    let left = look_up(wave, low.next().wrapping_add(shakes));
+                    let right = look_up(wave, high.next().wrapping_sub(shakes));
+                    *out = [(left + middle) * drawn, (right + middle) * drawn];
                 }
             }
             Voice::Strokes => {
                 let (bright, dull) = (turns.up_to(self.hz), turns.bowed_up_to(self.hz));
                 let (mut low, mut high) = (round(1.0 - APART, 0.0), round(1.0 + APART, 0.4));
-                for index in 0..many {
-                    let t = seconds(index);
-                    let bites = (-t / 0.05).exp();
-                    let dies = (-t / 0.22).exp();
+                let (mut bites, mut dies) = (dying(0.05), dying(0.22));
+                for (out, _) in out {
+                    let (bites, dies) = (bites.next(), dies.next());
                     let both = [low.next(), high.next()].map(|at| {
                         let dull = look_up(dull, at);
                         (dull + (look_up(bright, at) - dull) * bites) * dies
                     });
-                    hand_on(index, t, [both[0] + both[1] * 0.4, both[1] + both[0] * 0.4]);
+                    *out = [both[0] + both[1] * 0.4, both[1] + both[0] * 0.4];
                 }
             }
             Voice::Felt | Voice::Harp => {
@@ -248,67 +306,62 @@ impl Note {
                 let mut string = round(1.0, 0.0);
                 let mut other = round(1.0008, 0.0);
                 let knock = if is_harp { 0.0 } else { 0.05 };
-                for index in 0..many {
-                    let t = seconds(index);
+                let mut struck = dying(if is_harp { 0.10 } else { 0.16 });
+                let (mut knocks, mut dies) = (dying(0.012), dying(dies_s));
+                for (out, age) in out {
                     let (at, beside) = (string.next(), other.next());
-                    let struck = (-t / if is_harp { 0.10 } else { 0.16 }).exp();
                     let dull_now = look_up(dull, at);
-                    let edge = (look_up(bright, at) - dull_now) * struck;
-                    let wood = hiss((age + index as u64) / 5) * knock * (-t / 0.012).exp();
-                    let dies = (-t / dies_s).exp();
-                    let left = (dull_now + edge) * dies + wood;
-                    hand_on(
-                        index,
-                        t,
-                        [left, (look_up(dull, beside) + edge) * dies + wood],
-                    );
+                    let edge = (look_up(bright, at) - dull_now) * struck.next();
+                    let wood = hiss(age / 5) * knock * knocks.next();
+                    let dies = dies.next();
+                    *out = [
+                        (dull_now + edge) * dies + wood,
+                        (look_up(dull, beside) + edge) * dies + wood,
+                    ];
                 }
             }
             Voice::Bell => {
                 let mut parts = [(1.0, 1.0, 1.7), (2.76, 0.42, 0.9), (5.4, 0.2, 0.35)]
-                    .map(|(ratio, loud, dies_s)| (round(ratio, 0.0), loud, dies_s));
-                for index in 0..many {
-                    let t = seconds(index);
-                    let sum: f32 = parts
-                        .iter_mut()
-                        .map(|(round, loud, dies_s)| {
-                            look_up(&turns.sine, round.next()) * *loud * (-t / *dies_s).exp()
+                    .map(|(ratio, loud, dies_s)| (round(ratio, 0.0), loud, dying(dies_s)));
+                for (out, _) in out {
+                    let sum: f32 = (parts.iter_mut())
+                        .map(|(round, loud, dies)| {
+                            look_up(&turns.sine, round.next()) * *loud * dies.next()
                         })
                         .sum();
-                    hand_on(index, t, [sum * 0.8; 2]);
+                    *out = [sum * 0.8; 2];
                 }
             }
             Voice::Brass => {
                 let (bright, dull) = (turns.up_to(self.hz), &turns.soft);
                 let (mut one, mut two) = (round(1.0, 0.0), round(1.0022, 0.3));
                 let mut lip = Round::new(4.8, age, 0.0);
-                for index in 0..many {
-                    let t = seconds(index);
+                let mut closes = dying(0.5);
+                for (out, age) in out {
+                    let t = seconds(age);
                     // It opens as it is blown harder, and closes a little again.
                     let opens =
-                        (t / 0.12).min(1.0) * (0.42 + 0.38 * (-t / 0.5).exp()) * (0.5 + self.loud);
+                        (t / 0.12).min(1.0) * (0.42 + 0.38 * closes.next()) * (0.5 + self.loud);
                     let opens = opens.min(1.0);
                     let shakes =
                         look_up(&turns.sine, lip.next()) * 0.02 * (t - 0.5).clamp(0.0, 1.0);
+                    let shakes = aside(shakes);
                     let both = [one.next(), two.next()].map(|at| {
-                        let dull = look_up(dull, at + shakes);
-                        dull + (look_up(bright, at + shakes) - dull) * opens
+                        let at = at.wrapping_add(shakes);
+                        let dull = look_up(dull, at);
+                        dull + (look_up(bright, at) - dull) * opens
                     });
-                    hand_on(index, t, [both[0] + both[1] * 0.6, both[1] + both[0] * 0.6]);
+                    *out = [both[0] + both[1] * 0.6, both[1] + both[0] * 0.6];
                 }
             }
             Voice::Low => {
                 let (mut pipe, mut string) = (round(1.0, 0.0), round(1.003, 0.2));
                 let mut slow = Round::new(0.31, age, 0.0);
-                for index in 0..many {
+                for (out, _) in out {
                     let heaves = 0.85 + 0.15 * look_up(&turns.sine, slow.next());
                     let pipe = look_up(&turns.sine, pipe.next()) * 0.6;
                     let string = look_up(&turns.bowed, string.next()) * 0.6;
-                    hand_on(
-                        index,
-                        seconds(index),
-                        [(pipe + string) * heaves, (pipe + string * 0.7) * heaves],
-                    );
+                    *out = [(pipe + string) * heaves, (pipe + string * 0.7) * heaves];
                 }
             }
             Voice::Deep | Voice::Skin => {
@@ -318,31 +371,31 @@ impl Note {
                 } else {
                     (0.13, 1.0, 0.45)
                 };
-                for index in 0..many {
-                    let t = seconds(index);
+                let (mut eases, mut dies) = (dying(0.035), dying(dies_s));
+                let (mut rings, mut slaps) = (dying(0.09), dying(0.008));
+                for (out, age) in out {
+                    let t = seconds(age);
                     // The skin is tightest as it is struck.
-                    let turn = self.hz * t + bends * (1.0 - (-t / 0.035).exp());
-                    let skin = look_up(&turns.sine, turn) * dying(t, 0.002, dies_s);
-                    let over = look_up(&turns.sine, turn * 1.59) * 0.35 * (-t / 0.09).exp();
-                    let stick = hiss((age + index as u64) / 2) * slap * (-t / 0.008).exp();
-                    hand_on(index, t, [skin + over + stick; 2]);
+                    let turn = f64::from(self.hz * t + bends * (1.0 - eases.next()));
+                    let skin =
+                        look_up(&turns.sine, place(turn)) * (t / 0.002).min(1.0) * dies.next();
+                    let over = look_up(&turns.sine, place(turn * 1.59)) * 0.35 * rings.next();
+                    let stick = hiss(age / 2) * slap * slaps.next();
+                    *out = [skin + over + stick; 2];
                 }
             }
             Voice::Seeds => {
-                for index in 0..many {
-                    let t = seconds(index);
-                    let sample = thin_hiss(age + index as u64) * dying(t, 0.012, 0.035);
-                    hand_on(index, t, [sample; 2]);
+                let mut dies = dying(0.035);
+                for (out, age) in out {
+                    let rises = (seconds(age) / 0.012).min(1.0);
+                    *out = [thin_hiss(age) * rises * dies.next(); 2];
                 }
             }
             Voice::Roll => {
-                for index in 0..many {
-                    let t = seconds(index);
-                    let along = (t / self.held_s).min(1.0);
+                for (out, age) in out {
+                    let along = (seconds(age) / self.held_s).min(1.0);
                     let swells = along * along * along;
-                    let at = age + index as u64;
-                    let both = [thin_hiss(at), thin_hiss(at + 77_777)];
-                    hand_on(index, t, both.map(|it| it * swells));
+                    *out = [thin_hiss(age) * swells, thin_hiss(age + 77_777) * swells];
                 }
             }
         }
