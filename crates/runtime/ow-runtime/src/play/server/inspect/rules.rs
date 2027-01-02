@@ -20,6 +20,7 @@ const READ_ONCE: &[&str] = &[
     "supply.",
     "tenancy.",
     "net.",
+    "chance.",
 ];
 
 /// Has whichever of some models goes by a rule take it.
@@ -83,6 +84,16 @@ impl PlayServer {
             inspect.rules,
             afloat,
             town.economy,
+            town.street,
+            town.running,
+            town.daily,
+            town.groups,
+            town.life,
+            town.regard,
+            town.rounds,
+            town.till,
+            town.trade,
+            playgrounds.rules,
             town.work,
             town.hire,
             town.fares,
