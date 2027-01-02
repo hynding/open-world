@@ -146,8 +146,8 @@ pub use drains::{
     CHAMBER_HIGH_M, CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, Leg, Shaft, WALKS_OFF_WALL_M,
 };
 pub use entrance::{
-    HouseDoor, Lift, add_entrances, door_steps, door_treads, flat_doors, home_deep_m, house_doors,
-    lifts,
+    ENTRANCE_PARTS, HouseDoor, Lift, add_entrances, add_entrances_part, door_steps, door_treads,
+    flat_doors, home_deep_m, house_doors, lifts,
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{

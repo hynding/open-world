@@ -1,7 +1,7 @@
 //! Trunks and what is worn on them: tops of several cuts, skirts and bags. All of it is for
 //! somebody 1.8 m tall, in metres from between the hips.
 
-use super::form::{Own, PLAIN, Place, Ring, eased, push_form, push_form_of};
+use super::form::{Own, PLAIN, Place, Ring, eased, push_form, push_form_of, refined};
 use super::mesh::{WHITE, push_blob_of, squared};
 use crate::primitives::push_box;
 use ow_math::Vec3;
@@ -446,9 +446,49 @@ pub(super) fn push_skirt(mesh: &mut MeshData) {
     );
 }
 
-/// What is carried, on its straps.
-pub(super) fn push_bag(mesh: &mut MeshData, bag: Bag) {
+/// How far the middle of a strap lies off a shirt at the least, in metres: half its thickness and
+/// what a sweater or a fold takes.
+const STRAP_OFF_M: f32 = 0.013;
+/// How much farther out a jacket pushes it, in metres.
+const OVER_JACKET_M: f32 = 0.014;
+/// From which height on a strap lies on the shoulder and no longer on the chest, in metres.
+const SHOULDER_M: f32 = 0.53;
+
+/// Where a strap goes that was to go through a place: out of the trunk and what is on it.
+fn off_the_trunk(trunk: Trunk, is_over_jacket: bool, at: Vec3) -> Vec3 {
+    let jacket_m = if is_over_jacket { OVER_JACKET_M } else { 0.0 };
+    if at.y > SHOULDER_M {
+        return at + Vec3::Y * jacket_m;
+    }
+    let rings = refined(trunk.rings(), 4);
+    let below = rings.iter().position(|ring| ring.0 <= at.y);
+    let Some((_, back_m, wide_m, deep_m)) = below.and_then(|below| rings.get(below)).copied()
+    else {
+        return at;
+    };
+    let (right, behind) = (at.x / wide_m, (at.z - back_m) / deep_m);
+    let far = right.hypot(behind).max(0.001);
+    let place = Place {
+        up_m: at.y,
+        right: right / far,
+        behind: behind / far,
+    };
+    let way = Vec3::new(place.right, 0.0, place.behind);
+    let cloth = Vec3::new(place.right * wide_m, at.y, back_m + place.behind * deep_m)
+        - Vec3::Z * trunk.stands_out_m(place)
+        + way * (STRAP_OFF_M + jacket_m);
+    let axis = Vec3::new(0.0, at.y, back_m);
+    if (cloth - axis).length() > (at - axis).length() {
+        cloth
+    } else {
+        at
+    }
+}
+
+/// What is carried, on its straps, which go over the trunk and a jacket where there is one.
+pub(super) fn push_bag(mesh: &mut MeshData, bag: Bag, trunk: Trunk, is_over_jacket: bool) {
     let dark = [0.6, 0.6, 0.6, 1.0];
+    let over = |place: Vec3| off_the_trunk(trunk, is_over_jacket, place);
     match bag {
         Bag::Bare => {}
         Bag::Backpack => {
@@ -468,14 +508,15 @@ pub(super) fn push_bag(mesh: &mut MeshData, bag: Bag) {
                     Vec3::new(side * 0.075, 0.5, 0.125),
                     Vec3::new(side * 0.088, 0.578, 0.06),
                     Vec3::new(side * 0.095, 0.587, 0.0),
-                    Vec3::new(side * 0.105, 0.553, -0.075),
-                    Vec3::new(side * 0.115, 0.48, -0.108),
-                    Vec3::new(side * 0.13, 0.39, -0.105),
-                    Vec3::new(side * 0.158, 0.31, -0.065),
+                    Vec3::new(side * 0.105, 0.556, -0.085),
+                    Vec3::new(side * 0.115, 0.48, -0.121),
+                    Vec3::new(side * 0.131, 0.39, -0.121),
+                    Vec3::new(side * 0.162, 0.31, -0.074),
                     Vec3::new(side * 0.168, 0.26, 0.0),
                     Vec3::new(side * 0.15, 0.225, 0.08),
                     Vec3::new(side * 0.12, 0.2, 0.13),
-                ];
+                ]
+                .map(over);
                 push_strap(mesh, &strap, Vec3::X, (0.042, 0.012), dark);
             }
         }
@@ -500,7 +541,8 @@ pub(super) fn push_bag(mesh: &mut MeshData, bag: Bag) {
                 Vec3::new(-0.05, 0.35, 0.128),
                 Vec3::new(-0.15, 0.2, 0.125),
                 Vec3::new(-0.222, 0.1, 0.12),
-            ];
+            ]
+            .map(over);
             push_strap(mesh, &strap, Vec3::new(0.6, 0.0, 0.8), (0.032, 0.008), dark);
         }
     }
@@ -617,5 +659,44 @@ mod tests {
         // Beside the neck the skin is outside, and on the chest the cloth is.
         assert!(reaches(&skin, 0.52..0.53).0 > reaches(&vest, 0.52..0.53).0);
         assert!(reaches(&skin, 0.37..0.4).1 < reaches(&vest, 0.37..0.4).1);
+    }
+
+    #[test]
+    fn the_straps_of_a_bag_lie_on_what_is_worn() {
+        for (frame, has_belly) in [
+            (Frame::Broad, false),
+            (Frame::Broad, true),
+            (Frame::Curved, false),
+            (Frame::Curved, true),
+        ] {
+            let trunk = trunk(frame, has_belly);
+            for top in [Top::Tee, Top::Jacket] {
+                let mut cloth = MeshData::default();
+                let print = Print::Plain;
+                push_top(&mut cloth, Worn { trunk, top, print });
+                let mut bag = MeshData::default();
+                push_bag(&mut bag, Bag::Backpack, trunk, top == Top::Jacket);
+                // Towards the sides the trunk turns away, and how far ahead a place is says nothing.
+                let on_the_chest = |at: &&[f32; 3]| {
+                    (0.3..0.5).contains(&at[1]) && at[2] < -0.05 && at[0].abs() < 0.15
+                };
+                // Each place on the front of a strap is before the cloth nearest to it.
+                for [x, y, _] in bag.positions.iter().filter(on_the_chest) {
+                    let near = |mesh: &MeshData| {
+                        mesh.positions
+                            .iter()
+                            .filter(on_the_chest)
+                            .filter(|at| (at[0] - x).hypot(at[1] - y) < 0.022)
+                            .map(|at| at[2])
+                            .fold(0.0, f32::min)
+                    };
+                    let (strap, cloth) = (near(&bag), near(&cloth));
+                    assert!(
+                        strap < cloth,
+                        "{frame:?} {has_belly} {top:?} {x} {y}: {strap} {cloth}"
+                    );
+                }
+            }
+        }
     }
 }

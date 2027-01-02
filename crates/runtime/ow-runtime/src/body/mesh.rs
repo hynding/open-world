@@ -21,7 +21,7 @@ use super::shoes::{push_foot, push_shoe};
 use super::worn::Costume;
 use crate::primitives::push_box;
 use ow_math::{Quat, Vec3};
-use ow_port_render::MeshData;
+use ow_port_render::{Finish, MeshData};
 use ow_session::{Bag, Beard, Bottom, Feature, Footwear, Frame, Glasses, Hair, Hat, Top};
 use std::f32::consts::{PI, TAU};
 
@@ -86,6 +86,8 @@ pub(crate) enum Part {
     UpperArm,
     /// One without a sleeve.
     BareArm,
+    /// The upper arm in a long sleeve, which goes on over the elbow.
+    LongArm,
     Forearm(Hand),
     /// The lower half of a long sleeve, and the hand that comes out of it.
     Sleeve,
@@ -104,7 +106,8 @@ pub(crate) enum Part {
     Hat(Hat),
     Glasses(Glasses),
     Beard(Beard),
-    Bag(Bag),
+    /// What is carried, on which trunk, and whether its straps go over a jacket.
+    Bag(Bag, Trunk, bool),
     Guitar,
     Phone,
     /// A phone in the left hand.
@@ -121,7 +124,7 @@ impl Part {
     /// What it is of.
     pub(crate) fn cloth(self) -> Cloth {
         match self {
-            Self::Chest(_) | Self::UpperArm | Self::Sleeve => Cloth::Shirt,
+            Self::Chest(_) | Self::UpperArm | Self::LongArm | Self::Sleeve => Cloth::Shirt,
             Self::Hips(_) | Self::Thigh | Self::ShortLeg | Self::Shin | Self::Skirt => {
                 Cloth::Trousers
             }
@@ -138,7 +141,7 @@ impl Part {
             Self::Beard(Beard::Stubble) => Cloth::Stubble,
             Self::Hair(_) | Self::Beard(_) => Cloth::Hair,
             Self::Helmet | Self::Hat(_) => Cloth::Helmet,
-            Self::Bag(_) => Cloth::Bag,
+            Self::Bag(..) => Cloth::Bag,
             Self::Guitar
             | Self::Phone
             | Self::SmallPhone
@@ -150,6 +153,22 @@ impl Part {
             | Self::Mouth
             | Self::Worn(_) => Cloth::Own,
             Self::Umbrella => Cloth::Umbrella,
+        }
+    }
+
+    /// What is seen of it from close by.
+    pub(crate) fn finish(self) -> Option<Finish> {
+        match self.cloth() {
+            Cloth::Shirt | Cloth::Trousers | Cloth::Bag => Some(Finish::Cloth),
+            Cloth::Skin | Cloth::Stubble => Some(Finish::Skin),
+            Cloth::Hair => Some(Finish::Hair),
+            Cloth::Own => match self {
+                // Eyes are wet.
+                Self::Eyes(_) => Some(Finish::Lacquer),
+                Self::Under(_) | Self::Worn(_) => Some(Finish::Cloth),
+                _ => None,
+            },
+            Cloth::Shoes | Cloth::Helmet | Cloth::Umbrella => None,
         }
     }
 
@@ -224,7 +243,11 @@ impl Part {
                 Joint::Neck,
             ),
             has(beard != Beard::Shaved, Self::Beard(beard), Joint::Neck),
-            has(bag != Bag::Bare, Self::Bag(bag), Joint::Chest),
+            has(
+                bag != Bag::Bare,
+                Self::Bag(bag, trunk, top == Top::Jacket),
+                Joint::Chest,
+            ),
             has(looks.has_guitar(), Self::Guitar, Joint::Chest),
             has(looks.has_phone(), Self::Phone, Joint::Chest),
             has(looks.reads(), Self::SmallPhone, Joint::Elbow(0)),
@@ -246,6 +269,7 @@ impl Part {
         let has_skirt = matches!(bottom, Bottom::Skirt | Bottom::Dress);
         let (first, second) = match self {
             Self::UpperArm if looks.top() == Top::Vest => (Self::BareArm, None),
+            Self::UpperArm if looks.has_long_sleeves() => (Self::LongArm, None),
             Self::Forearm(hand) if looks.has_long_sleeves() => {
                 (Self::Sleeve, Some(Self::Hand(hand)))
             }
@@ -267,10 +291,16 @@ impl Part {
         let is_curved = guise.frame() == Frame::Curved;
         let round = |share: f32| Vec3::new(share, 1.0, share);
         match self {
-            Self::Chest(_) | Self::Shoulders(_) | Self::Under(_) | Self::Hips(_) | Self::Skirt => {
-                Vec3::new(of(WIDE), 1.0, of(DEEP))
+            // What is carried lies on the trunk, so its straps are as wide as that.
+            Self::Chest(_)
+            | Self::Shoulders(_)
+            | Self::Under(_)
+            | Self::Hips(_)
+            | Self::Skirt
+            | Self::Bag(..) => Vec3::new(of(WIDE), 1.0, of(DEEP)),
+            Self::UpperArm | Self::BareArm | Self::LongArm => {
+                round(of(ARMS) * if is_curved { 0.84 } else { 1.0 })
             }
-            Self::UpperArm | Self::BareArm => round(of(ARMS) * if is_curved { 0.84 } else { 1.0 }),
             Self::Sleeve => round(of(ARMS).sqrt() * if is_curved { 0.88 } else { 1.0 }),
             Self::Forearm(_) | Self::Hand(_) => {
                 round(of(ARMS).sqrt() * if is_curved { 0.86 } else { 1.0 })
@@ -322,7 +352,9 @@ impl Part {
             Self::Shoulders(trunk) => push_shoulders(&mut mesh, trunk),
             Self::Under(trunk) => push_under(&mut mesh, trunk),
             Self::Skirt => push_skirt(&mut mesh),
-            Self::Bag(bag) => push_bag(&mut mesh, bag),
+            Self::Bag(bag, trunk, is_over_jacket) => {
+                push_bag(&mut mesh, bag, trunk, is_over_jacket)
+            }
             Self::Head(face) => push_head(&mut mesh, face),
             Self::Eyes(iris) => push_eyes(&mut mesh, iris.map(f32::from_bits)),
             Self::ShutLids => push_shut_lids(&mut mesh),
@@ -372,11 +404,34 @@ impl Part {
                 WHITE,
                 sleeve_folds,
             ),
+            Self::LongArm => push_form(
+                &mut mesh,
+                CLOTH_FINE,
+                &[
+                    (0.022, 0.0, 0.014, 0.022),
+                    (0.014, 0.0, 0.032, 0.042),
+                    (-0.006, 0.0, 0.046, 0.054),
+                    (-0.045, 0.0, 0.052, 0.058),
+                    (-0.1, 0.0, 0.05, 0.055),
+                    (-0.2, 0.0, 0.0475, 0.0515),
+                    (-UPPER_ARM_M, 0.0, 0.0475, 0.0505),
+                    (-UPPER_ARM_M - 0.022, 0.0, 0.044, 0.047),
+                    (-UPPER_ARM_M - 0.04, 0.0, 0.03, 0.032),
+                ],
+                WHITE,
+                |place| {
+                    let (at_elbow, by_elbow) = creases(place, (-0.27, -0.16), 0.0022);
+                    let fades = place.between(-UPPER_ARM_M, -0.25);
+                    (at_elbow * fades, 1.0 + (by_elbow - 1.0) * fades)
+                },
+            ),
             Self::Sleeve => push_form(
                 &mut mesh,
                 CLOTH_FINE,
                 &[
-                    (0.05, 0.0, 0.043, 0.046),
+                    (0.05, 0.0, 0.019, 0.02),
+                    (0.043, 0.0, 0.034, 0.036),
+                    (0.026, 0.0, 0.0435, 0.0465),
                     (0.0, 0.0, 0.045, 0.048),
                     (-0.08, 0.0, 0.042, 0.045),
                     (-0.21, 0.0, 0.033, 0.036),
@@ -438,7 +493,10 @@ impl Part {
                 push_tube(
                     &mut mesh,
                     &[
-                        (0.05, 0.0, 0.037, 0.039),
+                        // The elbow is round, for it is seen when the arm is bent.
+                        (0.049, 0.0, 0.016, 0.017),
+                        (0.042, 0.0, 0.029, 0.031),
+                        (0.026, 0.0, 0.037, 0.039),
                         (0.0, 0.0, 0.038, 0.041),
                         (-0.08, 0.0, 0.037, 0.039),
                         (-0.225, 0.0, 0.0245, 0.0275),
@@ -504,6 +562,14 @@ impl Part {
                 },
             ),
         }
+        // One leg of cloth goes on over the knee, though it is two parts.
+        match self {
+            Self::Thigh => light_as_upright(&mut mesh, -THIGH_M - 0.032, -THIGH_M + 0.03),
+            Self::Shin => light_as_upright(&mut mesh, -0.06, 0.01),
+            Self::LongArm => light_as_upright(&mut mesh, -UPPER_ARM_M - 0.024, -0.26),
+            Self::Sleeve => light_as_upright(&mut mesh, -0.05, 0.02),
+            _ => {}
+        }
         light_from_ahead(&mut mesh);
         mesh
     }
@@ -511,6 +577,16 @@ impl Part {
 
 /// How many corners the rings of clothes have, and how many rings from each to the next.
 const CLOTH_FINE: (usize, usize) = (16, 3);
+
+/// Lights what is between two heights, in metres, as if its sides went straight up there.
+fn light_as_upright(mesh: &mut MeshData, from_m: f32, to_m: f32) {
+    for (at, normal) in mesh.positions.iter().zip(&mut mesh.normals) {
+        if (from_m..=to_m).contains(&at[1]) {
+            let level = Vec3::new(normal[0], 0.0, normal[2]);
+            *normal = level.normalize_or(Vec3::from_array(*normal)).to_array();
+        }
+    }
+}
 
 /// Folds round a limb where it bends, deepest at the first height and gone at the second, both
 /// in metres, and so many metres deep.
@@ -1007,6 +1083,13 @@ pub(crate) fn head_mesh(size: Vec3, looks: Looks, shirt: [f32; 4]) -> MeshData {
         let mut own = part.mesh();
         // Without the neck, which stays on the trunk. Hair hangs on.
         if !matches!(part, Part::Hair(_)) {
+            let is_left = |index: &u32| {
+                let at = own.positions.get(*index as usize);
+                at.is_some_and(|at| at[1] > low)
+            };
+            let faces = own.indices.as_chunks::<3>().0.iter();
+            let left = faces.filter(|corners| corners.iter().any(is_left));
+            own.indices = left.flatten().copied().collect();
             for position in &mut own.positions {
                 position[1] = position[1].max(low);
             }
@@ -1061,6 +1144,7 @@ mod tests {
                 Part::SmallPhone,
                 Part::Forearm(Hand::STRAIGHT),
                 Part::Sleeve,
+                Part::LongArm,
                 Part::Hand(Hand::STRAIGHT),
                 Part::Thigh,
                 Part::Shin,
