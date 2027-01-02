@@ -140,6 +140,24 @@ impl Prop {
                 | Self::RoofAntennaMast
                 | Self::RunwayEdgeLights
                 | Self::TallTotemOfScreens
+                | Self::ArrowAndBowlingPin
+                | Self::MotelSign
+                | Self::SpaceAgeDinerSign
+                | Self::CarWashStarSign
+                | Self::BoxForTickets
+                | Self::BillsOfComingFilms
+                | Self::LampThatSweepsTheSky
+                | Self::RingTheBellTower
+                | Self::SmallCarousel
+                | Self::HutWithStripedRoof
+                | Self::TentOfAFortuneTeller
+                | Self::QuadOfTheLifeguards
+                | Self::RadioMast
+                | Self::IronCandleTree
+                | Self::TableWithAFlame
+                | Self::PoleOfRedLanterns
+                | Self::SignalOfARailway
+                | Self::LampMastOfAPort
         )
     }
 
@@ -209,23 +227,40 @@ impl Prop {
             | Self::TaxiwaySign
             | Self::ApronFloodlights
             | Self::SchoolMarquee
-            | Self::EmergencySign => face == GLOW,
-            Self::PorchLanternPost | Self::GatePillar | Self::GraveLanterns => {
-                face == LANTERN_GLASS
-            }
+            | Self::EmergencySign
+            | Self::ArrowAndBowlingPin
+            | Self::MotelSign
+            | Self::SpaceAgeDinerSign
+            | Self::CarWashStarSign
+            | Self::BoxForTickets
+            | Self::BillsOfComingFilms
+            | Self::LampThatSweepsTheSky
+            | Self::RingTheBellTower
+            | Self::SmallCarousel
+            | Self::HutWithStripedRoof
+            | Self::TentOfAFortuneTeller
+            | Self::QuadOfTheLifeguards => face == GLOW,
+            Self::PorchLanternPost
+            | Self::GatePillar
+            | Self::GraveLanterns
+            | Self::IronCandleTree
+            | Self::PoleOfRedLanterns => face == LANTERN_GLASS,
             // Their lights have the main colour, and nothing else of them has.
             Self::NeonOpenSign | Self::PaperLanternString | Self::WireReindeer => face == main,
             Self::PartyLights | Self::DanceLights | Self::PartyStage => {
                 PARTY_LIGHTS.contains(&face)
             }
-            Self::TrafficLight | Self::RoofAntennaMast => face == SIGNAL_RED,
+            Self::TrafficLight
+            | Self::RoofAntennaMast
+            | Self::RadioMast
+            | Self::SignalOfARailway => face == SIGNAL_RED,
             Self::WalkSignal => face == WALK_WHITE || face == SIGNAL_RED,
             Self::FlashingBeacon | Self::BallScoreboard => face == AMBER,
             Self::BubblingCauldron => face == BREW,
             Self::StageTruss | Self::MirrorBall | Self::NeonWave => PARTY_LIGHTS.contains(&face),
             Self::TelevisionWall | Self::TallTotemOfScreens => face == SCREEN,
             Self::KaraokeCorner => face == SCREEN || PARTY_LIGHTS.contains(&face),
-            Self::RunwayEdgeLights => face == GLOW || face == SIGNAL_RED,
+            Self::RunwayEdgeLights | Self::LampMastOfAPort => face == GLOW || face == SIGNAL_RED,
 
             Self::LavaLamp => face == LAVA,
             Self::Fireplace
@@ -234,7 +269,8 @@ impl Prop {
             | Self::PatioHeater
             | Self::BrickOven
             | Self::CampfireRing
-            | Self::FlameHeater => FIRE.contains(&face),
+            | Self::FlameHeater
+            | Self::TableWithAFlame => FIRE.contains(&face),
             _ => false,
         }
     }
