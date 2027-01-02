@@ -705,3 +705,6 @@ core crate, and any exception to the engineering standards.
 | [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
+| [1850](1850-a-court-is-a-bay-of-the-outline.md) | A court is a bay of a building's outline |
+| [1851](1851-outdoor-steps-climb-with-the-ground.md) | Outdoor steps climb with the ground |
+| [1852](1852-houses-on-hills-have-stilts-or-stepped-foundations.md) | Houses on hills have stilts or stepped foundations |

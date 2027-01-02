@@ -867,4 +867,28 @@ mod tests {
         // Seven steps down each side of 9 m, and one before each level wall.
         assert_eq!(mesh.triangle_count(), (7 + 7 + 1 + 1) * 4);
     }
+
+    #[test]
+    fn a_house_on_stilts_falls_onto_the_hill_and_is_moved_with_walls_to_the_ground() {
+        let mut tile = hillside(16);
+        stand_on_stilts(&mut tile);
+        let index = (0..16)
+            .find(|at| tile.buildings[*at].stilts.is_some())
+            .unwrap();
+        tile.buildings = vec![tile.buildings[index].clone()];
+        let lowest_m = |mesh: &BuiltMesh| {
+            let height = |at: &[f32; 3]| {
+                let [x, y, z] = at.map(f64::from);
+                Geodetic::from_ecef(mesh.center + ow_math::DVec3::new(x, y, z)).height_m
+            };
+            mesh.positions.iter().map(height).fold(f64::MAX, f64::min)
+        };
+        // Its base is at 23.6 m and the foot of the hill at 20 m: the rubble lies down there.
+        let heap = crate::mesh::building_mesh(&tile, 0, 1 << crate::ruin::FALLEN);
+        assert!(heap.triangle_count() > 0 && lowest_m(&heap) < 21.5);
+        let whole = tile.buildings[0].grounded();
+        assert!((whole.base_m - 20.0).abs() < 0.1 && (whole.height_m - 7.5).abs() < 0.1);
+        let (shell, _) = crate::Shell::of(&tile.buildings, &[], 0).unwrap();
+        assert!((shell.height_m - 7.5).abs() < 0.1);
+    }
 }

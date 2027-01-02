@@ -762,6 +762,20 @@ mod tests {
     }
 
     #[test]
+    fn a_building_round_a_court_falls_and_loses_its_wings_without_harm() {
+        for roof in [Roof::Flat, Roof::Gabled] {
+            let tile = block(&[planned(&YARD, &south)], roof);
+            let fallen = crate::mesh::building_mesh(&tile, 0, 1 << crate::ruin::FALLEN);
+            assert!(fallen.triangle_count() > 0);
+            // Whatever run of its walls is lost, the rest still stands.
+            for lost in 0..40 {
+                let mesh = crate::mesh::building_mesh(&tile, 0, 0b1_1111 << lost);
+                assert!(mesh.triangle_count() > 50, "{roof:?} {lost}");
+            }
+        }
+    }
+
+    #[test]
     fn what_is_no_court_is_refused() {
         let beyond = [(35.0, 10.0), (45.0, 10.0), (45.0, 20.0), (35.0, 20.0)];
         assert_eq!(stand_round(&OUTER, &[planned(&beyond, &nowhere)]), None);
