@@ -264,12 +264,14 @@ impl Traffic {
         }
     }
 
-    /// The car that breaks down next, if there is one that can near the players: one that
-    /// has run out if it is to be that, and else any that has an engine.
+    /// The car that breaks down next, if there is one that can near the players, best so many
+    /// metres from one: one that has run out if it is to be that, and else any that has an
+    /// engine.
     pub(in crate::play::server) fn to_break_down(
         &self,
         players: &[DVec3],
         is_dry: bool,
+        likes_m: f64,
     ) -> Option<u64> {
         let mut best: Option<(f64, u64)> = None;
         for car in &self.cars {
@@ -311,7 +313,7 @@ impl Traffic {
                 .iter()
                 .map(|player| player.distance(here))
                 .fold(f64::INFINITY, f64::min);
-            let off_m = (away_m - LIKES_M).abs();
+            let off_m = (away_m - likes_m).abs();
             if (FROM_PLAYERS_M.0..FROM_PLAYERS_M.1).contains(&away_m)
                 && best.is_none_or(|(least_m, _)| off_m < least_m)
             {
@@ -349,14 +351,14 @@ impl PlayServer {
             let is_due = seconds >= due_s;
             let last_s = self.breakdowns.over_s.unwrap_or(0.0);
             let dry = (seconds >= last_s + rules.apart_s.max(0.0))
-                .then(|| self.traffic.to_break_down(&players, true))
+                .then(|| self.traffic.to_break_down(&players, true, LIKES_M))
                 .flatten();
             let fault = match dry {
                 Some(_) => Fault::Empty,
                 None => rules.fault(tick),
             };
             let chosen = dry.or_else(|| {
-                let any = || self.traffic.to_break_down(&players, false);
+                let any = || self.traffic.to_break_down(&players, false, LIKES_M);
                 is_due.then(any).flatten()
             });
             if let Some(car) = self

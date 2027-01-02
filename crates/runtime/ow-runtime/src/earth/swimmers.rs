@@ -263,14 +263,14 @@ fn ridges(snapshot: &Snapshot) -> Vec<Ridge> {
 
 impl Ridge {
     /// Where a place is from the middle of the crest, in metres to the right and ahead.
-    fn from_crest_m(&self, at: DVec3) -> (f64, f64) {
+    fn off_crest_m(&self, at: DVec3) -> (f64, f64) {
         let own = self.at.rotation.inverse() * (at - self.at.translation).as_vec3();
         (f64::from(own.x), -f64::from(own.z))
     }
 
     /// How far it lifts what floats at a place, in metres.
     fn lifts_m(&self, at: DVec3) -> f64 {
-        let (aside_m, ahead_m) = self.from_crest_m(at);
+        let (aside_m, ahead_m) = self.off_crest_m(at);
         let off = ahead_m / (self.thick_m * 0.5);
         if off.abs() >= 1.0 || aside_m.abs() > ENDS_ASIDE_M {
             return 0.0;
@@ -365,7 +365,7 @@ impl Square {
             Surf::Waits => {
                 let here = on_water(person.at).to_ecef();
                 let coming = ridges.iter().find_map(|ridge| {
-                    let (aside_m, ahead_m) = ridge.from_crest_m(here);
+                    let (aside_m, ahead_m) = ridge.off_crest_m(here);
                     let (rides_m, _) = rider_on(ridge.face_m);
                     (ridge.face_m >= TAKES_FACE_M
                         && aside_m.abs() < TAKES_ASIDE_M
@@ -866,10 +866,10 @@ mod tests {
 
     #[test]
     fn nobody_floats_over_the_water_or_hangs_under_it() {
-        for who in 0..TALL_M.len() {
+        for (who, tall_m) in TALL_M.iter().enumerate() {
             for does in [Does::Treads, Does::Swims, Does::Waits, Does::Paddles] {
                 let mesh = mesh_of((does, who, 0, true));
-                let water_m = AFLOAT_M * TALL_M[who] / 1.8;
+                let water_m = AFLOAT_M * tall_m / 1.8;
                 let highest = mesh.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
                 let over_m = highest - water_m;
                 let (least, most) = match does {

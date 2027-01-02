@@ -52,6 +52,8 @@ const WAITS_BEHIND_M: f64 = 9.0;
 const WAITS_ASIDE_M: f64 = 2.2;
 /// How far off a player a car catches fire that is asked to, at most, in metres.
 const ASKED_WITHIN_M: f64 = 150.0;
+/// How far off one that drives catches fire best, in metres.
+const LIKES_M: f64 = 45.0;
 /// Mixed into the session's number for what catches fire.
 const SALT: u64 = 0x6361_725f_6669_7265;
 /// The most cars that burn at once.
@@ -446,9 +448,25 @@ impl PlayServer {
         };
         let (own, others) = (nearest(true), nearest(false));
         if from_traffic {
-            // One that drives is more to see than one at the kerb.
-            let drives = self.traffic.to_break_down(&players, false);
-            if let Some(which) = drives.map(Which::Traffic).or(others) {
+            // One that drives by and has room to pull over is more to see than one at the
+            // kerb, and one that drives anywhere near more than one far off.
+            let hull = |id: u64| self.hull_of(Which::Traffic(id));
+            let away_m = |hull: &Hull| hull.place.to_ecef().distance(eye);
+            let pulls_over = self
+                .traffic
+                .to_break_down(&players, false, LIKES_M)
+                .filter(|id| hull(*id).is_some_and(|hull| away_m(&hull) < LIKES_M * 2.0))
+                .map(Which::Traffic);
+            let drives = || {
+                let hulls = self.traffic.hulls();
+                hulls
+                    .filter(|(_, hull)| hull.has_driver && hull.speed_m_s > 1.0)
+                    .map(|(id, hull)| ((away_m(&hull) - LIKES_M).abs(), id))
+                    .filter(|(off_m, _)| *off_m < LIKES_M * 0.7)
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+                    .map(|(_, id)| Which::Traffic(id))
+            };
+            if let Some(which) = pulls_over.or_else(drives).or(others) {
                 self.light_car(which, context);
             }
         }

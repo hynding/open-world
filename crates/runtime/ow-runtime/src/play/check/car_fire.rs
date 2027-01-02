@@ -60,7 +60,7 @@ fn start(physics: Box<dyn PhysicsPort>, rules: &[(&str, f64)]) -> Result<Session
             ("ecology.plants", 0.0),
         ];
         for (rule, value) in fixed.iter().chain(rules) {
-            let _ = config.rules.set(*rule, *value);
+            let _ = config.rules.set(rule, *value);
         }
     })?;
     session.until("standing on the ground", 20.0, |m| {
