@@ -1702,6 +1702,15 @@ impl Railway {
         nearest(1.0).or_else(|| nearest(-1.0))
     }
 
+    /// Whether the driver of a train has to brake by now to stand `away_m` metres farther on.
+    pub(super) fn has_to_brake(&self, id: u64, away_m: f64) -> bool {
+        let hardest_m_s2 = self.rules.hardest_braking_m_s2.max(0.1);
+        self.trains.iter().any(|train| {
+            let stops_m = train.speed_m_s * train.speed_m_s * 0.5 / hardest_m_s2;
+            train.id == id && stops_m * cab::BRAKES_EARLY + cab::BRAKES_BEFORE_M > away_m
+        })
+    }
+
     fn note(&mut self) {
         let watch = &mut self.watch;
         let count = |which: &dyn Fn(&&Train) -> bool| self.trains.iter().filter(which).count();

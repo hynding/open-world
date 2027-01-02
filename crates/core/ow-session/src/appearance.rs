@@ -513,11 +513,17 @@ pub enum StandIn {
     /// The gas that a thruster blows out, which begins at the origin and goes along +Z as far
     /// as its size is long.
     GasPlume,
+    /// Another soil that shows lower down in a hole somebody has dug, drawn over a
+    /// [`StandIn::Hole`]: as wide as the hole, as high as its rim, and as far across itself as
+    /// its size is deep. The origin is that of the hole.
+    LowerSoil,
+    /// Rock that shows at the bottom of such a hole, given in the same way.
+    RockFloor,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 174] = [
+    pub const ALL: [Self; 176] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -692,6 +698,8 @@ impl StandIn {
         Self::LiftBalloon,
         Self::GasThruster,
         Self::GasPlume,
+        Self::LowerSoil,
+        Self::RockFloor,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

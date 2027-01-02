@@ -29,7 +29,7 @@ use crate::{ServerContext, spawn_replicated};
 use ow_built::{
     BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, OutdoorKind,
     POST_RADIUS_M, Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind,
-    dock_things, panels, perch_in, pier_piles, timber_poles, trunk_of,
+    dock_things, is_on_roof_of, panels, perch_in, pier_piles, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -565,10 +565,21 @@ impl Trunk {
         {
             return false;
         }
-        let reach = self.radius_m + STRIKE_MARGIN_M;
+        let legs = self.legs();
+        let reach = if legs.is_some() {
+            ow_built::CAR_WASH_LEG_HALF_M.1
+        } else {
+            self.radius_m
+        } + STRIKE_MARGIN_M;
         let is_in = |at: Vec3| {
             f64::from(at.x.abs()) < half_wide + reach && f64::from(at.z.abs()) < half_long + reach
         };
+        if let Some(heading_rad) = legs {
+            let (sin, cos) = heading_rad.sin_cos();
+            let aside = LocalFrame::at(self.foot).direction_to_world(DVec3::new(cos, 0.0, sin));
+            let aside = to_car * (aside * ow_built::CAR_WASH_LEG_AT_M).as_vec3();
+            return is_in(foot + aside) || is_in(foot - aside);
+        }
         let Top::Panel(side) = self.top else {
             return is_in(foot);
         };
@@ -579,8 +590,40 @@ impl Trunk {
         (-looks..=looks).any(|look| is_in(foot + half * (look as f32 / looks as f32)))
     }
 
-    /// The solid shape of it, turned as given about its middle.
+    /// For what stands on two legs that cars go between, the way it faces, as a compass
+    /// direction in radians.
+    fn legs(&self) -> Option<f64> {
+        match self.top {
+            Top::Fitting(FittingKind::Outdoor(OutdoorKind::CarWashArch), heading_rad) => {
+                Some(heading_rad)
+            }
+            _ => None,
+        }
+    }
+
+    /// How far to the right of its middle each of its solid parts is, in metres.
+    fn parts_at_m(&self) -> &'static [f32] {
+        const LEGS_M: [f32; 2] = [
+            -ow_built::CAR_WASH_LEG_AT_M as f32,
+            ow_built::CAR_WASH_LEG_AT_M as f32,
+        ];
+        match self.legs() {
+            Some(_) => &LEGS_M,
+            None => &[0.0],
+        }
+    }
+
+    /// The solid shape of it or of each of its parts, turned as given about its middle.
     fn shape(&self) -> (Shape, Quat) {
+        if let Some(heading_rad) = self.legs() {
+            let (wide_m, deep_m) = ow_built::CAR_WASH_LEG_HALF_M;
+            return (
+                Shape::Cuboid {
+                    half_extents_m: DVec3::new(wide_m, self.bare_m * 0.5, deep_m).as_vec3(),
+                },
+                Quat::from_rotation_y(-heading_rad as f32),
+            );
+        }
         match self.top {
             Top::Panel(side) => (
                 Shape::Cuboid {
@@ -867,13 +910,16 @@ impl Damage {
                         let body = physics
                             .create_body(BodyDesc::new(BodyKind::Static, transform))
                             .ok()?;
-                        let collider = ColliderDesc::new(shape);
-                        match physics.add_collider(body, collider) {
-                            Ok(_) => Some(body),
-                            Err(_) => {
-                                let _ = physics.remove_body(body);
-                                None
-                            }
+                        let is_solid = trunk.parts_at_m().iter().all(|right_m| {
+                            let mut collider = ColliderDesc::new(shape.clone());
+                            collider.offset_m = Vec3::new(*right_m, 0.0, 0.0);
+                            physics.add_collider(body, collider).is_ok()
+                        });
+                        if is_solid {
+                            Some(body)
+                        } else {
+                            let _ = physics.remove_body(body);
+                            None
                         }
                     })
                     .flatten();
@@ -1124,11 +1170,35 @@ impl Damage {
         down
     }
 
-    /// Has a building of a tile, with its windows, be as it was built.
+    /// Brings down something that stands in a tile, whether or not anybody is near.
+    pub(super) fn let_fall(
+        &mut self,
+        tile: TileId,
+        object: ObjectKey,
+        context: &mut ServerContext<'_>,
+    ) {
+        let mut condition = self.book.condition(tile, object);
+        if condition.is_destroyed() {
+            return;
+        }
+        condition.hit(1.0);
+        self.book.set(tile, object, condition);
+        let key = (tile, object);
+        if let Some(trunk) = self.drop_trunk(key, context.ports.physics.as_mut()) {
+            self.fell(key, &trunk, Vec3::ZERO, context);
+        }
+    }
+
+    /// Has a building of a tile, with its windows and what stands on its roof, be as it was
+    /// built.
     pub(super) fn rebuild(&mut self, tile: TileId, building: u32) {
         let of_it = |key: &ObjectKey| match key.as_window() {
             Some((of, _)) => of == building,
-            None => key.kind == ObjectKind::Building && key.index == building,
+            None => match key.kind {
+                ObjectKind::Building => key.index == building,
+                ObjectKind::Prop => is_on_roof_of(building, key.index),
+                _ => false,
+            },
         };
         let damage = self.book.tile(tile);
         let keys = damage.map(|damage| damage.iter().map(|(key, _)| key).filter(of_it));

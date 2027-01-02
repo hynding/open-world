@@ -28,6 +28,7 @@ mod fares;
 mod festival;
 pub(super) mod festive;
 mod film;
+pub(super) mod fitting;
 mod fixtures;
 mod flats;
 mod gates;
@@ -361,6 +362,8 @@ pub(super) enum Panel {
         asks: Option<usize>,
         said: String,
     },
+    /// What there is to try on or to have cut, and what was last said.
+    Fitting { at: fitting::FittedAt, said: String },
     /// A talk in the mission they are on, or are being asked about.
     Job,
     /// What they can hand a friend, and what came of the last.
@@ -2185,6 +2188,13 @@ impl Town {
                 Some((who.place, said.as_str()))
             }
             Panel::Shop { shop, said, .. } => Some((self.shops.get(*shop)?.counter, said.as_str())),
+            Panel::Fitting { at, said } => {
+                let at = match at {
+                    fitting::FittedAt::Salon(hall) => self.whereabouts_of(Whom::Desk(*hall))?,
+                    fitting::FittedAt::Shop(shop) => self.shops.get(*shop)?.counter,
+                };
+                Some((at, said.as_str()))
+            }
             Panel::Hall { hall, said, .. } => {
                 Some((self.whereabouts_of(Whom::Desk(*hall))?, said.as_str()))
             }
@@ -2377,7 +2387,8 @@ impl PlayServer {
             self.town.bus_stops = self.traffic.waiting_places();
             let players = self.watchers();
             self.town.sights = self.sights(&players);
-            self.town.parked = self.car_spots().collect();
+            let crafts = self.crafts.iter().map(|unit| unit.place);
+            self.town.parked = self.car_spots().chain(crafts).collect();
             self.town.set_race(turns.find(|turn| turn.race));
             self.town.set_tours(turns.any(|turn| turn.has_tours));
             let bars = self.town.set_bars_out(
@@ -2760,6 +2771,13 @@ impl PlayServer {
                     at_prizes.contains(&(*peer, *counter))
                 }
                 Panel::Hall { hall, .. } => Self::is_at_hall(player, &self.town.halls, *hall),
+                Panel::Fitting { at, .. } => match at {
+                    fitting::FittedAt::Salon(hall) => {
+                        Self::is_at_hall(player, &self.town.halls, *hall)
+                    }
+                    fitting::FittedAt::Shop(shop) => (self.town.shops.get(*shop))
+                        .is_some_and(|unit| apart(player.place, unit.counter).0 <= PANEL_REACH_M),
+                },
                 Panel::Ask { whom, .. } => self.town.is_by_whom(player, *whom),
                 Panel::House { house, .. } => Self::is_at_house(player, house, &self.houses.rules),
                 Panel::Lift { block, .. } => Self::is_at_buttons(&self.blocks, player, *block),
@@ -2975,7 +2993,7 @@ impl PlayServer {
         let line = usize::from(choice) - 1;
         match player.panel.clone() {
             Panel::Closed if player.driving.is_some() => {
-                if line == 0 {
+                if line == 0 && !self.wash_from_seat(peer, context) {
                     self.hitch_from_seat(peer, context);
                 }
             }
@@ -3008,6 +3026,7 @@ impl PlayServer {
             Panel::Hall { hall, asks, .. } => {
                 self.choose_at_hall(peer, (hall, asks), line, context);
             }
+            Panel::Fitting { at, .. } => self.choose_fitting(peer, at, line, context),
             Panel::House { house, doing, .. } => {
                 self.choose_at_house(peer, (house, doing), line, context);
             }
@@ -3314,7 +3333,11 @@ impl PlayServer {
         if let Some(index) = keeper.filter(|_| !self.is_at_a_seat(player)) {
             let unit = &self.town.shops[index];
             return Some(if unit.shop.is_open(hour, &self.town.economy) {
-                format!("Press E to shop at {}", unit.shop.name)
+                let what = match unit.shop.kind {
+                    ShopKind::Bar => "order",
+                    _ => "shop",
+                };
+                format!("Press E to {what} at {}", unit.shop.name)
             } else {
                 unit.closed_words()
             });
@@ -3403,6 +3426,7 @@ impl PlayServer {
             Panel::Prizes { said, .. } => self.prize_lines(player, said),
             Panel::Guess { counter, said } => self.guess_lines(*counter, said),
             Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),
+            Panel::Fitting { at, said } => self.fitting_lines(player, *at, said),
             Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
             Panel::Pet { pet, said } => self.pet_lines(player, *pet, said),
             Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),

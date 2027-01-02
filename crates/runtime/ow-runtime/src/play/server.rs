@@ -50,6 +50,7 @@ mod course;
 pub(crate) mod craft;
 mod damage;
 mod decks;
+mod diving;
 mod drains;
 mod eclipses;
 mod equipment;
@@ -170,6 +171,7 @@ mod volley;
 mod voyages;
 mod warmth;
 mod warnings;
+mod washing;
 mod water_mains;
 mod waterspouts;
 pub(crate) mod weather;
@@ -221,6 +223,7 @@ pub(crate) use looks::{is_own_color, look_of, own_color};
 pub use pier::PierWatch;
 pub use places::PlaceWatch;
 pub use stunts::StuntWatch;
+pub use washing::WashWatch;
 pub use yards::{Yard, YardKind, YardWatch};
 /// The colours of the tops of uniforms that are not dark: of fire crews, lifeguards and
 /// whoever comes down from a rescue helicopter.
@@ -230,6 +233,7 @@ pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
     far_rescue::crew::WINCHMAN_COLOR,
 ];
 pub use bells::{BellKind, BellWatch};
+pub use diving::DivingWatch;
 pub use drains::DrainWatch;
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use flowers::FlowerWatch;
@@ -402,6 +406,10 @@ const FOOTING_REACH_M: f64 = 400.0;
 /// someone starting under a roof is put, in metres. The roof is looked for
 /// from this far above that floor.
 const FOOTING_STEP_M: f64 = 1.0;
+/// What stands no higher than this on the floor under a roof, and higher than that, in metres, is
+/// stood on by someone starting there.
+const LOW_TOP_M: f64 = 1.5;
+const LOW_TOP_LEAST_M: f64 = 0.1;
 /// A roof nearer than this above the place it is looked for from is the
 /// inside of something solid, not a room, in metres.
 const FOOTING_INSIDE_M: f64 = 0.01;
@@ -727,6 +735,8 @@ struct Player {
     somebody: u64,
     /// Whether they have asked to look some way since they came.
     has_asked_look: bool,
+    /// What they try on, or have just bought.
+    fitting: Option<town::fitting::Fitting>,
     /// Whether their life has ended for good.
     is_over: bool,
     /// Paint on them: its colour, and the second of play it comes off.
@@ -911,6 +921,10 @@ struct CarUnit {
     fuel: f64,
     /// The charging that is under way.
     charging: Option<charging::Charging>,
+    /// How dirty it is, 0 to 1.
+    dirt: f64,
+    /// The washing that is under way.
+    washing: Option<washing::Washing>,
     /// How far its engine, brakes and tyres have been made better.
     stages: ow_vehicles::TuneStages,
     /// True while a mending that has been paid for is under way.
@@ -1294,6 +1308,27 @@ fn low_deck_over(
     Some(above_m - ray(above_m, -1.0, DECK_THICK_M)?)
 }
 
+/// The height of the top of something solid that stands on the floor at a place and is no higher
+/// than [`LOW_TOP_M`], such as the platform of a tram stop, in metres above the ellipsoid.
+/// `ignore` is the body of whoever asks.
+fn low_top_over(
+    (physics, ground): (&dyn PhysicsPort, &GroundTiles),
+    at: Geodetic,
+    floor_m: f64,
+    ignore: Option<BodyId>,
+) -> Option<f64> {
+    if !physics.capabilities().collisions {
+        return None;
+    }
+    let from_m = floor_m + LOW_TOP_M;
+    let from = Geodetic::new(at.latitude_rad, at.longitude_rad, from_m);
+    let down = LocalFrame::at(from).up * -1.0;
+    let hit = physics.raycast(from.to_ecef(), down.as_vec3(), LOW_TOP_M, ignore)?;
+    let top_m = from_m - hit.distance_m;
+    (ground.is_town(hit.body) && hit.distance_m > 0.0 && top_m > floor_m + LOW_TOP_LEAST_M)
+        .then_some(top_m)
+}
+
 /// Whether a car at a place lies so deep in the water that nobody drives it, with the sea
 /// at `sea_m`.
 fn is_sunk(ground: &GroundTiles, sea_m: f64, place: Geodetic) -> bool {
@@ -1568,6 +1603,7 @@ pub struct PlayServer {
     pier: pier::Pier,
     rings: rings::Rows,
     playgrounds: playground::Playgrounds,
+    diving: diving::Diving,
     stunt_counts: ow_games::StuntCounts,
     treetops: treetops::Treetops,
     underground: drains::Underground,
@@ -1594,6 +1630,7 @@ pub struct PlayServer {
     signal_rules: ow_assembly::SignalRules,
     /// When phones warn of the weather.
     warning_rules: ow_weather::WarningRules,
+    air_rules: ow_weather::AirRules,
     houses: town::Houses,
     households: town::Households,
     /// The doors, taps and beds in those that stand open.
@@ -1958,6 +1995,7 @@ impl PlayServer {
         let mut chess_rules = ow_games::ChessRules::default();
         let mut pier_rules = ow_games::PierRules::default();
         let mut playground_rules = ow_games::PlaygroundRules::default();
+        let mut diving_rules = ow_games::DivingRules::default();
         let mut drain_rules = ow_assembly::DrainRules::default();
         let mut stunt_counts = ow_games::StuntCounts::default();
         let mut rings_rules = ow_games::RingsRules::default();
@@ -1977,6 +2015,7 @@ impl PlayServer {
         let mut signal_rules = ow_assembly::SignalRules::default();
         let mut utility_rules = ow_assembly::UtilityRules::default();
         let mut warning_rules = ow_weather::WarningRules::default();
+        let mut air_rules = ow_weather::AirRules::default();
         let mut sea_rules = ow_ocean::SeaRules::default();
         let mut grunion_rules = ow_wildlife::GrunionRules::default();
         let mut tide_rules = ow_ocean::TideRules::default();
@@ -2092,6 +2131,7 @@ impl PlayServer {
             .and_then(|()| shot_rules.apply(&rules))
             .and_then(|()| garage.fuel.apply(&rules))
             .and_then(|()| garage.electric.apply(&rules))
+            .and_then(|()| garage.dirt.apply(&rules))
             .and_then(|()| garage.tune.apply(&rules))
             .and_then(|()| garage.ground.apply(&rules))
             .and_then(|()| cab_rules.apply(&rules))
@@ -2113,6 +2153,7 @@ impl PlayServer {
             .and_then(|()| pier_rules.apply(&rules))
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| playground_rules.apply(&rules))
+            .and_then(|()| diving_rules.apply(&rules))
             .and_then(|()| drain_rules.apply(&rules))
             .and_then(|()| stunt_counts.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
@@ -2131,6 +2172,7 @@ impl PlayServer {
             .and_then(|()| signal_rules.apply(&rules))
             .and_then(|()| utility_rules.apply(&rules))
             .and_then(|()| warning_rules.apply(&rules))
+            .and_then(|()| air_rules.apply(&rules))
             .and_then(|()| sea_rules.apply(&rules))
             .and_then(|()| tide_rules.apply(&rules))
             .and_then(|()| grunion_rules.apply(&rules))
@@ -2265,6 +2307,7 @@ impl PlayServer {
             pier,
             rings: rings::Rows::new(rings_rules),
             playgrounds: playground::Playgrounds::new(playground_rules),
+            diving: diving::Diving::new(diving_rules),
             stunt_counts,
             treetops: treetops::Treetops::default(),
             underground: drains::Underground::new(drain_rules),
@@ -2308,6 +2351,7 @@ impl PlayServer {
             cabs_sent: 0,
             signal_rules,
             warning_rules,
+            air_rules,
             houses: town::Houses::new(property_rules),
             households: town::Households::new(visit_rules),
             fixtures: town::Fixtures::default(),
@@ -2467,6 +2511,8 @@ impl PlayServer {
             self.chess.rules.rule_set(),
             self.pier.rules.rule_set(),
             self.rings.rules.rule_set(),
+            self.playgrounds.rules.rule_set(),
+            self.diving.rule_set(),
             self.skunks.rules.rule_set(),
             self.rescues.rules.rule_set(),
             self.pets.dog_rules.rule_set(),
@@ -2474,6 +2520,7 @@ impl PlayServer {
             self.pets.rules.rule_set(),
             self.fishing.rules.rule_set(),
             self.equipment.rules.rule_set(),
+            self.garage.dirt.rule_set(),
             self.garage.fuel.rule_set(),
             self.garage.tune.rule_set(),
             self.cab_rules.rule_set(),
@@ -2518,6 +2565,7 @@ impl PlayServer {
             self.signal_rules.rule_set(),
             self.supplies.rules.rule_set(),
             self.warning_rules.rule_set(),
+            self.air_rules.rule_set(),
             self.swell.rules.rule_set(),
             self.swell.tide.rule_set(),
             self.runs.rules.rule_set(),
@@ -2885,6 +2933,7 @@ impl PlayServer {
                 guise: None,
                 somebody: fate.0,
                 has_asked_look: false,
+                fitting: None,
                 is_over: fate.1,
                 painted: None,
                 attention: lasting::attention_of(heat, &self.town.law),
@@ -3005,6 +3054,7 @@ impl PlayServer {
             ragdoll.end(context.ports.physics.as_mut(), context.world);
         }
         self.leave_props(peer);
+        self.leaves_goods(&mut player, context.world);
         let place = self.kept_place(&player);
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
@@ -3190,6 +3240,8 @@ impl PlayServer {
             ground: ow_terrain::Ground::default(),
             fuel: 1.0,
             charging: None,
+            dirt: 0.0,
+            washing: None,
             stages: [0; ow_vehicles::TUNED_PARTS],
             mending: false,
             used_s: None,
@@ -3815,6 +3867,10 @@ impl PlayServer {
             if unit.driver.is_some() {
                 unit.burn(f64::from(dt), &self.garage);
             }
+            if moves {
+                let moved_m = f64::from(forward_speed.abs() * dt);
+                unit.gets_dirty(&self.garage.dirt, skies.at(center).wetness, moved_m);
+            }
 
             // A car must never end up under the ground it was driving on.
             let mut at = Geodetic::from_ecef(center);
@@ -3910,7 +3966,9 @@ impl PlayServer {
             return;
         }
         if (self.players.get(&peer)).is_some_and(|player| player.at_play.is_some()) {
-            self.use_playground(peer, context);
+            if !self.use_board(peer, context) {
+                self.use_playground(peer, context);
+            }
             return;
         }
         if self.sit_on_branch(peer, context) {
@@ -4049,6 +4107,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_playground(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_board(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_drain(peer, context) {
@@ -4335,6 +4396,7 @@ impl PlayServer {
             }
             let flat = ow_vehicles::has_flat_tyres(unit.stages);
             let hitch = (player.driving).and_then(|index| self.hitch_prompt_seated(index));
+            let wash = self.wash_prompt(player);
             return match unit.car.speed_m_s.abs() <= EXIT_SPEED_M_S {
                 true if unit.electric && unit.fuel < self.garage.electric.low_below => {
                     self.low_battery_words(unit)
@@ -4343,6 +4405,7 @@ impl PlayServer {
                     "The tank is empty. Press E to get out".to_owned()
                 }
                 true if flat => "The tyres are flat. Press E to get out".to_owned(),
+                true if wash.is_some() => wash.unwrap_or_default(),
                 true if hitch.is_some() => hitch.unwrap_or_default().to_owned(),
                 true => match self.way_besides(peer, player, seconds) {
                     Some(fare) => format!("{fare}. Press E to get out"),
@@ -4388,7 +4451,10 @@ impl PlayServer {
             return self.drain_prompt(player).unwrap_or_default();
         }
         if player.at_play.is_some() {
-            return self.playground_prompt(player).unwrap_or_default();
+            let words = self.playground_prompt(player);
+            return words
+                .or_else(|| self.board_prompt(player))
+                .unwrap_or_default();
         }
         if let Some(prompt) = self.branch_prompt(player, seconds) {
             return prompt;
@@ -4524,6 +4590,7 @@ impl PlayServer {
                 .or_else(|| self.chess_prompt(player))
                 .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.playground_prompt(player))
+                .or_else(|| self.board_prompt(player))
                 .or_else(|| self.drain_prompt(player))
                 .or_else(|| self.tent_prompt(peer, player))
                 .or_else(|| self.detector_prompt(peer))
@@ -4547,6 +4614,7 @@ impl PlayServer {
                 .or_else(|| self.way_besides(peer, player, seconds))
                 .or_else(|| self.goods_way_prompt(player))
                 .or_else(|| Self::errand_prompt(player))
+                .or_else(|| self.supply_way(player))
                 .or_else(|| self.bus_stop_prompt(player))
                 .or_else(|| self.climbing_hint(player))
                 .or_else(|| self.fallen_tree_words(player))
@@ -4739,7 +4807,9 @@ impl PlayServer {
                             .roof_above_m(floor + FOOTING_STEP_M, FOOTING_REACH_M)
                             .is_some()
                         {
-                            floor
+                            // On a platform or a counter under that roof, not in it.
+                            low_top_over((physics, &self.ground), player.place, floor, player.body)
+                                .unwrap_or(floor)
                         } else {
                             // Beside somebody, not on their head.
                             around
@@ -5263,6 +5333,7 @@ impl PlayServer {
                     .map_or(0, |(_, sequence)| *sequence),
                 offered,
                 somebody: player.somebody,
+                fitting: player.fitted(),
             };
             // A status that is lost is replaced by the next.
             let _ = context
@@ -5353,6 +5424,7 @@ impl ServerModule for PlayServer {
         self.note_safety(context);
         self.step_laws(context);
         self.step_inspect(context);
+        self.step_fittings(context);
         self.step_looks(context);
         self.step_challenges(context);
         self.step_weather(context);
@@ -5588,6 +5660,7 @@ impl ServerModule for PlayServer {
             self.step_car_park_arms(dt, context);
             self.step_stations(context);
             self.step_charging(dt, context);
+            self.step_washing(dt, context);
             self.step_skateboards(context);
             self.ram_piles(dt, context);
             self.step_crafts(&inputs, dt, context);
@@ -5602,6 +5675,7 @@ impl ServerModule for PlayServer {
             self.step_pier(&inputs, dt, context);
             self.step_rings(&inputs, dt, context);
             self.step_playgrounds(&inputs, dt, context);
+            self.step_diving(&inputs, dt, context);
             self.step_treetops(&inputs, context);
             self.step_drains(&inputs, dt, context);
             self.step_camp(context);

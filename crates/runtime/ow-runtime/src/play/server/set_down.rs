@@ -5,6 +5,7 @@
 //! back on the tracks, in mid-air or under the pier. A home that they visit is shut behind them,
 //! and they come back before its door.
 
+use super::craft::beside_what_works;
 use super::{PlayServer, Player};
 use ow_geo::Geodetic;
 
@@ -24,6 +25,8 @@ impl PlayServer {
             Some(ride.ends_at())
         } else if let Some(play) = player.at_play {
             play.stands_under(&self.ground)
+        } else if let Some(unit) = player.riding.and_then(|index| self.crafts.get(index)) {
+            beside_what_works(unit)
         } else {
             self.outside_of(player.place)
         };

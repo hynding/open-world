@@ -69,7 +69,7 @@ pub use condition::{
 };
 pub use cordon::{CordonRules, comes_to_circle_m, tape_round};
 pub use debris::{Debris, DebrisStage};
-pub use dig::{DigRules, heap_size_m, hole_across_m};
+pub use dig::{DigRules, heap_size_m, hole_across_m, hole_deep_m, hole_holds_l, hole_share_at};
 pub use felling::FellingRules;
 pub use fire::{BurnStep, FireRules, burn, catch_chance};
 pub use fracture::{Piece, fracture, lengths};

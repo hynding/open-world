@@ -24,6 +24,9 @@ rule_struct! {
         days_a_week: 5.0,
         /// How fast drivers go beside works, in metres per second.
         past_m_s: 9.0,
+        /// For how many weeks the asphalt that works have laid is seen to be newer than the
+        /// rest of the road; 0 leaves no trace of them.
+        new_weeks: 10.0,
     }
 }
 

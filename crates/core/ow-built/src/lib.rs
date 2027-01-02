@@ -63,6 +63,7 @@ mod mesh;
 mod mural;
 mod nearby;
 mod notices;
+mod on_tops;
 mod outdoors;
 mod own_walls;
 mod pads;
@@ -74,9 +75,11 @@ mod prune;
 mod rebuilding;
 mod rings;
 mod roof;
+mod roof_things;
 mod room;
 mod ruin;
 mod runoff;
+mod shop_doors;
 mod shopfront;
 mod solar;
 mod solar_tables;
@@ -208,9 +211,11 @@ pub use playground::{
     SWING_ASIDE_M, SWING_BEAM_M, SWING_SEAT_M, playthings,
 };
 pub use rebuilding::{HouseNow, HouseSite, HouseStage, Rebuilding, Rebuilt, SitePost};
+pub use roof_things::{is_on_roof_of, roof_things};
 pub use room::{hall_places, home_places, room_places};
 pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_in_bays};
 pub use runoff::runoff_mesh;
+pub use shop_doors::shop_door_things;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
 pub use species::{Dress, Fruit, TreeSpecies};
 pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
@@ -237,4 +242,4 @@ pub use wings::{
     wings_down, wings_of,
 };
 pub use works::{begin_sites, standing_cranes};
-pub use yards::{YardThing, yard_things};
+pub use yards::{CAR_WASH_LEG_AT_M, CAR_WASH_LEG_HALF_M, YardThing, yard_things};

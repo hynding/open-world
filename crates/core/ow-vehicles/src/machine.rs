@@ -138,6 +138,12 @@ rule_struct! {
         bucket_l: 60.0,
         /// How much earth comes out of one hole at most, in litres.
         hole_most_l: 1_500.0,
+        /// How full the bucket gets in clay, which sticks together, from 0 to 1.
+        clay_share: 0.65,
+        /// The same in earth full of stones.
+        stony_share: 0.75,
+        /// The same in soft rock, which it breaks up. Hard rock stops it.
+        soft_rock_share: 0.3,
         /// How long it takes a digger to fill its bucket or to empty it, in seconds.
         digs_s: 1.4,
         /// How far from the hook something may be to be hooked up, in metres.

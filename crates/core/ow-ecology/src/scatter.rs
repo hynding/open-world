@@ -19,6 +19,10 @@ const LIES_ON_MOST: f64 = 1.2;
 const CLUMP_BROADER: f64 = 1.8;
 /// The size of the slow variation over the land, in cells: about 100 m.
 const VARIES_CELLS: f64 = 0.8;
+/// How small a shrub stays where there is hardly any soil, as a share, and how much soil it
+/// takes to grow as large as it gets, in metres.
+const STUNTED: f64 = 0.5;
+const ROOTS_M: f64 = 0.6;
 /// Mixed into a cell's address to seed its plants.
 const SALT: u64 = 0x0070_6c61_6e74_7321;
 
@@ -172,7 +176,10 @@ pub fn plants_in(
             let (low, high) = kind.height_m();
             // Many small ones and a few big, and the smaller the steeper.
             let size = own * own * (3.0 - 2.0 * own);
-            let height_m = lerp(low, high, size) * (1.0 - 0.3 * ground.slope_rad.sin());
+            let mut height_m = lerp(low, high, size) * (1.0 - 0.3 * ground.slope_rad.sin());
+            if kind.form() == PlantForm::Shrub {
+                height_m *= lerp(STUNTED, 1.0, smoothstep(0.0, ROOTS_M, ground.soil_m));
+            }
             let mut radius_m = height_m * kind.spread();
             if kind.form() == PlantForm::Shrub && community.is_brush() {
                 radius_m *= CLUMP_BROADER;
@@ -233,7 +240,28 @@ mod tests {
             east: 0.0,
             hollow_m: 0.0,
             coast_m: 4_000.0,
+            soil_m: Ground::DEEP_SOIL_M,
+            is_clay: false,
         })
+    }
+
+    #[test]
+    fn shrubs_stay_small_where_the_soil_is_thin() {
+        let tall = |soil_m: f64| {
+            let on = |latitude, longitude| {
+                slope(latitude, longitude).map(|ground| Ground { soil_m, ..ground })
+            };
+            let plants = plants_in(cell(), Detail::Middle, 1.0, 0.0, &on);
+            let shrubs = plants
+                .iter()
+                .filter(|it| it.kind.form() == PlantForm::Shrub);
+            let (sum, count) = shrubs.fold((0.0, 0.0), |(sum, count), it| {
+                (sum + it.height_m, count + 1.0)
+            });
+            sum / count
+        };
+        assert!(tall(0.15) < 0.75 * tall(3.0));
+        assert!((tall(0.7) - tall(3.0)).abs() < 1e-9);
     }
 
     #[test]

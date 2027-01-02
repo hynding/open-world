@@ -31,7 +31,7 @@ use ow_port_physics::{
 };
 use ow_port_task::{TaskId, TaskOutput, TaskPort};
 use ow_port_telemetry::{Severity, TelemetryPort};
-use ow_terrain::{Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
+use ow_terrain::{Below, Footing, Fountain, TerrainTile, build_basin_mesh, build_mesh};
 use ow_wire::{ByteReader, ByteWriter};
 use ow_world::TilesetIndex;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -1575,6 +1575,21 @@ impl GroundTiles {
     pub(crate) fn undug_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
         let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
         Some(tile.sample_height_m(u, v))
+    }
+
+    /// The height of the ground as it is drawn, in metres above the ellipsoid: what lies flat on
+    /// it lies on this. On a slope that bends it is some centimetres from
+    /// [`GroundTiles::height_m`].
+    pub(crate) fn drawn_m(&self, latitude_rad: f64, longitude_rad: f64) -> Option<f64> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        let smooth_m = self.height_m(latitude_rad, longitude_rad)?;
+        Some(smooth_m + tile.mesh_height_m(u, v) - tile.sample_height_m(u, v))
+    }
+
+    /// What lies below the surface at a place, if a geologic map has something there.
+    pub(crate) fn below(&self, latitude_rad: f64, longitude_rad: f64) -> Option<Below> {
+        let (tile, u, v) = self.in_tile(latitude_rad, longitude_rad)?;
+        tile.below_at(u, v)
     }
 
     /// The tiles of terrain that have arrived, in the order of their addresses.

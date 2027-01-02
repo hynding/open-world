@@ -1683,6 +1683,8 @@ impl EarthViewer {
             play.controls.handle(&[], 0.0)
         } else {
             play.controls.steer(context.steering);
+            play.controls
+                .help_with(context.settings.keys_ease, context.settings.fly_help);
             let mut input = play.controls.handle(context.input, context.elapsed_seconds);
             play.drive_help.drive(&mut input, context.elapsed_seconds);
             if let Some(status) = context.status.filter(|_| context.settings.climbs) {
@@ -1919,7 +1921,11 @@ impl EarthViewer {
             if status.activity == PlayerActivity::OnTrain && self.landmarks.at_drop(at) {
                 heading_rad += BESIDE_MAST_RAD;
             }
-            let vehicle = (heading_rad, f64::from(status.speed_m_s));
+            let vehicle = crate::play::chase::Course {
+                heading_rad,
+                speed_m_s: f64::from(status.speed_m_s),
+                nose_up_rad: ahead.y.clamp(-1.0, 1.0).asin(),
+            };
             play.controls
                 .chase(status.activity, vehicle, context.elapsed_seconds);
         }
@@ -5509,7 +5515,9 @@ impl ClientModule for EarthViewer {
         } else {
             Overhead::Sky
         };
-        let opened = self.lamps.eye_opens(under, &light, elapsed);
+        // In the shadow of a cloud the shade of a house is hardly darker than the rest.
+        let sunny = self.sky.sun_at_eye();
+        let opened = self.lamps.eye_opens(under, (&light, sunny), elapsed);
         let stops = self
             .play
             .as_ref()

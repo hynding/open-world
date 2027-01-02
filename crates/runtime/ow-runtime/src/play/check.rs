@@ -21,7 +21,7 @@ use ow_port_geodata::TileAddress;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, PlayerInput, PlayerStatus, StandIn};
 use ow_sound::Noise;
-use ow_terrain::{Basin, BasinCorner, BasinKind, TerrainTile};
+use ow_terrain::{Basin, BasinCorner, BasinKind, Formation, TerrainTile};
 use ow_world::TilesetIndex;
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -78,6 +78,7 @@ mod day;
 mod deck;
 mod detector;
 mod dig;
+mod diving;
 mod dock;
 mod drains;
 mod drive_lead;
@@ -92,6 +93,7 @@ mod film;
 mod finds_together;
 mod fire;
 mod fishing;
+mod fitting;
 mod fixtures;
 mod flats;
 mod flats_together;
@@ -102,6 +104,7 @@ mod friends_share;
 mod garage;
 mod gas;
 mod golf;
+mod ground_below;
 mod groups;
 mod growing;
 #[cfg(test)]
@@ -134,6 +137,7 @@ mod landmark;
 mod laps;
 mod lasting;
 mod law;
+mod left_at_work;
 mod lift;
 mod lifters;
 #[cfg(test)]
@@ -249,6 +253,7 @@ mod volley;
 mod voyages;
 mod walls;
 mod warmth;
+mod washing;
 mod water_main;
 mod waterspouts;
 mod waves;
@@ -314,6 +319,7 @@ pub use day::{DayReport, DaySeen, HourSeen, check_day, observe_day};
 pub use deck::{DeckReport, check_deck};
 pub use detector::{DetectorReport, check_detector};
 pub use dig::{DigReport, check_dig};
+pub use diving::{DivingReport, check_diving};
 pub use dock::{DockReport, check_dock};
 pub use drains::{DrainReport, check_drains};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
@@ -333,6 +339,7 @@ pub use film::{FilmReport, check_film};
 pub use finds_together::{FindsTogetherReport, check_finds_together};
 pub use fire::{FireReport, check_fire};
 pub use fishing::{FishingReport, check_fishing};
+pub use fitting::{FittingReport, check_fitting};
 pub use fixtures::{FixturesReport, check_fixtures};
 pub use flats::{FlatsReport, check_flats};
 pub use flats_together::{FlatsTogetherReport, check_flats_together};
@@ -343,6 +350,7 @@ pub use friends_share::{FriendsShareReport, check_friends_share};
 pub use garage::{GarageReport, SpikesReport, check_garage, check_spikes, check_spikes_in_traffic};
 pub use gas::{GasReport, check_gas};
 pub use golf::{GolfReport, check_golf};
+pub use ground_below::{GroundBelowReport, check_ground_below};
 pub use groups::{GroupReport, check_groups};
 pub use growing::{GrowingReport, check_growing};
 pub use halls::{HallReport, check_halls};
@@ -373,6 +381,7 @@ pub use landmark::{BrokenLandmarkReport, LandmarkReport, check_broken_landmark, 
 pub use laps::{LapReport, check_laps};
 pub use lasting::{LastingReport, check_lasting};
 pub use law::{LawReport, check_law};
+pub use left_at_work::{LeftAtWorkReport, check_left_at_work};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lifters::{LiftersReport, check_lifters};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
@@ -479,6 +488,7 @@ pub use voice::{VoiceAcrossReport, VoiceReport, check_voice, check_voice_across}
 pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
 pub use warmth::{WarmthReport, check_warmth};
+pub use washing::{WashReport, check_car_wash};
 pub use water_main::{WaterMainReport, check_water_main};
 pub use waterspouts::{WaterspoutReport, check_waterspouts};
 pub use waves::{WavesReport, check_waves};
@@ -811,6 +821,9 @@ pub(super) struct Coast {
     meter_at_m: Option<(f64, f64)>,
     /// Where the pumps of a gas station stand, in metres east and north of the start.
     pumps_at_m: Vec<(f64, f64)>,
+    /// Where the arch of a car wash stands that is driven through to the north, if there is
+    /// one, in metres east and north of the start.
+    wash_at_m: Option<(f64, f64)>,
     /// How far north of the start the middle of a tower stands, in metres, with a
     /// street before it.
     tower_north_m: Option<f64>,
@@ -869,6 +882,15 @@ fn is_in_the_way_west(hole: &ow_built::Pothole) -> bool {
 impl Coast {
     fn new() -> Result<Self, String> {
         Self::reaching(RINGS)
+    }
+
+    /// The same with a geologic map that has one formation everywhere.
+    fn over(mut self, formation: Formation) -> Result<Self, String> {
+        let tiles = std::mem::take(&mut self.tiles).into_iter();
+        let mapped = tiles.map(|tile| tile.with_formations(vec![formation; 4]));
+        let mapped: Result<_, _> = mapped.collect();
+        self.tiles = mapped.map_err(|error| error.to_string())?;
+        Ok(self)
     }
 
     /// The coast with a steep bank along the east side of the road that buses
@@ -961,6 +983,7 @@ impl Coast {
             hydrant_at_m: None,
             meter_at_m: None,
             pumps_at_m: Vec::new(),
+            wash_at_m: None,
             tower_north_m: None,
             tower_is_flats: false,
             hall_north_m: None,
@@ -2091,6 +2114,17 @@ impl Coast {
             && id == TileId::containing(LEVEL, self.start.latitude_rad, self.start.longitude_rad)
         {
             things.roads.extend(self.roundabout(radius_m));
+        }
+        if let Some((east_m, north_m)) = self.wash_at_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                things.standing.push(Standing {
+                    kind: FittingKind::Outdoor(ow_built::OutdoorKind::CarWashArch),
+                    point: GeoPoint::new(at.longitude_deg(), at.latitude_deg()),
+                    base_m: coast_height_m(north_m) as f32,
+                    heading_rad: Some(0.0),
+                });
+            }
         }
         for (kind, at_m) in [
             (FittingKind::Bench, self.bench_at_m),

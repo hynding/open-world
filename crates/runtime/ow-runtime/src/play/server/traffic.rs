@@ -33,6 +33,7 @@ mod passing;
 mod patrol;
 mod pumps;
 mod queues;
+mod renewed;
 mod riders;
 pub(super) mod runaway;
 mod schools;
@@ -85,8 +86,8 @@ use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use ow_traffic::{
-    Ahead, BusLine, CollectionRules, Driver, EmergencyRules, IceCreamRules, Manner, Movement,
-    RefuelRules, RoadClass, SchoolRules, TrafficRules, height_on, length_of, place_on,
+    Ahead, BusLine, CollectionRules, Driver, DriversDay, EmergencyRules, IceCreamRules, Manner,
+    Movement, RefuelRules, RoadClass, SchoolRules, TrafficRules, height_on, length_of, place_on,
     share_on_road, weather_speed_factor,
 };
 use ow_vehicles::{
@@ -358,6 +359,11 @@ const MOTORWAY_SPACING: f64 = 1.5;
 const APPEAR_HEADWAY_S: f64 = 2.0;
 /// How far ahead a driver looks for something in the way, in metres.
 const LOOK_AHEAD_M: f64 = 60.0;
+/// Half the length from which on a driver minds the ends of another vehicle that is aslant to
+/// them too, in metres: buses and trucks.
+const LONG_HALF_M: f64 = 4.0;
+/// The cosine of the angle up to which it is alongside and not aslant.
+const ALONGSIDE: f64 = 0.97;
 /// The room a driver leaves before the middle of a track, in metres: half a
 /// tram's width and some to spare.
 const ROOM_FOR_TRAMS_M: f64 = 3.0;
@@ -740,6 +746,20 @@ struct Placed {
     room_m: f64,
 }
 
+impl Placed {
+    /// The middles of its front and of its back, each half its width from the end, if it is long
+    /// and near a place. What is shorter is where its middle is.
+    fn ends_near(&self, at: DVec3) -> Option<[DVec3; 2]> {
+        let (half_wide_m, half_long_m) = self.half_m;
+        let is_near = self.at.distance(at) < LOOK_AHEAD_M;
+        (half_long_m > LONG_HALF_M && is_near).then(|| {
+            let way = ow_character::heading_vector(self.heading_rad) * (half_long_m - half_wide_m);
+            let way = LocalFrame::at_ecef(self.at).direction_to_world(way);
+            [self.at + way, self.at - way]
+        })
+    }
+}
+
 /// Where a car is in the line of cars along its lane.
 struct LinedUp {
     id: u64,
@@ -942,6 +962,8 @@ pub(super) struct Traffic {
     /// are, in Earth-centred metres, each with whether they stand still.
     ice_cream: IceCreamRules,
     sells_ice_cream: bool,
+    /// Whether it is Saturday or Sunday.
+    is_weekend: bool,
     /// Evenings on which guests are driven to a hall.
     galas: galas::Galas,
     /// How schools are come to, and whether it is the hour for that.
@@ -1003,6 +1025,15 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
     paints
         .get(pick)
         .map_or_else(|| plain_paint(id), |[r, g, b]| [*r, *g, *b, 1.0])
+}
+
+/// Whether the car made from a number is a van or a box truck that stands in a yard at the
+/// weekend: two of three of them do.
+fn rests_at_weekends(id: u64) -> bool {
+    let mixes = (COLORS.len() * TINTS.len()) as u64;
+    let lot = id / mixes % KIND_LOTS;
+    let works = (SPORTS_LOTS..SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS).contains(&lot);
+    works && !(id / mixes / KIND_LOTS).is_multiple_of(3)
 }
 
 /// The paint of an ordinary car, or of a motorcycle or a bicycle, made from a number.
@@ -1451,6 +1482,7 @@ impl Traffic {
             sweeping: BTreeSet::new(),
             ice_cream,
             sells_ice_cream: false,
+            is_weekend: false,
             schools,
             school_run: false,
             galas: galas::Galas::default(),
@@ -1825,6 +1857,7 @@ impl Traffic {
         let collecting = &self.collecting;
         let sweeping = &self.sweeping;
         let sells_ice_cream = self.sells_ice_cream;
+        let is_weekend = self.is_weekend;
         let more = more_for_schools;
         self.cars.retain_mut(|car| {
             let away = nearest(car.place.to_ecef());
@@ -1843,6 +1876,7 @@ impl Traffic {
                     Ride::GarbageTruck => collecting.contains(&car.home.0),
                     Ride::Sweeper => sweeping.contains(&car.home.0),
                     Ride::IceCreamTruck => sells_ice_cream,
+                    Ride::Car if is_weekend && rests_at_weekends(slot.id) => false,
                     _ => *is_out,
                 })
             });
@@ -1928,6 +1962,7 @@ impl Traffic {
                             sweeping.contains(tile) && sweepers.iter().all(is_far)
                         }
                         Ride::IceCreamTruck => next_truck == Some((*tile, number, place)),
+                        Ride::Car if is_weekend && rests_at_weekends(slot.id) => false,
                         _ => lane.is_out(slot.off_below, near_share, more),
                     };
                     if slot.out
@@ -2637,10 +2672,25 @@ impl Traffic {
                 } else {
                     seen(placed.at, placed.half_m.0)
                 };
-                if let Some(distance) = found {
+                // At a corner a long one reaches into the way with an end of it, while its
+                // middle is still well out of that.
+                let found = found.map(|distance| (distance, placed.half_m.1));
+                let found = if !standing && along < ALONGSIDE && found.is_none() {
+                    placed
+                        .ends_near(own_at)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|end| {
+                            seen(end, placed.half_m.0).map(|distance| (distance, placed.half_m.0))
+                        })
+                        .min_by(|a, b| a.0.total_cmp(&b.0))
+                } else {
+                    found
+                };
+                if let Some((distance, its_half_m)) = found {
                     nearer(
                         Ahead {
-                            gap_m: distance - half_length - placed.half_m.1 - placed.room_m,
+                            gap_m: distance - half_length - its_half_m - placed.room_m,
                             speed_m_s: (placed.speed_m_s * along).max(0.0),
                         },
                         standing,
@@ -3581,7 +3631,9 @@ impl PlayServer {
             );
             self.traffic.since_filled = 0;
             let players = self.watchers();
-            let share = share_on_road(hour, self.is_school_holiday(seconds))
+            let day = self.drivers_day(seconds);
+            self.traffic.is_weekend = day == DriversDay::Weekend;
+            let share = share_on_road(hour, day)
                 * self.traffic.rules.density.max(0.0)
                 * self.traffic.galas.rules.traffic(gala);
             let before = self.traffic.count();

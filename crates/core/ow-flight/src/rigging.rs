@@ -60,6 +60,9 @@ rule_struct! {
         wheels_drag: 0.022,
         /// What the air brakes on the wing add to it.
         brakes_drag: 0.075,
+        /// The share of the wing's lift that they take away on the ground, which presses the
+        /// wheels down so that they brake.
+        brakes_dump: 0.7 => (0.0, 1.0),
         /// Thrust standing still at full throttle, in newtons.
         thrust_n: 23_000.0,
         /// The power that limits the thrust at speed, in watts.
@@ -129,6 +132,7 @@ impl JetRules {
         Wing {
             lift_at_zero: 0.2,
             brake_drag: self.brakes_drag,
+            brake_dumps: self.brakes_dump,
             stability_per_s: 2.0,
             control_speed_m_s: 55.0,
             rolling_drag: 0.02,

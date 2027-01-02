@@ -62,6 +62,12 @@ const BUCKET_DROP_M: (f32, f32) = (0.45, 1.5);
 const BUCKET_M_S: f32 = 1.6;
 /// How many sides the spray of a drop has.
 const SIDES: usize = 6;
+/// What falls no wider than so many metres is the shower of a car wash: fine drops, which one
+/// sees through, and how many there are, how large and how far astray.
+const SHOWER_WIDE_M: f32 = 0.25;
+const SHOWER_DROPS: usize = 130;
+const SHOWER_DROP_M: (f32, f32) = (0.06, 0.28);
+const SHOWER_STRAYS: f32 = 0.28;
 /// How much of what is behind it the water hides, as it leaves and at the end.
 const HIDES: (f32, f32) = (0.75, 0.07);
 /// How far before the hand the nozzle ends, in metres.
@@ -139,6 +145,16 @@ impl Jet {
             drops: BUCKET_DROPS,
             drop_m: BUCKET_DROP_M,
             is_turning: false,
+        }
+    }
+
+    /// Down out of the nozzles of a car wash, `high_m` metres high.
+    fn of_shower(high_m: f32) -> Self {
+        Self {
+            strays: SHOWER_STRAYS,
+            drops: SHOWER_DROPS,
+            drop_m: SHOWER_DROP_M,
+            ..Self::of_bucket(high_m)
         }
     }
 
@@ -275,6 +291,11 @@ impl HoseLayer {
                     size,
                     ..
                 } => Jet::of_hydrant(size.y),
+                Appearance::Figure {
+                    kind: StandIn::FallingWater,
+                    size,
+                    ..
+                } if size.x <= SHOWER_WIDE_M => Jet::of_shower(size.y),
                 Appearance::Figure {
                     kind: StandIn::FallingWater,
                     size,

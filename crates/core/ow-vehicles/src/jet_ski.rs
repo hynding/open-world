@@ -9,6 +9,9 @@ const GRAVITY_M_S2: f64 = 9.81;
 /// How quickly it leans over and back up, per second.
 const LEANS_PER_S: f64 = 4.0;
 
+/// The share of its hardest turn that the hull alone is good for, with the jet off.
+const HULL_TURNS: f64 = 0.4;
+
 rule_struct! {
     /// One jet ski. The defaults are a three seat runabout.
     pub struct JetSkiRules under "jet_ski" {
@@ -36,7 +39,14 @@ rule_struct! {
         turn_rate_rad_s: 1.3,
         /// How much of that is left with the jet off, when only the hull
         /// turns it.
-        coasting_share: 0.12,
+        coasting_share: 0.2,
+        /// How hard its hull holds it in a turn, in times its weight.
+        turns_g: 1.05,
+        /// How quickly it takes up a turn and comes out of it, per second.
+        turns_in_per_s: 5.0,
+        /// What the wave it pushes before it holds it back with until it planes, in newtons per
+        /// metre per second.
+        wave_drag_n_s_per_m: 65.0,
         /// How far it leans into the tightest turn, in radians.
         lean_most_rad: 0.45,
         /// Whether there is one beside the boat: 1 for yes, 0 for no.
@@ -73,6 +83,11 @@ impl JetSkiRules {
             hull_drag_n_s2_per_m2: self.hull_drag_n_s2_per_m2,
             keel_grip_per_s: self.keel_grip_per_s,
             turn_rate_rad_s: self.turn_rate_rad_s,
+            turns_g: self.turns_g,
+            turns_in_per_s: self.turns_in_per_s,
+            wave_drag_n_s_per_m: self.wave_drag_n_s_per_m,
+            // Its rider leans it over, and that is reckoned here.
+            leans_rad: 0.0,
             ..BoatRules::default()
         }
     }
@@ -127,7 +142,10 @@ impl JetSki {
             ..*controls
         };
         let before = self.hull.heading_rad;
-        let hull = rules.hull();
+        let hull = BoatRules {
+            turns_g: rules.turns_g * (HULL_TURNS + (1.0 - HULL_TURNS) * jet),
+            ..rules.hull()
+        };
         self.hull
             .step(dt_seconds, &hull, &steered, surface_m, depth_m);
         let turned = ow_math::wrap_angle(self.hull.heading_rad - before) / dt_seconds;
@@ -173,8 +191,11 @@ mod tests {
         let mut coasting = ski;
         ride(&mut ski, 1.0, 1.0, 1.0);
         ride(&mut coasting, 1.0, 0.0, 1.0);
-        assert!(ski.hull.heading_rad > 0.8, "{ski:?}");
-        assert!(coasting.hull.heading_rad < 0.3, "{coasting:?}");
+        assert!((0.25..0.6).contains(&ski.hull.heading_rad), "{ski:?}");
+        assert!(
+            coasting.hull.heading_rad < ski.hull.heading_rad * 0.6,
+            "{coasting:?}"
+        );
         assert!(ski.lean_rad > 0.3 && ski.lean_rad <= 0.45, "{ski:?}");
         ride(&mut ski, 3.0, 0.5, 0.0);
         assert!(ski.lean_rad.abs() < 0.01, "{ski:?}");

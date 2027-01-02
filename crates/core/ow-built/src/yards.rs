@@ -6,7 +6,7 @@
 //! ground is behind a house.
 
 use crate::entrance::{DoorIn, Streets, Wall, corners_of, doors_of};
-use crate::lights::{Clear, to_stretch_m};
+use crate::lights::{Clear, within_of_stretch};
 use crate::mesh::Site;
 use crate::outdoors::OutdoorKind;
 use crate::paint::{PAINT_FROM_LEVEL, Plan};
@@ -17,7 +17,10 @@ use ow_math::{SeededRng, hypot};
 use std::f64::consts::{PI, TAU};
 
 mod back_of_shop;
+mod car_wash;
 mod kinds;
+
+pub use car_wash::{CAR_WASH_LEG_AT_M, CAR_WASH_LEG_HALF_M};
 
 /// How likely there is a first, a second and a further thing behind a house, and before it.
 const CHANCES_BEHIND: [f64; 4] = [0.75, 0.5, 0.3, 0.15];
@@ -136,6 +139,13 @@ const LOOKS_M: f64 = 4.0;
 impl Yards<'_> {
     /// Whether a thing may stand there, with nothing of a neighbour's near it.
     fn has_room(&self, footing: &Footing, roads_m: f64, own: &[Plan]) -> bool {
+        self.has_ground(footing, roads_m, own)
+            && self.is_off_fences(footing)
+            && self.is_off_paths(footing)
+    }
+
+    /// The same, whatever fences and footpaths there are.
+    fn has_ground(&self, footing: &Footing, roads_m: f64, own: &[Plan]) -> bool {
         let is_apart = self.taken.iter().all(|other| {
             let away_m = hypot(other.at.0 - footing.at.0, other.at.1 - footing.at.1);
             away_m > other.radius_m() + footing.radius_m() + APART_M
@@ -151,8 +161,6 @@ impl Yards<'_> {
             && footing
                 .places(FROM_WALLS_M)
                 .all(|at| holds_point(own, at) || self.clear.with_room(at, None, 0.0, 0.0))
-            && self.is_off_fences(footing)
-            && self.is_off_paths(footing)
     }
 
     /// Whether whoever walks along a footpath meets nothing of it there.
@@ -166,7 +174,7 @@ impl Yards<'_> {
                 let [a, b] = pair else { return true };
                 footing
                     .places(0.0)
-                    .all(|at| to_stretch_m(at, *a, *b).0 > half_m + FROM_PATHS_M)
+                    .all(|at| !within_of_stretch(at, *a, *b, half_m + FROM_PATHS_M))
             })
     }
 
@@ -179,7 +187,7 @@ impl Yards<'_> {
             let [a, b] = pair else { return true };
             footing
                 .places(0.0)
-                .all(|at| to_stretch_m(at, *a, *b).0 > FROM_FENCES_M)
+                .all(|at| !within_of_stretch(at, *a, *b, FROM_FENCES_M))
         })
     }
 }
@@ -286,8 +294,9 @@ fn rear_of(corners: &[Plan], front: Plan) -> Option<Wall> {
 }
 
 /// What stands in the yards of the houses of a tile. It is to be complete but for these, with
-/// its trees, and a tile only seen from far off has none.
-pub fn yard_things(tile: &BuiltTile) -> Vec<YardThing> {
+/// its trees, and a tile only seen from far off has none. What has to stand somewhere level, for
+/// cars to get to it, asks `is_level` with the corners of the ground it needs.
+pub fn yard_things(tile: &BuiltTile, is_level: IsLevel<'_>) -> Vec<YardThing> {
     if tile.id.level < PAINT_FROM_LEVEL {
         return Vec::new();
     }
@@ -356,6 +365,8 @@ pub fn yard_things(tile: &BuiltTile) -> Vec<YardThing> {
         }
     }
     let mut found = Vec::new();
+    // First of all, for nothing else needs as much room.
+    car_wash::furnish(&mut yards, &local, &point_at, is_level, &mut found);
     for (number, trades) in trades.into_iter().enumerate() {
         let house: House<'_> = (number, &local, &point_at);
         if !trades {
@@ -365,6 +376,9 @@ pub fn yard_things(tile: &BuiltTile) -> Vec<YardThing> {
     }
     found
 }
+
+/// Says whether the ground between four corners is as good as level.
+type IsLevel<'a> = &'a dyn Fn(&[GeoPoint; 4]) -> bool;
 
 /// A house by its number, and how places are turned into metres and back.
 type House<'a> = (
@@ -494,8 +508,8 @@ mod tests {
     #[test]
     fn houses_have_things_behind_them_and_some_before_them() {
         let tile = row();
-        let found = yard_things(&tile);
-        assert_eq!(found, yard_things(&tile));
+        let found = yard_things(&tile, &|_| true);
+        assert_eq!(found, yard_things(&tile, &|_| true));
         let behind = found.iter().filter(|thing| north_m(thing.point) > 24.0);
         let before = found.iter().filter(|thing| north_m(thing.point) < 14.0);
         let (behind, before) = (behind.count(), before.count());
@@ -517,7 +531,7 @@ mod tests {
     #[test]
     fn nothing_is_put_through_a_fence_or_into_the_house_behind() {
         let mut tile = row();
-        let whole = yard_things(&tile);
+        let whole = yard_things(&tile, &|_| true);
         let mut fence = tile.roads[0].points.clone();
         for point in &mut fence {
             point.point.latitude_deg += 27.5 / METRES_PER_DEGREE;
@@ -533,7 +547,7 @@ mod tests {
                 .collect(),
             height_m: 1.8,
         });
-        let fenced = yard_things(&tile);
+        let fenced = yard_things(&tile, &|_| true);
         assert_ne!(fenced, whole);
         for thing in &fenced {
             let sides = thing.corners.map(|corner| north_m(corner) > 27.5);
@@ -544,7 +558,7 @@ mod tests {
     #[test]
     fn nothing_stands_on_a_footpath_behind_the_houses() {
         let mut tile = row();
-        let whole = yard_things(&tile);
+        let whole = yard_things(&tile, &|_| true);
         let mut path = tile.roads[0].clone();
         path.kind = RoadKind::Path;
         path.width_m = 2.0;
@@ -552,7 +566,7 @@ mod tests {
             point.point.latitude_deg += 28.0 / METRES_PER_DEGREE;
         }
         tile.roads.push(path);
-        let kept_off = yard_things(&tile);
+        let kept_off = yard_things(&tile, &|_| true);
         assert_ne!(kept_off, whole);
         for thing in &kept_off {
             let sides = thing.corners.map(|corner| north_m(corner) - 28.0);
@@ -578,7 +592,7 @@ mod tests {
                 letting: crate::Letting::default(),
             });
         }
-        let found = yard_things(&tile);
+        let found = yard_things(&tile, &|_| true);
         assert!((9..=27).contains(&found.len()), "{}", found.len());
         for thing in &found {
             for corner in thing.corners {

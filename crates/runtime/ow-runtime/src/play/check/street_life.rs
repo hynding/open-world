@@ -7,6 +7,7 @@
 //! rules off there is nothing of it.
 
 use super::medics::count;
+use super::sound::heard_in;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{
@@ -17,6 +18,7 @@ use ow_economy::ShopKind;
 use ow_port_physics::PhysicsPort;
 use ow_props::Prop;
 use ow_session::{Appearance, PlayerActivity, PrimitiveShape, StandIn};
+use ow_sound::NoiseKind;
 use ow_weather::WeatherKind;
 
 /// The hours of the sessions: when bars are full, when goods come, and noon.
@@ -231,6 +233,7 @@ fn brings_goods(
     expect(goods.helped == 1 && paid_cents > 0, || {
         format!("nothing is paid for the box: {paid_cents}, {goods:?}")
     })?;
+    heard_in(&session, &[NoiseKind::BoxUp])?;
     Ok((goods, paid_cents, session.frames))
 }
 
@@ -261,6 +264,10 @@ fn falls_out(physics: Box<dyn PhysicsPort>, steps_in: bool) -> Result<(QuarrelWa
             |it: &QuarrelWatch| it.pushed > 0,
         )?;
         expect(over.pushed > 0, || format!("nobody is pushed: {over:?}"))?;
+        heard_in(
+            &session,
+            &[NoiseKind::Argues, NoiseKind::Oof, NoiseKind::Shout],
+        )?;
         return Ok((over, session.frames));
     }
     let places = session.around(&[one, other]);

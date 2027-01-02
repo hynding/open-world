@@ -25,6 +25,18 @@ const GRASS_FLATTER_RAD: f64 = 0.2;
 /// flat ground is grass and not scrub.
 const GRASS_ABOVE: f64 = 0.45;
 
+/// The same where the ground is heavy clay, which keeps scrub thin, and where there is little
+/// soil over the rock, which grass dries out in.
+const GRASS_ABOVE_ON_CLAY: f64 = 0.3;
+const GRASS_ABOVE_ON_ROCK: f64 = 0.65;
+/// Soil thinner than this is little, in metres, and trees and grass find no hold in soil thinner
+/// than the second and the third.
+const THIN_SOIL_M: f64 = 0.8;
+const TREES_ROOT_IN_M: f64 = 0.45;
+const GRASS_ROOTS_IN_M: f64 = 0.25;
+/// Nothing roots where there is less soil than this, in metres.
+const BARE_M: f64 = 0.04;
+
 /// Plants that grow together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Community {
@@ -78,6 +90,15 @@ pub struct Ground {
     /// How far the sea is, in metres; as far as was looked if it is not
     /// that near.
     pub coast_m: f64,
+    /// How deep the soil is over the rock, in metres.
+    pub soil_m: f64,
+    /// Whether it is clay.
+    pub is_clay: bool,
+}
+
+impl Ground {
+    /// Loose soil as deep as roots go, in metres: what is taken where nothing is known.
+    pub const DEEP_SOIL_M: f64 = 6.0;
 }
 
 /// What grows on a piece of ground, or `None` where nothing does. `varies`
@@ -91,15 +112,31 @@ pub fn community_at(ground: &Ground, varies: f64) -> Option<Community> {
     if ground.height_m < DUNE_BELOW_M && ground.coast_m < DUNE_WITHIN_M {
         return (ground.slope_rad < DUNE_FLATTER_RAD).then_some(Community::Dune);
     }
+    // A rock face is bare.
+    if ground.soil_m < BARE_M {
+        return None;
+    }
     // Edges wander by up to a quarter either way.
     let wander = 0.75 + 0.5 * varies;
-    if ground.hollow_m > CREEK_BELOW_M * wander && ground.slope_rad < CREEK_FLATTER_RAD {
+    let has_room = ground.soil_m > TREES_ROOT_IN_M;
+    if has_room && ground.hollow_m > CREEK_BELOW_M * wander && ground.slope_rad < CREEK_FLATTER_RAD
+    {
         return Some(Community::Creekside);
     }
-    if ground.hollow_m > CANYON_BELOW_M * wander {
+    if has_room && ground.hollow_m > CANYON_BELOW_M * wander {
         return Some(Community::Woodland);
     }
-    if ground.slope_rad < GRASS_FLATTER_RAD * wander && varies > GRASS_ABOVE {
+    let grass_above = if ground.soil_m < THIN_SOIL_M && !ground.is_clay {
+        GRASS_ABOVE_ON_ROCK
+    } else if ground.is_clay {
+        GRASS_ABOVE_ON_CLAY
+    } else {
+        GRASS_ABOVE
+    };
+    if ground.slope_rad < GRASS_FLATTER_RAD * wander
+        && varies > grass_above
+        && ground.soil_m > GRASS_ROOTS_IN_M
+    {
         return Some(Community::Grassland);
     }
     // Slopes that face the sun dry out and carry scrub higher up and
@@ -126,7 +163,44 @@ mod tests {
             east: 0.0,
             hollow_m: 0.0,
             coast_m: 4_000.0,
+            soil_m: Ground::DEEP_SOIL_M,
+            is_clay: false,
         }
+    }
+
+    #[test]
+    fn trees_and_grass_need_soil_and_bare_rock_has_nothing() {
+        let hollow = |soil_m| Ground {
+            hollow_m: 6.0,
+            soil_m,
+            ..slope()
+        };
+        assert_eq!(community_at(&hollow(1.0), 0.4), Some(Community::Woodland));
+        assert_eq!(community_at(&hollow(0.3), 0.4), Some(Community::Chaparral));
+        assert_eq!(community_at(&hollow(0.0), 0.4), None);
+        let mesa = |soil_m, is_clay| Ground {
+            slope_rad: 0.05,
+            soil_m,
+            is_clay,
+            ..slope()
+        };
+        // Between what grass takes on clay, on deep loose soil and over rock.
+        assert_eq!(
+            community_at(&mesa(0.6, true), 0.35),
+            Some(Community::Grassland)
+        );
+        assert_eq!(
+            community_at(&mesa(3.0, false), 0.35),
+            Some(Community::Chaparral)
+        );
+        assert_eq!(
+            community_at(&mesa(3.0, false), 0.55),
+            Some(Community::Grassland)
+        );
+        assert_eq!(
+            community_at(&mesa(0.6, false), 0.55),
+            Some(Community::Chaparral)
+        );
     }
 
     #[test]

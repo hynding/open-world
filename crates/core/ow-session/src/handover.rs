@@ -13,7 +13,7 @@
 
 use crate::company::{KeptCompanion, read_company, write_company};
 use crate::errand::{KeptErrand, read_errand, write_errand};
-use crate::fit::{CarFit, read_parts, write_parts};
+use crate::fit::{CarFit, read_dirt, read_parts, write_dirt, write_parts};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{read_stunts, write_stunts};
 use crate::lobby::{begin, open};
@@ -442,6 +442,7 @@ impl Handover {
                 car.look.write(&mut w);
                 car.fit.write(&mut w);
                 write_parts(&mut w, car.fit.parts);
+                write_dirt(&mut w, car.fit.dirt);
             }
         }
         match &self.ride {
@@ -537,6 +538,7 @@ impl Handover {
                     fit: CarFit::read(&mut r)?.ok_or(HandoverError::OutOfRange)?,
                 };
                 car.fit.parts = read_parts(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+                car.fit.dirt = read_dirt(&mut r)?.ok_or(HandoverError::OutOfRange)?;
                 if !car.heading_rad.is_finite()
                     || !(-MAX_HANDED_SPEED_M_S..=MAX_HANDED_SPEED_M_S).contains(&car.speed_m_s)
                     || !(0.0..=1.0).contains(&car.health)
@@ -875,6 +877,7 @@ mod tests {
                 fuel: 0.2,
                 stages: [0, 1, 2],
                 parts: Parts::WHOLE.with(8, Held::Off).with(0, Held::Loose),
+                dirt: 0.6,
             },
         });
         assert_eq!(
@@ -885,6 +888,7 @@ mod tests {
             |car: &mut HandedCar| car.speed_m_s = 400.0,
             |car: &mut HandedCar| car.health = 1.5,
             |car: &mut HandedCar| car.fit.fuel = -0.5,
+            |car: &mut HandedCar| car.fit.dirt = 1.5,
             |car: &mut HandedCar| car.look.now_rgb[1] = 1.5,
             |car: &mut HandedCar| car.heading_rad = f64::NAN,
         ] {
