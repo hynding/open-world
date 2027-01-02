@@ -5,11 +5,13 @@ mod crowds;
 mod errands;
 mod fair;
 mod festival;
+mod gardens;
 mod indoors;
 mod landings;
 mod life;
 mod machines;
 mod moves;
+mod nights;
 mod outdoors;
 mod places;
 mod playground;
@@ -18,10 +20,12 @@ mod rivals;
 mod roadside;
 mod ruin;
 mod steps;
+mod supplies;
 mod surprises;
 mod timber;
 mod town;
 mod weather;
+mod yards;
 
 use crate::Recipe;
 use crate::tape::Tape;
@@ -268,6 +272,31 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         Chitter => rivals::chitter(),
         Growl => rivals::growl(),
         Clucks => rivals::clucks(),
+        BarGlasses => nights::bar_glasses(),
+        DanceFeet => nights::dance_feet(),
+        Laughs => nights::laughs(),
+        Argues => nights::argues(),
+        Gasp => nights::gasp(),
+        BoxUp => nights::box_up(),
+        TruckCooler => nights::truck_cooler(),
+        FuseBlows => supplies::fuse_blows(),
+        Arcing => supplies::arcing(),
+        WindsDown => supplies::winds_down(),
+        WindsUp => supplies::winds_up(),
+        WaterPumps => supplies::water_pumps(),
+        MainLeaks => supplies::main_leaks(),
+        NoService => supplies::no_service(),
+        Sows => gardens::sows(),
+        Watering => gardens::watering(),
+        Picks => gardens::picks(),
+        LimbFalls => gardens::limb_falls(),
+        Tracks => yards::tracks(),
+        CraneTurns => yards::crane_turns(),
+        CraneHorn => yards::crane_horn(),
+        Generator => yards::generator(),
+        GasFills => yards::gas_fills(),
+        SkinStrains => yards::skin_strains(),
+        WhistlePips => yards::whistle_pips(),
 
         Tick => fair::tick(),
         Open => fair::open(),

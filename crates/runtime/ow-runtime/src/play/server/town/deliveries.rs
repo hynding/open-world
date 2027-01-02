@@ -157,6 +157,13 @@ fn inside_of(unit: &ShopUnit) -> Geodetic {
 }
 
 impl Town {
+    /// Whether trucks come to shops at such an hour of local time, counted from 1 January 1970.
+    pub(in crate::play::server) fn goods_come(&self, local_hours: f64) -> bool {
+        let rules = &self.deliveries.rules;
+        let hours = rules.from_hour..rules.until_hour - rules.stands_h();
+        rules.enabled >= 0.5 && rules.share > 0.0 && hours.contains(&local_hours.rem_euclid(24.0))
+    }
+
     /// The trucks that stand before shops: where, which way as a compass direction in radians,
     /// and half their width and half their length, in metres.
     pub(in crate::play::server) fn goods_trucks(
@@ -206,12 +213,14 @@ impl PlayServer {
     ) {
         let rules = self.town.deliveries.rules;
         let day = self.town.today.max(0) as u64;
-        let comes = self.weather.outdoor_share() >= rules.weather;
+        // It may pour on one street and not on another.
+        let skies = self.skies();
+        let comes_at = |at: DVec3| skies.at(at).outdoor_share() >= rules.weather;
         for mut delivery in std::mem::take(&mut self.town.deliveries.now) {
             let at = delivery.pile.0.to_ecef();
             let away_m = (players.iter().map(|eye| eye.distance(at))).fold(f64::MAX, f64::min);
             let unit = delivery.counter(&self.town.shops);
-            let is_on = comes
+            let is_on = comes_at(at)
                 && unit
                     .is_some_and(|unit| rules.is_there(delivery.shop, unit.shop.kind, (day, hour)));
             let is_gone = unit.is_none()
@@ -232,11 +241,10 @@ impl PlayServer {
                 self.town.deliveries.now.push(delivery);
             }
         }
-        if comes {
-            for index in self.town.next_to_have_goods((day, hour), players) {
-                if self.begin_a_delivery(index, players, context) {
-                    break;
-                }
+        for index in self.town.next_to_have_goods((day, hour), players) {
+            let door = self.town.shops.get(index).map(|unit| unit.door.to_ecef());
+            if door.is_some_and(comes_at) && self.begin_a_delivery(index, players, context) {
+                break;
             }
         }
         let now = &self.town.deliveries.now;
@@ -333,6 +341,11 @@ impl PlayServer {
             if let Some(delivery) = now.find(|delivery| delivery.shop == shop) {
                 delivery.left = delivery.left.saturating_sub(1);
                 delivery.pile_up(context.world);
+                if delivery.left > 0 {
+                    // The driver is back for the next.
+                    let at = delivery.pile.0.to_ecef();
+                    self.noise.make(NoiseKind::BoxUp, at, 0.0);
+                }
             }
         }
         for delivery in &self.town.deliveries.now {
@@ -354,6 +367,33 @@ impl PlayServer {
             let (away_m, up_m) = apart(player.place, delivery.pile.0);
             delivery.left > 0 && away_m < REACH_M && up_m.abs() < REACH_HEIGHT_M
         })
+    }
+
+    /// What a player has with them that is theirs to keep: not a box that is for a shop, which
+    /// nobody takes along out of the world.
+    pub(in crate::play::server) fn own_belongings(player: &Player) -> Vec<(String, u32)> {
+        let mut all = player.inventory.everything();
+        all.retain(|(item, _)| item != GOODS);
+        all
+    }
+
+    /// Whoever goes out of the world with a box in their arms leaves it with the others, if
+    /// those still stand before the shop.
+    pub(in crate::play::server) fn leaves_goods(
+        &mut self,
+        player: &mut Player,
+        world: &mut ow_entity::World,
+    ) {
+        let count = player.inventory.count(GOODS);
+        if count == 0 || player.inventory.remove(GOODS, count).is_err() {
+            return;
+        }
+        let shop = player.brings_goods_to.take();
+        let mut now = self.town.deliveries.now.iter_mut();
+        if let Some(delivery) = now.find(|delivery| Some(delivery.shop) == shop) {
+            delivery.left += count;
+            delivery.pile_up(world);
+        }
     }
 
     /// The shop a player with a box stands in that it is for.
@@ -452,6 +492,8 @@ impl PlayServer {
         player.brings_goods_to = Some(delivery.shop);
         delivery.left -= 1;
         delivery.pile_up(context.world);
+        let at = delivery.pile.0.to_ecef();
+        self.noise.make(NoiseKind::BoxUp, at, 0.0);
         true
     }
 }

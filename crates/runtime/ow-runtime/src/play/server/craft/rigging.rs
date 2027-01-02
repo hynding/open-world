@@ -1,11 +1,13 @@
 //! The flaps of an aeroplane and the wheels that fold away under it: the levers that its pilot
 //! moves, and how others see them.
 
+use super::GearRules;
 use super::kind::Craft;
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use ow_entity::{Entity, World};
 use ow_flight::{FLAPS_FULL, PlaneMake, Rigging};
+use ow_nature::EARTH_GRAVITY_M_S2;
 use ow_port_net::PeerId;
 use ow_session::{Appearance, FlownRigging, Rigged};
 
@@ -27,6 +29,14 @@ const SINKS_FROM_M_S: f64 = 3.5;
 /// The same when a wing is down by more than this, in radians: a bank not much steeper wrecks an
 /// aeroplane that touches the ground with it.
 const LEVELS_FROM_RAD: f64 = 0.3;
+/// The same when the wing needs more than this share of its greatest lift to carry the weight at
+/// the speed there is, in air that weighs so many kilograms in a cubic metre: slower still it
+/// drops. Lower than this height over the ground, in metres, it may, for there it is set down.
+const SLOW_FROM_LIFT: f64 = 0.85;
+const AIR_KG_M3: f64 = 1.2;
+const SET_DOWN_BELOW_M: f32 = 8.0;
+/// Whoever is set down with the engines at more than this share of their strength floats along.
+const FLOATS_ABOVE_POWER: f64 = 0.35;
 /// A jet that comes down slower than this has its flaps all the way down, in metres per second.
 const LANDS_BELOW_M_S: f64 = 80.0;
 /// One that goes slower than this on the ground has yet to take off, in metres per second.
@@ -82,9 +92,11 @@ pub(super) fn wants_wheels(craft: &Craft, above_m: f32) -> bool {
 }
 
 /// What the pilot of an aeroplane is told who is about to meet the ground too hard.
-pub(super) fn sink_prompt(craft: &Craft, above_m: f32) -> Option<&'static str> {
+pub(super) fn sink_prompt(craft: &Craft, above_m: f32, gear: &GearRules) -> Option<&'static str> {
     let Craft::Plane {
         flyer,
+        make,
+        rigging,
         on_ground: false,
         wrecked: false,
         ..
@@ -92,13 +104,24 @@ pub(super) fn sink_prompt(craft: &Craft, above_m: f32) -> Option<&'static str> {
     else {
         return None;
     };
+    let wing = gear.wing_of(*make, rigging, false);
+    let speed_m_s = flyer.velocity.length();
+    let presses_n = 0.5 * AIR_KG_M3 * speed_m_s * speed_m_s * wing.area_m2;
+    let needs = wing.mass_kg * EARTH_GRAVITY_M_S2 / (presses_n * wing.max_lift).max(1.0);
+    if needs > SLOW_FROM_LIFT && (SET_DOWN_BELOW_M..REMINDED_BELOW_M).contains(&above_m) {
+        return Some("You fly too slowly. Hold W for more power");
+    }
     if above_m > SINKS_BELOW_M || flyer.velocity.y > 0.0 {
         return None;
     }
     if flyer.velocity.y < -SINKS_FROM_M_S {
         return Some("You sink too fast to land. Hold Space to lift the nose");
     }
-    (flyer.bank_rad.abs() > LEVELS_FROM_RAD).then_some("Let go of A and D to level the wings")
+    if flyer.bank_rad.abs() > LEVELS_FROM_RAD {
+        return Some("Let go of A and D to level the wings");
+    }
+    let floats = (FLOATS_ABOVE_POWER..REMINDED_BELOW_POWER).contains(&rigging.runs);
+    (above_m < SET_DOWN_BELOW_M && floats).then_some("Hold S to take the power off and set it down")
 }
 
 /// What the pilot of a jet that flies `above_m` metres up had better do with its levers now,

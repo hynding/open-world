@@ -188,6 +188,16 @@ impl PlayServer {
                 .any(|what| matches!(what, TakenAs::Machine(of) if *of == id))
     }
 
+    /// The record of damage as a save keeps it: what machines have taken from where it stood is
+    /// not kept elsewhere, and stands there again.
+    pub(in crate::play::server) fn damage_as_kept(&self) -> ow_destruction::DamageBook {
+        let mut book = self.damage.book.clone();
+        for one in &self.machines.taken {
+            book.set(one.key.0, one.key.1, Condition::AS_BUILT);
+        }
+        book
+    }
+
     /// Where something that was taken is now. Nothing once it is gone.
     fn taken_is_at(&self, one: &Taken, physics: &dyn PhysicsPort) -> Option<DVec3> {
         match one.what {

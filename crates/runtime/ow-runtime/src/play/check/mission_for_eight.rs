@@ -2,11 +2,12 @@
 //!
 //! Eight friends are on one mission, in which the ground has shaken and there is more to see to
 //! than one can do at once. Each is told of something else to do and does it, in two teams,
-//! and all of them are paid.
+//! and all of them are paid. When the one who took it on goes, the others go on with what each of
+//! them had been told to do.
 
 use super::attempt_mission::{MissionAttempt, MissionPilot};
 use super::missions::on_the_coast;
-use super::sharing::Two;
+use super::sharing::{ADA, Two};
 use super::together::{Table, table_of};
 use super::{Coast, RATE_HZ, expect, lock};
 use crate::ServerPorts;
@@ -221,6 +222,44 @@ fn friend_name(number: usize) -> String {
     name.map_or_else(|| format!("Friend {number}"), str::to_owned)
 }
 
+/// Which of the tasks of a mission somebody is told to do, by its words.
+fn task_of(mission: &Scenario, told: &str) -> Option<String> {
+    let tasks = mission.steps.iter().flat_map(|step| &step.tasks);
+    let mut words = tasks.map(|task| task.text.clone());
+    words.find(|words| told.contains(words.as_str()))
+}
+
+/// Three friends are on a mission, and the one who took it on leaves the game. Returns how many
+/// frames that took.
+fn the_first_leaves(mission: &Scenario, physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let mut two = Two::friends(&Coast::new()?, physics, |config| {
+        config.missions = vec![mission.clone()];
+    })?;
+    sit_together(&mut two, 3)?;
+    two.walk(ADA, PLACES_M[0], 1.5)?;
+    two.uses(ADA, "Press E to talk to Vera Fennimore")?;
+    two.says(ADA, "We will")?;
+    two.run(2.0);
+    let tasks = |two: &Two| -> Vec<Option<String>> {
+        let seats = 0..two.table.seats.len();
+        seats
+            .map(|seat| task_of(mission, &told(&two.table, seat)))
+            .collect()
+    };
+    let before = tasks(&two);
+    expect(before.iter().all(Option::is_some), || {
+        format!("not all three are told of something to do: {before:?}")
+    })?;
+    two.table.leave(ADA);
+    two.run(2.0);
+    let after = tasks(&two);
+    expect(
+        after.as_slice() == before.get(1..).unwrap_or_default(),
+        || format!("with the first of them gone, {before:?} became {after:?}"),
+    )?;
+    Ok(two.table.frames)
+}
+
 /// Goes through a mission with eight friends on the adapter `physics` makes. Reports how it
 /// went, or says what went wrong.
 pub fn check_mission_for_eight(
@@ -245,11 +284,12 @@ pub fn check_mission_for_eight(
     expect(seen.tasks == ALL, || {
         format!("eight had only {} things to do", seen.tasks)
     })?;
+    let left = the_first_leaves(&mission, physics())?;
     Ok(MissionForEightReport {
         took_s,
         tasks: seen.tasks,
         scores: seen.scores,
-        frames: two.table.frames,
+        frames: two.table.frames + left,
     })
 }
 

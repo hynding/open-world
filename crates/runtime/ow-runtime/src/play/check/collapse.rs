@@ -17,6 +17,7 @@ use super::sound::said;
 use super::strike::resource;
 use super::{Coast, SAPLINGS_EAST_M, Session, expect, lock};
 use crate::play::{CollapseWatch, DamageWatch, GoOff, NoiseWatch};
+use ow_built::is_on_roof_of;
 use ow_destruction::{DamageBook, ObjectKind};
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, SaveGame};
@@ -36,7 +37,7 @@ const REBUILT_S: f64 = 5.0;
 
 /// How far north of the start the middle of the large building is, in metres, and the energy of
 /// the blasts before it in joules.
-const LARGE_NORTH_M: f64 = 70.0;
+const LARGE_NORTH_M: f64 = 71.0;
 const LARGE_BLAST_J: f64 = 1.5e8;
 /// Where the blasts are round it, in metres east and north of its middle: the first at its
 /// south-west corner, and then on round it.
@@ -54,6 +55,9 @@ const ALL_WITHIN_S: f64 = 40.0;
 
 /// How far north of the start the cabin behind the large building is, in metres.
 const BEHIND_NORTH_M: f64 = LARGE_NORTH_M + 24.0;
+
+/// The most buildings the made-up coast has in one tile.
+const BUILDINGS: u32 = 64;
 
 /// What the check of buildings that come down measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -370,6 +374,17 @@ pub fn check_large_collapse(
     let left = saved(&session)?.damage;
     expect(last.wings > first.wings + 1 && heaps(&left) == 1, || {
         format!("{last:?} and then {} heaps", heaps(&left))
+    })?;
+    let off_roof = (left.tiles())
+        .flat_map(|(_, damage)| damage.iter())
+        .filter(|(key, condition)| {
+            key.kind == ObjectKind::Prop
+                && (0..BUILDINGS).any(|building| is_on_roof_of(building, key.index))
+                && condition.is_destroyed()
+        })
+        .count();
+    expect(off_roof >= 2, || {
+        format!("{off_roof} things came down with the roof they stood on")
     })?;
     frames += session.frames;
     drop(session);

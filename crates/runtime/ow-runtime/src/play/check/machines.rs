@@ -7,12 +7,15 @@
 //! from one side of it to the other.
 
 use super::sharing::{ADA, BO, Two};
+use super::sound::were_heard;
 use super::{Coast, expect, lock};
 use crate::play::{DigWatch, MachineWatch, Yard, YardKind};
 use ow_built::{Building, BuiltTile, GeoPoint, OutdoorKind, Road, RoadKind, RoadPoint, Roof};
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
 use ow_session::{NetId, PlayerActivity, PlayerInput};
+use ow_sound::NoiseKind;
+use ow_terrain::Formation;
 
 /// Where the yard is, in metres east and north of the start: its forklift stands to the left of
 /// that and its digger to the right.
@@ -264,11 +267,8 @@ fn pallet_truck(site: &mut Site) -> Result<(), String> {
         .map(|_| ())
 }
 
-/// Ada digs a hole with the digger and empties the bucket beside it.
-fn digger(site: &mut Site) -> Result<f64, String> {
-    site.two.set(ADA, |input| input.use_presses += 1);
-    site.two
-        .doing("getting out", ADA, 4.0, PlayerActivity::OnFoot)?;
+/// Ada goes to the digger, takes it over and has its bucket on the ground beside it.
+fn take_the_digger(site: &mut Site) -> Result<(), String> {
     let stands = (YARD_AT_M.0 + APART_M, YARD_AT_M.1);
     site.walk(ADA, (stands.0 + 5.0, stands.1 - 5.0), 1.0)?;
     site.walk(ADA, (stands.0 + 1.6, stands.1), 0.8)?;
@@ -285,17 +285,33 @@ fn digger(site: &mut Site) -> Result<f64, String> {
     })?;
     site.two.set(ADA, |input| input.crouch = true);
     site.two.run(4.0);
+    Ok(())
+}
+
+/// Ada digs a bucket of earth and empties it on the other side. Returns what she was told when
+/// she dug.
+fn dig_a_bucket(site: &mut Site) -> String {
+    site.two.set(ADA, |input| input.gear_presses += 1);
+    site.two.run(0.5);
+    let told = site.two.status(ADA).prompt;
+    site.two.set(ADA, |input| input.heading_rad = 2.6);
+    site.two.run(3.5);
+    site.two.set(ADA, |input| input.gear_presses += 1);
+    site.two.run(0.5);
+    site.two
+        .set(ADA, |input| input.heading_rad = std::f32::consts::FRAC_PI_2);
+    site.two.run(3.5);
+    told
+}
+
+/// Ada digs a hole with the digger and empties the bucket beside it.
+fn digger(site: &mut Site) -> Result<f64, String> {
+    site.two.set(ADA, |input| input.use_presses += 1);
+    site.two
+        .doing("getting out", ADA, 4.0, PlayerActivity::OnFoot)?;
+    take_the_digger(site)?;
     for _ in 0..3 {
-        // Full, and out to the other side with it.
-        site.two.set(ADA, |input| input.gear_presses += 1);
-        site.two.run(0.5);
-        site.two.set(ADA, |input| input.heading_rad = 2.6);
-        site.two.run(3.5);
-        site.two.set(ADA, |input| input.gear_presses += 1);
-        site.two.run(0.5);
-        site.two
-            .set(ADA, |input| input.heading_rad = std::f32::consts::FRAC_PI_2);
-        site.two.run(3.5);
+        dig_a_bucket(site);
     }
     site.rest(ADA);
     let watch = site.watch();
@@ -337,6 +353,7 @@ fn crane(site: &mut Site) -> Result<Option<(f64, f64)>, String> {
     let from = site
         .load()
         .ok_or_else(|| format!("nothing is hooked up: {:?}", site.two.status(BO).prompt))?;
+    were_heard(site.two.table.server.world(), &[NoiseKind::CraneHorn])?;
     site.hold(
         "the pipes going up",
         BO,
@@ -368,6 +385,53 @@ fn crane(site: &mut Site) -> Result<Option<(f64, f64)>, String> {
     )))
 }
 
+/// How many buckets Ada digs at the most to come to where a hole gets no deeper, and how much
+/// one takes then, in litres.
+const MOST_BUCKETS: u32 = 8;
+const LARGE_BUCKET_L: f64 = 500.0;
+
+/// Has Ada dig with the digger on ground that is all `formation` until the hole gets no deeper,
+/// and returns how deep it is in metres and what she was told.
+pub(super) fn dig_to_the_end(
+    physics: Box<dyn PhysicsPort>,
+    formation: Formation,
+) -> Result<(f64, String), String> {
+    let coast = Coast::new()?.over(formation)?;
+    let two = Two::strangers(&coast, physics, |config| {
+        config.yards = vec![yard_on(&coast)];
+        for (rule, value) in [
+            ("traffic.density", 0.0),
+            ("machine.workers", 0.0),
+            ("machine.bucket_l", LARGE_BUCKET_L),
+        ] {
+            let _ = config.rules.set(rule, value);
+        }
+    })?;
+    let mut site = Site { two, lifts: false };
+    take_the_digger(&mut site)?;
+    let mut told = String::new();
+    for _ in 0..MOST_BUCKETS {
+        told = dig_a_bucket(&mut site);
+        if told.contains("no deeper") {
+            break;
+        }
+    }
+    let holes = site.two.table.server.world().resource::<DigWatch>();
+    let deep_m = holes.and_then(|watch| Some(watch.below.first()?.1));
+    Ok((deep_m.ok_or("the digger digs no hole")?, told))
+}
+
+/// A yard with machines to work.
+fn yard_on(coast: &Coast) -> Yard {
+    Yard {
+        name: "A yard".to_owned(),
+        kind: YardKind::Machines,
+        place: coast.place(YARD_AT_M.0, YARD_AT_M.1),
+        heading_rad: 0.0,
+        count: 3,
+    }
+}
+
 /// Plays two players with machines on the adapter `physics` and reports how it went, or says
 /// what went wrong.
 pub fn check_machines(physics: Box<dyn PhysicsPort>) -> Result<MachinesReport, String> {
@@ -377,13 +441,7 @@ pub fn check_machines(physics: Box<dyn PhysicsPort>) -> Result<MachinesReport, S
         (OutdoorKind::QuayCrane, CRANE_AT_M),
         (OutdoorKind::PipeStack, PIPES_AT_M),
     ];
-    let yard = Yard {
-        name: "A yard".to_owned(),
-        kind: YardKind::Machines,
-        place: coast.place(YARD_AT_M.0, YARD_AT_M.1),
-        heading_rad: 0.0,
-        count: 3,
-    };
+    let yard = yard_on(&coast);
     let two = Two::strangers(&coast, physics, |config| {
         config.yards = vec![yard];
         for (rule, value) in [("traffic.density", 0.0), ("machine.workers", 0.0)] {
@@ -479,13 +537,7 @@ pub fn check_machine_workers(physics: Box<dyn PhysicsPort>) -> Result<WorkersRep
     expect(coast.site.is_some(), || {
         "there is no building site".to_owned()
     })?;
-    let yard = Yard {
-        name: "A yard".to_owned(),
-        kind: YardKind::Machines,
-        place: coast.place(YARD_AT_M.0, YARD_AT_M.1),
-        heading_rad: 0.0,
-        count: 3,
-    };
+    let yard = yard_on(&coast);
     let two = Two::strangers(&coast, physics, |config| {
         config.yards = vec![yard];
         for (rule, value) in [("traffic.density", 0.0), ("time.fixed_hour", 12.0)] {

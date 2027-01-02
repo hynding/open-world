@@ -27,6 +27,7 @@ pub(super) const SLIDE_M: Size = (0.9, 2.6, 4.2);
 pub(super) const SEESAW_M: Size = (3.4, 1.0, 0.6);
 pub(super) const BARS_M: Size = (1.2, 2.3, 3.4);
 pub(super) const DOME_M: Size = (3.6, 1.7, 3.6);
+pub(super) const BOARD_M: Size = (0.8, 1.3, 3.4);
 /// What one plays at on the pier.
 pub(super) const MACHINE_M: Size = (0.9, 1.9, 0.9);
 pub(super) const STALL_M: Size = (3.2, 2.6, 1.6);
@@ -234,6 +235,9 @@ impl PlayServer {
         }
         if is(self.playground_prompt(player)) {
             return self.playground_sight(player);
+        }
+        if is(self.board_prompt(player)) {
+            return self.board_sight(player);
         }
         if is(self.drain_prompt(player)) {
             return self.cover_sight(player);

@@ -6,7 +6,7 @@ use ow_character::GrappleRules;
 use ow_flight::{
     Aeroplanes, CanopyRules, FlapRules, FlightControls, FloatRules, FreefallRules,
     HeavyHelicopterRules, HelicopterControls, HelicopterMake, HelicopterRules, JetRules,
-    JetpackRules, PlaneMake, PlaneRules, Rigging, Wing, WingsuitRules,
+    JetpackRules, PlaneMake, PlaneRules, Rigging, SteadyRules, Wing, WingsuitRules,
 };
 use ow_nature::NatureRules;
 use ow_rules::{RuleError, RuleSet};
@@ -32,6 +32,7 @@ pub(crate) struct GearRules {
     pub(crate) floats: FloatRules,
     pub(crate) jet: JetRules,
     pub(crate) flaps: FlapRules,
+    pub(crate) steady: SteadyRules,
     pub(crate) helicopter: HelicopterRules,
     pub(crate) heavy_helicopter: HeavyHelicopterRules,
     pub(crate) boat: BoatRules,
@@ -73,6 +74,7 @@ impl GearRules {
                 floats: FloatRules::default(),
                 jet: JetRules::arcade(),
                 flaps: FlapRules::default(),
+                steady: SteadyRules::default(),
                 helicopter: HelicopterRules::arcade(),
                 heavy_helicopter: HeavyHelicopterRules::arcade(),
                 boat: BoatRules::arcade(),
@@ -107,6 +109,7 @@ impl GearRules {
                 floats: FloatRules::default(),
                 jet: JetRules::realistic(),
                 flaps: FlapRules::default(),
+                steady: SteadyRules::default(),
                 helicopter: HelicopterRules::realistic(),
                 heavy_helicopter: HeavyHelicopterRules::realistic(),
                 boat: BoatRules::realistic(),
@@ -293,6 +296,7 @@ impl GearRules {
         self.floats.apply(rules)?;
         self.jet.apply(rules)?;
         self.flaps.apply(rules)?;
+        self.steady.apply(rules)?;
         self.helicopter.apply(rules)?;
         self.heavy_helicopter.apply(rules)?;
         self.boat.apply(rules)?;
@@ -329,6 +333,7 @@ impl GearRules {
             self.floats.rule_set(),
             self.jet.rule_set(),
             self.flaps.rule_set(),
+            self.steady.rule_set(),
             self.helicopter.rule_set(),
             self.heavy_helicopter.rule_set(),
             self.boat.rule_set(),

@@ -9,6 +9,10 @@ use crate::stance::Stance;
 use ow_math::{DVec3, Vec3};
 use ow_ocean::{float_acceleration_m_s2, submerged_fraction};
 
+/// Whoever is thrown up through the water faster than this comes out of it, in metres per
+/// second: more than a jump.
+const LEAVES_WATER_M_S: f64 = 6.0;
+
 /// How far under a wave a swimmer who does not mean to dive swims back up out
 /// of it, and how near the surface they begin to, both in metres from the eyes
 /// to the surface.
@@ -559,7 +563,9 @@ impl Character {
         if let Some(surface) = water {
             let float_depth = self.float_depth(rules);
             // Whoever climbs out of it is on the way up.
+            let is_thrown = self.mode == Mode::Falling && self.velocity.y > LEAVES_WATER_M_S;
             if !matches!(self.mode, Mode::Swimming | Mode::Climbing)
+                && !is_thrown
                 && surface - ground.height_m > rules.swim_depth_m
                 && surface - self.position.y >= float_depth * 0.8
             {

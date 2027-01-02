@@ -851,6 +851,51 @@ pub(crate) fn police_lights(size: Vec3, ground_drop: f32) -> ([Vec3; 2], Vec3) {
     )
 }
 
+/// What dust and mud look like on a car, how much of its paint they hide at most, and how much of
+/// that high up on it.
+const DUST: [f32; 3] = [0.32, 0.26, 0.18];
+const DUST_HIDES: f32 = 0.92;
+const DUST_HIGH_UP: f32 = 0.5;
+
+/// How dirty a car of this colour is, 0 to 1, and its colour without that.
+pub(crate) fn dirt_in(color: [f32; 4]) -> (f32, [f32; 4]) {
+    let [r, g, b, strength] = color;
+    (ow_vehicles::dirt_of_paint(strength), [r, g, b, 1.0])
+}
+
+/// How dark tyres, floors and mats are at most, and how much bluer than they are red.
+const RUBBER_MOST: f32 = 0.081;
+const RUBBER_BLUER: (f32, f32) = (1e-4, 0.011);
+
+/// Whether a colour is that of tyres, seals and bumpers.
+pub(crate) fn is_rubber([red, green, blue, _]: [f32; 4]) -> bool {
+    red == green && red < RUBBER_MOST && (RUBBER_BLUER.0..RUBBER_BLUER.1).contains(&(blue - red))
+}
+
+/// Puts dirt on a car of a paint whose wheels stand on `floor`, more the lower down, and none on
+/// its windows and lamps. `dirt` is 0 to 1. Dust dulls the coat over the paint, which is in the
+/// alpha of each vertex, and tyres have none.
+pub(crate) fn soil(mesh: &mut MeshData, (size, floor): (Vec3, f32), paint: [f32; 4], dirt: f32) {
+    if dirt <= 0.0 {
+        return;
+    }
+    const KEPT_CLEAN: [[f32; 4]; 6] = [GLASS, GLASS_HIGH, LAMP, TAIL, BLINKER, REVERSING];
+    for (at, color) in mesh.positions.iter().zip(&mut mesh.colors) {
+        if KEPT_CLEAN.contains(color) {
+            continue;
+        }
+        let up = ((at[1] - floor) / size.y.max(0.1)).clamp(0.0, 1.0);
+        // Patches, so that it does not look like paint.
+        let patch = 0.85 + 0.15 * (at[0] * 7.3 + at[1] * 11.9 + at[2] * 5.1).sin();
+        let share = dirt * DUST_HIDES * (1.0 + (DUST_HIGH_UP - 1.0) * up.sqrt()) * patch;
+        let has_coat = is_rubber(paint) || !is_rubber(*color);
+        color[3] = if has_coat { 1.0 - share } else { 0.0 };
+        for (channel, dust) in color.iter_mut().zip(DUST) {
+            *channel += (dust - *channel) * share;
+        }
+    }
+}
+
 /// Adds a police car: a saloon painted `color` with pale doors, a guard on its
 /// nose and a bar of lights on its roof.
 pub(crate) fn push_police_car(
@@ -1327,6 +1372,42 @@ const BULGE_M: f32 = 0.1;
 mod tests {
     use super::*;
     use ow_vehicles::Parts;
+
+    #[test]
+    fn dirt_lies_low_on_a_car_and_not_on_its_windows() {
+        let size = Vec3::new(1.8, 1.45, 4.4);
+        let white = [0.8, 0.8, 0.8, ow_vehicles::paint_strength(1.0)];
+        let (dirt, paint) = dirt_in(white);
+        assert!((dirt - 1.0).abs() < 1e-5 && paint[3] == 1.0);
+        let mut clean = MeshData::default();
+        push_car(
+            &mut clean,
+            (size, -0.52, 0.52),
+            paint,
+            &mut Marks::new(Parts::WHOLE),
+        );
+        let mut dirty = clean.clone();
+        soil(&mut dirty, (size, -0.52), paint, 0.0);
+        assert_eq!(dirty.colors, clean.colors);
+        soil(&mut dirty, (size, -0.52), paint, dirt);
+        let (mut low, mut high) = (1.0_f32, 1.0_f32);
+        for (at, (was, is)) in clean
+            .positions
+            .iter()
+            .zip(clean.colors.iter().zip(&dirty.colors))
+        {
+            if is_glass(*was) {
+                assert_eq!(was, is);
+            } else if is_rubber(*was) {
+                assert_eq!(is[3], 0.0, "no coat on tyres");
+            } else if *was == paint {
+                assert!(0.0 < is[3] && is[3] < 1.0, "the coat is dulled");
+                let side = if at[1] < 0.0 { &mut low } else { &mut high };
+                *side = side.min(is[0] / was[0]);
+            }
+        }
+        assert!(low < high && high < 1.0, "{low} {high}");
+    }
 
     #[test]
     fn a_car_stays_within_its_size_but_for_its_mirrors() {

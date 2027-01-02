@@ -148,6 +148,23 @@ fn friends_share_the_tasks_out_and_score_for_their_teams() {
 }
 
 #[test]
+fn each_keeps_their_task_when_somebody_goes_or_comes() {
+    let mut runner = square();
+    runner.see_friends(vec![tick(34.0112), tick(34.013)], vec![0, 1, 0]);
+    runner.observe(&tick(34.01));
+    runner.take_another_task(2);
+    let told = |runner: &Runner, who| runner.told_to(who, 34.01, -118.5);
+    assert!(told(&runner, 0).contains("Take a picture"));
+    assert!(told(&runner, 1).contains("Mend the pump"));
+    // Whoever began it leaves, so that the one who mends is counted first, and another comes.
+    runner.count_anew(&[Some(1), None]);
+    runner.see_friends(vec![tick(34.012)], vec![1, 0]);
+    runner.observe(&tick(34.0112));
+    assert!(told(&runner, 0).contains("Mend the pump"));
+    assert!(told(&runner, 1).contains("Take a picture"));
+}
+
+#[test]
 fn a_picture_counts_only_as_it_is_taken() {
     let mut runner = square();
     runner.picture(Subject::Object(1), 0);

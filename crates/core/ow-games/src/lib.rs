@@ -12,6 +12,7 @@ mod laps;
 mod pier;
 mod playground;
 mod rings;
+mod springboard;
 mod stunts;
 mod tennis;
 mod volleyball;
@@ -33,6 +34,9 @@ pub use playground::{
     PlaygroundRules, SEESAW_MOST_RAD, SWING_LONG_M, SeatSwing, SeesawPlank, SlideRun,
 };
 pub use rings::{RING_HANGS_M, RINGS, RINGS_APART_M, RingSwing, RingSwinger, RingsRules};
+pub use springboard::{
+    BOARD_LONG_M, BOARD_ROLLER_M, BoardRider, Dive, DivingRules, EmptyBoard, Entry,
+};
 pub use stunts::{Doing, Moved, Stunt, StuntBests, StuntCounts, StuntKind, StuntTally};
 pub use tennis::{
     RALLIERS, Rallier, Stroke, Tennis, TennisEvent, TennisFault, TennisPhase, TennisRules,

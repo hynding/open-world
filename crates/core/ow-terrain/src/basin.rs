@@ -199,6 +199,93 @@ pub fn fountains_of(tile: &TerrainTile) -> Vec<Fountain> {
         .collect()
 }
 
+/// Where a diving board fits at the edge of a pool.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DivingSpot {
+    /// The place on its rim, at the height of the rim.
+    pub rim: Geodetic,
+    /// The way out over the water, in radians clockwise from north.
+    pub heading_rad: f64,
+    /// How far the water goes on that way, in metres.
+    pub long_m: f64,
+}
+
+/// How long the water before a diving board has to be, how deep, how wide on each side of the
+/// way of whoever dives, and as far out as where, in metres.
+const DIVE_LONG_M: f64 = 7.0;
+const DIVE_DEEP_M: f64 = 1.5;
+const DIVE_ASIDE_M: f64 = 1.3;
+const DIVE_OUT_M: [f64; 3] = [1.2, 3.0, 5.0];
+/// How long the edge has to be that it stands on, in metres.
+const DIVE_EDGE_M: f64 = 1.6;
+
+/// The edges of each pool that begins in a tile from whose middle one could dive, each with
+/// the longest way over the water first.
+pub fn diving_spots_of(tile: &TerrainTile) -> Vec<Vec<DivingSpot>> {
+    let site = Site::of(tile.id());
+    tile.basins()
+        .iter()
+        .filter(|basin| basin.kind == BasinKind::Pool && basin.begins_here())
+        .filter(|basin| basin.depth_m >= DIVE_DEEP_M)
+        .map(|basin| {
+            let outline = basin.outline(&site);
+            let mut spots: Vec<DivingSpot> = (outline.iter())
+                .zip(outline.iter().cycle().skip(1))
+                .filter_map(|(a, b)| {
+                    let (along, heading_rad, long_m) = diving_way(&outline, *a, *b)?;
+                    let back = (
+                        along.0 - heading_rad.sin() * RIM_WIDE_M * 0.5,
+                        along.1 - heading_rad.cos() * RIM_WIDE_M * 0.5,
+                    );
+                    Some(DivingSpot {
+                        rim: site.place(back, basin.rim_m()),
+                        heading_rad,
+                        long_m,
+                    })
+                })
+                .collect();
+            spots.sort_by(|a, b| b.long_m.total_cmp(&a.long_m));
+            spots
+        })
+        .filter(|spots| !spots.is_empty())
+        .collect()
+}
+
+/// The middle of an edge of a pool, the way from it over the water and how long that is, if
+/// there is room to dive.
+fn diving_way(outline: &[At], a: At, b: At) -> Option<(At, f64, f64)> {
+    let (east, north) = (b.0 - a.0, b.1 - a.1);
+    let edge_m = hypot(east, north);
+    if edge_m < DIVE_EDGE_M {
+        return None;
+    }
+    let middle = ((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5);
+    // The water is to the left of each edge.
+    let way = (-north / edge_m, east / edge_m);
+    let out = |far_m: f64, aside_m: f64| {
+        (
+            middle.0 + way.0 * far_m - way.1 * aside_m,
+            middle.1 + way.1 * far_m + way.0 * aside_m,
+        )
+    };
+    let has_room = DIVE_OUT_M.iter().all(|far_m| {
+        [-DIVE_ASIDE_M, 0.0, DIVE_ASIDE_M]
+            .iter()
+            .all(|aside_m| holds_point(outline, out(*far_m, *aside_m)))
+    });
+    if !has_room {
+        return None;
+    }
+    let mut long_m = DIVE_LONG_M;
+    if !holds_point(outline, out(long_m, 0.0)) {
+        return None;
+    }
+    while long_m < 40.0 && holds_point(outline, out(long_m + 0.5, 0.0)) {
+        long_m += 0.5;
+    }
+    Some((middle, way.0.atan2(way.1), long_m))
+}
+
 /// The fountain that has the edge of its water within `within_m` metres of a place beside
 /// it, given as shares of the tile's sides as for [`TerrainTile::sample_height_m`].
 pub(crate) fn fountain_beside(
@@ -719,6 +806,24 @@ mod tests {
         TerrainTile::flat(id, 65, 20.0)
             .unwrap()
             .with_basins(vec![basin])
+    }
+
+    #[test]
+    fn one_dives_from_the_ends_of_a_pool_along_it() {
+        let spots = diving_spots_of(&with_pool(300.0, BasinKind::Pool));
+        let [pool] = spots.as_slice() else {
+            panic!("{spots:?}")
+        };
+        let ways: Vec<i32> = (pool.iter())
+            .map(|spot| spot.heading_rad.to_degrees().round() as i32)
+            .collect();
+        assert_eq!(pool.len(), 2, "{pool:?}");
+        assert!(ways.contains(&90) && ways.contains(&-90), "{ways:?}");
+        assert!(
+            pool.iter()
+                .all(|spot| (9.0..10.1).contains(&spot.long_m) && spot.rim.height_m > 19.9)
+        );
+        assert!(diving_spots_of(&with_pool(300.0, BasinKind::Pond)).is_empty());
     }
 
     fn area_m2(positions: &[[f32; 3]], indices: &[u32], up: DVec3) -> f64 {

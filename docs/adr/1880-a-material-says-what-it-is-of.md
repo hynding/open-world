@@ -17,6 +17,8 @@ has none to spare.
   colours are denim.
 - Under `Finish::Lacquer` a vertex whose alpha is 0 has no coat: tyres, seals and what is within a car.
   The presenter tells rubber by its colour (`is_rubber`).
+  Dust on a car dulls the coat by lowering that alpha (`soil`). How dirty the whole car is stays in the
+  strength of its paint, as decision record 1752 has it, and is taken out before the mesh is made.
 - Glass has to blend. The port refuses it otherwise.
 - At the lowest quality, and for people drawn as from afar, no finish is asked for.
 

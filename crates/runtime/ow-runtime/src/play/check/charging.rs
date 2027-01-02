@@ -103,6 +103,7 @@ pub fn check_charging(
                 fuel: NEARLY_FLAT,
                 stages: [0; 3],
                 parts: ow_vehicles::Parts::WHOLE,
+                dirt: 0.0,
             },
         }),
         ..SaveGame::default()

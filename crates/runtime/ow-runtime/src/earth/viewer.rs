@@ -92,6 +92,7 @@ use crate::earth::tide_pools::TidePoolLife;
 use crate::earth::voyages::VoyageLayer;
 use crate::earth::waders::{self, Waders};
 use crate::earth::wakes::WakeLayer;
+use crate::earth::waterspouts::WaterspoutLayer;
 use crate::earth::welcome::{Newcomers, Outing, Welcome};
 use crate::earth::whirls::{self, WhirlLayer};
 use crate::earth::wisps::Wisps;
@@ -161,6 +162,10 @@ const FOUNTAIN_SEEN_M: f64 = 400.0;
 const FOUNTAIN_HEARD_M: f64 = 60.0;
 /// The farthest off a dust devil is heard, in metres.
 const WHIRL_HEARD_M: f64 = 60.0;
+/// How far off a waterspout is heard, in metres.
+const SPOUT_HEARD_M: f64 = 1_800.0;
+/// How far one sees where the weather is not known, in metres.
+const CLEAR_SEES_M: f64 = 40_000.0;
 /// The farthest off docks, masts and what stands there are heard, in metres.
 const HARBOR_HEARD_M: f64 = 70.0;
 /// How long something said stays on the screen, in seconds.
@@ -500,9 +505,10 @@ pub struct EarthViewer {
     dust: DustLayer,
     blown: BlownLayer,
     whirls: WhirlLayer,
+    waterspouts: WaterspoutLayer,
     /// Which effects of the weather are in sight: hot air, what the wind drives, and rain or
     /// fog far off.
-    effects_shown: [bool; 4],
+    effects_shown: [bool; 5],
     marks: MarkLayer,
     puddles: PuddleLayer,
     runoff: RunoffLayer,
@@ -1032,7 +1038,8 @@ impl EarthViewer {
             dust: DustLayer::default(),
             blown: BlownLayer::default(),
             whirls: WhirlLayer::default(),
-            effects_shown: [false; 4],
+            waterspouts: WaterspoutLayer::default(),
+            effects_shown: [false; 5],
             marks: MarkLayer::default(),
             puddles: PuddleLayer::default(),
             runoff: RunoffLayer::default(),
@@ -1669,6 +1676,8 @@ impl EarthViewer {
             play.controls.handle(&[], 0.0)
         } else {
             play.controls.steer(context.steering);
+            play.controls
+                .help_with(context.settings.keys_ease, context.settings.fly_help);
             let mut input = play.controls.handle(context.input, context.elapsed_seconds);
             play.drive_help.drive(&mut input, context.elapsed_seconds);
             if let Some(status) = context.status.filter(|_| context.settings.climbs) {
@@ -1905,7 +1914,11 @@ impl EarthViewer {
             if status.activity == PlayerActivity::OnTrain && self.landmarks.at_drop(at) {
                 heading_rad += BESIDE_MAST_RAD;
             }
-            let vehicle = (heading_rad, f64::from(status.speed_m_s));
+            let vehicle = crate::play::chase::Course {
+                heading_rad,
+                speed_m_s: f64::from(status.speed_m_s),
+                nose_up_rad: ahead.y.clamp(-1.0, 1.0).asin(),
+            };
             play.controls
                 .chase(status.activity, vehicle, context.elapsed_seconds);
         }
@@ -2486,6 +2499,10 @@ impl EarthViewer {
         around.creek = self.terrain.as_ref().and_then(|terrain| {
             terrain.creek_near(place.latitude_rad, place.longitude_rad, self.wet)
         });
+        let spouts = self.waterspouts.feet().iter().copied();
+        around.waterspouts = spouts
+            .filter(|at| at.distance(ear.translation) < SPOUT_HEARD_M)
+            .collect();
         let whirls = self.whirls.places().iter().map(|at| at.to_ecef());
         around.whirls = whirls
             .filter(|at| at.distance(ear.translation) < WHIRL_HEARD_M)
@@ -3038,6 +3055,34 @@ impl EarthViewer {
         let words = "sky: the air wavers over hot ground";
         self.begins_to_show(context, 0, wavers > 0.0, words);
         context.ports.telemetry.gauge("sky.shimmer", wavers);
+    }
+
+    /// Shows the waterspouts over the sea before a horizon of the colour `haze`, linear.
+    fn show_waterspouts(&mut self, context: &mut ClientContext<'_>, eye: DVec3, haze: [f32; 3]) {
+        let hidden = self.under_sea_m.is_some() || self.in_tunnel(eye);
+        let spouts = match context.status.filter(|_| !hidden) {
+            Some(status) => status.spouts.as_slice(),
+            None => &[],
+        };
+        let seconds = context.play_seconds().unwrap_or(self.viewed_seconds);
+        let sees_m = self
+            .sky
+            .weather()
+            .map_or(CLEAR_SEES_M, |now| now.visibility_m);
+        let (sea_m, terrain) = (self.sea_level_m, &self.terrain);
+        let foot_m = |latitude_rad: f64, longitude_rad: f64| {
+            let ground_m = terrain
+                .as_ref()
+                .and_then(|terrain| terrain.ground_height_m(latitude_rad, longitude_rad));
+            ground_m.map_or(sea_m, |ground_m| ground_m.max(sea_m))
+        };
+        self.waterspouts
+            .update(context.ports, spouts, seconds, eye, (haze, sees_m), &foot_m);
+        let count = self.waterspouts.feet().len();
+        let words = "sky: a waterspout is in sight";
+        self.begins_to_show(context, 4, count > 0, words);
+        let telemetry = &mut context.ports.telemetry;
+        telemetry.gauge("sky.waterspouts", count as f64);
     }
 
     /// Shows the sand and the dust that the wind drives over the ground, `lit` as light as it
@@ -5278,6 +5323,7 @@ impl ClientModule for EarthViewer {
             },
         );
         self.blow(context, eye, lit(by_light_rad));
+        self.show_waterspouts(context, eye, light.haze_color);
         let wheels = self.wheel_states(context);
         let seconds = context.play_seconds();
         self.wheels
@@ -5435,7 +5481,9 @@ impl ClientModule for EarthViewer {
         } else {
             Overhead::Sky
         };
-        let opened = self.lamps.eye_opens(under, &light, elapsed);
+        // In the shadow of a cloud the shade of a house is hardly darker than the rest.
+        let sunny = self.sky.sun_at_eye();
+        let opened = self.lamps.eye_opens(under, (&light, sunny), elapsed);
         let stops = self
             .play
             .as_ref()

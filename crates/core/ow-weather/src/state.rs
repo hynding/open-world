@@ -1,7 +1,7 @@
 //! The weather of one moment at one place, and what it does to other
 //! things.
 
-use crate::{Horizon, LandWind, LowCloud, WeatherKind};
+use crate::{Horizon, LandWind, LowCloud, Swirl, WeatherKind};
 use ow_math::smoothstep;
 
 /// The height above the ground at which wind is stated, in metres.
@@ -91,6 +91,9 @@ pub struct Weather {
     /// The rain that is on its way here, and that which has gone by. The numbers above are
     /// those of this place alone.
     pub horizon: Horizon,
+    /// What a waterspout near by adds to the air here, in metres per second east, up and
+    /// north. The wind above is without it.
+    pub swirl: Swirl,
 }
 
 impl Default for Weather {
@@ -119,6 +122,7 @@ impl Weather {
             low_cloud: LowCloud::NONE,
             land: LandWind::NONE,
             horizon: Horizon::NONE,
+            swirl: (0.0, 0.0, 0.0),
         }
     }
 
@@ -151,13 +155,16 @@ impl Weather {
         let height = height_m.clamp(1.0, WIND_SHEAR_CEILING_M);
         let factor = (height / WIND_REFERENCE_HEIGHT_M).powf(WIND_SHEAR_EXPONENT);
         let factor = factor * self.land.at_height(height_m).0;
-        (self.wind_east_m_s * factor, self.wind_north_m_s * factor)
+        (
+            self.wind_east_m_s * factor + self.swirl.0,
+            self.wind_north_m_s * factor + self.swirl.2,
+        )
     }
 
     /// How fast the air rises at a height above the ground, in metres per second: up a slope
     /// that the wind blows against. Less than 0 where it comes down.
     pub fn updraft_m_s(&self, height_m: f64) -> f64 {
-        self.wind_speed_m_s() * self.land.at_height(height_m).1
+        self.wind_speed_m_s() * self.land.at_height(height_m).1 + self.swirl.1
     }
 
     /// The share of a dry road's grip that tyres and shoes keep, 0 to 1.

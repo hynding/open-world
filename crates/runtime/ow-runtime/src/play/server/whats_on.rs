@@ -13,6 +13,9 @@ const DAYS_OF_THE_YEAR: u32 = 366;
 const STEPS_AN_HOUR: u32 = 4;
 /// Within so many days a day of the week says which is meant.
 const DAYS_A_WEEK: i64 = 7;
+const A_WEEK_H: f64 = DAYS_A_WEEK as f64 * 24.0;
+/// How busy the bars have to be to be told of, 0 to 1: as they are at a weekend.
+const CROWDED: f64 = 0.7;
 /// The days of the week, from the one that days are counted from.
 const WEEKDAYS: [&str; 7] = [
     "Thursday",
@@ -110,7 +113,9 @@ impl PlayServer {
             }),
             of_the_year(now_h, shown, |day| {
                 festival.closes_on(day).map(|_| "Festival fireworks")
-            }),
+            })
+            // While the festival itself is far off its name is enough.
+            .filter(|it| (it.from_h).is_none_or(|from_h| from_h < now_h + A_WEEK_H)),
             of_the_year(now_h, show_ends(shows.evening_hour, shows.minutes), |day| {
                 let hours = day as f64 * 24.0 + shows.evening_hour;
                 shows.is_on(hours, 0.0, 0.0).then_some("Fireworks")
@@ -126,6 +131,12 @@ impl PlayServer {
             }),
             coming("Beach clean-up", now_h, |hours| {
                 beach.clean_up_on(hours, ALL_OUT).is_some()
+            }),
+            coming("Crowds at the bars", now_h, |hours| {
+                self.town.nights_rules().busy(hours, ALL_OUT) >= CROWDED
+            }),
+            coming("Boxes to take into shops, for pay", now_h, |hours| {
+                self.town.goods_come(hours)
             }),
             coming("Awards evening", now_h, |hours| {
                 has_halls && gala.phase(hours, ALL_OUT).is_some()
@@ -154,6 +165,8 @@ pub(crate) fn everything_on() -> Vec<String> {
         "Race along the beach",
         "Beach clean-up",
         "Awards evening",
+        "Crowds at the bars",
+        "Boxes to take into shops, for pay",
     ];
     let whats = Festival::ALL.into_iter().map(Festival::name).chain(whats);
     let now_h = 20_454.0 * 24.0 + 9.0;

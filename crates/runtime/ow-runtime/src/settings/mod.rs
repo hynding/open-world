@@ -126,6 +126,10 @@ pub struct Settings {
     pub sides_turn: bool,
     /// A car keeps its lane and brakes in time by itself.
     pub drive_help: bool,
+    /// Keys turn the wheel of a car little by little.
+    pub keys_ease: bool,
+    /// An aeroplane is kept in trim and from stalling.
+    pub fly_help: bool,
     /// Whether a throw that would pass close by somebody goes to them.
     pub aim_help: bool,
     /// The mouse looks around from a click on, and its buttons strike and guard. Otherwise
@@ -189,6 +193,8 @@ impl Default for Settings {
             holds_toggle: false,
             sides_turn: false,
             drive_help: false,
+            keys_ease: true,
+            fly_help: true,
             aim_help: false,
             mouse_looks: true,
             hints: true,
@@ -290,6 +296,8 @@ impl Settings {
             ("holds_toggle", bit(self.holds_toggle)),
             ("sides_turn", bit(self.sides_turn)),
             ("drive_help", bit(self.drive_help)),
+            ("keys_ease", bit(self.keys_ease)),
+            ("fly_help", bit(self.fly_help)),
             ("aim_help", bit(self.aim_help)),
             ("climbs", bit(self.climbs)),
             ("mouse_looks", bit(self.mouse_looks)),
@@ -421,6 +429,8 @@ impl Settings {
                 "holds_toggle" => self.holds_toggle = on,
                 "sides_turn" => self.sides_turn = on,
                 "drive_help" => self.drive_help = on,
+                "keys_ease" => self.keys_ease = on,
+                "fly_help" => self.fly_help = on,
                 "aim_help" => self.aim_help = on,
                 "climbs" => self.climbs = on,
                 "mouse_looks" => self.mouse_looks = on,

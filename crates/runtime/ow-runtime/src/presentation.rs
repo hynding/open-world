@@ -4,7 +4,7 @@ use crate::beasts::{self, BeastPart, Motion};
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
 use crate::body::{Body, Fineness, Looks, Mount, People, Stuff};
 use crate::breaker_mesh::breaker_mesh;
-use crate::car_mesh::{self, DRIVER_M, driver_in};
+use crate::car_mesh::{self, DRIVER_M, driver_in, is_rubber};
 use crate::carried::{placed_on, torch_light};
 use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
 use crate::helicopter_mesh::{hub, rotor_mesh};
@@ -258,15 +258,6 @@ fn can_be_looked_into(kind: StandIn, size: Vec3) -> bool {
     ) && car_mesh::has_cabin(CarKind::of_size(size))
 }
 
-/// How dark tyres, floors and mats are at most, and how much bluer than they are red.
-const RUBBER_MOST: f32 = 0.081;
-const RUBBER_BLUER: (f32, f32) = (1e-4, 0.011);
-
-/// Whether a colour is that of tyres, seals and bumpers.
-fn is_rubber([red, green, blue, _]: [f32; 4]) -> bool {
-    red == green && red < RUBBER_MOST && (RUBBER_BLUER.0..RUBBER_BLUER.1).contains(&(blue - red))
-}
-
 /// Has tyres, seals and bumpers have no coat over them, as a [`Finish::Lacquer`] reads it.
 fn leave_unpainted(mesh: &mut MeshData) {
     for color in &mut mesh.colors {
@@ -503,7 +494,12 @@ impl Presenter {
                     // They are drawn apart.
                     car_mesh::take_panes(&mut mesh);
                 }
-                if is_polished(kind) && !is_rubber(*color) {
+                if self.is_ghostly {
+                    // Its alpha is how much of it is seen, and says nothing of a coat.
+                    for color in &mut mesh.colors {
+                        color[3] = 1.0;
+                    }
+                } else if is_polished(kind) && !is_rubber(*color) {
                     leave_unpainted(&mut mesh);
                 }
                 mesh

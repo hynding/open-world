@@ -349,7 +349,7 @@ impl PlayServer {
         if let Some(index) = off.or(Some(index).filter(|index| *index != usize::MAX)) {
             // Out of a ditched aeroplane or a drowned motorcycle,
             // whatever speed it had is gone.
-            self.leave_craft(peer, index);
+            self.thrown_off_craft(peer, index);
         }
     }
 
