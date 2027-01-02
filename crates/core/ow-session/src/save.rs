@@ -1074,7 +1074,7 @@ mod tests {
     /// The bytes what has become of one player takes, and the number of a life with none that
     /// ended, which both came with version 18.
     const FATE_BYTES: usize = 9;
-    const LIVES_BYTES: usize = 4 + 1 + FAULTS_BYTES + GARDEN_BYTES + STOW_BYTES;
+    const LIVES_BYTES: usize = 4 + 1 + FAULTS_BYTES + GARDEN_BYTES;
     /// The byte no faults take, which came with version 20.
     const FAULTS_BYTES: usize = 1;
     /// What nothing that grows takes, which came with version 21.
