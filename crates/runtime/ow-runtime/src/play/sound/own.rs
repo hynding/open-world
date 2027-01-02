@@ -519,6 +519,7 @@ impl Own {
             | PlayerActivity::OnSeesaw
             | PlayerActivity::InTree
             | PlayerActivity::InDrain
+            | PlayerActivity::InSewer
             | PlayerActivity::OnBars
             | PlayerActivity::OnDome
             | PlayerActivity::Sleeping

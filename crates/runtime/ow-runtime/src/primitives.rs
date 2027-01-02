@@ -1366,6 +1366,9 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::Drain => crate::drain_mesh::push_drain(&mut mesh, size, ground_drop),
         StandIn::DrainChamber => crate::drain_mesh::push_drain_chamber(&mut mesh, size, color),
+        StandIn::Sewer => crate::sewer_mesh::push_sewer(&mut mesh, size, ground_drop),
+        StandIn::SewerChamber => crate::sewer_mesh::push_sewer_chamber(&mut mesh, size, color),
+        StandIn::Blockage => crate::sewer_mesh::push_blockage(&mut mesh, size, color),
         StandIn::OpenManhole => {
             crate::drain_mesh::push_open_manhole(&mut mesh, size, floor, color);
         }
@@ -1487,7 +1490,8 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Bobcat
         | StandIn::MountainLion
         | StandIn::Skunk
-        | StandIn::Opossum => {
+        | StandIn::Opossum
+        | StandIn::Rat => {
             push_beast(&mut mesh, kind, size, floor, color);
         }
         StandIn::Horse => push_horse(&mut mesh, size, floor, color),

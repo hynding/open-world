@@ -28,6 +28,7 @@ use crate::earth::docks::DockLayer;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal, somebody_comes};
 use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
+use crate::earth::eelgrass::{EelgrassBed, EelgrassLayer};
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
@@ -314,6 +315,8 @@ pub struct EarthViewerConfig {
     /// What the weather is like there, and where the land ends. When playing, the server must
     /// be given the same.
     pub climate: Climate,
+    /// Where eelgrass grows on the floor of the sea.
+    pub eelgrass: Vec<EelgrassBed>,
     /// World seconds that pass per real second: 1 is real time and 0 holds
     /// the moment still.
     pub time_rate: f64,
@@ -377,6 +380,7 @@ impl EarthViewerConfig {
             start,
             start_time,
             climate: Climate::sample(),
+            eelgrass: Vec::new(),
             time_rate: 1.0,
             tier: None,
             adaptive_detail: true,
@@ -509,6 +513,7 @@ pub struct EarthViewer {
     kelp: KelpLayer,
     rips: RipLayer,
     seabed: SeabedLife,
+    eelgrass: EelgrassLayer,
     bay: BayLife,
     bathers: Bathers,
     kites: KiteLayer,
@@ -1039,6 +1044,7 @@ impl EarthViewer {
             kelp: KelpLayer::default(),
             rips: RipLayer::default(),
             seabed: SeabedLife::default(),
+            eelgrass: EelgrassLayer::new(config.eelgrass.clone()),
             bay: BayLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
@@ -1865,7 +1871,7 @@ impl EarthViewer {
         }
         let terrain = self.terrain.as_ref();
         let drains = &self.drains;
-        let is_below = status.activity == PlayerActivity::InDrain;
+        let is_below = status.activity.is_under_street();
         // To whoever is in a tunnel its roadway is the ground, and not the hill above.
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             let near_m = place.height_m;
@@ -4988,6 +4994,9 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.rip_signs", signs as f64);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
+            let stream = laws.stream.runs(&tide);
+            self.eelgrass
+                .update(context.ports, eye, now, stream, &ground_m);
             let season = self.flora.day_of_year();
             let divers = bay::divers(context.snapshot, eye);
             self.bay
@@ -5042,6 +5051,7 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.wrack", self.wrack.count() as f64);
             telemetry.gauge("sea.swash", self.swash.count() as f64);
+            telemetry.gauge("sea.eelgrass", self.eelgrass.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.crawlers", self.crawlers.count() as f64);
             telemetry.gauge("sea.on_rocks", self.tide_pools.count() as f64);

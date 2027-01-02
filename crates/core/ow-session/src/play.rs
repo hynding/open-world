@@ -500,6 +500,8 @@ pub enum PlayerActivity {
     InTree,
     /// In a storm drain under a street, or on the rungs down to it.
     InDrain,
+    /// In a sewer under a street, or on the rungs down to it.
+    InSewer,
     /// Hand over hand along the bars of a playground.
     OnBars,
     /// On top of the climbing dome of a playground.
@@ -510,7 +512,7 @@ pub enum PlayerActivity {
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -551,6 +553,7 @@ impl PlayerActivity {
         Self::OnSeesaw,
         Self::InTree,
         Self::InDrain,
+        Self::InSewer,
         Self::OnBars,
         Self::OnDome,
         Self::Operating,
@@ -612,6 +615,7 @@ impl PlayerActivity {
             Self::OnSeesaw => "on a seesaw",
             Self::InTree => "up a tree",
             Self::InDrain => "in a storm drain",
+            Self::InSewer => "in a sewer",
             Self::OnBars => "on the bars",
             Self::OnDome => "on the climbing dome",
             Self::Operating => "working a machine",
@@ -642,6 +646,11 @@ impl PlayerActivity {
                 | Self::Passenger
                 | Self::Rescued
         )
+    }
+
+    /// Whether the player is under a street, in a storm drain or a sewer.
+    pub fn is_under_street(self) -> bool {
+        matches!(self, Self::InDrain | Self::InSewer)
     }
 
     /// True when the player is off the ground and out of the water by more

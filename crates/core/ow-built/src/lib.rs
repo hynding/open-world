@@ -177,7 +177,7 @@ pub use lights::{
     street_lights_in, street_lights_meshes,
 };
 pub use machines::{Machine, machines};
-pub use manholes::{MANHOLE_M, MOST_LINKS, Manhole, drains_between, manholes};
+pub use manholes::{MANHOLE_M, MOST_LINKS, Manhole, Pipe, drains_between, manholes};
 pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,

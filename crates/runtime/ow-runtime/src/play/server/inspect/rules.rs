@@ -94,6 +94,7 @@ impl PlayServer {
             town.quarrels.rules,
             growth.rules,
             bridges.rules,
+            underground.sewers.rules,
             supplies.rules,
             alarms.rules,
             meters.rules,

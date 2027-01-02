@@ -180,6 +180,11 @@ impl PlayServer {
                 "A bridge gives way, if there is one near by",
                 busy,
             ),
+            Happening::Sewer => done(
+                self.underground.sewers.ask(),
+                "A sewer runs over, if there is one near by",
+                busy,
+            ),
             Happening::Main => done(
                 self.water_mains.ask(0.0),
                 "A water main bursts, if there is a street near by",

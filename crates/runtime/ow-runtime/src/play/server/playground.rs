@@ -141,7 +141,7 @@ impl AtPlay {
             On::Bars(..) => PlayerActivity::OnBars,
             On::Dome(..) => PlayerActivity::OnDome,
             On::Branch(_) => PlayerActivity::InTree,
-            On::Drain(_) => PlayerActivity::InDrain,
+            On::Drain(below) => below.activity(),
         }
     }
 }

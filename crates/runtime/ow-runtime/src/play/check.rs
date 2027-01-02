@@ -311,7 +311,7 @@ pub use deck::{DeckReport, check_deck};
 pub use detector::{DetectorReport, check_detector};
 pub use dig::{DigReport, check_dig};
 pub use dock::{DockReport, check_dock};
-pub use drains::{DrainReport, check_drains};
+pub use drains::{DrainReport, SewerReport, check_drains, check_sewers};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
@@ -826,6 +826,8 @@ pub(super) struct Coast {
     roundabout_m: Option<f64>,
     /// Whether the street has a crown and a hole in it.
     is_rough: bool,
+    /// What kind of street it is then.
+    rough_kind: RoadKind,
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
@@ -923,6 +925,7 @@ impl Coast {
             crossroads: false,
             roundabout_m: None,
             is_rough: false,
+            rough_kind: RoadKind::Residential,
             bridge: false,
             lit_road_north_m: None,
             pole_north_m: None,
@@ -1551,7 +1554,7 @@ impl Coast {
         let mut road = self.street();
         for shift in 0..TRIES {
             let at = (f64::from(shift) * 0.25, STREET_NORTH_M);
-            road = self.street_like(at, STREET_WIDTH_M, RoadKind::Residential);
+            road = self.street_like(at, STREET_WIDTH_M, self.rough_kind);
             road.crowns = vec![0.02; road.points.len()];
             let mut tile = BuiltTile::empty(id);
             tile.roads.push(road);
@@ -2849,7 +2852,7 @@ impl Session {
                 FEET_SLACK_M
             };
             // Whoever is in a storm drain is meant to be under the street.
-            let is_below = moment.activity == PlayerActivity::InDrain;
+            let is_below = moment.activity.is_under_street();
             if moment.clearance_m < -slack - self.dug_m && !is_below {
                 return Err(format!(
                     "fell through the ground on frame {}: {moment:?}",

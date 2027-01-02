@@ -129,8 +129,12 @@ impl DrainLayer {
                 return None;
             };
             match kind {
-                StandIn::DrainChamber => Some(Piece::Chamber(entity.transform, size.y)),
-                StandIn::Drain => Some(Piece::Drain(entity.transform, size.x, size.z, ground_drop)),
+                StandIn::DrainChamber | StandIn::SewerChamber => {
+                    Some(Piece::Chamber(entity.transform, size.y))
+                }
+                StandIn::Drain | StandIn::Sewer => {
+                    Some(Piece::Drain(entity.transform, size.x, size.z, ground_drop))
+                }
                 _ => None,
             }
         }));

@@ -89,6 +89,7 @@ mod seats;
 mod server;
 mod server_board;
 mod settings;
+mod sewer_mesh;
 mod ship_mesh;
 mod signal_mesh;
 mod simulation;

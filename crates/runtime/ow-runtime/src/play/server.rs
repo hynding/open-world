@@ -223,7 +223,7 @@ pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
 ];
 pub use bells::{BellKind, BellWatch};
 pub use bridges::{BreakBridge, BridgeWatch, MendBridges};
-pub use drains::DrainWatch;
+pub use drains::{BlockSewer, DrainWatch};
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use flowers::FlowerWatch;
 pub use garden::GardenWatch;
@@ -1947,6 +1947,7 @@ impl PlayServer {
         let mut pier_rules = ow_games::PierRules::default();
         let mut playground_rules = ow_games::PlaygroundRules::default();
         let mut drain_rules = ow_assembly::DrainRules::default();
+        let mut sewer_rules = ow_assembly::SewerRules::default();
         let mut stunt_counts = ow_games::StuntCounts::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
@@ -2098,6 +2099,7 @@ impl PlayServer {
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| playground_rules.apply(&rules))
             .and_then(|()| drain_rules.apply(&rules))
+            .and_then(|()| sewer_rules.apply(&rules))
             .and_then(|()| stunt_counts.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
@@ -2249,7 +2251,7 @@ impl PlayServer {
             playgrounds: playground::Playgrounds::new(playground_rules),
             stunt_counts,
             treetops: treetops::Treetops::default(),
-            underground: drains::Underground::new(drain_rules),
+            underground: drains::Underground::new(drain_rules, sewer_rules),
             camp: town::Camp::default(),
             whirls: whirls::Whirls::new(whirl_rules),
             flowers: flowers::Flowers::default(),
@@ -5570,6 +5572,7 @@ impl ServerModule for PlayServer {
             self.step_playgrounds(&inputs, dt, context);
             self.step_treetops(&inputs, context);
             self.step_drains(&inputs, dt, context);
+            self.step_sewers(dt, context);
             self.step_camp(context);
             self.step_whirls(context);
             self.step_flowers(context);

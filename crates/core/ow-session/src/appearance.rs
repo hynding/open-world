@@ -501,11 +501,19 @@ pub enum StandIn {
     HeavyHelicopterPart,
     /// Somebody who directs traffic, with their arms out to both sides.
     Directing,
+    /// A sewer main, seen from within: laid and sized as a [`StandIn::Drain`] is.
+    Sewer,
+    /// The chamber under a cover that sewers go off from, as a [`StandIn::DrainChamber`] is.
+    SewerChamber,
+    /// A rat.
+    Rat,
+    /// What has set hard in a sewer and blocks it: fat and rags, as wide and high as it.
+    Blockage,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 170] = [
+    pub const ALL: [Self; 174] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -676,6 +684,10 @@ impl StandIn {
         Self::HeavyHelicopterRunning,
         Self::HeavyHelicopterPart,
         Self::Directing,
+        Self::Sewer,
+        Self::SewerChamber,
+        Self::Rat,
+        Self::Blockage,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

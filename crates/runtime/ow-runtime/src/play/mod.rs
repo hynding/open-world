@@ -54,7 +54,7 @@ pub(crate) use server::town::inside as inside_footprint;
 pub(crate) use server::whats_on_told;
 pub use server::{
     AdriftWatch, AskingWatch, BayWatch, BellKind, BellWatch, BenchWatch, Blackout, BlastWatch,
-    BreakBridge, BreakdownWatch, BridgeWatch, BrigadeWatch, BucketWatch, BurstMain,
+    BlockSewer, BreakBridge, BreakdownWatch, BridgeWatch, BrigadeWatch, BucketWatch, BurstMain,
     COURT_KEPT_CLEAR_M, CabStop, CampWatch, CarpentryWatch, ChargingWatch, ChessWatch,
     CollapseWatch, CompanyWatch, ConflictWatch, CraftWatch, CrossingWatch, DailyWatch, DamageWatch,
     DeliveryWatch, DetectorWatch, DigWatch, DrainWatch, EquipmentWatch, FailSupply, FarRescueWatch,

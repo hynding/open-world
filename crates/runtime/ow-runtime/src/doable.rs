@@ -272,6 +272,13 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Climb up, pick up", USE, Use::Press),
             ],
         ),
+        PlayerActivity::InSewer => (
+            "In a sewer",
+            &[
+                ("Walk", MOVE, Use::Hold),
+                ("Climb up, clear a way", USE, Use::Press),
+            ],
+        ),
         PlayerActivity::OnBars => (
             "On the bars",
             &[("Swing", AHEAD, Use::Hold), ("Let go", USE, Use::Press)],
