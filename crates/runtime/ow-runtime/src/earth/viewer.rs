@@ -1438,7 +1438,8 @@ impl EarthViewer {
             self.hidden.borrow_mut().next_frame();
             let labels = built.labels();
             placed.extend(place_labels(
-                labels.filter(|label| sees(floats_at(label), Some(label.kind))),
+                labels,
+                &|label| sees(floats_at(label), Some(label.kind)),
                 view,
                 viewport,
                 (reach, covered.clone()),
@@ -4578,10 +4579,7 @@ impl ClientModule for EarthViewer {
                 }
             }
             let session = context.session;
-            let _ = built.show_grove(
-                context.ports.render.as_mut(),
-                (&session.grove, session.grove_count),
-            );
+            let _ = built.show_grove((&session.grove, session.grove_count));
             context.ports.timed("client.built", |ports| {
                 built.update(ports, &mut self.inbox, &view, error_scale);
             });

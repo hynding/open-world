@@ -32,7 +32,7 @@ use ow_built::{
     SiteCrane, SpeedSign, Stocking, StreetLight, StreetLightMeshes, StreetRoom, StreetSign, Tree,
     TreeLook, TreeSpecies, Wares, WayKind, Wings, add_buildings_part, add_displays, add_entrances,
     add_fitting_models, add_fittings, add_house_numbers, add_next_stand, add_porches,
-    add_shop_names, add_shop_notices, add_speed_signs, add_street_signs, balconies,
+    add_shop_names, add_shop_notices, add_speed_signs, add_street_signs, add_trees, balconies,
     barriers_mesh_as, begin_sites, clear_of, clear_ruins, coming_down, cornice_shade_mesh,
     dock_piles, dock_things, door_of, door_steps, escalators, fittings_in, gardens_look_alike,
     hall_looks, has_wings_down, hedges_mesh, house_doors, is_a_boat, is_a_pile, is_fallen,
@@ -286,6 +286,8 @@ pub(crate) struct DrawnBuilt {
     /// were found to look as they are drawn.
     day: f64,
     day_checked: f64,
+    /// Whether its trees have grown or changed with the season since they were drawn.
+    has_grown: bool,
     /// The tile's buildings and the places in them, kept so that they
     /// can be drawn again when a wall is knocked out or put back.
     buildings: Arc<Vec<Building>>,
@@ -480,6 +482,9 @@ struct Slopes<'a> {
     rise_m: f64,
     /// How much it rises for each metre from its walls.
     slope: f64,
+    /// The least and the most east and north that anything of it is.
+    from: (f64, f64),
+    to: (f64, f64),
 }
 
 impl<'a> Slopes<'a> {
@@ -497,12 +502,29 @@ impl<'a> Slopes<'a> {
             corners,
             rise_m,
             slope: rise_m / half_m,
+            from: corners.iter().fold((f64::MAX, f64::MAX), |least, at| {
+                (
+                    least.0.min(at.0 - OVERHANGS_M),
+                    least.1.min(at.1 - OVERHANGS_M),
+                )
+            }),
+            to: corners.iter().fold((f64::MIN, f64::MIN), |most, at| {
+                (
+                    most.0.max(at.0 + OVERHANGS_M),
+                    most.1.max(at.1 + OVERHANGS_M),
+                )
+            }),
         }
     }
 
     /// Whether a place so many metres over the top of the walls is in the roof.
     fn holds(&self, at: (f64, f64), over_m: f64) -> bool {
         if over_m > self.rise_m || over_m < -self.slope * OVERHANGS_M - EAVES_THICK_M {
+            return false;
+        }
+        // Most steps of a long look are beside the house.
+        if !(self.from.0..=self.to.0).contains(&at.0) || !(self.from.1..=self.to.1).contains(&at.1)
+        {
             return false;
         }
         let next = self.corners.iter().cycle().skip(1);
@@ -540,6 +562,48 @@ impl<'a> Slopes<'a> {
         }
         let step = (1..=steps as u32).find(|step| is_in(*step))?;
         Some(f64::from(step - 1) / steps)
+    }
+}
+
+/// A straight line over the map, to pass over quickly what lies beside it. The box round a long
+/// one that goes slanting over the streets holds hundreds of houses, and the line meets ten.
+struct Line {
+    /// Somewhere on it, in radians east and north.
+    from: (f64, f64),
+    /// How much farther east or north on the map goes how much over to its left.
+    across: (f64, f64),
+    /// How far beside it a roof may hang over, in the same measure.
+    spare: f64,
+}
+
+impl Line {
+    fn between(from: Geodetic, to: Geodetic) -> Self {
+        // East counts for less than north the farther one is from the equator.
+        let narrow = from.latitude_rad.cos();
+        let east = (to.longitude_rad - from.longitude_rad) * narrow;
+        let north = to.latitude_rad - from.latitude_rad;
+        // Twice what is needed, for the ground is not quite a ball.
+        let spare_rad = 2.0 * OVERHANGS_M / ow_geo::MEAN_RADIUS_M;
+        Self {
+            from: (from.longitude_rad, from.latitude_rad),
+            across: (-north * narrow, east),
+            spare: ow_math::hypot(east, north) * spare_rad,
+        }
+    }
+
+    /// Whether anything in a rectangle may be on it: not when all of it lies to one side.
+    fn may_meet(&self, rect: &GeoRect) -> bool {
+        let over = |east: f64, north: f64| {
+            (east - self.from.0) * self.across.0 + (north - self.from.1) * self.across.1
+        };
+        let corners = [
+            over(rect.west_rad, rect.south_rad),
+            over(rect.east_rad, rect.south_rad),
+            over(rect.west_rad, rect.north_rad),
+            over(rect.east_rad, rect.north_rad),
+        ];
+        !(corners.iter().all(|over| *over > self.spare)
+            || corners.iter().all(|over| *over < -self.spare))
     }
 }
 
@@ -1158,14 +1222,89 @@ fn trees_of(
     felled: &[(u32, TreeLook)],
     (near, day): (bool, f64),
 ) -> BuiltMesh {
-    let mut tile = BuiltTile::empty(id);
-    tile.trees = trees.to_vec();
+    let tile = tile_with_trees(id, trees, buildings, near);
     let look = |index| look_of(felled, index);
     if near {
-        tile.buildings = buildings.to_vec();
         trees_look_as(&tile, &look, day)
     } else {
         trees_mesh_as(&tile, &look, day)
+    }
+}
+
+/// How many trees are made in one step of a job: a few milliseconds of a page. Those near by have
+/// some ten times as much to them as others.
+const TREES_AT_A_TIME: [usize; 2] = [200, 16];
+
+/// Makes the same mesh as [`trees_of`], some of it in each step, and goes on with it.
+fn grow_trees<T: 'static>(
+    mut mesh: BuiltMesh,
+    tile: BuiltTile,
+    felled: Arc<[(u32, TreeLook)]>,
+    (near, day): (bool, f64),
+    from: usize,
+    next: impl FnOnce(BuiltMesh) -> Step<T> + Send + 'static,
+) -> Step<T> {
+    if from >= tile.trees.len() {
+        return next(mesh);
+    }
+    Step::more(move || {
+        let to = from + TREES_AT_A_TIME[usize::from(near)];
+        let look = |index| look_of(&felled, index);
+        add_trees(&mut mesh, &tile, from..to, &look, day, near);
+        grow_trees(mesh, tile, felled, (near, day), to, next)
+    })
+}
+
+/// A tile with only what its trees are made of.
+fn tile_with_trees(id: TileId, trees: &[Tree], buildings: &[Building], near: bool) -> BuiltTile {
+    let mut tile = BuiltTile::empty(id);
+    tile.trees = trees.to_vec();
+    if near {
+        tile.buildings = buildings.to_vec();
+    }
+    tile
+}
+
+/// The trees of a tile, drawn again because they have grown or their season has changed.
+struct MadeTrees {
+    /// What they are made of: they are of no use where that has changed since.
+    trees: Arc<Vec<Tree>>,
+    felled: Arc<[(u32, TreeLook)]>,
+    near: bool,
+    day: f64,
+    ready: ReadySurfaces<Part>,
+}
+
+impl DrawnBuilt {
+    /// How to draw the tile's trees, and nothing else of it, as they are now.
+    fn trees_again(&self, id: TileId, packer: MeshPacker) -> Rest<MadeTrees> {
+        let (trees, buildings) = (Arc::clone(&self.trees), Arc::clone(&self.buildings));
+        let felled: Arc<[_]> = self.felled.as_slice().into();
+        let (near, day) = (self.near, self.day);
+        Box::new(move || {
+            let tile = tile_with_trees(id, &trees, &buildings, near);
+            let (mesh, looks) = (BuiltMesh::new(&tile), Arc::clone(&felled));
+            grow_trees(mesh, tile, looks, (near, day), 0, move |mesh| {
+                let cut = vec![(Part::Trees, Cutting::of(mesh, Vec::new()))];
+                Packing::of(packer, id.level).ready_all(cut, move |ready| {
+                    Step::Done(MadeTrees {
+                        trees,
+                        felled,
+                        near,
+                        day,
+                        ready,
+                    })
+                })
+            })
+        })
+    }
+
+    /// Whether trees are made of what the tile's are now.
+    fn is_as(&self, made: &MadeTrees) -> bool {
+        Arc::ptr_eq(&made.trees, &self.trees)
+            && made.near == self.near
+            && made.day == self.day
+            && *made.felled == *self.felled
     }
 }
 
@@ -1597,6 +1736,7 @@ impl BuiltContent {
                 return Ok(Vec::new());
             }
             drawn.near = look.near;
+            drawn.has_grown = false;
         }
         for (part, pieces) in look.ready {
             self.redraw_pieces(render, part, pieces, drawn, shown)?;
@@ -1715,18 +1855,18 @@ impl DrawnBuilt {
         let is_replanted = near != self.near;
         let sites = self.changed.rebuilt.sites.clone();
         Box::new(move || {
-            let trees =
-                is_replanted.then(|| trees_of(id, (&trees, &buildings), &felled, (near, day)));
+            let planted = is_replanted.then(|| tile_with_trees(id, &trees, &buildings, near));
             let buildings = with_ruins(&buildings, &breached);
             let mut tile = tile_of(id, buildings, &places, &roads, &standing, &areas);
             tile.changed.rebuilt.sites = sites;
-            let look = MadeLook {
+            let looks: Arc<[_]> = felled.as_slice().into();
+            let mut look = MadeLook {
                 near,
                 day,
                 felled,
                 was,
                 breached,
-                plants: trees.map(|trees| (trees, BuiltMesh::new(&tile))),
+                plants: None,
                 shade: BuiltMesh::new(&tile),
                 buildings: BuiltMesh::new(&tile),
                 is_replanted,
@@ -1734,7 +1874,14 @@ impl DrawnBuilt {
                 street_names,
                 fresh: has_changed.then(Fresh::default),
             };
-            look.build(tile, 0, packer)
+            let Some(planted) = planted else {
+                return look.build(tile, 0, packer);
+            };
+            let mesh = BuiltMesh::new(&planted);
+            grow_trees(mesh, planted, looks, (near, day), 0, move |trees| {
+                look.plants = Some((trees, BuiltMesh::new(&tile)));
+                look.build(tile, 0, packer)
+            })
         })
     }
 }
@@ -1750,15 +1897,17 @@ impl DrawnBuilt {
         self.ruins.standing.as_deref().unwrap_or(&self.buildings)
     }
 
-    /// Those of them that may touch an area, and perhaps others.
-    fn standing_near(&self, area: GeoRect) -> impl Iterator<Item = &Building> {
+    /// Those of them that may touch an area and a line in it, and perhaps others.
+    fn standing_near(&self, area: GeoRect, line: &Line) -> impl Iterator<Item = &Building> {
         let has_ruins = self.ruins.standing.is_some();
         let extents = self.building_extents.iter();
         // What has come down is made anew, in an order of its own.
         let extents = extents.copied().chain(std::iter::repeat(None));
         (self.standing_buildings().iter().zip(extents))
             .filter(move |(_, extent)| {
-                has_ruins || extent.is_none_or(|extent| extent.intersects(&area))
+                has_ruins
+                    || extent
+                        .is_none_or(|extent| extent.intersects(&area) && line.may_meet(&extent))
             })
             .map(|(building, _)| building)
     }
@@ -2823,6 +2972,7 @@ fn made_of(making: Making) -> MadeBuilt {
             felled,
             day,
             day_checked: day,
+            has_grown: false,
             buildings_extent: extent_of(tile.buildings.iter().flat_map(corners_of)),
             building_extents: (tile.buildings.iter())
                 .map(|building| extent_of(corners_of(building)))
@@ -3102,6 +3252,8 @@ pub struct BuiltLayer {
     stocking: Option<(TileId, usize, ShownGoods, TaskId)>,
     /// The tile whose street furniture is being drawn again, and the job that makes it.
     modelling: Option<(TileId, TaskId)>,
+    /// The tile whose trees are being drawn again, and the job that makes them.
+    planting: Option<(TileId, TaskId)>,
     /// The parts of buildings that are on their way down.
     falling: Falling,
     /// Whether the changes of the map are others since the tiles were looked through for them.
@@ -3126,6 +3278,7 @@ impl BuiltLayer {
             looking: None,
             stocking: None,
             modelling: None,
+            planting: None,
             falling: Falling::default(),
             has_new_changes: false,
             renewals: BTreeMap::new(),
@@ -3195,6 +3348,7 @@ impl BuiltLayer {
             self.looking.take_if(|(of, _)| of == id);
             self.stocking.take_if(|(of, ..)| of == id);
             self.modelling.take_if(|(of, _)| of == id);
+            self.planting.take_if(|(of, _)| of == id);
         }
         if !self.has_new_changes && placed.is_empty() {
             return;
@@ -3317,13 +3471,9 @@ impl BuiltLayer {
     /// Has the trees be as large as a grove says, and those stand that were planted. `count` goes
     /// up with each that is new, from 1. One tile is drawn again at a time. Returns whether one
     /// was.
-    pub fn show_grove(
-        &mut self,
-        render: &mut dyn RenderPort,
-        (grove, count): (&Grove, u64),
-    ) -> bool {
+    pub fn show_grove(&mut self, (grove, count): (&Grove, u64)) -> bool {
         let mut redrawn = None;
-        self.tiles.rework(|content, id, drawn, shown| {
+        self.tiles.rework(|_, id, drawn, _| {
             if redrawn.is_some() || drawn.grown == count {
                 return;
             }
@@ -3340,9 +3490,8 @@ impl BuiltLayer {
             }
             redrawn = Some(id);
             drawn.trees = Arc::new(now);
-            let near = (drawn.near, drawn.day);
-            let trees = trees_of(id, (&drawn.trees, &drawn.buildings), &drawn.felled, near);
-            let _ = content.redraw_part(render, Part::Trees, trees, drawn, shown);
+            // They take long, so a job makes them: see `detail_near`.
+            drawn.has_grown = true;
         });
         // What is being made of it has the trees of before.
         self.looking.take_if(|(of, _)| redrawn == Some(*of));
@@ -3383,9 +3532,48 @@ impl BuiltLayer {
                 let hedges = hedges_mesh(&tile, day_of_year);
                 let _ = content.redraw_part(render, Part::Hedges, hedges, drawn, shown);
             }
-            let near = (drawn.near, drawn.day);
-            let trees = trees_of(id, (&drawn.trees, &drawn.buildings), &drawn.felled, near);
-            let _ = content.redraw_part(render, Part::Trees, trees, drawn, shown);
+            drawn.has_grown |= trees_differ;
+        });
+    }
+
+    /// Draws the trees of a tile again that have grown or changed with the season: one tile at a
+    /// time, those that are seen first and then the nearest.
+    fn draw_grown(&mut self, ports: &mut ClientPorts, inbox: &mut TileInbox, eye: DVec3) {
+        if self.planting.is_none() {
+            let place = Geodetic::from_ecef(eye);
+            let grown = self.tiles.held().filter(|(_, drawn, _)| drawn.has_grown);
+            let next = grown.min_by(|a, b| {
+                let far =
+                    |(id, _, shown): &(TileId, &DrawnBuilt, bool)| (!shown, away_m(*id, place));
+                let (a, b) = (far(a), far(b));
+                a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))
+            });
+            let packer = ports.render.mesh_packer();
+            let next = next.map(|(id, drawn, _)| (id, drawn.trees_again(id, packer)));
+            self.planting =
+                next.map(|(id, make)| (id, steps::spawn(ports.task.as_mut(), LOOK_PRIORITY, make)));
+        }
+        let Some((wanted, job)) = self.planting else {
+            return;
+        };
+        inbox.collect_jobs(ports);
+        let Some(((), output)) = inbox.take_job(|id| (id == job).then_some(())) else {
+            return;
+        };
+        self.planting = None;
+        let mut made: Option<MadeTrees> = steps::outcome(output);
+        self.tiles.rework(|content, id, drawn, shown| {
+            if id != wanted {
+                return;
+            }
+            // Those that have changed again since are made anew the next time round.
+            let Some(made) = made.take().filter(|made| drawn.is_as(made)) else {
+                return;
+            };
+            drawn.has_grown = false;
+            for (part, pieces) in made.ready {
+                let _ = content.redraw_pieces(ports.render.as_mut(), part, pieces, drawn, shown);
+            }
         });
     }
 
@@ -3400,6 +3588,7 @@ impl BuiltLayer {
         inbox: &mut TileInbox,
         eye: DVec3,
     ) -> bool {
+        self.draw_grown(ports, inbox, eye);
         if self.looking.is_none() {
             self.looking = self.next_look(ports, eye);
         }
@@ -3834,6 +4023,7 @@ impl BuiltLayer {
         };
         // As far as anything hangs over the walls it is on.
         let near = between.expanded(HANGS_OUT_M / ow_geo::WGS84_A_M / from.latitude_rad.cos());
+        let line = Line::between(from, to);
         let reaches = |extent: &Option<GeoRect>| extent.is_some_and(|it| it.intersects(&near));
         self.tiles
             .held()
@@ -3861,7 +4051,7 @@ impl BuiltLayer {
                     drawn
                         .buildings_extent
                         .filter(|extent| extent.intersects(&between))
-                        .and_then(|_| wall_between(drawn.standing_near(near), from, to)),
+                        .and_then(|_| wall_between(drawn.standing_near(near, &line), from, to)),
                 )
             })
             .min_by(f64::total_cmp)
@@ -4577,6 +4767,29 @@ mod tests {
             along(&house, at(5.0, -9.0, 22.0), at(5.0, -1.0, 22.0)),
             None
         );
+        // What a line may meet is told from the box round a house, which is never passed over
+        // when the line meets a wall of it.
+        let square = (at(0.0, 0.0, 0.0), at(10.0, 10.0, 0.0));
+        let extent = GeoRect {
+            west_rad: square.0.longitude_rad,
+            south_rad: square.0.latitude_rad,
+            east_rad: square.1.longitude_rad,
+            north_rad: square.1.latitude_rad,
+        };
+        let (mut passed_over, mut met) = (0, 0);
+        for step in 0..2_000 {
+            let turn = f64::from(step) * 2.4;
+            let out_m = f64::from(step % 50);
+            let from = at(5.0 + turn.sin() * out_m, 5.0 + turn.cos() * out_m, 22.0);
+            let on = turn * 1.7;
+            let to = at(5.0 + on.sin() * 40.0, 5.0 + on.cos() * 40.0, 22.0);
+            let may_meet = Line::between(from, to).may_meet(&extent);
+            let meets = along(&house, from, to).is_some();
+            assert!(may_meet || !meets, "{step}");
+            passed_over += u32::from(!may_meet);
+            met += u32::from(meets);
+        }
+        assert!(passed_over > 300 && met > 300, "{passed_over} {met}");
         // A roof that slopes stands over the walls, highest in the middle, and out past them.
         (house.roof, house.roof_height_m) = (Roof::Gabled, 2.5);
         let roof = along(&house, at(5.0, -2.0, 27.0), at(5.0, 5.0, 27.0));

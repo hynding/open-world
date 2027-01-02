@@ -1875,7 +1875,16 @@ pub fn trees_mesh_as(
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
 ) -> BuiltMesh {
-    trees_grown_as(tile, look, day_of_year, add_tree)
+    let mut mesh = BuiltMesh::new(tile);
+    add_trees(
+        &mut mesh,
+        tile,
+        0..tile.trees.len(),
+        look,
+        day_of_year,
+        false,
+    );
+    mesh
 }
 
 /// The mesh of the trees in a tile as they look to someone among them: as
@@ -1889,35 +1898,69 @@ pub fn trees_look_as(
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
 ) -> BuiltMesh {
-    let walls = crate::prune::Solid::of(&tile.buildings);
-    let mut mesh = trees_grown_as(tile, look, day_of_year, |mesh, tree, burning, day| {
-        let from = (mesh.positions.len(), mesh.indices.len());
-        add_near_tree(mesh, tree, burning, day);
-        walls.prune(mesh, tree, from);
-    });
-    mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
+    let mut mesh = BuiltMesh::new(tile);
+    add_trees(
+        &mut mesh,
+        tile,
+        0..tile.trees.len(),
+        look,
+        day_of_year,
+        true,
+    );
     mesh
 }
 
-fn trees_grown_as(
+/// Adds those trees of a tile whose places in its list are in `which`, as [`trees_look_as`] has
+/// them where they are seen from `near`, and as [`trees_mesh_as`] has them otherwise. All of a
+/// tile's take tens of milliseconds, so they can be made some at a time.
+pub fn add_trees(
+    mesh: &mut BuiltMesh,
     tile: &BuiltTile,
+    which: std::ops::Range<usize>,
+    look: &dyn Fn(u32) -> TreeLook,
+    day_of_year: f64,
+    near: bool,
+) {
+    if !near {
+        return trees_grown_as(mesh, tile, which, look, day_of_year, add_tree);
+    }
+    let walls = crate::prune::Solid::of(&tile.buildings);
+    trees_grown_as(
+        mesh,
+        tile,
+        which,
+        look,
+        day_of_year,
+        |mesh, tree, burning, day| {
+            let from = (mesh.positions.len(), mesh.indices.len());
+            add_near_tree(mesh, tree, burning, day);
+            walls.prune(mesh, tree, from);
+        },
+    );
+    mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
+}
+
+fn trees_grown_as(
+    mesh: &mut BuiltMesh,
+    tile: &BuiltTile,
+    which: std::ops::Range<usize>,
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
     grow: impl Fn(&mut BuiltMesh, &Tree, (bool, u8), f64),
-) -> BuiltMesh {
-    let mut mesh = BuiltMesh::new(tile);
-    for (index, tree) in tile.trees.iter().enumerate() {
+) {
+    let trees = tile.trees.iter().enumerate();
+    for (index, tree) in trees.take(which.end).skip(which.start) {
         if tree.is_gone() {
             continue;
         }
         let first = mesh.positions.len();
         let look = look(index as u32);
         match look {
-            TreeLook::Standing => grow(&mut mesh, tree, (false, 0), day_of_year),
-            TreeLook::Torn(limbs) => grow(&mut mesh, tree, (false, limbs), day_of_year),
-            TreeLook::Burning => grow(&mut mesh, tree, (true, 0), day_of_year),
-            TreeLook::Charred => add_trunk_only(&mut mesh, tree, true),
-            TreeLook::Stump => add_trunk_only(&mut mesh, tree, false),
+            TreeLook::Standing => grow(mesh, tree, (false, 0), day_of_year),
+            TreeLook::Torn(limbs) => grow(mesh, tree, (false, limbs), day_of_year),
+            TreeLook::Burning => grow(mesh, tree, (true, 0), day_of_year),
+            TreeLook::Charred => add_trunk_only(mesh, tree, true),
+            TreeLook::Stump => add_trunk_only(mesh, tree, false),
         }
         let height_m = match look {
             TreeLook::Standing | TreeLook::Burning | TreeLook::Torn(_) => f64::from(tree.height_m),
@@ -1929,7 +1972,6 @@ fn trees_grown_as(
             height_m,
         );
     }
-    mesh
 }
 
 impl BuiltMesh {

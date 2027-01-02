@@ -17,6 +17,7 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M};
 use ow_math::{DQuat, DVec3, Quat, SeededRng, Transform, Vec3, hypot};
 use ow_port_render::{InstanceDesc, MaterialDesc, MaterialHandle, MeshData, RenderPort};
 use ow_session::{Appearance, Snapshot, StandIn};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -627,23 +628,30 @@ impl Bathers {
             if !is_known {
                 continue;
             }
-            let mut covers = Covers::default();
-            // What stands on the sand, and how far it reaches, in metres.
-            let mut stand: Vec<(GeoPoint, f64)> = Vec::new();
-            let area = GeoRect {
-                west_rad: longitude,
-                south_rad: latitude,
-                east_rad: longitude,
-                north_rad: latitude,
-            }
-            .expanded(SQUARE_M / MEAN_RADIUS_M / narrow);
-            if let Some(built) = built {
-                built.built_in(&area, &mut |buildings, roads| {
-                    covers.add(&area, buildings, roads);
-                });
-                built.outdoor_things_in(&area, &mut |at, reach_m| stand.push((at, reach_m)));
-            }
+            // What is built there takes long to gather, and is asked about only on dry sand: an
+            // eye that flies over the town comes by a dozen other squares a frame.
+            let stands = OnceCell::new();
+            let standing = || {
+                // What stands on the sand, and how far it reaches, in metres.
+                let mut stand: Vec<(GeoPoint, f64)> = Vec::new();
+                let mut covers = Covers::default();
+                let area = GeoRect {
+                    west_rad: longitude,
+                    south_rad: latitude,
+                    east_rad: longitude,
+                    north_rad: latitude,
+                }
+                .expanded(SQUARE_M / MEAN_RADIUS_M / narrow);
+                if let Some(built) = built {
+                    built.built_in(&area, &mut |buildings, roads| {
+                        covers.add(&area, buildings, roads);
+                    });
+                    built.outdoor_things_in(&area, &mut |at, reach_m| stand.push((at, reach_m)));
+                }
+                (covers, stand)
+            };
             let is_clear = |at: Geodetic| {
+                let (covers, stand) = stands.get_or_init(standing);
                 let flat =
                     GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees());
                 let off_m = |other: &GeoPoint| {

@@ -181,7 +181,7 @@ pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
     EIGHT_STEPS_UP, LESS_DEEP, OPEN_DOOR, ROAD_LIFT_M, ROOM_HEIGHT_M, SHOP_GLASS, TreeLook,
-    WALL_SECTIONS, add_buildings_part, breach_of, buildings_look_as, buildings_mesh,
+    WALL_SECTIONS, add_buildings_part, add_trees, breach_of, buildings_look_as, buildings_mesh,
     buildings_mesh_as, buildings_solid, door_of, roads_mesh, solid_as, trees_look_as, trees_mesh,
     trees_mesh_as, trunk_of, wall_section_near,
 };
