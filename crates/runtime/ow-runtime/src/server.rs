@@ -1,6 +1,7 @@
 //! The server half: it owns the world and advances it in fixed ticks.
 
 use crate::ServerPorts;
+use crate::telling::{Listener, Told, tell_each};
 use ow_entity::World;
 use ow_port_net::{Delivery, NetEvent, PeerId};
 use ow_port_telemetry::Severity;
@@ -446,15 +447,11 @@ impl Server {
         if !due.is_empty() {
             let span = ports.telemetry.begin_span("views");
             let snapshot = build_snapshot(world, tick.0);
-            let mut sent_bytes = 0;
-            for (peer, rules) in due {
-                let eye = world.resource::<Eyes>().and_then(|eyes| eyes.of(peer));
-                let own = world
-                    .resource::<Eyes>()
-                    .and_then(|eyes| eyes.figure_of(peer));
-                let view = views.entry(peer).or_default();
-                view.set_own(own);
-                if capabilities.remote && lines.agrees(peer, view.agreement()) {
+            let eyes = world.resource::<Eyes>();
+            for (peer, _) in &due {
+                let view = views.entry(*peer).or_default();
+                view.set_own(eyes.and_then(|eyes| eyes.figure_of(*peer)));
+                if capabilities.remote && lines.agrees(*peer, view.agreement()) {
                     ports.telemetry.log(
                         Severity::Warning,
                         "server",
@@ -465,16 +462,23 @@ impl Server {
                         ),
                     );
                 }
-                let updates = view.updates(
-                    &snapshot,
-                    eye,
-                    &rules,
-                    tick_hz,
-                    capabilities.max_message_bytes.min(capabilities.whole_bytes),
-                );
+            }
+            let mut rules: BTreeMap<PeerId, ViewRules> = due.into_iter().collect();
+            let listeners = views.iter_mut().filter_map(|(peer, view)| {
+                Some(Listener {
+                    peer: *peer,
+                    rules: rules.remove(peer)?,
+                    eye: eyes.and_then(|eyes| eyes.of(*peer)),
+                    view,
+                })
+            });
+            let max_bytes = capabilities.max_message_bytes.min(capabilities.whole_bytes);
+            let mut sent_bytes = 0;
+            for Told { peer, updates } in
+                tell_each(&snapshot, tick_hz, max_bytes, listeners.collect())
+            {
                 let (count, mut bytes_to_peer) = (updates.len(), 0);
-                for update in updates {
-                    let bytes = update.encode();
+                for bytes in updates {
                     bytes_to_peer += bytes.len();
                     if let Err(error) = ports.net.send(peer, Delivery::Unreliable, bytes) {
                         ports.telemetry.log(

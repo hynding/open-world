@@ -106,6 +106,7 @@ mod surfboard_mesh;
 mod surprise_mesh;
 mod sweeper_mesh;
 mod telescope_mesh;
+mod telling;
 pub mod test_scene;
 mod tow_truck_mesh;
 mod trailer_mesh;

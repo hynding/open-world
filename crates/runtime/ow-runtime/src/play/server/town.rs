@@ -1492,8 +1492,9 @@ impl Town {
         let nearest = |at: DVec3| {
             players
                 .iter()
-                .map(|player| player.distance(at))
+                .map(|player| (*player - at).length_squared())
                 .fold(f64::MAX, f64::min)
+                .sqrt()
         };
         let race = self.race_morning.filter(|race| race.waves_gone > 0);
         let running = self.running;
@@ -1555,13 +1556,15 @@ impl Town {
                 let short_m = stretch.short_m();
                 let on_wide_path = stretch.is_wide_path();
                 for (place, slot) in stretch.slots.iter_mut().enumerate() {
-                    if nearest(slot.home) < APPEAR_WITHIN_M {
+                    // Most are out of sight of everybody, and nothing else is asked of them.
+                    let away_m = nearest(slot.home);
+                    if away_m < APPEAR_WITHIN_M {
                         slot.settle_tour(day, &groups);
                     }
                     if slot.out
+                        || away_m > APPEAR_WITHIN_M
+                        || (slot.has_left && away_m < INDOORS_BEYOND_M)
                         || !is_wanted(slot)
-                        || (slot.has_left && nearest(slot.home) < INDOORS_BEYOND_M)
-                        || nearest(slot.home) > APPEAR_WITHIN_M
                         || PlayServer::is_ceded(ceded, slot.home)
                         || self.people.iter().any(|person| person.id == slot.id)
                         || self.passengers.iter().any(|along| along.is(slot.id))
