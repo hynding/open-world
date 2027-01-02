@@ -110,9 +110,9 @@ use crate::earth::wisps::Wisps;
 use crate::earth::wrack::WrackLayer;
 use crate::earth::{
     AtlasLayer, BuiltLayer, CameraPose, CloudLayer, FloraLayer, FloraStats, FlyCamera, Guide,
-    LandmarkLayer, LayerStats, Moment, Pins, RainLayer, SkyLayer, TerrainLayer, TerrainStats,
-    TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels, place_names, place_signs,
-    plan,
+    LandmarkLayer, LayerStats, Lines, Moment, Pins, RainLayer, SkyLayer, TerrainLayer,
+    TerrainStats, TileInbox, Tour, WheelLayer, find, flat_distance_m, place_labels, place_names,
+    place_signs, plan,
 };
 use crate::garbage_truck_mesh::reached_m;
 use crate::play::building::Site;
@@ -396,6 +396,9 @@ pub struct EarthViewerConfig {
     pub air_routes: Vec<AirRoute>,
     /// The ways boats take over the sea. When playing, the server must be given the same ones.
     pub sea_routes: Vec<SeaRoute>,
+    /// The bus lines and the stations of the trams, for the guide to a place. When playing, the
+    /// server must be given the same ones.
+    pub transit: Lines,
 }
 
 impl EarthViewerConfig {
@@ -429,6 +432,7 @@ impl EarthViewerConfig {
             fireworks_from: None,
             air_show_at: None,
             air_routes: Vec::new(),
+            transit: Lines::default(),
             sea_routes: Vec::new(),
         }
     }
@@ -859,6 +863,7 @@ impl Play {
             length_m: 0.0,
             seconds: 0.0,
             by: By::Foot,
+            ride: None,
         });
         self.guide_age = GUIDE_REFRESH_FRAMES;
     }
@@ -2286,6 +2291,7 @@ impl EarthViewer {
                 length_m: 0.0,
                 seconds: 0.0,
                 by,
+                ride: None,
             });
             replan = true;
         }
@@ -2314,6 +2320,7 @@ impl EarthViewer {
                         length_m: 0.0,
                         seconds: 0.0,
                         by,
+                        ride: None,
                     });
                     replan = true;
                 }
@@ -2347,7 +2354,25 @@ impl EarthViewer {
                 play.erase_guide(context.ports.render.as_mut());
             } else if replan || play.guide_age >= GUIDE_REFRESH_FRAMES {
                 let roads = self.built.iter().flat_map(BuiltLayer::roads);
-                let fresh = plan(&guide.name, roads, place, guide.target, by);
+                let mut fresh = plan(&guide.name, roads, place, guide.target, by);
+                let is_aboard = matches!(
+                    status.activity,
+                    PlayerActivity::OnBus | PlayerActivity::OnTrain
+                );
+                fresh.ride = match by {
+                    By::Foot => {
+                        let stops: Vec<Geodetic> = (self.built.iter())
+                            .flat_map(BuiltLayer::bus_stops)
+                            .collect();
+                        let corners = self.built.iter().flat_map(BuiltLayer::crossroads);
+                        let ends = (place, guide.target);
+                        let lines = &self.config.transit;
+                        lines.ride(&stops, corners, ends, fresh.seconds)
+                    }
+                    // What was taken is known from when they waited for it.
+                    By::Road if is_aboard => guide.ride.clone(),
+                    _ => None,
+                };
                 if replan {
                     context.ports.telemetry.log(
                         Severity::Info,

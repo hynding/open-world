@@ -19,7 +19,7 @@ use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_physics::BodyId;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, NetId, StandIn};
+use ow_session::{Appearance, NetId, Replicated, StandIn};
 use ow_vehicles::{CarKind, CarRules, TRAILER_PAINTS};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -815,6 +815,8 @@ impl PlayServer {
             self.kerb.out.insert(key, Out { body: None, ..car });
             return None;
         };
+        let was = context.world.get::<Replicated>(car.entity).map(|it| it.id);
+        self.car_keeps_load(index, was, context.world);
         context.world.despawn(car.entity);
         self.kerb.empty.insert(key);
         // Whatever the number stood for before has nothing to do with this.

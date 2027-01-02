@@ -228,20 +228,48 @@ pub fn spawn_replicated(
     transform: ow_math::Transform,
     appearance: ow_session::Appearance,
 ) -> (ow_entity::Entity, ow_session::NetId) {
-    let id = match world.resource_mut::<NetIdAllocator>() {
-        Some(ids) => ids.allocate(),
-        None => {
-            let mut ids = NetIdAllocator::default();
-            let id = ids.allocate();
-            world.insert_resource(ids);
-            id
-        }
-    };
+    let id = new_net_id(world);
     let entity = world.spawn_with(ow_session::Replicated { id });
     // The entity was spawned on the line above, so these cannot fail.
     let _ = world.insert(entity, transform);
     let _ = world.insert(entity, appearance);
     (entity, id)
+}
+
+/// A number that nothing has been known by yet.
+fn new_net_id(world: &mut World) -> ow_session::NetId {
+    if let Some(ids) = world.resource_mut::<NetIdAllocator>() {
+        return ids.allocate();
+    }
+    let mut ids = NetIdAllocator::default();
+    let id = ids.allocate();
+    world.insert_resource(ids);
+    id
+}
+
+/// How many numbers are tried at most for one that is right.
+const NUMBERS_TRIED: u32 = 20_000;
+
+/// Gives something that clients have not been told of yet another number, one that is right, for
+/// what they show of a vehicle follows from its number. It keeps the one it has if that is right.
+/// Returns what it is known by.
+pub(crate) fn renumber(
+    world: &mut World,
+    entity: ow_entity::Entity,
+    is_right: impl Fn(ow_session::NetId) -> bool,
+) -> Option<ow_session::NetId> {
+    let had = world.get::<ow_session::Replicated>(entity)?.id;
+    let mut id = had;
+    for _ in 0..NUMBERS_TRIED {
+        if is_right(id) {
+            break;
+        }
+        id = new_net_id(world);
+    }
+    if id != had {
+        world.get_mut::<ow_session::Replicated>(entity)?.id = id;
+    }
+    Some(id)
 }
 
 /// What a server module can reach during a tick.

@@ -6,13 +6,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_props::Prop;
 use ow_session::{Appearance, NetId, StandIn};
 use ow_vehicles::CarKind;
-use std::collections::BTreeMap;
 
-/// A vehicle that is first seen nearer than this, in metres, carries nothing: it may have been
-/// bought, or fetched from a garage, a moment ago.
-const MET_BARE_M: f64 = 25.0;
-/// How many vehicles are remembered. The oldest are forgotten first.
-const MOST_MET: usize = 4_096;
 /// How far a load is sunk into what it stands on, which is a little round, in metres.
 const SUNK_M: f32 = 0.025;
 /// How high over the ground a rack behind a car is held, in metres.
@@ -125,24 +119,20 @@ pub(crate) struct Carried {
     pub(crate) at: Transform,
 }
 
-/// Which vehicles were met, and whether each may carry something.
-#[derive(Debug, Default)]
-pub(crate) struct Met(BTreeMap<NetId, bool>);
+/// Whether a vehicle of a size in metres with this number carries nothing, however it is dented.
+/// One that somebody has bought or fetched from a garage is given such a number.
+pub(crate) fn is_bare(id: NetId, size: Vec3) -> bool {
+    chosen(CarKind::of_size(size), mixed(id.0) % OF).is_none()
+}
 
-impl Met {
-    /// Whether a vehicle that is `away_m` from the eye now may carry something. What was said
-    /// of it once holds.
-    pub(crate) fn may_carry(&mut self, id: NetId, away_m: f64) -> bool {
-        if let Some(may) = self.0.get(&id) {
-            return *may;
-        }
-        while self.0.len() >= MOST_MET {
-            self.0.pop_first();
-        }
-        let may = away_m > MET_BARE_M;
-        self.0.insert(id, may);
-        may
-    }
+/// Whether a vehicle of a size in metres carries the same under either of two numbers.
+pub(crate) fn is_loaded_alike(one: NetId, other: NetId, size: Vec3) -> bool {
+    let of = |id: NetId| {
+        let mixed = mixed(id.0);
+        let (prop, _, spot, _) = chosen(CarKind::of_size(size), mixed % OF)?;
+        Some((prop, spot, is_second_color(mixed)))
+    };
+    of(one) == of(other)
 }
 
 /// What a vehicle with this number carries, if it looks like one that could and is not crushed
@@ -164,12 +154,16 @@ pub(crate) fn load_of(id: NetId, appearance: &Appearance) -> Option<Carried> {
     let kind = CarKind::of_size(*size);
     let mixed = mixed(id.0);
     let (prop, colors, spot, _) = chosen(kind, mixed % OF)?;
-    let [red, green, blue] = colors[usize::from(mixed >> 32 & 1 == 1)];
+    let [red, green, blue] = colors[usize::from(is_second_color(mixed))];
     Some(Carried {
         prop,
         color: [red, green, blue, 1.0],
         at: placed(kind, (*size, *ground_drop), (prop.size_m(), spot)),
     })
+}
+
+fn is_second_color(mixed: u64) -> bool {
+    mixed >> 32 & 1 == 1
 }
 
 /// The loads of a kind of vehicle.
@@ -309,7 +303,19 @@ mod tests {
     }
 
     #[test]
-    fn a_crushed_car_and_one_met_close_by_carry_nothing() {
+    fn a_number_is_found_that_carries_the_same_or_nothing() {
+        for (_, size) in SIZES {
+            for was in (0..40).map(NetId) {
+                let alike = (1_000..20_000).map(NetId);
+                assert!(alike.clone().any(|id| is_loaded_alike(was, id, size)));
+                let bare = alike.clone().find(|id| is_bare(*id, size));
+                assert!(is_bare(was, size) == is_loaded_alike(was, bare.unwrap(), size));
+            }
+        }
+    }
+
+    #[test]
+    fn a_crushed_car_carries_nothing() {
         let size = Vec3::new(1.84, 1.73, 5.04);
         let loaded = (0..)
             .map(NetId)
@@ -320,15 +326,5 @@ mod tests {
             *dents = Dents::of(0.9, [1.0, 0.0, 0.0, 0.0]);
         }
         assert_eq!(load_of(loaded, &crushed), None);
-
-        let mut met = Met::default();
-        assert!(!met.may_carry(NetId(1), 10.0));
-        assert!(!met.may_carry(NetId(1), 400.0), "it stays as it was met");
-        assert!(met.may_carry(NetId(2), 60.0));
-        assert!(met.may_carry(NetId(2), 2.0), "nothing vanishes");
-        for id in 3..6_000 {
-            met.may_carry(NetId(id), 60.0);
-        }
-        assert!(met.0.len() <= MOST_MET);
     }
 }

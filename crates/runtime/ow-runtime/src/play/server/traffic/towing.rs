@@ -14,7 +14,7 @@ use ow_inventory::money_text;
 use ow_math::hypot;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use ow_session::NetId;
+use ow_session::{NetId, Replicated};
 use ow_traffic::Fault;
 use ow_vehicles::CarKind;
 
@@ -98,6 +98,8 @@ impl PlayServer {
             context,
         )?;
         let mut car = self.traffic.cars.remove(at);
+        let was = context.world.get::<Replicated>(car.entity).map(|it| it.id);
+        self.car_keeps_load(index, was, context.world);
         Traffic::remove(&mut car, context.world, &mut *context.ports.physics);
         self.traffic.frees_place_of(&car);
         let (fault, seconds) = (

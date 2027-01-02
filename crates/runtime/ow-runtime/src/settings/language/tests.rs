@@ -144,6 +144,45 @@ fn rescues_are_told() {
 }
 
 #[test]
+fn ladders_games_on_fields_and_buses_to_a_place_are_told() {
+    for (text, said) in [
+        (
+            "Someone is locked out on a roof, 120 m to the north-west.",
+            "Alguien se ha quedado encerrado en una azotea, a 120 m al noroeste.",
+        ),
+        (
+            "A fire engine with a ladder is on its way from Fire Station 1.",
+            "Un camión de bomberos con escalera está en camino desde Parque de bomberos 1.",
+        ),
+        (
+            "You 7, them 14. Q throws to whoever you look at, or run",
+            "Tú 7, ellos 14. Q lanza a quien mires, o corre",
+        ),
+        ("They are coming up for you now.", "Ahora suben a por ti."),
+        (
+            "Ada is home from the race, 12th in 9:05.",
+            "Ada ha vuelto de la carrera: 12th en 9:05.",
+        ),
+        (
+            "In a row: 6. Fetch the ball",
+            "Seguidas: 6. Ve por la pelota",
+        ),
+        (
+            "City Hall: 2.3 km, about 28 min on foot\nOr bus 2 to Westwood from Main & 2nd, \
+             120 m north\nGet off at Main & 30th: about 14 min",
+            "City Hall: 2.3 km, unos 28 min a pie\nO toma el autobús 2 a Westwood desde Main & \
+             2nd, a 120 m hacia el norte\nBaja en Main & 30th: unos 14 min",
+        ),
+        (
+            "Or tram to Sepulveda from here\nGet off near City Hall: about 9 min",
+            "O toma el tranvía a Sepulveda desde aquí\nBaja cerca de City Hall: unos 9 min",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}
+
+#[test]
 fn work_in_shops_is_told() {
     for (text, said) in [
         (
@@ -284,17 +323,18 @@ fn phrases(book: &str) -> impl Iterator<Item = (&str, &str)> {
 fn every_phrase_is_there_once_and_can_be_reached() {
     for (language, book) in [(Language::Spanish, SPANISH), (Language::Arabic, ARABIC)] {
         let mut seen = HashSet::new();
+        let mut wrong = Vec::new();
         for (phrase, said) in phrases(book) {
             assert!(seen.insert(phrase), "twice: {phrase}");
             let gaps = phrase.matches(GAP).count();
             assert_eq!(gaps, said.matches(GAP).count(), "gaps of {phrase}");
             let parts: Vec<String> = (1..=gaps).map(|gap| (gap * 11).to_string()).collect();
-            assert_eq!(
-                language.line(&fitted(phrase, &parts)),
-                fitted(said, &parts),
-                "{phrase}"
-            );
+            let (is, should) = (language.line(&fitted(phrase, &parts)), fitted(said, &parts));
+            if is != should {
+                wrong.push(format!("{phrase}: {is:?}, not {should:?}"));
+            }
         }
+        assert!(wrong.is_empty(), "{wrong:#?}");
         assert!(seen.len() > 700, "{} phrases", seen.len());
     }
 }

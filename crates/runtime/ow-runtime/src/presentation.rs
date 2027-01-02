@@ -4,7 +4,7 @@ use crate::beasts::{self, BeastPart, Motion};
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
 use crate::body::{Body, Fineness, Looks, Mount, People, Stuff};
 use crate::breaker_mesh::breaker_mesh;
-use crate::car_loads::{self, Carried, Met};
+use crate::car_loads::{self, Carried};
 use crate::car_mesh::{self, DRIVER_M, driver_in, is_rubber};
 use crate::carried::{placed_on, torch_light};
 use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
@@ -346,8 +346,6 @@ pub struct Presenter {
     is_plain: bool,
     /// Whether the scene is looked at from within what the player is in.
     is_within: bool,
-    /// The vehicles that were met, and which of them may carry something.
-    met: Met,
 }
 
 /// Who has an umbrella up.
@@ -1010,10 +1008,6 @@ impl Presenter {
         else {
             return Ok(());
         };
-        let eye = self.eye.unwrap_or(placed.translation);
-        if !self.met.may_carry(id, eye.distance(placed.translation)) {
-            return Ok(());
-        }
         let shape = Shape::Prop(load.prop, load.color.map(f32::to_bits));
         let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
         let material = self.material(FIGURE_MATERIAL, render)?;
@@ -1849,7 +1843,7 @@ mod tests {
     }
 
     #[test]
-    fn a_pickup_carries_its_load_along_unless_it_was_met_close_by() {
+    fn a_pickup_carries_its_load_along_until_it_is_crushed() {
         let pickup = |dents: Dents| Appearance::Figure {
             kind: StandIn::Car,
             size: Vec3::new(1.84, 1.73, 5.04),
@@ -1880,18 +1874,6 @@ mod tests {
         assert!(nearest < -89.0, "both went");
         let crushed = Dents::of(0.9, [1.0, 0.0, 0.0, 0.0]);
         assert_eq!(show(&mut presenter, -90.0, 200.0, crushed).0, 1);
-
-        let mut render = NullRender::new();
-        let mut met = Presenter::new();
-        for eye in [10.0, 200.0] {
-            met.look_from(Some(DVec3::new(eye, 0.0, 0.0)), 0.1);
-            let snapshot = Snapshot {
-                tick: 1,
-                entities: vec![entity(loaded, 0.0, pickup(whole))],
-            };
-            met.sync(&snapshot, &mut render).unwrap();
-        }
-        assert_eq!(render.stats().instances, 1, "it stays as it was met");
     }
 
     #[test]
