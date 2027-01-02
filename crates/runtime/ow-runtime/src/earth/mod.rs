@@ -142,7 +142,7 @@ pub use air_show::ShowSite;
 pub(crate) use almanac::almanac_lines;
 pub use atlas::AtlasLayer;
 pub use built::{BUILT_LAYER, BuiltLayer};
-pub(crate) use built::{put_cleared, read_cleared, street_things, town_errand};
+pub(crate) use built::{put_cleared, read_cleared, street_things, town_errand, wares_of};
 pub use camera::{CameraPose, FlyCamera};
 pub use clouds::CloudLayer;
 pub use eelgrass::EelgrassBed;

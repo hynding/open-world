@@ -734,6 +734,8 @@ core crate, and any exception to the engineering standards.
 | [1821](1821-swimmers-are-drawn-and-not-sent.md) | Swimmers and surfers are worked out by each viewer |
 | [1822](1822-cars-burn-by-a-case-each.md) | Cars that lose fuel and burn |
 | [1823](1823-crews-close-a-place-off.md) | Crews close a place off with tape |
+| [1830](1830-a-ninth-library-of-models.md) | A ninth library of models, for the insides of shops, garages, halls and drains |
+| [1831](1831-the-floors-of-rooms-are-furnished-from-the-building.md) | Shop floors, garages, halls of flats, ceilings and drains are furnished from what is there |
 | [1840](1840-who-crosses-a-junction-together.md) | Cars whose ways do not cross go through a junction together |
 | [1841](1841-drivers-go-somewhere.md) | Drivers go somewhere, by the way that takes the least time |
 | [1850](1850-a-court-is-a-bay-of-the-outline.md) | A court is a bay of a building's outline |
@@ -748,3 +750,22 @@ core crate, and any exception to the engineering standards.
 | [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |
 | [1880](1880-a-material-says-what-it-is-of.md) | A material says what it is of |
 | [1881](1881-cars-near-by-can-be-looked-into.md) | Cars near by can be looked into |
+| [1890](1890-instruments-play-in-strides.md) | Instruments play in strides and turn in whole numbers |
+| [1891](1891-costly-looks-come-last.md) | What is costly to ask is asked last |
+| [1892](1892-corners-of-cut-trees-are-dropped.md) | Corners that only cut trees had are dropped |
+| [1893](1893-detail-is-tried-again-on-a-steady-screen.md) | Detail is tried again on a screen that waits for its next picture |
+| [1894](1894-what-was-sent-is-gone-through-once.md) | What a client was sent is gone through once |
+| [1895](1895-what-is-on-walls-is-made-in-three-steps.md) | What is on a tile's walls is made in three steps |
+| [1900](1900-letters-of-another-script-have-a-key.md) | Letters of another script have a key on the board |
+| [1901](1901-a-fight-brings-up-the-button-to-guard.md) | A fight brings up the button to guard |
+| [1902](1902-a-phone-held-upright-has-room-for-its-words.md) | A phone held upright has room for its words |
+| [1910](1910-who-sits-beside-fares-like-who-drives.md) | Who sits beside fares like who drives |
+| [1920](1920-troubles-lawns-and-garages-are-heard.md) | Bridges, sewers, lawns, garages and burning cars have sounds of their own |
+| [1950](1950-what-is-drawn-in-beds-is-planted-by-the-plot.md) | What is drawn in beds is planted by the plot |
+| [2000](2000-animals-answer-to-tide-weather-and-hour.md) | Animals answer to the tide, the weather and the hour |
+| [2001](2001-shoals-draw-birds-and-dolphins.md) | Shoals of fish draw birds and dolphins |
+| [2002](2002-towering-clouds-are-flat-pictures-of-heaped-balls.md) | Towering clouds are pictures painted in the game |
+| [2003](2003-hail.md) | Hail falls in bursts within thunderstorms |
+| [2004](2004-crows-and-gulls-fly-home-at-dusk.md) | Crows and gulls fly home at dusk |
+| [2005](2005-small-animals-hold-up-close-by.md) | Small animals hold up to a look from close by |
+| [2006](2006-the-sea-round-a-place.md) | The sea round a place is worked out once for many points |

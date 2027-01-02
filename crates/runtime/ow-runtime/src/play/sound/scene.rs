@@ -35,7 +35,7 @@ pub enum Underfoot {
     Floor,
 }
 
-/// The call of a small animal near by, or its leap into the water.
+/// The call of a small animal near by, or its leap into the water, or somebody in the sea.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SmallCall {
     /// What it sounds like.
@@ -127,6 +127,8 @@ pub struct Around {
     pub shut: Shut,
     /// What is under their feet.
     pub underfoot: Underfoot,
+    /// Whether they are on one of the floors or ramps of a garage for cars.
+    pub in_garage: bool,
     /// Places along the shore where waves break, in Earth-centred metres.
     pub shore: Vec<DVec3>,
     /// How far the nearest shore of the sea is, in metres; infinite when
@@ -184,6 +186,7 @@ impl Default for Around {
             space: Space::default(),
             shut: Shut::Out,
             underfoot: Underfoot::Paving,
+            in_garage: false,
             shore: Vec::new(),
             sea_m: f64::INFINITY,
             creek: None,
@@ -471,7 +474,7 @@ pub struct SoundScene<'a> {
     pub flocks_up: &'a [DVec3],
     /// Where crabs took fright and ran since the frame before, in Earth-centred metres.
     pub crabs_off: &'a [DVec3],
-    /// What small animals let hear since the frame before.
+    /// What small animals and people in the sea let hear since the frame before.
     pub small_calls: &'a [SmallCall],
     /// How high the sun is, in radians.
     pub sun_rad: f64,

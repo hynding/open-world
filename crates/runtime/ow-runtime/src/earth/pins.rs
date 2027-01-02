@@ -3,7 +3,7 @@
 use crate::earth::friends::{FRIEND_COLOR, MARK_COLOR, overlap};
 use crate::earth::guide::ShopSign;
 use crate::earth::labels::{NAME_COLOR, project};
-use crate::play::text_width_px;
+use crate::play::{BAR_WIDE_PX, text_width_px};
 use ow_geo::{Geodetic, great_circle_distance_m};
 use ow_math::DVec3;
 use ow_port_platform::{InputEvent, PointerButton, Viewport};
@@ -20,6 +20,8 @@ const CLICK_WITHIN_PX: f32 = 6.0;
 const PIN_REACH_PX: f32 = 14.0;
 /// The height of the text at a pin, in logical pixels.
 const PIN_TEXT_PX: f32 = 15.0;
+/// How high a bar with its words is, in logical pixels.
+const BAR_TALL_PX: f32 = 28.0;
 /// The width of an average letter as a fraction of the text height.
 const LETTER_WIDTH: f32 = 0.55;
 /// The colour of pins: a red no place name has.
@@ -108,7 +110,8 @@ pub(super) fn clear_of_told<'a>(
                     height_px,
                     ..
                 } => (*width_px as f32, *height_px as f32),
-                Widget::Button { .. } | Widget::Progress { .. } => return None,
+                Widget::Progress { .. } => (BAR_WIDE_PX, BAR_TALL_PX),
+                Widget::Button { .. } => return None,
             };
             let [x, y] = placed.offset_px;
             let (left, top) = match placed.anchor {

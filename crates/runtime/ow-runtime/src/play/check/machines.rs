@@ -416,7 +416,12 @@ pub(super) fn dig_to_the_end(
             break;
         }
     }
-    let holes = site.two.table.server.world().resource::<DigWatch>();
+    let world = site.two.table.server.world();
+    were_heard(world, &[NoiseKind::BucketBites])?;
+    if told.contains("scrapes") {
+        were_heard(world, &[NoiseKind::BucketScrapes])?;
+    }
+    let holes = world.resource::<DigWatch>();
     let deep_m = holes.and_then(|watch| Some(watch.below.first()?.1));
     Ok((deep_m.ok_or("the digger digs no hole")?, told))
 }

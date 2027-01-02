@@ -56,6 +56,9 @@ const PADDLES_HOME_FROM_M_S: (f64, f64) = (6.0, 9.5);
 const BLOWN_OUT_FROM_M_S: (f64, f64) = (4.5, 6.5);
 /// How far to the right of the route a boat keeps at least, as a share of the most there.
 const RIGHT_LEAST: f64 = 0.3;
+/// More than the straight line between two places of a route is under the sea, which is round,
+/// in metres: that much on a stretch of 50 km.
+const UNDER_SEA_M: f64 = 60.0;
 /// How far apart the places are that the way a boat points is taken from, in seconds.
 const LOOK_S: f64 = 1.0;
 /// How many looks there are of each sort of boat.
@@ -186,6 +189,8 @@ struct SeaWay {
     /// The middle of a ball that holds all that go along it, in Earth-centred metres, and how
     /// far that reaches, in metres.
     ball: (DVec3, f64),
+    /// How far beside it any of them keeps at most, in metres.
+    aside_m: f64,
 }
 
 impl SeaWay {
@@ -204,17 +209,16 @@ impl SeaWay {
         let places = places_of(&way);
         let all = places.iter().fold(DVec3::ZERO, |all, place| all + *place);
         let middle = all / places.len().max(1) as f64;
-        let aside_m = route.points.iter().map(|(_, right_m)| right_m.abs());
+        let aside_m =
+            (route.points.iter()).fold(0.0, |most: f64, (_, right_m)| most.max(right_m.abs()));
         let reaches_m = places.iter().map(|place| place.distance(middle));
-        let ball = (
-            middle,
-            reaches_m.fold(0.0, f64::max) + aside_m.fold(0.0, f64::max),
-        );
+        let ball = (middle, reaches_m.fold(0.0, f64::max) + aside_m);
         Self {
             route: route.clone(),
             way,
             places,
             ball,
+            aside_m,
         }
     }
 }
@@ -228,7 +232,7 @@ impl SeaWays {
     /// The boats that are out at `seconds` of the time everybody shares, at an hour of the day
     /// by the sun, in a wind whose gusts are so fast, in metres per second. Routes are left out
     /// that go nowhere nearer to any of `eyes`, in Earth-centred metres, than `within_m` says
-    /// for their sort, in metres.
+    /// for their sort, in metres, and so are most boats that are not that near.
     pub(crate) fn out(
         &self,
         (seconds, hour, gusts_m_s): (f64, f64, f64),
@@ -242,6 +246,7 @@ impl SeaWays {
                 way,
                 places,
                 ball: (middle, reaches_m),
+                aside_m,
             } = sea_way;
             let from_m = reaches_m + within_m(route.sort);
             if !eyes.iter().any(|eye| eye.distance(*middle) <= from_m) {
@@ -253,6 +258,11 @@ impl SeaWays {
             }
             // Those that leave by day are asked for, at whatever hour they come home.
             for flight in flights_over(places, way, SALT + number as u64, seconds, 12.0) {
+                // Just where a boat is takes far longer to work out than that it is not near.
+                let may_be_m = within_m(route.sort) + aside_m + UNDER_SEA_M;
+                if !eyes.iter().any(|eye| eye.distance(flight.at) <= may_be_m) {
+                    continue;
+                }
                 let set_out = hour - flight.gone_s / 3_600.0;
                 let mut rng = SeededRng::new(flight.id);
                 if !is_out(route.sort, (set_out, gusts_m_s), rng.next_f64()) {

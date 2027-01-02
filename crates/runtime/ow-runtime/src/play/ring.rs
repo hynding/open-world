@@ -10,7 +10,7 @@ use super::hud::text_width_px;
 use crate::settings::Language;
 use ow_port_ui::{Anchor, PlacedWidget, Widget};
 use std::f32::consts::TAU;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 /// How far from the middle the names are, in logical pixels, in a window with room and on a
 /// phone.
@@ -33,11 +33,11 @@ const QUIET: [f32; 4] = [0.75, 0.78, 0.82, 1.0];
 
 /// Whether an open list is the wheel, in whatever language it is told.
 pub(crate) fn is_wheel(lines: &[String]) -> bool {
+    static HEADINGS: OnceLock<[Option<&str>; Language::ALL.len()]> = OnceLock::new();
     lines.first().is_some_and(|heading| {
-        heading == WHEEL_HEADING
-            || Language::ALL
-                .iter()
-                .any(|language| language.line(WHEEL_HEADING) == *heading)
+        let headings =
+            HEADINGS.get_or_init(|| Language::ALL.map(|it| it.whole_phrase(WHEEL_HEADING)));
+        heading == WHEEL_HEADING || headings.contains(&Some(heading.as_str()))
     })
 }
 
@@ -209,6 +209,14 @@ mod tests {
         // Straight up is the first and to the right the second of four.
         assert_eq!(toward((0.2, -5.0), 4), Some(0));
         assert_eq!(toward((5.0, 0.2), 4), Some(1));
+    }
+
+    #[test]
+    fn the_wheel_is_known_in_every_language() {
+        for language in Language::ALL {
+            assert!(is_wheel(&[language.line(WHEEL_HEADING)]), "{language:?}");
+        }
+        assert!(!is_wheel(&lines(&["1 Bat"])[1..]));
     }
 
     #[test]

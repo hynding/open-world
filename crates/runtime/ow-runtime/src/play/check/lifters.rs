@@ -5,13 +5,15 @@
 //! parked car, where Bo hangs a thruster, and fills them: the car must rise, and Bo must see the
 //! balloons. She lets the gas out and it comes down, and lets them go. Bo points his thruster:
 //! it must stay until the thruster burns and then be pushed along. When Bo leaves the game
-//! nothing of his is left. An adapter without collisions has nothing to hang them on.
+//! nothing of his is left. Then he sends her car up with her in it, and she gets out up there and
+//! falls. An adapter without collisions has nothing to hang them on.
 
 use super::sharing::{ADA, BO, Two};
 use super::sound::were_heard;
 use super::{Coast, expect, lock};
 use crate::play::LifterWatch;
 use ow_port_physics::PhysicsPort;
+use ow_session::PlayerActivity::Driving;
 use ow_sound::NoiseKind;
 
 /// Where the parked car is, in metres east and north of the start, and how far apart along it
@@ -25,6 +27,8 @@ const SIDE_UP_M: f64 = 0.7;
 /// in metres.
 const RISES_S: f64 = 8.0;
 const FALLS_S: f64 = 25.0;
+/// How high the car is when somebody gets out of it, in metres.
+const OUT_AT_M: f64 = 4.0;
 const LIFTED_M: f64 = 5.0;
 /// How long a thruster pushes it, in seconds, and how far off it must be then, in metres: one
 /// that holds on near an end also turns the car round, so its way is longer than that.
@@ -38,6 +42,8 @@ pub struct LiftersReport {
     pub lifted_m: f64,
     /// How far one thruster pushed it, in metres.
     pub pushed_m: f64,
+    /// How high somebody was who got out of the car as it hung in the air, in metres.
+    pub fell_from_m: f64,
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -81,13 +87,8 @@ fn shoots(two: &mut Two, seat: usize, at: (f64, f64), up_m: f64) -> String {
     two.status(seat).prompt
 }
 
-/// Lifts a car with balloons and pushes it with a thruster on the adapter `physics`, and
-/// reports how far each moved it, `None` when the adapter has nothing to hang them on, or says
-/// what went wrong.
-pub fn check_lifters(physics: Box<dyn PhysicsPort>) -> Result<Option<LiftersReport>, String> {
-    if !physics.capabilities().collisions {
-        return Ok(None);
-    }
+/// Two strangers on the coast, each with a line launcher.
+fn two_with_launchers(physics: Box<dyn PhysicsPort>) -> Result<Two, String> {
     let mut two = Two::strangers(&Coast::new()?, physics, |config| {
         config.carries = vec![("line-launcher".to_owned(), 1)];
         for (rule, value) in [("economy.starter_gear", 0.0), ("weather.wind_scale", 0.0)] {
@@ -95,6 +96,67 @@ pub fn check_lifters(physics: Box<dyn PhysicsPort>) -> Result<Option<LiftersRepo
         }
     })?;
     two.run(1.0);
+    Ok(two)
+}
+
+/// Has Ada sit in the car as Bo lifts it with balloons, and get out up there. Returns how high
+/// she was then, in metres, and how many frames it took.
+fn out_of_a_car_in_the_air(physics: Box<dyn PhysicsPort>) -> Result<(f64, u32), String> {
+    let mut two = two_with_launchers(physics)?;
+    two.walk(ADA, (CAR_M.0 - 2.0, CAR_M.1), 0.5)?;
+    two.press(ADA);
+    two.doing("Ada getting into the car", ADA, 3.0, Driving)?;
+    pushes(&mut two, BO, true);
+    two.says(BO, "Balloon strength")?;
+    two.says(BO, "Balloon strength")?;
+    two.says(BO, "The launcher shoots")?;
+    two.choose(BO, 0);
+    for along in [0.0, HUNG_APART_M, -HUNG_APART_M] {
+        let told = shoots(&mut two, BO, (CAR_M.0, CAR_M.1 + along), SIDE_UP_M);
+        expect(told.contains("The balloon holds"), || {
+            format!("the balloon found no hold on Ada's car: {told:?}")
+        })?;
+    }
+    let up_m = |two: &Two| -> Result<f64, String> {
+        let place = lock(&two.table.seats[ADA].shared).followed;
+        let place = place.ok_or("Ada is nowhere")?;
+        Ok(two.table.frame.to_local(place.to_ecef()).y)
+    };
+    let stood_m = up_m(&two)?;
+    pushes(&mut two, BO, false);
+    for _ in 0..(RISES_S * 4.0) as u32 {
+        two.run(0.25);
+        if up_m(&two)? - stood_m > OUT_AT_M {
+            break;
+        }
+    }
+    two.set(ADA, |input| input.use_presses += 1);
+    two.until("Ada getting out up there", ADA, 1.0, |told| {
+        told.activity != Driving
+    })?;
+    let (out_m, out) = (up_m(&two)? - stood_m, two.status(ADA));
+    expect(out.activity != Driving && out_m > OUT_AT_M - 1.5, || {
+        format!("Ada is {out_m:.1} m up after getting out: {out:?}")
+    })?;
+    two.run(3.0);
+    let down_m = up_m(&two)? - stood_m;
+    expect(down_m < 1.5, || {
+        format!("Ada still is {down_m:.1} m up after getting out")
+    })?;
+    Ok((out_m, two.table.frames))
+}
+
+/// Lifts a car with balloons and pushes it with a thruster on the adapter `physics`, and
+/// reports how far each moved it, `None` when the adapter has nothing to hang them on, or says
+/// what went wrong.
+pub fn check_lifters(
+    physics: impl Fn() -> Box<dyn PhysicsPort>,
+) -> Result<Option<LiftersReport>, String> {
+    if !physics().capabilities().collisions {
+        return Ok(None);
+    }
+    let (fell_from_m, first) = out_of_a_car_in_the_air(physics())?;
+    let mut two = two_with_launchers(physics())?;
     pushes(&mut two, ADA, true);
     two.says(ADA, "Balloon strength")?;
     two.says(ADA, "Balloon strength")?;
@@ -182,7 +244,8 @@ pub fn check_lifters(physics: Box<dyn PhysicsPort>) -> Result<Option<LiftersRepo
     Ok(Some(LiftersReport {
         lifted_m,
         pushed_m,
-        frames: two.table.frames,
+        fell_from_m,
+        frames: first + two.table.frames,
     }))
 }
 
@@ -193,6 +256,9 @@ mod tests {
 
     #[test]
     fn an_adapter_without_collisions_has_nothing_to_hang_them_on() {
-        assert_eq!(check_lifters(Box::new(NullPhysics::new())).unwrap(), None);
+        assert_eq!(
+            check_lifters(|| Box::new(NullPhysics::new())).unwrap(),
+            None
+        );
     }
 }

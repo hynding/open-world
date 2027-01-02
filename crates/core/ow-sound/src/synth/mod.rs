@@ -1,13 +1,17 @@
 //! How each sound is made.
 
 mod blows;
+mod care;
 mod crowds;
+mod digging;
 mod errands;
 mod fair;
 mod festival;
 mod gardens;
+mod handling;
 mod indoors;
 mod landings;
+mod lawns;
 mod life;
 mod machines;
 mod moves;
@@ -19,11 +23,13 @@ mod rails;
 mod rivals;
 mod roadside;
 mod ruin;
+mod sewers;
 mod steps;
 mod supplies;
 mod surprises;
 mod timber;
 mod town;
+mod troubles;
 mod weather;
 mod yards;
 
@@ -298,6 +304,45 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         GasFills => yards::gas_fills(),
         SkinStrains => yards::skin_strains(),
         WhistlePips => yards::whistle_pips(),
+
+        SpanCracks => troubles::span_cracks(),
+        SpanFalls => troubles::span_falls(),
+        FuelRuns => troubles::fuel_runs(),
+        Smoulders => troubles::smoulders(),
+        CarBurns => troubles::car_burns(),
+        FlamesCatch => troubles::flames_catch(),
+        Quenched => troubles::quenched(),
+        TapePulled => troubles::tape_pulled(),
+        TapeFlutters => troubles::tape_flutters(),
+        TapeTears => troubles::tape_tears(),
+        SewerFlow => sewers::sewer_flow(),
+        RatSqueaks => sewers::rat_squeaks(),
+        ClogGives => sewers::clog_gives(),
+        MainRuns => sewers::main_runs(),
+        WellsUp => sewers::wells_up(),
+        Breaths => lawns::breaths(),
+        Coaches => lawns::coaches(),
+        Guides => lawns::guides(),
+        SingingBowl => lawns::singing_bowl(),
+        JumpFeet => lawns::jump_feet(),
+        BoardSprings => lawns::board_springs(),
+        FlatFlop => lawns::flat_flop(),
+        Whoops => lawns::whoops(),
+        Shrieks => lawns::shrieks(),
+        SpadeSand => digging::spade_sand(),
+        SpadeEarth => digging::spade_earth(),
+        SpadeClay => digging::spade_clay(),
+        SpadeRings => digging::spade_rings(),
+        BucketBites => digging::bucket_bites(),
+        BucketScrapes => digging::bucket_scrapes(),
+        EarthFalls => digging::earth_falls(),
+        TyreSqueal => handling::tyre_squeal(),
+        DeckJoint => handling::deck_joint(),
+        HullSlap => handling::hull_slap(),
+        Scissors => care::scissors(),
+        HairDryer => care::hair_dryer(),
+        TriesOn => care::tries_on(),
+        Washes => care::washes(),
 
         Tick => fair::tick(),
         Open => fair::open(),
