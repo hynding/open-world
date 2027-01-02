@@ -477,56 +477,127 @@ const FRONT_BLADE: [(f32, f32); 4] = [(0.08, 0.02), (0.15, 0.46), (0.10, 0.5), (
 const HIND_BLADE: [(f32, f32); 4] = [(0.0, 0.02), (-0.02, 0.44), (-0.09, 0.45), (-0.10, 0.12)];
 
 /// The narrow wing of a hummingbird, and the long bent one of a bat.
-const HUM_WING: [(f32, f32); 4] = [(0.09, 0.05), (0.16, 0.3), (0.02, 0.5), (-0.02, 0.1)];
-const BAT_WING: [(f32, f32); 5] = [
-    (0.07, 0.03),
-    (0.17, 0.22),
-    (0.0, 0.5),
-    (-0.08, 0.27),
-    (-0.12, 0.04),
+const HUM_WING: [(f32, f32); 6] = [
+    (0.05, 0.05),
+    (0.09, 0.2),
+    (0.06, 0.38),
+    (-0.02, 0.5),
+    (-0.05, 0.34),
+    (-0.04, 0.1),
 ];
+const BAT_WING: [(f32, f32); 9] = [
+    (0.07, 0.03),
+    (0.16, 0.19),
+    (0.11, 0.36),
+    (-0.03, 0.5),
+    (-0.02, 0.4),
+    (-0.11, 0.33),
+    (-0.06, 0.25),
+    (-0.14, 0.17),
+    (-0.1, 0.03),
+];
+/// The ears of a bat, each as a wing that stands on its head.
+const BAT_EAR: [(f32, f32); 3] = [(0.02, 0.0), (0.012, 0.085), (-0.018, 0.0)];
+
+/// The line along a hummingbird from the root of its tail to the tip of its bill, as it hangs
+/// upright: how far ahead, how far up, and how thick to each side, as shares of its span.
+const HUM_LINE: [(f32, f32, f32); 12] = [
+    (-0.125, -0.27, 0.018),
+    (-0.085, -0.17, 0.05),
+    (-0.03, -0.06, 0.08),
+    (0.02, 0.05, 0.09),
+    (0.065, 0.14, 0.075),
+    (0.095, 0.2, 0.055),
+    (0.115, 0.25, 0.066),
+    (0.15, 0.29, 0.064),
+    (0.195, 0.305, 0.036),
+    (0.215, 0.308, 0.011),
+    (0.3, 0.318, 0.008),
+    (0.42, 0.33, 0.003),
+];
+/// Where along that line its throat and its bill begin.
+const HUM_THROAT: usize = 5;
+const HUM_BILL: usize = 9;
+const HUM_CORNERS: usize = 8;
+/// Its tail from its root, as a wing of its own: how far down and how far out.
+const HUM_TAIL: [(f32, f32); 4] = [(0.0, 0.0), (-0.2, 0.05), (-0.17, 0.13), (-0.02, 0.02)];
+/// Where its wings are as well, as a share of how far up they are: nobody can follow them.
+const HUM_BLUR: f32 = -0.45;
 
 /// Adds a hummingbird, which hangs upright on wings too fast to see.
 fn push_hummingbird(mesh: &mut MeshData, axes: &Axes, wings_rad: f32) {
     let span_m = Small::Hummingbird.span_m() as f32;
+    let shoulders = Axes {
+        at: axes.point(0.02 * span_m, 0.11 * span_m, 0.0),
+        ..*axes
+    };
+    let tail = Axes {
+        at: axes.point(-0.12 * span_m, -0.24 * span_m, 0.0),
+        ahead: (axes.up + axes.ahead * 0.55).normalize_or(axes.up),
+        up: (axes.up * 0.55 - axes.ahead).normalize_or(axes.up),
+        ..*axes
+    };
     for side in [-1.0, 1.0] {
-        let blur = (GLASSY, GLASSY);
-        push_wing(mesh, axes, &HUM_WING, (span_m, side, wings_rad), blur);
+        for wings_rad in [wings_rad, wings_rad * HUM_BLUR] {
+            let blur = (GLASSY, GLASSY);
+            push_wing(mesh, &shoulders, &HUM_WING, (span_m, side, wings_rad), blur);
+        }
+        let green = (HUMMINGBIRD, DARK);
+        push_wing(mesh, &tail, &HUM_TAIL, (span_m, side, 0.0), green);
     }
-    let upright = |ahead: f32, up: f32, share: f32| Axes {
-        at: axes.point(ahead * span_m, up * span_m, 0.0),
-        ahead: (axes.ahead * share + axes.up).normalize_or(axes.up),
-        up: (axes.up * share - axes.ahead).normalize_or(axes.ahead),
-        ..*axes
-    };
-    let body = |from: f32, to: f32| (from * span_m, to * span_m, 0.6);
-    push_body(
-        mesh,
-        &upright(0.0, 0.0, 0.6),
-        body(-0.3, 0.3),
-        span_m * 0.085,
-        HUMMINGBIRD,
-    );
-    push_body(
-        mesh,
-        &upright(0.035, 0.0, 0.6),
-        body(-0.2, 0.22),
-        span_m * 0.07,
-        BREAST,
-    );
-    push_body(
-        mesh,
-        &upright(0.17, 0.2, 0.7),
-        body(-0.05, 0.08),
-        span_m * 0.06,
-        THROAT,
-    );
-    let head = Axes {
-        at: axes.point(0.17 * span_m, 0.3 * span_m, 0.0),
-        ..*axes
-    };
-    push_body(mesh, &head, body(-0.09, 0.1), span_m * 0.075, HUMMINGBIRD);
-    push_body(mesh, &head, body(0.05, 0.3), span_m * 0.009, DARK);
+    let first = mesh.positions.len() as u32;
+    let last = HUM_LINE.len() - 1;
+    for (number, &(ahead, up, thick)) in HUM_LINE.iter().enumerate() {
+        let (before, after) = (
+            HUM_LINE[number.max(1) - 1],
+            HUM_LINE[(number + 1).min(last)],
+        );
+        let along = axes.ahead * (after.0 - before.0) + axes.up * (after.1 - before.1);
+        let along = along.normalize_or(axes.up);
+        // Its back is on this side of the line, its breast on the other.
+        let back = axes.right.cross(along);
+        for corner in 0..HUM_CORNERS {
+            let round = corner as f32 / HUM_CORNERS as f32 * std::f32::consts::TAU;
+            let (aside, behind) = round.sin_cos();
+            let out = back * behind + axes.right * aside;
+            let at = axes.point(ahead * span_m, up * span_m, 0.0) + out * (thick * span_m);
+            let color = if number >= HUM_BILL {
+                DARK
+            } else if behind > -0.1 {
+                HUMMINGBIRD
+            } else if number >= HUM_THROAT {
+                THROAT
+            } else {
+                BREAST
+            };
+            push_corner(mesh, at, out, color);
+        }
+    }
+    let around = HUM_CORNERS as u32;
+    for ring in 0..last as u32 {
+        for corner in 0..around {
+            let next = (corner + 1) % around;
+            let (a, b) = (first + ring * around + corner, first + ring * around + next);
+            let (c, d) = (a + around, b + around);
+            mesh.indices.extend([a, c, b, b, c, d]);
+        }
+    }
+    // Its eyes, and the white spot behind each.
+    for side in [-1.0, 1.0] {
+        for (ahead, half, color) in [(0.165, 0.017, DARK), (0.135, 0.01, BREAST)] {
+            let first = mesh.positions.len() as u32;
+            for (along, over) in [(-half, 0.0), (0.0, half), (half, 0.0), (0.0, -half)] {
+                let at = axes.point(
+                    (ahead + along) * span_m,
+                    (0.3 + over) * span_m,
+                    side * 0.064 * span_m,
+                );
+                push_corner(mesh, at, axes.right * side, color);
+            }
+            mesh.indices
+                .extend([0, 1, 2, 0, 2, 3].map(|corner| first + corner));
+        }
+    }
 }
 
 /// Adds something with wings.
@@ -546,7 +617,7 @@ fn push_winged(mesh: &mut MeshData, kind: Small, seed: u64, axes: &Axes, wings_r
         Small::Bat => (
             &[&BAT_WING],
             (BAT, BAT.map(|c| c * 0.7)),
-            (-0.16, 0.18, 0.6, BAT),
+            (-0.14, 0.15, 0.6, BAT),
         ),
         Small::Bee => (&[&FORE], (GLASSY, GLASSY), (-0.42, 0.24, 0.55, BEE)),
         Small::Monarch => (&[&FORE, &HIND], (MONARCH, DARK), (-0.25, 0.2, 0.6, DARK)),
@@ -562,7 +633,23 @@ fn push_winged(mesh: &mut MeshData, kind: Small, seed: u64, axes: &Axes, wings_r
         }
     }
     let (from, to, thick_at, color) = body;
-    let thick_m = span_m * if kind == Small::Bee { 0.13 } else { 0.035 };
+    let thick_m = span_m
+        * match kind {
+            Small::Bee => 0.13,
+            Small::Bat => 0.055,
+            _ => 0.035,
+        };
+    if kind == Small::Bat {
+        let head = (0.08 * span_m, 0.22 * span_m, 0.4);
+        push_body(mesh, axes, head, span_m * 0.045, color);
+        for side in [-1.0, 1.0] {
+            let ears = Axes {
+                at: axes.point(0.14 * span_m, 0.025 * span_m, side * 0.022 * span_m),
+                ..*axes
+            };
+            push_wing(mesh, &ears, &BAT_EAR, (span_m, side, 1.25), (BAT, BAT));
+        }
+    }
     push_body(
         mesh,
         axes,

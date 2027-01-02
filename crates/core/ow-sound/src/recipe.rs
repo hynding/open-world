@@ -416,6 +416,8 @@ pub enum Recipe {
     Zip,
     /// Rain on the cloth of a tent, for whoever lies in it.
     RainOnTent,
+    /// Hail that rattles down on the ground all round.
+    Hail,
     /// Storm water that rushes through a drain.
     Culvert,
     /// A firework that is let off: its shell leaves the pipe.
@@ -571,7 +573,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 260] = [
+        const PLAIN: [Recipe; 261] = [
             StepPaving,
             StepSand,
             StepGrass,
@@ -767,6 +769,7 @@ impl Recipe {
             TentUp,
             Zip,
             RainOnTent,
+            Hail,
             Culvert,
             Mortar,
             Crackle,
@@ -925,6 +928,7 @@ impl Recipe {
                 | SeasideTune
                 | HarvestTune
                 | RainOnTent
+                | Hail
                 | Culvert
                 | Sizzle
                 | Jets
@@ -1162,6 +1166,7 @@ impl Recipe {
             TentUp => 70.0,
             Zip => 62.0,
             RainOnTent => 64.0,
+            Hail => 68.0,
             Culvert => 75.0,
             Mortar => 118.0,
             Crackle => 132.0,
@@ -1585,6 +1590,7 @@ impl Recipe {
             TentUp => like((1.5, 3.0), (700.0, 3_000.0), (0.0, 0.7)),
             Zip => like((0.5, 1.5), (1_800.0, 5_000.0), (0.0, 0.7)),
             RainOnTent => like((3.0, 8.0), (400.0, 2_500.0), (0.0, 0.8)),
+            Hail => like((3.0, 8.0), (1_500.0, 7_000.0), (0.0, 0.8)),
             Culvert => like((4.0, 8.0), (120.0, 900.0), (0.0, 0.7)),
             Mortar => like((0.2, 0.7), (80.0, 700.0), (0.0, 0.6)),
             Crackle => like((1.5, 3.0), (1_800.0, 5_500.0), (0.1, 0.9)),
@@ -1906,6 +1912,6 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 254 + 28);
+        assert_eq!(Recipe::all().count(), 255 + 28);
     }
 }

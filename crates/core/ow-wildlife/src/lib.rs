@@ -13,6 +13,9 @@
 //! cormorants, pelicans and herons rest on posts by the water. As with [`Small`] animals nothing
 //! of them is sent.
 //!
+//! A group may be sent on an [`Errand`]: to stand on the sand, to feed over a [`Shoal`] of fish
+//! that is driven to the top of the water, to go along with a boat, or to go off for good.
+//!
 //! A [`Swarm`] is honey bees that rest on a tree and come after whoever does not leave them be.
 //!
 //! [`BayKind`] says what swims in the bay near a diver, and [`crab`] and [`octopus`] how those
@@ -24,7 +27,9 @@
 mod bay;
 mod bees;
 mod bottom;
+mod errand;
 mod fishing;
+mod flyway;
 mod frog;
 mod group;
 mod grunion;
@@ -35,6 +40,7 @@ mod percher;
 mod pet;
 mod pigeon;
 mod sanderling;
+mod shoal;
 mod skunk;
 mod snake;
 mod species;
@@ -47,7 +53,9 @@ pub use bottom::{
     CRAB_SHY_M, Crab, OCTOPUS_SHY_M, Octopus, Scare, crab, crab_is_calm, ink, octopus,
     octopus_is_calm, octopus_may_flee,
 };
+pub use errand::{Errand, Rest};
 pub use fishing::{Catch, Fish, FishingRules, Line, LineEvent};
+pub use flyway::{Flyer, Homing, flyers_near, flying_home_share};
 pub use frog::{FROG_SHY_M, Frog, Startle, frog, frog_is_back};
 pub use group::{Animal, Group};
 pub use grunion::{GrunionNight, GrunionRules};
@@ -65,6 +73,7 @@ pub use sanderling::{
     EdgeM, SANDERLINGS_ROAM_M, sanderling, sanderling_shy_m, sanderlings_along_m,
     sanderlings_are_out, sanderlings_fly_s, sanderlings_in_flock,
 };
+pub use shoal::{SHOAL_DEPTH_M, Shoal, shoals_near};
 pub use skunk::SkunkRules;
 pub use snake::{Snake, SnakeMood, SnakeRules};
 pub use species::{Habitat, Species, WildlifeRules};

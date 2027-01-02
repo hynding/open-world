@@ -3200,6 +3200,8 @@ impl PlayServer {
                 player.fighter.injuries.treat(health);
                 let lasts_s = self.town.street.ice_cream_lasts_s;
                 self.equipment.eats(peer, &id, lasts_s);
+                self.wildlife
+                    .smells_food(player.place.to_ecef(), context.clock.simulated_seconds());
                 format!("{name}: gone, and you feel better for it.")
             }
             Ok(Effect::Fuel { share }) => {

@@ -138,6 +138,8 @@ const CROW_UP_TO_M: f32 = 1.1;
 const PARAKEET_UP_TO_M: f32 = 0.6;
 const CAT_UP_TO_M: f32 = 0.42;
 const VULTURE_UP_TO: f32 = 0.05;
+/// A bird that goes up faster than this has just got up off the ground, in metres per second.
+const GETS_UP_M_S: f64 = 2.2;
 /// A gull is lighter in colour than this and a hawk darker, 0 to 1.
 const GULL_FROM: f32 = 0.6;
 /// An owl is darker than this and a gull lighter, 0 to 1.
@@ -1287,6 +1289,11 @@ fn whale_is_up(at: DVec3, size: Vec3) -> bool {
     Geodetic::from_ecef(at).height_m + f64::from(size.y) > 0.0
 }
 
+/// How fast something goes up, in metres per second.
+fn climbs_m_s(mover: &Mover) -> f64 {
+    mover.velocity.dot(mover.at.normalize_or(DVec3::Y))
+}
+
 /// The voice of an animal, if it is one that has any now.
 fn calls_of(
     kind: StandIn,
@@ -1313,6 +1320,8 @@ fn calls_of(
         // What flies over the hills at night is an owl.
         StandIn::Bird if !by_day && color[1] < OWL_UP_TO => calls(Recipe::Hoot, 22.0, 0.5),
         StandIn::Bird if size.x > PELICAN_FROM_M || !by_day => None,
+        // One that gets up off the ground beats the air with its wings.
+        StandIn::Bird if climbs_m_s(mover) > GETS_UP_M_S => calls(Recipe::WingClaps, 1.4, 0.8),
         StandIn::Bird if size.x < CROW_UP_TO_M => calls(Recipe::Crow, 11.0, 0.25),
         StandIn::Bird if color[1] > GULL_FROM => calls(Recipe::Gull, 8.0, 0.5),
         StandIn::Bird => calls(Recipe::Hawk, 28.0, 0.5),

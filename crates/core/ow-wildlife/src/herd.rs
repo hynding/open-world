@@ -21,6 +21,8 @@ const HUNTS_S: f64 = 7.0;
 const HUNTS_SHARE: f64 = 0.72;
 const PANTS_S: f64 = 5.0;
 const SPENT_S: f64 = 75.0;
+/// How much of its speed one goes off at whose time is over.
+const TROTS_SHARE: f64 = 0.28;
 /// How near what it runs after gets to safety, in metres.
 const LOST_M: f64 = 1.6;
 
@@ -122,7 +124,7 @@ impl Group {
     /// Moves a group of animals that walk for `dt` seconds.
     pub(crate) fn step_on_foot(&mut self, dt: f64) {
         let (apart_m, spread_m) = self.species.keeps_apart_m();
-        let (walk, run) = (self.species.cruise_m_s(), self.species.run_m_s());
+        let (mut walk, run) = (self.species.cruise_m_s(), self.species.run_m_s());
         let bolting = self.animals.iter().any(|animal| animal.fright_s > 0.0);
         if bolting {
             // They gather again where they have run to.
@@ -135,7 +137,15 @@ impl Group {
             self.bound_for = self.centre;
         }
         let centre = self.centre;
-        let lingers = if self.strays.is_some() {
+        let lingers = if self.is_going() {
+            // At a trot, and without looking back.
+            walk = walk.max(run * TROTS_SHARE);
+            for animal in &mut self.animals {
+                animal.spot = None;
+                animal.rest_s = 0.0;
+            }
+            0.0
+        } else if self.strays.is_some() {
             STRAY_LINGERS
         } else {
             1.0
