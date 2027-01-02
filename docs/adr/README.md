@@ -720,6 +720,9 @@ core crate, and any exception to the engineering standards.
 | [1753](1753-car-washes-stand-where-a-car-can-drive-through.md) | Car washes stand where a car can drive through |
 | [1754](1754-traffic-follows-the-day-of-the-week.md) | Traffic follows the day of the week, and mended lanes stay dark |
 | [1755](1755-the-air-is-worked-out-from-traffic-sun-and-smoke.md) | The air is worked out from traffic, sun and smoke |
+| [1760](1760-what-is-soon-over-comes-before-a-bicycle-too.md) | What is soon over comes before a bicycle too |
+| [1761](1761-the-eye-opens-under-low-cloud.md) | The eye opens under low cloud, and only once for a shade |
+| [1762](1762-low-tops-under-a-roof-are-stood-on.md) | Low tops under a roof are stood on |
 | [1780](1780-a-bar-is-heard-by-its-guests.md) | Bars, quarters and machines are heard by what is seen of them |
 | [1790](1790-what-somebody-leaves-in-the-middle-of-goes-back-to-the-others.md) | What somebody leaves in the middle of goes back to the others |
 | [1800](1800-what-lies-below-follows-from-a-geologic-map.md) | What lies below the ground follows from a geologic map and from how the ground lies |

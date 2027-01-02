@@ -400,6 +400,10 @@ const FOOTING_REACH_M: f64 = 400.0;
 /// someone starting under a roof is put, in metres. The roof is looked for
 /// from this far above that floor.
 const FOOTING_STEP_M: f64 = 1.0;
+/// What stands no higher than this on the floor under a roof, and higher than that, in metres, is
+/// stood on by someone starting there.
+const LOW_TOP_M: f64 = 1.5;
+const LOW_TOP_LEAST_M: f64 = 0.1;
 /// A roof nearer than this above the place it is looked for from is the
 /// inside of something solid, not a room, in metres.
 const FOOTING_INSIDE_M: f64 = 0.01;
@@ -1296,6 +1300,27 @@ fn low_deck_over(
     let room_m = ray(from_m, 1.0, LOW_DECK_M.1 - LOW_DECK_M.0)?;
     let above_m = from_m + room_m + DECK_THICK_M;
     Some(above_m - ray(above_m, -1.0, DECK_THICK_M)?)
+}
+
+/// The height of the top of something solid that stands on the floor at a place and is no higher
+/// than [`LOW_TOP_M`], such as the platform of a tram stop, in metres above the ellipsoid.
+/// `ignore` is the body of whoever asks.
+fn low_top_over(
+    (physics, ground): (&dyn PhysicsPort, &GroundTiles),
+    at: Geodetic,
+    floor_m: f64,
+    ignore: Option<BodyId>,
+) -> Option<f64> {
+    if !physics.capabilities().collisions {
+        return None;
+    }
+    let from_m = floor_m + LOW_TOP_M;
+    let from = Geodetic::new(at.latitude_rad, at.longitude_rad, from_m);
+    let down = LocalFrame::at(from).up * -1.0;
+    let hit = physics.raycast(from.to_ecef(), down.as_vec3(), LOW_TOP_M, ignore)?;
+    let top_m = from_m - hit.distance_m;
+    (ground.is_town(hit.body) && hit.distance_m > 0.0 && top_m > floor_m + LOW_TOP_LEAST_M)
+        .then_some(top_m)
 }
 
 /// Whether a car at a place lies so deep in the water that nobody drives it, with the sea
@@ -3824,7 +3849,7 @@ impl PlayServer {
             }
             if moves {
                 let moved_m = f64::from(forward_speed.abs() * dt);
-                unit.gets_dirty(&self.garage.dirt, self.weather.wetness, moved_m);
+                unit.gets_dirty(&self.garage.dirt, skies.at(center).wetness, moved_m);
             }
 
             // A car must never end up under the ground it was driving on.
@@ -4569,6 +4594,7 @@ impl PlayServer {
                 .or_else(|| self.way_besides(peer, player, seconds))
                 .or_else(|| self.goods_way_prompt(player))
                 .or_else(|| Self::errand_prompt(player))
+                .or_else(|| self.supply_way(player))
                 .or_else(|| self.bus_stop_prompt(player))
                 .or_else(|| self.climbing_hint(player))
                 .or_else(|| self.fallen_tree_words(player))
@@ -4761,7 +4787,9 @@ impl PlayServer {
                             .roof_above_m(floor + FOOTING_STEP_M, FOOTING_REACH_M)
                             .is_some()
                         {
-                            floor
+                            // On a platform or a counter under that roof, not in it.
+                            low_top_over((physics, &self.ground), player.place, floor, player.body)
+                                .unwrap_or(floor)
                         } else {
                             // Beside somebody, not on their head.
                             around

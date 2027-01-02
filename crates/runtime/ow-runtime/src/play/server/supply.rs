@@ -35,9 +35,11 @@ const LOOK_EVERY_TICKS: u64 = 12;
 /// How often a storm and old age are given a chance, in ticks.
 const CHANCE_EVERY_TICKS: u64 = 60;
 /// How near to a fault a player has to stand to mend it, in metres.
-const REACH_M: f64 = 2.8;
+const REACH_M: f64 = 3.5;
 /// How near somebody stands who has just put a thing together that was down, in metres.
 const PUT_TOGETHER_WITHIN_M: f64 = 4.0;
+/// How near somebody is led the rest of the way to what is broken, in metres.
+const LED_TO_WITHIN_M: f64 = 25.0;
 /// How long a player is told something, in seconds.
 const TOLD_FOR_S: f64 = 7.0;
 /// In what steps they are told how far away something is, in metres.
@@ -815,8 +817,26 @@ impl PlayServer {
             None if self.has_wrench(player) => {
                 format!("Press E to mend {what}: {}", cause_words(fault.cause))
             }
-            None => format!("You need a wrench to mend {what}"),
+            None => {
+                format!("You need a wrench to mend {what}. A hardware shop sells one")
+            }
         })
+    }
+
+    /// The way to what is broken near by, for whoever has nothing else to be told.
+    pub(super) fn supply_way(&self, player: &Player) -> Option<String> {
+        if self.supplies.all_is_well() || !Self::has_hands_free(player) {
+            return None;
+        }
+        let faults = self.supplies.utilities.faults();
+        let (away_m, fault) = faults
+            .filter_map(|fault| Some((super::town::apart(player.place, fault.at?).0, fault)))
+            .filter(|(away_m, _)| *away_m < LED_TO_WITHIN_M)
+            .min_by(|a, b| a.0.total_cmp(&b.0))?;
+        let (_, way) = way_words(fault, player.place)?;
+        // Close by, every metre counts.
+        let told_m = away_m.ceil();
+        Some(format!("It is to be mended {told_m:.0} m to the {way}"))
     }
 
     /// Where what a player could mend is, for the mark on it.

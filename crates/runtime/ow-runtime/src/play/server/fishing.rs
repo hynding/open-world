@@ -138,7 +138,7 @@ impl PlayServer {
         }
         let player = self.players.get(&peer)?;
         self.cast_depth_m(physics, player.place, player.character.facing_rad)
-            .map(|_| "Press E to cast".to_owned())
+            .map(|_| "Press E to cast your line".to_owned())
     }
 
     /// Acts on the use control for the rod. Returns true when it did

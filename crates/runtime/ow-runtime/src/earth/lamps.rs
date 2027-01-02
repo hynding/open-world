@@ -90,6 +90,10 @@ const BRIGHT_SUN_LUX: f32 = 60_000.0;
 const ROOM_LUMENS: f32 = 2_500.0;
 const ROOM_REACH_M: f32 = 11.0;
 const ROOM_COLOR: [f32; 3] = [1.0, 0.86, 0.66];
+/// The colour of the light in a bar, in the same, and how many times as strong as that of
+/// another room it is.
+const BAR_COLOR: [f32; 3] = [1.0, 0.56, 0.26];
+const BAR_TIMES: f32 = 0.85;
 /// The lights of a stage: where each is from the ground under its middle, in
 /// metres with the open side towards -Z, and its colour. They hang from the
 /// front of the roof and light the band and the crowd.
@@ -259,11 +263,16 @@ impl StreetLamps {
         let daylight = DAYLIGHT_TIMES * bright(sky);
         let is_lit = |at: DVec3| supply.has_power_at(Geodetic::from_ecef(at));
         // How many times as strong as its lamps a room is lit, and in what colour.
-        let room_at = |at: DVec3| {
-            let lamp = if is_lit(at) { 1.0 } else { 0.0 };
+        let room_at = |at: DVec3, is_bar: bool| {
+            let (of_lamp, color_of_lamp) = if is_bar {
+                (BAR_TIMES, BAR_COLOR)
+            } else {
+                (1.0, ROOM_COLOR)
+            };
+            let lamp = if is_lit(at) { of_lamp } else { 0.0 };
             let times = lamp + daylight;
             let color = [0, 1, 2].map(|channel: usize| {
-                let both = ROOM_COLOR[channel] * lamp + DAYLIGHT_COLOR[channel] * daylight;
+                let both = color_of_lamp[channel] * lamp + DAYLIGHT_COLOR[channel] * daylight;
                 both / times.max(f32::MIN_POSITIVE)
             });
             (times, color)
@@ -278,7 +287,7 @@ impl StreetLamps {
             .room_lights_near(eye, HALLS_WITHIN_M, HALL_LIGHTS)
             .into_iter()
             .map(|(at, light)| {
-                let (times, color) = room_at(at);
+                let (times, color) = room_at(at, false);
                 LightDesc {
                     kind: LightKind::Point {
                         power_lumens: light.lumens * times,
@@ -347,8 +356,8 @@ impl StreetLamps {
         let lamps = built.lamps_near(eye, WITHIN_M, LIGHTS);
         let lights: Vec<LightDesc> = rooms
             .into_iter()
-            .map(|lamp| {
-                let (times, color) = room_at(lamp);
+            .map(|(lamp, is_bar)| {
+                let (times, color) = room_at(lamp, is_bar);
                 LightDesc {
                     kind: LightKind::Point {
                         power_lumens: ROOM_LUMENS * times,
@@ -386,10 +395,15 @@ impl StreetLamps {
 
     /// How far an eye with that over it has opened after `seconds` more, in
     /// stops: some way in a room by day, less in the shade of a building and not
-    /// at all under the sun.
-    pub(crate) fn eye_opens(&mut self, over: Overhead, sky: &SkyLight, seconds: f64) -> f32 {
+    /// at all under the sun, of which clouds leave the share `sun_left` where the eye is.
+    pub(crate) fn eye_opens(
+        &mut self,
+        over: Overhead,
+        (sky, sun_left): (&SkyLight, f32),
+        seconds: f64,
+    ) -> f32 {
         // Under cloud or a low sun the shade is hardly darker than the rest.
-        let sunny = (sky.sun_lux / BRIGHT_SUN_LUX).clamp(0.0, 1.0);
+        let sunny = (sky.sun_lux * sun_left / BRIGHT_SUN_LUX).clamp(0.0, 1.0);
         let wanted = bright(sky)
             * match over {
                 Overhead::Sky => 0.0,

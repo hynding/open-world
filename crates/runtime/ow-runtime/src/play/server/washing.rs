@@ -224,9 +224,10 @@ impl PlayServer {
     /// Lets it rain on the cars for `dt` seconds, and has everybody see how dirty they are.
     fn show_dirt(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.garage.dirt;
-        let rain_mm_h = self.weather.rain_mm_h;
+        let skies = self.skies();
         let mut dirtiest = 0.0_f64;
         for unit in self.cars.iter_mut().filter(|unit| !unit.gone) {
+            let rain_mm_h = skies.at(unit.place.to_ecef()).rain_mm_h;
             unit.dirt = rules.rained_on(unit.dirt, rain_mm_h, dt);
             dirtiest = dirtiest.max(unit.dirt);
             let strength = paint_strength(unit.dirt);

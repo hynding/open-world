@@ -133,7 +133,7 @@ pub struct DivingWatch {
 
 /// The diving boards.
 pub(super) struct Diving {
-    rules: DivingRules,
+    pub(super) rules: DivingRules,
     settled: BTreeSet<TileId>,
     /// The pools that have one, with the edges it may stand at.
     all: Vec<(BoardKey, Vec<DivingSpot>)>,

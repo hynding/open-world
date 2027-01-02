@@ -13,7 +13,9 @@ use crate::earth::flora::KnownFineness;
 use crate::earth::terrain::{TerrainLayer, picture_of};
 use crate::earth::trodden::{PATCH_LEVEL, Pressed, Trodden};
 use crate::play::inside_footprint;
-use ow_built::{Building, GeoPoint, Planting, Road, RoadPoint, planting_at, verge_beside_m};
+use ow_built::{
+    Building, GeoPoint, PavedArea, Planting, Road, RoadPoint, planting_at, verge_beside_m,
+};
 use ow_ecology::{Growth, looks_dry};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, TileId};
 use ow_math::{DVec3, SeededRng, Transform};
@@ -198,6 +200,16 @@ impl Covers {
                     self.lines.push((a.point, b.point, reach_m));
                 }
                 from_m += piece_m;
+            }
+        }
+    }
+
+    /// Takes in what is paved among the areas of a tile: car parks, aprons and runways.
+    fn pave(&mut self, area: &GeoRect, areas: &[PavedArea]) {
+        for paved in areas.iter().filter(|paved| !paved.kind.is_grass()) {
+            if touches(area, paved.outline.iter().map(|at| at.point)) {
+                let corners: Vec<GeoPoint> = paved.outline.iter().map(|at| at.point).collect();
+                self.outline(&corners);
             }
         }
     }
@@ -650,6 +662,7 @@ impl LawnLayer {
         built.built_in(&area.expanded(area.height_rad() * 4.0), &mut |of, roads| {
             covers.add(&area, of, roads);
         });
+        built.paved_in(&area, &mut |areas| covers.pave(&area, areas));
         for way in drives.ways() {
             if touches(&area, way.corners.into_iter()) {
                 covers.outline(&way.corners);

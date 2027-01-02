@@ -157,6 +157,13 @@ fn inside_of(unit: &ShopUnit) -> Geodetic {
 }
 
 impl Town {
+    /// Whether trucks come to shops at such an hour of local time, counted from 1 January 1970.
+    pub(in crate::play::server) fn goods_come(&self, local_hours: f64) -> bool {
+        let rules = &self.deliveries.rules;
+        let hours = rules.from_hour..rules.until_hour - rules.stands_h();
+        rules.enabled >= 0.5 && rules.share > 0.0 && hours.contains(&local_hours.rem_euclid(24.0))
+    }
+
     /// The trucks that stand before shops: where, which way as a compass direction in radians,
     /// and half their width and half their length, in metres.
     pub(in crate::play::server) fn goods_trucks(
