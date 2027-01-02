@@ -650,6 +650,7 @@ mod tests {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         };
         let house = block(vec![
             point(0.0, 0.0),

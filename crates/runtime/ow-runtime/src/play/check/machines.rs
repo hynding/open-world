@@ -447,6 +447,7 @@ fn site_near(coast: &Coast, (east_m, north_m): (f64, f64)) -> Option<(Building, 
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         };
         let on = |east: f64| RoadPoint {
             point: point(east_m + east, north_m + STREET_OFF_M),

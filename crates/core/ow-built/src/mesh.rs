@@ -8,6 +8,7 @@ use crate::escalator::{add_escalators, moving_steps};
 use crate::facade::{BARE_WALL_UV, Piece, WallWindows};
 use crate::glass::{HOLLOW_M, Pane, Walls, add_hollow, add_splinters_in};
 use crate::grounds::add_grounds;
+use crate::hillside::{add_deck_doors, add_foundation, add_stilts};
 use crate::home::{Around, add_home};
 use crate::ladder::{add_ladders, is_pier};
 use crate::leaves::SOLID_UV;
@@ -1285,6 +1286,19 @@ fn add_building(mesh: &mut BuiltMesh, building: &Building, places: &[&Place], no
         }
     }
 
+    if near.is_some() {
+        add_stilts(mesh, &site, building, &stored);
+        if sees && open.is_none() {
+            add_deck_doors(mesh, &site, building, &stored);
+        }
+    }
+    if near.is_some() && sees && is_among {
+        let holes: Vec<(usize, Hole)> = match &open {
+            Some(open) => open.holes().chain(breaches.iter().copied()).collect(),
+            None => breaches.clone(),
+        };
+        add_foundation(mesh, &site, building, (&corners, reversed), &holes);
+    }
     add_over_ways(mesh, &site, building, &corners, wall);
     // What covers the building goes on over the ways into its courts.
     let roofed = covered(building, &corners);

@@ -1633,6 +1633,7 @@ impl Coast {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         }
     }
 

@@ -912,6 +912,7 @@ pub(crate) mod tests {
             style: crate::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         };
         tile.buildings.push(floor.clone());
         let parked = places(&tile);

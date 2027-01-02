@@ -23,6 +23,7 @@ fn house(at: GeoPoint, wide_m: f64) -> Building {
         style: Style::Plain,
         ground_m: vec![0.0, 0.5, 0.6, 0.1],
         courts: Vec::new(),
+        stilts: None,
     }
 }
 

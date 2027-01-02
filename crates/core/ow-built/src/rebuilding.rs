@@ -531,6 +531,7 @@ fn is_house(building: &Building) -> bool {
     building.purpose == Purpose::House
         && building.roof != Roof::Deck
         && building.courts.is_empty()
+        && building.stilts.is_none()
         && (4..=CORNERS_AT_MOST).contains(&building.footprint.len())
         && building.height_m <= HEIGHT_MOST_M
         && building.highest_ground_m() <= SLOPES_MOST_M
@@ -1113,6 +1114,7 @@ mod tests {
                 style: Style::Ranch,
                 ground_m: vec![0.0, 0.6, 0.6, 0.0],
                 courts: Vec::new(),
+                stilts: None,
             });
         }
         let on = |east: f64| RoadPoint {

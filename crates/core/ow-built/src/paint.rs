@@ -1737,6 +1737,7 @@ mod tests {
             style: crate::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         });
         let inside = |at: &&Plan| (-39.0..-21.0).contains(&at.0) && at.1 < 0.0;
         assert_eq!(

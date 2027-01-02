@@ -4554,6 +4554,7 @@ mod tests {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         };
         let along =
             |house: &Building, from, to| wall_between(std::slice::from_ref(house), from, to);
@@ -4724,6 +4725,7 @@ mod tests {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         };
         let under = |east: f64, feet_m: f64| {
             flat_top_under(
@@ -4764,6 +4766,7 @@ mod tests {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         };
         let mut tile = BuiltTile::empty(id);
         tile.buildings = vec![house(0.0), house(20.0), house(40.0)];
@@ -5130,6 +5133,7 @@ mod tests {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         });
         let id = tile.id;
         let mut ports = ClientPorts::null();
@@ -5216,6 +5220,7 @@ mod tests {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         }
     }
 

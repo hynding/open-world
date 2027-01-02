@@ -47,6 +47,7 @@ mod grounds;
 mod grove;
 mod hall;
 mod hedge;
+mod hillside;
 mod holes;
 mod home;
 mod house_number;
@@ -166,6 +167,7 @@ pub use hall::{
     hall_room_m, halls,
 };
 pub use hedge::{blossoms, hedges_mesh};
+pub use hillside::{Stilts, stand_on_stilts};
 pub use holes::{Pothole, add_puddles, potholes};
 pub use home::{HomeRoom, InnerWall, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};

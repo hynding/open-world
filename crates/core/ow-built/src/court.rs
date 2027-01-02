@@ -604,6 +604,7 @@ mod tests {
             style: crate::Style::Plain,
             ground_m: Vec::new(),
             courts,
+            stilts: None,
         });
         tile
     }

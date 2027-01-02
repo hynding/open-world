@@ -3481,6 +3481,7 @@ mod tests {
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
             courts: Vec::new(),
+            stilts: None,
         });
         // A door in the middle of the south wall.
         let place = Place {

@@ -34,6 +34,8 @@ const PIECE_M: f64 = 2.5;
 /// A building whose ground is farther under it than this, in metres, stands on something else,
 /// such as a pier, that is level with it.
 const HANGS_M: f64 = 0.6;
+/// The wall of a house on stilts ends over ground that is further under it, in metres.
+const STILTS_FROM_M: f64 = 0.15;
 /// Buildings lower than this have none, in metres: they are slabs.
 const LOWEST_M: f64 = 1.5;
 
@@ -154,6 +156,10 @@ fn add_foot(
         let at = (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share);
         let place = Geodetic::from_ecef(site.world(at.0, at.1, 0.0));
         let over_m = ground(place.latitude_rad, place.longitude_rad)? - base_m;
+        // Under a house on stilts the wall ends over the ground, and there is none.
+        if laid.building.stilts.is_some() && over_m < -STILTS_FROM_M {
+            return None;
+        }
         Some((at, if over_m < -HANGS_M { 0.0 } else { over_m }))
     };
     for wall in 0..count {

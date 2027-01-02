@@ -249,7 +249,8 @@ impl Shell {
     /// A building of a tile by itself, with where its middle is. `None` for one that has been
     /// taken away or cannot be: a deck holds up what stands on it.
     pub fn of(tile: &[Building], places: &[Place], index: u32) -> Option<(Self, GeoPoint)> {
-        let building = tile.get(index as usize)?;
+        // What has been taken up stands on its own walls wherever it is put down.
+        let building = &tile.get(index as usize)?.grounded();
         if building.roof == Roof::Deck || !(3..=MOST_CORNERS).contains(&building.footprint.len()) {
             return None;
         }
@@ -363,6 +364,7 @@ impl Shell {
             style: self.style,
             ground_m,
             courts: seams_of(&self.outline_m),
+            stilts: None,
         };
         if !building.has_sound_courts() {
             building.courts.clear();
