@@ -112,6 +112,7 @@ fn what_is_taken_is_gone_and_the_rest_keeps_its_number() {
             taken(TakenKind::Tree, beside(HERE, (400.0, 0.0))),
         ],
         added: Vec::new(),
+        ..Changes::default()
     };
     let mut changed = whole.clone();
     changed.change(&changes);
@@ -133,6 +134,7 @@ fn what_is_taken_is_gone_and_the_rest_keeps_its_number() {
         lets: None,
         taken: vec![taken(TakenKind::Tree, beside(HERE, (400.0, 0.0)))],
         added: Vec::new(),
+        ..Changes::default()
     }));
 }
 
@@ -156,6 +158,7 @@ fn a_fence_goes_and_a_wall_that_holds_up_the_ground_stays() {
         lets: None,
         taken: vec![taken(TakenKind::Fence, at)],
         added: Vec::new(),
+        ..Changes::default()
     });
     assert_eq!(whole.barriers[0].height_m, 0.0);
     assert_eq!(whole.barriers[1].height_m, 1.5);
@@ -200,6 +203,7 @@ fn what_is_put_down_comes_after_what_the_tile_has() {
         lets: None,
         taken: Vec::new(),
         added: put_down(),
+        ..Changes::default()
     };
     tile.change(&changes);
     assert_eq!(tile.changed.had, (2, 3));
@@ -242,6 +246,7 @@ fn a_thing_that_is_taken_is_no_longer_among_those_along_the_street() {
         lets: None,
         taken: vec![taken(TakenKind::Fitting(bench.kind), bench.point)],
         added: Vec::new(),
+        ..Changes::default()
     });
     assert_eq!(fittings(&tile, &[]), things, "nothing comes in its place");
     tile.change_things(&mut things);
@@ -295,6 +300,7 @@ fn changes_come_back_as_they_were_written() {
             taken(TakenKind::Fitting(FittingKind::Bench), HERE),
         ],
         added: put_down(),
+        ..Changes::default()
     };
     let mut w = ByteWriter::new();
     changes.write(&mut w);
@@ -360,6 +366,7 @@ fn a_building_is_known_in_a_coarser_tile_that_has_less_of_it() {
             at,
         }],
         added: Vec::new(),
+        ..Changes::default()
     };
     let mut coarser = finest.clone();
     coarser.id = coarser.id.parent().unwrap();
@@ -397,6 +404,7 @@ fn shops_change_hands_with_the_days_and_those_put_down_do_not() {
         taken: Vec::new(),
         added,
         lets: Some(Arc::new(lets(day))),
+        ..Changes::default()
     };
     let as_mapped = tile();
     let mut tile = tile();

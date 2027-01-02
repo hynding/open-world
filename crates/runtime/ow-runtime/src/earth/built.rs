@@ -4567,6 +4567,7 @@ mod tests {
                 facing_rad: 0.0,
             }],
             lets: None,
+            ..Changes::default()
         };
         let made = |errand_sent| {
             let made = make(
@@ -5250,6 +5251,7 @@ mod tests {
             }],
             added: vec![added.clone()],
             lets: None,
+            ..Changes::default()
         });
         assert!(!layer.is_settled() && !layer.has_added(&added));
         pass(&mut layer);
