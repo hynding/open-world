@@ -152,7 +152,7 @@ impl Animal {
             self.rest_s -= dt;
             // Each a little otherwise than the next, and always the same way.
             let off = ((which as f64 * 2.399).sin()) * OFF_WIND_RAD;
-            faces = Some(rest.facing_rad + off).filter(|_| !rest.feeds);
+            faces = (!rest.feeds).then_some(rest.facing_rad + off);
         } else {
             self.rest_s = rng.range(STAYS_S.0, STAYS_S.1);
             if rest.feeds {

@@ -257,7 +257,7 @@ fn push_ball(mesh: &mut MeshData, shoal: &Shoal, home: Vec3, eye: Vec3, seconds:
         // They make room for whoever swims among them.
         let from = at - eye;
         let opens = opens_m((f64::from(from.x), f64::from(from.y), f64::from(from.z))) as f32;
-        at = at + from.normalize_or(Vec3::Y) * opens;
+        at += from.normalize_or(Vec3::Y) * opens;
         if at.y > home.y - 0.15 {
             continue;
         }

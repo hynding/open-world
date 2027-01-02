@@ -812,6 +812,15 @@ impl PlayServer {
                 height_m: sea_m,
                 ..place
             };
+            context.ports.telemetry.log(
+                Severity::Info,
+                "play",
+                &format!(
+                    "{}s come to a shoal of fish {:.0} m from a player",
+                    species.name(),
+                    nearest(home.to_ecef())
+                ),
+            );
             let mut unit = put_out(cell, group, home, None, physics, world);
             unit.comes_from_afar(&players);
             unit.shows(world);

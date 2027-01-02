@@ -1182,6 +1182,11 @@ impl EarthViewer {
         self.flora.stats()
     }
 
+    /// How many shoals of fish are at the top of the sea near by.
+    pub fn shoals(&self) -> usize {
+        self.shoals.count()
+    }
+
     /// What is drawn of the sky and what stands in it.
     pub fn heavens_stats(&self) -> HeavensStats {
         self.heavens.stats()
