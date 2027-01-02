@@ -44,6 +44,7 @@ mod breach;
 mod breakdown;
 mod bridge;
 mod brigade;
+mod broken_bridge;
 mod bucket;
 mod built;
 mod bus;
@@ -275,6 +276,7 @@ pub use breach::{BreachReport, check_breach};
 pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
+pub use broken_bridge::{BrokenBridgeReport, check_broken_bridge};
 pub use bucket::{BucketReport, check_bucket};
 pub use built::{BuiltReport, check_built, check_built_together, check_map_changed};
 pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
@@ -2253,6 +2255,8 @@ struct Shared {
     animals: (usize, usize),
     /// How many helicopters with a still rotor are drawn.
     helicopters: usize,
+    /// How many pieces of bridges are drawn.
+    bridge_pieces: usize,
     /// How many aeroplanes on wheels are drawn.
     planes: usize,
     /// How many people are drawn at the bars, the helm or the tiller.
@@ -2440,6 +2444,7 @@ impl ClientModule for Scripted {
                 .count()
         };
         shared.helicopters = drawn_as(StandIn::Helicopter);
+        shared.bridge_pieces = drawn_as(StandIn::BridgePiece) + drawn_as(StandIn::FootbridgePiece);
         shared.planes = drawn_as(StandIn::Plane);
         shared.riders = drawn_as(StandIn::Riding);
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));

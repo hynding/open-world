@@ -16,6 +16,7 @@ mod bin_mesh;
 mod blocks;
 mod body;
 mod breaker_mesh;
+mod bridge_piece_mesh;
 mod bus_sign;
 mod car_carrier_mesh;
 mod car_mesh;

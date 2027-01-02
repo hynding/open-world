@@ -37,6 +37,7 @@ mod bench;
 mod berths;
 mod blast;
 mod breach;
+mod bridges;
 mod brigade;
 mod bucket;
 mod cabs;
@@ -221,6 +222,7 @@ pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
     far_rescue::crew::WINCHMAN_COLOR,
 ];
 pub use bells::{BellKind, BellWatch};
+pub use bridges::{BreakBridge, BridgeWatch, MendBridges};
 pub use drains::DrainWatch;
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use flowers::FlowerWatch;
@@ -1529,6 +1531,7 @@ pub struct PlayServer {
     gas: gas::GasMains,
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
+    bridges: bridges::Bridges,
     holes: dig::Holes,
     castles: sandcastle::Castles,
     orchard: orchard::Orchard,
@@ -1793,6 +1796,11 @@ impl PlayServer {
             .load
             .as_ref()
             .map_or_else(Default::default, |save| save.garden.clone());
+        let kept_bridges = config
+            .load
+            .as_mut()
+            .map(|save| std::mem::take(&mut save.bridges))
+            .unwrap_or_default();
         let kept_marks = config
             .load
             .as_mut()
@@ -1883,6 +1891,7 @@ impl PlayServer {
         let mut sling_rules = ow_flight::SlingRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
+        let mut bridge_rules = ow_destruction::BridgeRules::default();
         let mut structure_rules = ow_destruction::StructureRules::default();
         let mut mending_rules = ow_destruction::MendingRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
@@ -2049,6 +2058,7 @@ impl PlayServer {
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
+            .and_then(|()| bridge_rules.apply(&rules))
             .and_then(|()| mending_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
             .and_then(|()| growth_rules.apply(&rules))
@@ -2214,6 +2224,7 @@ impl PlayServer {
             gas: gas::GasMains::new(gas_rules),
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
+            bridges: bridges::Bridges::new(bridge_rules, kept_bridges),
             mending: mending::Mending::new(mending_rules, &book, &kept_marks),
             host: None,
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
@@ -5657,6 +5668,7 @@ impl ServerModule for PlayServer {
         context.timed("play.damage", |context| {
             self.step_damage(dt, context);
             self.step_collapses(context);
+            self.step_bridges(context);
             self.step_mending(context);
         });
         self.write_down_vehicles(context);

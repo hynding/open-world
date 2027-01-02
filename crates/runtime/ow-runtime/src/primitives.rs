@@ -1370,6 +1370,10 @@ pub(crate) fn figure_mesh_of(
             crate::drain_mesh::push_open_manhole(&mut mesh, size, floor, color);
         }
         StandIn::Tent => crate::drain_mesh::push_tent(&mut mesh, size, floor, color),
+        StandIn::BridgePiece | StandIn::FootbridgePiece => {
+            let is_path = kind == StandIn::FootbridgePiece;
+            crate::bridge_piece_mesh::push_bridge_piece(&mut mesh, size, is_path);
+        }
         StandIn::Sagging => push_sagging(&mut mesh, size, floor),
         StandIn::Sinkhole => push_sinkhole(&mut mesh, size, floor),
         StandIn::Flier | StandIn::Wingsuit => {

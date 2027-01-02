@@ -6,7 +6,9 @@
 //! afterwards, be it paint, kerbs, lamps or lanes, ends there by itself. The columns stay where
 //! they were.
 
-use crate::bridge::{COLUMN_ALONG_M, between, columns_along, deck_half_width_m};
+use crate::bridge::{
+    COLUMN_ALONG_M, DECK_M, FOOT_DECK_M, between, columns_along, deck_half_width_m,
+};
 use crate::paint::{InTheWay, Laid, Plan};
 use crate::tile::{BuiltTile, GeoPoint, METRES_PER_DEGREE, Road, RoadKind, RoadPoint};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -69,6 +71,15 @@ impl BridgePart {
             hypot(one.0 - other.0, one.1 - other.1)
         };
         apart(*from, *a) < 0.5 && apart(*to, *b) < 0.5
+    }
+
+    /// How thick its deck is, in metres.
+    pub fn thick_m(&self) -> f64 {
+        if self.kind == RoadKind::Path {
+            FOOT_DECK_M
+        } else {
+            DECK_M
+        }
     }
 
     /// Whether it is in a tile, or reaches into it.
@@ -398,6 +409,7 @@ impl BuiltTile {
         if parts.is_empty() || self.roads.iter().all(|road| road.bridges.is_empty()) {
             return;
         }
+        self.changed.down = parts.to_vec();
         let (lines, local) = lines_of(self);
         let bars: Vec<(Vec<Plan>, &BridgePart)> = parts
             .iter()
@@ -444,6 +456,11 @@ impl BuiltTile {
         self.roads.extend(more);
     }
 
+    /// Whether a part of a bridge has been taken out of the tile.
+    pub fn is_without(&self, part: &BridgePart) -> bool {
+        self.changed.down.iter().any(|down| down.is_same(part))
+    }
+
     /// The tile with its bridges whole, for whoever has to know how its streets run once those
     /// that are down are mended.
     pub fn with_bridges_whole(&self) -> Cow<'_, Self> {
@@ -459,6 +476,7 @@ impl BuiltTile {
             }
         }
         whole.changed.cut = Default::default();
+        whole.changed.down.clear();
         Cow::Owned(whole)
     }
 }

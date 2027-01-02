@@ -17,6 +17,8 @@ use ow_port_net::PeerId;
 use ow_sky::WorldTime;
 use ow_weather::WeatherKind;
 
+/// How far off a bridge may be that is to come down, in metres.
+const BRIDGE_WITHIN_M: f64 = 400.0;
 /// How whole a thing is left that is wrecked, as a share: a knock more and it is done for.
 const WRECKED_LEAVES: f64 = 0.05;
 /// How far before a player something is put, in metres, and how much farther for every metre
@@ -171,6 +173,11 @@ impl PlayServer {
             Happening::Landslide => done(
                 self.slides.ask(),
                 "A bank comes down, if there is a steep one near by",
+                busy,
+            ),
+            Happening::Bridge => done(
+                here.is_some_and(|at| self.bridges.ask(at, BRIDGE_WITHIN_M)),
+                "A bridge gives way, if there is one near by",
                 busy,
             ),
             Happening::Main => done(

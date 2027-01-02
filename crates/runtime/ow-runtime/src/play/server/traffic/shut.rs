@@ -49,6 +49,7 @@ impl Traffic {
     /// Finds which of the lanes that are here are shut.
     pub(super) fn find_shut_lanes(&mut self) {
         self.shut.clear();
+        self.find_gaps();
         if self.shut_by.is_empty() {
             return;
         }

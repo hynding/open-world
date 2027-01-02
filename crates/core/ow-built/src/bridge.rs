@@ -16,9 +16,9 @@ const LEDGE_M: f64 = 0.35;
 /// motorway or a railway, in metres.
 const SHOULDER_M: (f64, f64) = (1.6, 1.0);
 /// How thick the deck of a road is, in metres.
-const DECK_M: f64 = 0.9;
+pub(crate) const DECK_M: f64 = 0.9;
 /// How thick the deck of a footbridge is, in metres.
-const FOOT_DECK_M: f64 = 0.4;
+pub(crate) const FOOT_DECK_M: f64 = 0.4;
 /// How far below the road's surface the deck is drawn, in metres, so that
 /// everything that lies along the road covers it.
 const UNDER_SURFACE_M: f64 = 0.06;

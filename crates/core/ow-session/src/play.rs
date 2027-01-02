@@ -15,7 +15,7 @@ const SNAPSHOT_MAGIC: [u8; 4] = *b"OWSN";
 /// ground is, the lightning, the low cloud off the sea and what the land does to the wind.
 const MOSTLY_ZERO_IN_WEATHER: [usize; 10] = [1, 8, 9, 11, 12, 13, 14, 15, 16, 17];
 /// The version written after the magic of both messages.
-pub const PLAY_FORMAT_VERSION: u32 = 126;
+pub const PLAY_FORMAT_VERSION: u32 = 155;
 /// The longest text a status carries, in bytes; longer text is refused.
 const MAX_TEXT_BYTES: usize = 512;
 /// How many steps the share of the houses that are dressed up is sent in.
@@ -186,6 +186,8 @@ pub enum MessageKind {
     Laws,
     /// A [`crate::ShopLets`]: who has the shops today.
     Lets,
+    /// A [`crate::BridgesDown`]: which parts of bridges are down.
+    Bridges,
     /// A [`crate::SupplyNews`]: which quarters are without power or water.
     Supply,
     /// A [`crate::LineReport`]: what a client has heard of late.
@@ -227,6 +229,7 @@ pub fn message_kind(bytes: &[u8]) -> Option<MessageKind> {
         magic if magic == crate::GUISE_ASK_MAGIC => Some(MessageKind::GuiseAsk),
         magic if magic == crate::LAWS_MAGIC => Some(MessageKind::Laws),
         magic if magic == crate::LETS_MAGIC => Some(MessageKind::Lets),
+        magic if magic == crate::BRIDGES_MAGIC => Some(MessageKind::Bridges),
         magic if magic == crate::SUPPLY_MAGIC => Some(MessageKind::Supply),
         magic if magic == crate::LINE_REPORT_MAGIC => Some(MessageKind::LineReport),
         magic if magic == crate::GROWING_MAGIC => Some(MessageKind::Growing),

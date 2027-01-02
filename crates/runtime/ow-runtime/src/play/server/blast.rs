@@ -179,6 +179,7 @@ impl PlayServer {
         self.blast_things(middle, energy_j, context);
         self.blast_windows(middle, energy_j, context);
         self.blast_walls(middle, energy_j, context);
+        self.blast_bridges(middle, energy_j, context);
         self.blast_posts(middle, energy_j, context);
         self.blast_people(over, energy_j, context.ports.physics.as_ref());
         let ran = self

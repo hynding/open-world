@@ -93,6 +93,7 @@ impl PlayServer {
             town.deliveries.rules,
             town.quarrels.rules,
             growth.rules,
+            bridges.rules,
             supplies.rules,
             alarms.rules,
             meters.rules,

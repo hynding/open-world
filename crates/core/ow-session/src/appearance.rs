@@ -453,6 +453,12 @@ pub enum StandIn {
     /// A hole where a road has fallen in, measured in the same way. The client opens the road
     /// over it.
     Sinkhole,
+    /// A piece of the deck of a bridge that has come down, with the road on it and a low wall
+    /// along each side. The size is how wide, how thick and how long it is; the origin is on
+    /// the road in the middle, and the road runs along Z.
+    BridgePiece,
+    /// The same of a bridge for people on foot.
+    FootbridgePiece,
     /// A person on the seat of a swing with their legs out ahead of them and their hands on its
     /// chains, measured as they are standing.
     SwingingOut,
@@ -499,7 +505,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 168] = [
+    pub const ALL: [Self; 170] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -653,6 +659,8 @@ impl StandIn {
         Self::TroubledPlane,
         Self::Sagging,
         Self::Sinkhole,
+        Self::BridgePiece,
+        Self::FootbridgePiece,
         Self::SwingingOut,
         Self::SwingingBack,
         Self::GoingDown,

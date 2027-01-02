@@ -566,6 +566,8 @@ pub struct Changed {
     /// How many roads it had before parts of bridges were taken out, and those of them that had
     /// one taken out, by their number, as they were.
     pub(crate) cut: (usize, Vec<(usize, Road)>),
+    /// The parts of bridges that are down in it or reach into it.
+    pub(crate) down: Vec<BridgePart>,
     /// Its trees as the map has them, where some of them are young ([`BuiltTile::grow`]).
     pub mapped_trees: Option<Vec<Tree>>,
 }

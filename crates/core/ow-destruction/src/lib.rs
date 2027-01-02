@@ -28,6 +28,8 @@
 //!
 //! [`StructureRules`] and [`overborne`] say when a building without some of its walls falls.
 //!
+//! [`BridgeRules`] say when a part of a bridge falls, and how it comes to lie.
+//!
 //! [`FellingRules`] say how a tree comes down to an axe.
 //!
 //! [`MendingRules`] say when a town has mended what was broken.
@@ -36,6 +38,7 @@
 //! own.
 
 mod blast;
+mod bridge;
 mod brigade;
 mod buried;
 mod condition;
@@ -57,6 +60,7 @@ mod structure;
 mod windfall;
 
 pub use blast::{BlastRules, blast_kpa};
+pub use bridge::{BridgeRules, FallsAs, fallen_m};
 pub use brigade::BrigadeRules;
 pub use buried::{Buried, BuriedRules, buried_near};
 pub use condition::{

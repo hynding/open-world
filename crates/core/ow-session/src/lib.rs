@@ -11,6 +11,7 @@ mod appearance;
 mod arrivals;
 mod attempt;
 mod bans;
+mod bridges;
 mod challenge;
 mod company;
 mod craft;
@@ -54,6 +55,7 @@ pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, Rigged, SCREE
 pub use arrivals::Arrivals;
 pub use attempt::{AttemptStatus, Finish};
 pub use bans::{Ban, BanError, BanList};
+pub use bridges::{BRIDGES_FORMAT_VERSION, BRIDGES_MAGIC, BridgesDown, KeptPart, MAX_PARTS_DOWN};
 pub use challenge::{
     CHALLENGE_ASK_MAGIC, CHALLENGE_NEWS_MAGIC, ChallengeAsk, ChallengeList, ChallengeListError,
     ChallengeNews, MAX_SHARED, MAX_SHARED_EACH, SharedChallenge,
