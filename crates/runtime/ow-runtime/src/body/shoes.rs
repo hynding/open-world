@@ -80,9 +80,10 @@ pub(super) fn push_shoe(mesh: &mut MeshData, footwear: Footwear) {
             upper(
                 mesh,
                 &[
-                    (0.12, 0.01, 0.05, 0.056),
-                    (0.05, 0.006, 0.047, 0.054),
-                    (0.008, 0.0, 0.048, 0.062),
+                    // No higher and no wider than stays in a trouser leg at every step.
+                    (0.08, 0.006, 0.041, 0.047),
+                    (0.04, 0.004, 0.042, 0.051),
+                    (0.008, 0.0, 0.046, 0.06),
                     (-0.012, -0.03, 0.05, 0.096),
                     (-0.028, -0.05, 0.052, 0.13),
                     (0.03 - ANKLE_M, -0.055, 0.053, 0.143),

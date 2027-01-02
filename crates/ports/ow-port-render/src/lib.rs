@@ -22,8 +22,8 @@ pub use scene::{
     Plume, Projection, SeaDesc, Shimmer,
 };
 pub use surface::{
-    BlockFormat, Bluffs, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData, Relief,
-    Ripple, Shallows, Slabs, Swell, TextureData, TextureFormat, validate_look,
+    BlockFormat, Bluffs, Finish, Foam, Grain, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MeshData,
+    Relief, Ripple, Shallows, Slabs, Swell, TextureData, TextureFormat, validate_look,
 };
 
 use ow_math::{DVec3, Transform};

@@ -266,6 +266,8 @@ const BOTTOM_COLORS: [Named; 9] = [
     ("olive", [0.09, 0.1, 0.06]),
     ("wine", [0.16, 0.025, 0.04]),
 ];
+/// How many of them, from the first, are of denim.
+const DENIMS: u8 = 3;
 const SHOE_COLORS: [Named; 6] = [
     ("white", [0.68, 0.67, 0.64]),
     ("black", [0.03, 0.03, 0.032]),
@@ -469,6 +471,11 @@ const WHITE: u8 = 8;
 const DARK_HAIRED_FROM: u8 = 4;
 
 impl Guise {
+    /// Whether what is on the legs is of denim.
+    pub fn is_in_denim(&self) -> bool {
+        self.bottom() != Bottom::Dress && self.kind(Feature::BottomColor) < DENIMS
+    }
+
     /// The guise that goes with a number: always the same, and spread as people are.
     pub fn invented(number: u64) -> Self {
         let mut picks = Picks::of(number);
