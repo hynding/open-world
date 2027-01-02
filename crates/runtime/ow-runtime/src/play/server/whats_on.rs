@@ -106,6 +106,7 @@ impl PlayServer {
         let festival_hours = (festival.from_hour, festival.until_hour);
         let show_ends = |hour: f64, minutes: f64| (hour, hour + minutes.max(0.0) / 60.0);
         let shown = show_ends(festival.fireworks_hour, festival.fireworks_minutes);
+        let (race_rules, has_courses) = (self.street_race.rules, self.street_race.has_courses());
         let has_halls = !self.config.halls.is_empty();
         let all = [
             of_the_year(now_h, festival_hours, |day| {
@@ -129,6 +130,12 @@ impl PlayServer {
             coming("Race along the beach", now_h, |hours| {
                 running.race_morning(hours, ALL_OUT).is_some()
             }),
+            of_the_year(
+                now_h,
+                (race_rules.from_hour, race_rules.opens_hour),
+                |day| (has_courses && race_rules.is_day(day)).then_some("Race through the streets"),
+            )
+            .filter(|it| (it.from_h).is_none_or(|from_h| from_h < now_h + A_WEEK_H)),
             coming("Beach clean-up", now_h, |hours| {
                 beach.clean_up_on(hours, ALL_OUT).is_some()
             }),
@@ -163,6 +170,7 @@ pub(crate) fn everything_on() -> Vec<String> {
         "Street market",
         "Yard sales",
         "Race along the beach",
+        "Race through the streets",
         "Beach clean-up",
         "Awards evening",
         "Crowds at the bars",

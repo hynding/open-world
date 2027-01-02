@@ -144,6 +144,40 @@ fn rescues_are_told() {
 }
 
 #[test]
+fn ladders_games_on_fields_and_buses_to_a_place_are_told() {
+    for (text, said) in [
+        (
+            "Someone is locked out on a roof, 120 m to the north-west.",
+            "Alguien se ha quedado encerrado en una azotea, a 120 m al noroeste.",
+        ),
+        (
+            "A fire engine with a ladder is on its way from Fire Station 1.",
+            "Un camión de bomberos con escalera está en camino desde Parque de bomberos 1.",
+        ),
+        (
+            "You 7, them 14. Q throws to whoever you look at, or run",
+            "Tú 7, ellos 14. Q lanza a quien mires, o corre",
+        ),
+        (
+            "In a row: 6. Fetch the ball",
+            "Seguidas: 6. Ve por la pelota",
+        ),
+        (
+            "City Hall: 2.3 km, about 28 min on foot\nOr bus 2 to Westwood from Main & 2nd, \
+             120 m north. Get off at Main & 30th: about 14 min",
+            "City Hall: 2.3 km, unos 28 min a pie\nO toma el autobús 2 a Westwood desde Main & \
+             2nd, a 120 m hacia el norte. Baja en Main & 30th: unos 14 min",
+        ),
+        (
+            "Or tram to Sepulveda from here. Get off near City Hall: about 9 min",
+            "O toma el tranvía a Sepulveda desde aquí. Baja cerca de City Hall: unos 9 min",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}
+
+#[test]
 fn work_in_shops_is_told() {
     for (text, said) in [
         (

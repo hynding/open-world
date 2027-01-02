@@ -28,6 +28,8 @@ const EARTH_RADIUS_M: f64 = 6_378_137.0;
 const MARGIN_PX: f32 = 14.0;
 /// The height of ordinary interface text, in logical pixels.
 const TEXT_PX: f32 = 18.0;
+/// The room between the way to a place and the bus that goes there, in pixels.
+const GUIDE_GAP_PX: f32 = 8.0;
 
 /// The colours of the small map, as red, green, blue and alpha.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2051,8 +2053,13 @@ impl Hud {
         };
         // A long list on a low screen is where the news would be.
         let covered = self.crowded && status.panel.len() > LINES_FIT;
-        if !finding.is_empty() && !covered {
-            widgets.push(Self::told(finding));
+        if !covered {
+            // The way on foot, and under it the bus that is quicker.
+            for (row, line) in finding.lines().enumerate() {
+                let mut line = Self::told(line.to_owned());
+                line.offset_px[1] += row as f32 * (TEXT_PX + GUIDE_GAP_PX);
+                widgets.push(line);
+            }
         }
 
         // How the police stand to the player, over that.

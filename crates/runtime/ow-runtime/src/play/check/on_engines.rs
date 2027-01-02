@@ -163,6 +163,13 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn people_are_calmed_and_held_back_and_an_arrow_goes_through_a_fence() {
+            let report = check_calming(|| $engine).unwrap();
+            assert!(report.stung >= 1, "{report:?}");
+            assert!(report.went_through.is_some(), "{report:?}");
+        }
+
+        #[test]
         fn a_player_sleeps_in_a_tent() {
             check_camp($engine).unwrap();
         }
@@ -780,6 +787,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn a_fire_crew_fetches_people_from_a_roof_and_a_window_by_ladder() {
+            let report = check_ladder_rescue(|| $engine).unwrap();
+            assert!(report.player_s.is_some(), "{report:?}");
+        }
+
+        #[test]
         fn a_car_brings_a_street_light_down() {
             let report = check_lamp(|| $engine).unwrap();
             assert!(report.went_on_at_m_s > 1.0, "{report:?}");
@@ -1392,6 +1405,12 @@ macro_rules! play_checks {
         #[test]
         fn bars_fill_goods_arrive_and_people_quarrel() {
             check_street_life(|| $engine).unwrap();
+        }
+
+        #[test]
+        fn a_street_is_closed_for_a_race_and_a_player_runs_it() {
+            let report = check_street_race(|| $engine).unwrap();
+            assert!(report.runners >= 10 && report.barriers >= 1, "{report:?}");
         }
 
         #[test]

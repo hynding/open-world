@@ -574,6 +574,7 @@ impl Town {
             treat: None,
             fighter: Fighter::default(),
             foe: None,
+            is_cuffed: false,
             hired: None,
             trail: super::Trail::default(),
             entity,

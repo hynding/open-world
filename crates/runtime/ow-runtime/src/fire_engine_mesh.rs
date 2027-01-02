@@ -166,3 +166,46 @@ pub(crate) fn push_fire_engine(mesh: &mut MeshData, size: Vec3, floor: f32, colo
         }
     }
 }
+
+/// Adds a section of a ladder on a fire engine, which goes off along -Z: two rails of lattice
+/// with rungs between them.
+pub(crate) fn push_raised_ladder(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
+    /// How thick a rail and a rung are, and how far apart the rungs are, in metres.
+    const RAIL_M: f32 = 0.06;
+    const RUNG_M: f32 = 0.035;
+    const EVERY_M: f32 = 0.33;
+    let (half_m, middle) = (size.x * 0.5, -size.z * 0.5);
+    for side in [-1.0_f32, 1.0] {
+        let x = side * (half_m - RAIL_M * 0.5);
+        for y in [RAIL_M * 0.5, size.y - RAIL_M * 0.5] {
+            push_box(
+                mesh,
+                Vec3::new(x, floor + y, middle),
+                Vec3::new(RAIL_M, RAIL_M, size.z),
+                color,
+            );
+        }
+    }
+    let rungs = (size.z / EVERY_M).floor().max(1.0);
+    for rung in 0..rungs as u16 {
+        let z = -(f32::from(rung) + 0.5) * size.z / rungs;
+        push_box(
+            mesh,
+            Vec3::new(0.0, floor + RAIL_M * 0.5, z),
+            Vec3::new(size.x - RAIL_M * 2.0, RUNG_M, RUNG_M),
+            shade(color, 0.7),
+        );
+        // Every third one has a post from rail to rail on each side.
+        if rung % 3 != 1 {
+            continue;
+        }
+        for side in [-1.0_f32, 1.0] {
+            push_box(
+                mesh,
+                Vec3::new(side * (half_m - RAIL_M * 0.5), floor + size.y * 0.5, z),
+                Vec3::new(RUNG_M, size.y - RAIL_M * 2.0, RUNG_M),
+                shade(color, 0.8),
+            );
+        }
+    }
+}

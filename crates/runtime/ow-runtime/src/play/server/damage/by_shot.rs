@@ -15,7 +15,7 @@ use ow_destruction::{
 use ow_geo::{LocalFrame, TileId};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
-use ow_port_physics::Shape;
+use ow_port_physics::{BodyId, Shape};
 use ow_port_telemetry::Severity;
 use ow_session::PrimitiveShape;
 use ow_sound::NoiseKind;
@@ -99,6 +99,17 @@ fn passes(from: DVec3, to: DVec3, at: DVec3, reach_m: f64) -> Option<f64> {
 }
 
 impl Damage {
+    /// What a length of fence or hedge is made of whose body this is, if it is one that
+    /// something fast can go through.
+    pub(in crate::play::server) fn thin_panel(&self, body: BodyId) -> Option<Material> {
+        let mut trunks = self.trunks.values();
+        let Top::Panel(side) = trunks.find(|trunk| trunk.body == Some(body))?.top else {
+            return None;
+        };
+        let material = side.material();
+        matches!(material, Material::Wood | Material::Plant).then_some(material)
+    }
+
     /// Where the lamp of a street light is, in Earth-centred metres, if what
     /// stands there has one that is whole.
     fn whole_lamp(&self, key: &StandingKey) -> Option<DVec3> {

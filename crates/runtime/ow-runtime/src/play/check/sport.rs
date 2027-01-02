@@ -1,5 +1,5 @@
-//! A player plays tennis, shoots hoops and plays soccer and baseball on courts
-//! and fields of the map.
+//! A player plays tennis, shoots hoops, plays soccer, football and baseball and throws a ball
+//! to others on courts and fields of the map.
 
 use super::{Coast, Session, expect};
 use crate::play::SportWatch;
@@ -16,6 +16,8 @@ const TENNIS_M: (f64, f64) = (27.0, 13.0);
 const HALF_COURT_M: (f64, f64) = (14.0, 15.0);
 const FIELD_M: (f64, f64) = (48.0, 32.0);
 const DIAMOND_M: (f64, f64) = (60.0, 60.0);
+const FOOTBALL_M: (f64, f64) = (60.0, 30.0);
+const SMALL_DIAMOND_M: (f64, f64) = (13.0, 13.0);
 const SAND_M: (f64, f64) = (23.0, 15.0);
 /// How near the goal the player of soccer kicks, in metres.
 const KICKS_WITHIN_M: f64 = 15.0;
@@ -49,6 +51,12 @@ pub struct SportReport {
     pub hits: (u32, u32),
     /// How many were out there.
     pub outs: u32,
+    /// How many passes were caught on the football field, and how many were the player's.
+    pub passes: (u32, u32),
+    /// How many tries there were at it, and how many touchdowns.
+    pub tries: (u32, u32),
+    /// How many times a ball was caught in a ring of friends, and how many were the player's.
+    pub caught: (u32, u32),
     /// How many frames the sessions took.
     pub frames: u32,
 }
@@ -71,6 +79,8 @@ fn beside(
             "basketball.in_use_share",
             "soccer.in_use_share",
             "baseball.in_use_share",
+            "football.in_use_share",
+            "catch.in_use_share",
         ] {
             let _ = config.rules.set(name, 1.0);
         }
@@ -110,7 +120,7 @@ fn play(session: &mut Session, name: &str) -> Result<(), String> {
         let shoots = match name {
             "basketball" => seen.may_play,
             "soccer" => seen.may_play && aim_m < KICKS_WITHIN_M,
-            "baseball" => seen.may_play,
+            "baseball" | "football" | "catch" => seen.may_play,
             _ => false,
         };
         let goes = !shoots && away_m > STANDS_WITHIN_M;
@@ -159,7 +169,9 @@ fn joins(session: &mut Session, name: &str) -> Result<SportWatch, String> {
     session.run("joining", 0.3)?;
     let joined = watch(session);
     let prompt = session.status().prompt;
-    let is_told = prompt.starts_with("You ") || prompt.starts_with("Runs ");
+    let is_told = ["You ", "Runs ", "In a row"]
+        .iter()
+        .any(|told| prompt.starts_with(told));
     expect(joined.joined == 1 && is_told, || {
         format!("the player is not in the game: {joined:?}, told {prompt:?}")
     })?;
@@ -169,6 +181,7 @@ fn joins(session: &mut Session, name: &str) -> Result<SportWatch, String> {
     session.run("leaving", 0.3)?;
     let left = watch(session);
     let is_used = left.in_use != (0, 0) || left.soccer_in_use + left.baseball_in_use > 0;
+    let is_used = is_used || left.football_in_use + left.catch_in_use > 0;
     expect(left.joined == 0 && is_used, || {
         format!("the player is still in the game: {left:?}")
     })?;
@@ -191,6 +204,12 @@ pub fn check_sport(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SportRe
     let mut session = beside(physics(), (PavedKind::Baseball, DIAMOND_M), &[])?;
     let diamond = joins(&mut session, "baseball")?;
     frames += session.frames;
+    let mut session = beside(physics(), (PavedKind::Football, FOOTBALL_M), &[])?;
+    let gridiron = joins(&mut session, "football")?;
+    frames += session.frames;
+    let mut session = beside(physics(), (PavedKind::Baseball, SMALL_DIAMOND_M), &[])?;
+    let ring = joins(&mut session, "catch")?;
+    frames += session.frames;
     let report = SportReport {
         struck: seen.struck,
         points: seen.points,
@@ -200,6 +219,9 @@ pub fn check_sport(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SportRe
         goals: field.goals,
         hits: diamond.hits,
         outs: diamond.outs,
+        passes: gridiron.passes,
+        tries: (gridiron.tries, gridiron.touchdowns),
+        caught: ring.caught,
         frames,
     };
     expect(report.struck.1 >= 4 && report.points >= 2, || {
@@ -213,6 +235,13 @@ pub fn check_sport(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<SportRe
     })?;
     expect(report.hits.1 >= 1 && report.outs >= 2, || {
         format!("there was no baseball to speak of: {report:?}")
+    })?;
+    expect(
+        report.tries.0 >= 4 && report.passes.0 >= 2 && report.passes.1 >= 1,
+        || format!("there was no football to speak of: {report:?}"),
+    )?;
+    expect(report.caught.0 >= 20 && report.caught.1 >= 4, || {
+        format!("nobody threw a ball to the player: {report:?}")
     })?;
     // The map's volleyball courts are in use too, and have one net each.
     let sand = (PavedKind::Volleyball, SAND_M);
@@ -242,6 +271,7 @@ mod tests {
     #[test]
     fn a_player_plays_tennis_hoops_soccer_and_baseball() {
         let report = check_sport(|| Box::new(NullPhysics::new())).unwrap();
+        println!("{report:?}");
         assert!(report.struck.0 > report.struck.1, "{report:?}");
     }
 }

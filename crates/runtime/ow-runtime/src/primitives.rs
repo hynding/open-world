@@ -16,7 +16,7 @@ use crate::chess_mesh::push_chess_table;
 use crate::cleaners_mesh::{push_platform, push_ropes};
 use crate::dents::knock_in;
 use crate::film_set_mesh::push_film_set;
-use crate::fire_engine_mesh::push_fire_engine;
+use crate::fire_engine_mesh::{push_fire_engine, push_raised_ladder};
 use crate::garbage_truck_mesh::{Arm, push_garbage_truck};
 use crate::garland_mesh::{push_festival_gate, push_garland};
 use crate::heavy_helicopter_mesh::{heavy_rotor_mesh, push_heavy_helicopter};
@@ -1433,6 +1433,7 @@ pub(crate) fn figure_mesh_of(
         StandIn::Barrier => push_barrier(&mut mesh, size, floor, color),
         StandIn::Tape => push_tape(&mut mesh, size, floor, color),
         StandIn::WorksSign => push_works_sign(&mut mesh, size, floor, color),
+        StandIn::RaisedLadder => push_raised_ladder(&mut mesh, size, floor, color),
         StandIn::Heap => push_heap(&mut mesh, size, floor, color),
         StandIn::Hole => push_hole(&mut mesh, size, floor, color),
         StandIn::LowerSoil => push_hole_floor(&mut mesh, size, (floor, false), color),
@@ -1843,6 +1844,7 @@ mod figure_tests {
             (StandIn::Cone, Vec3::new(0.38, 0.74, 0.38), 0.37, 1.0),
             (StandIn::Barrier, Vec3::new(1.9, 1.15, 0.6), 0.575, 1.0),
             (StandIn::WorksSign, Vec3::new(1.1, 1.75, 0.7), 0.875, 1.0),
+            (StandIn::RaisedLadder, Vec3::new(0.86, 0.3, 6.6), 0.0, 1.0),
             (StandIn::Heap, Vec3::new(12.0, 1.6, 6.0), 0.0, 1.0),
             (StandIn::Heap, Vec3::new(1.2, 0.4, 1.2), 0.0, 1.0),
             (StandIn::Hole, Vec3::new(0.8, 0.07, 0.8), 0.0, 1.0),

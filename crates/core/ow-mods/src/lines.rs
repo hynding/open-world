@@ -133,6 +133,10 @@ pub const LINES: &[LineGroup] = &[
             line("strikes paint", "what flies leaves paint"),
             line("strikes hold SECONDS", "what flies holds whoever it hits"),
             line(
+                "strikes sting SECONDS",
+                "what flies stops whoever it hits for a while",
+            ),
+            line(
                 "fires ITEM SPEED SECONDS",
                 "it fires another item, at metres per second, once in so many seconds",
             ),

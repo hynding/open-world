@@ -147,13 +147,13 @@ fn aside_of(from: (f64, f64), to: (f64, f64)) -> f64 {
 }
 
 /// A time as minutes and seconds.
-fn clock_text(seconds: f64) -> String {
+pub(in crate::play::server) fn clock_text(seconds: f64) -> String {
     let whole = seconds.max(0.0).floor() as u64;
     format!("{}:{:02}", whole / 60, whole % 60)
 }
 
 /// A place in a race, as it is said.
-fn place_text(place: u32) -> String {
+pub(in crate::play::server) fn place_text(place: u32) -> String {
     let ending = match (place % 10, place % 100) {
         (_, 11..=13) => "th",
         (1, _) => "st",
@@ -431,7 +431,7 @@ fn arch_at(stretch: &Stretch, along_m: f64, ground: &GroundTiles) -> Option<(Geo
 
 impl PlayServer {
     /// Whether a player is on their own feet.
-    fn is_on_own_feet(player: &Player) -> bool {
+    pub(in crate::play::server) fn is_on_own_feet(player: &Player) -> bool {
         player.driving.is_none()
             && player.riding.is_none()
             && player.air.is_none()

@@ -15,7 +15,20 @@ rule_struct! {
         /// How often somebody near a player who is by the sea is carried out, in times an
         /// hour.
         adrift_calls_an_hour: 1.0,
-        /// How far from a player either is at most, in metres.
+        /// How often somebody near a player who is in town is shut out on a roof, in times an
+        /// hour.
+        roof_calls_an_hour: 0.9,
+        /// How often somebody there cannot get out of a room high up, in times an hour.
+        window_calls_an_hour: 0.7,
+        /// How far from a player either of them is at most, in metres.
+        high_within_m: 150.0,
+        /// How far from the fire engine its ladder goes, in metres.
+        ladder_m: 32.0,
+        /// How long it takes to raise it, in seconds.
+        ladder_raised_s: 14.0,
+        /// How fast somebody climbs it up and down, in metres per second.
+        climbs_ladder_m_s: 1.2,
+        /// How far from a player somebody on a cliff or at sea is at most, in metres.
         within_m: 260.0,
         /// How far from dry sand somebody who is carried out is at least, in metres.
         out_from_m: 110.0,

@@ -557,6 +557,23 @@ impl Traffic {
         self.lane_from_afar((to.to_ecef(), beside_m)).is_some()
     }
 
+    /// Where a fire engine or an ambulance would stand that came to within `beside_m` metres of
+    /// a place: its middle, on the road.
+    pub(in crate::play::server) fn stops_near(
+        &self,
+        to: Geodetic,
+        beside_m: f64,
+    ) -> Option<Geodetic> {
+        if !self.is_beside_lane(to, beside_m) {
+            return None;
+        }
+        let (key, gone_m, _) = self.lane_from_afar((to.to_ecef(), beside_m))?;
+        let lane = self.lanes.get(&key.0)?.get(key.1)?;
+        let middle_m = (gone_m - f64::from(FIRE_ENGINE_SIZE_M.z) * 0.5).max(0.0);
+        let along_m = along_m_of(lane, middle_m);
+        Some(lane.place(along_m, lane.height_m(along_m))?.0)
+    }
+
     /// Whether a place lies in a lane or within `beside_m` metres of the middle of one, also
     /// where the lane ends at a junction.
     pub(in crate::play::server) fn is_beside_lane(&self, place: Geodetic, beside_m: f64) -> bool {
