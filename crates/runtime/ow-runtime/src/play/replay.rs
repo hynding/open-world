@@ -280,6 +280,7 @@ impl Recording {
             landmarks: Vec::new(),
             courts: Vec::new(),
             missions: Vec::new(),
+            practice: None,
             cab_stops: Vec::new(),
             hospitals: Vec::new(),
             police_stations: Vec::new(),

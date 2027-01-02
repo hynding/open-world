@@ -104,24 +104,28 @@ impl PlayServer {
     /// Someone who is in the world, as they are kept.
     fn kept_player(&self, peer: PeerId, player: &Player, token: u64, seconds: f64) -> KeptPlayer {
         let place = self.kept_place(player);
+        // Whoever practises has put all that is theirs aside.
+        let aside = player.practice.as_deref();
+        let own = player.own_inventory();
         KeptPlayer {
             token,
             latitude_rad: place.latitude_rad,
             longitude_rad: place.longitude_rad,
             height_m: player.world_known.then_some(place.height_m),
-            facing_rad: player.character.facing_rad,
-            health: self.health_share(player.character.health),
+            facing_rad: aside.map_or(player.character.facing_rad, |it| it.facing_rad),
+            health: self.health_share(aside.map_or(player.character.health, |it| it.health)),
             bearing: bearing_of(
-                &player.fighter.injuries,
-                player.attention.heat(),
+                aside.map_or(&player.fighter.injuries, |it| &it.injuries),
+                aside.map_or(&player.attention, |it| &it.attention).heat(),
                 (player.somebody, player.is_over),
             ),
             stunts: player.stunts.bests.0,
-            money_cents: player.inventory.money_cents,
+            money_cents: own.money_cents,
             belongings: Self::own_belongings(player),
-            in_use: player.inventory.in_use().map(str::to_owned).collect(),
+            stolen: own.all_stolen(),
+            in_use: own.in_use().map(str::to_owned).collect(),
             errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
-            regard: kept_regard(&player.regard),
+            regard: kept_regard(aside.map_or(&player.regard, |it| &it.regard)),
             homes: player.homes.clone(),
             company: self.company_of(peer, seconds),
             missions: self.kept_missions(player, false),
@@ -143,6 +147,7 @@ impl PlayServer {
             stunts: parked.stunts.0,
             money_cents: parked.inventory.money_cents,
             belongings: parked.inventory.everything(),
+            stolen: parked.inventory.all_stolen(),
             in_use: parked.inventory.in_use().map(str::to_owned).collect(),
             errand: parked.errand.as_ref().map(|errand| errand.kept(seconds)),
             regard: kept_regard(&parked.regard),
@@ -164,6 +169,9 @@ impl PlayServer {
             &self.town.catalogue,
         );
         inventory.capacity_kg = self.starting_inventory().capacity_kg;
+        for (item, count) in &kept.stolen {
+            inventory.mark_stolen(item, *count);
+        }
         inventory.take_up(kept.in_use.iter().map(String::as_str), &self.town.catalogue);
         // Nobody is kept down for good, but whose life has ended.
         let full = self.character_rules.health;
@@ -287,6 +295,7 @@ impl PlayServer {
             health: of.health,
             money_cents: of.money_cents,
             belongings: of.belongings,
+            stolen: of.stolen,
             in_use: of.in_use,
             errand: of.errand,
             regard: of.regard,
@@ -306,6 +315,7 @@ impl PlayServer {
             pets: self.kept_pets(),
             marks: self.mending.marks(),
             garden: self.garden_as_kept(),
+            bridges: self.bridges.kept(),
             life: self.life_number,
             ended_lives: Vec::new(),
             taken: self.takings.kept(self.days(seconds).floor() as i64),
@@ -335,12 +345,12 @@ impl PlayServer {
             .map(|unit| self.saved_car(unit));
         let mut others: Vec<(f64, SavedCar)> = here
             .filter(|unit| self.would_be_missed(unit.used_s, unit.place.to_ecef()))
-            .filter(|unit| !self.yards.owns(unit.net_id))
+            .filter(|unit| !self.yards.owns(unit.net_id) && !self.stage.is_for_now(unit.net_id))
             .map(|unit| (unit.used_s.unwrap_or_default(), self.saved_car(unit)))
             .collect();
         others.sort_by(|a, b| b.0.total_cmp(&a.0));
         let others = others.into_iter().map(|(_, car)| car);
-        let written_down = self.cars_due.iter().rev().copied();
+        let written_down = self.cars_due.iter().rev().cloned();
         (
             first,
             others.chain(written_down).take(MAX_OTHER_CARS).collect(),
@@ -359,6 +369,7 @@ impl PlayServer {
                 self.would_be_missed(unit.used_s, at)
                     && !self.is_anothers(&unit.craft, at)
                     && !self.yards.owns(unit.net_id)
+                    && !self.stage.is_for_now(unit.net_id)
             })
             .filter_map(|unit| Some((unit.used_s.unwrap_or_default(), self.kept_craft(unit)?)))
             .collect();

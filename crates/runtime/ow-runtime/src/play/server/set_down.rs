@@ -12,6 +12,9 @@ use ow_geo::Geodetic;
 impl PlayServer {
     /// Where a player stands, or would if they got off now what carries them.
     pub(super) fn kept_place(&self, player: &Player) -> Geodetic {
+        if let Some(practice) = &player.practice {
+            return practice.place;
+        }
         if player.fetched.is_some() {
             return player.stood_at();
         }

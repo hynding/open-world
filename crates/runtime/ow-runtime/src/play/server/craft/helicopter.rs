@@ -9,7 +9,7 @@ use super::{
 use crate::play::lead::helicopter_controls;
 use crate::play::server::Around;
 use crate::play::server::parts::Wear;
-use crate::play::server::weather::wind_of;
+use crate::play::server::weather::{whirl_of, wind_of};
 use ow_character::Surroundings;
 use ow_flight::{
     Helicopter, HelicopterControls, HelicopterMake, HelicopterReport, HelicopterRules,
@@ -114,6 +114,9 @@ pub(super) fn step(
         toll.power_w = (report.power_share.min(1.0) * rules.power_w).max(rules.profile_power_w);
     }
     *on_ground = report.on_ground;
+    if !*on_ground {
+        machine.whirled(dt, whirl_of(tick.weather));
+    }
     let flown = Flown {
         make,
         from,

@@ -295,6 +295,7 @@ impl PlayServer {
             return;
         }
         let mut fires: Vec<DVec3> = self.gas.flames().map(|at| at.to_ecef()).collect();
+        fires.extend(self.cars_alight().iter().map(|(_, at)| at.to_ecef()));
         for tile in self.ground.built_tiles() {
             let Some((_, kept)) = self.damage.book.tiles().find(|(id, _)| *id == tile.id) else {
                 continue;

@@ -37,6 +37,8 @@
 //! An [`experiment`] has no player who follows steps: a town is lived through many times over,
 //! and what is counted there comes out as tables.
 //!
+//! A place to practise in is a scenario in which nothing counts: see [`Practice`].
+//!
 //! The [`Runner`] is fed what the player did each tick as an
 //! [`Observation`] and reports steps as they complete. It knows nothing
 //! about how the world is simulated.
@@ -50,6 +52,7 @@ mod parse;
 mod plot;
 mod plot_goals;
 mod plot_text;
+mod practice;
 mod runner;
 mod sharing;
 mod timing;
@@ -64,6 +67,7 @@ pub use plot::{
     Answer, Effect, Ending, Failure, Happening, Leaves, MAX_TALK_CHARS, MAX_TALK_LINES, Member,
     Need, Next, Object, Plot, Pose, Reached, Sight, Talk, Task, Team, Thing, Way, When,
 };
+pub use practice::Practice;
 pub use runner::{
     Activity, Checkpoint, Known, KnownMember, Observation, Runner, ScenarioEvent, distance_m,
 };
@@ -97,6 +101,10 @@ pub enum Goal {
     Speed(f64),
     /// Do a stunt of a kind that is at least so large: in metres, or in turns for flips.
     Stunt(StuntKind, f64),
+    /// Cover a distance in, on or aboard a vehicle of this kind, in metres.
+    Ride(PropKind, f64),
+    /// Use this item, which the step names, while it is in the hand.
+    Try,
     /// Get out of a vehicle.
     Exit,
     /// Come within a distance, in metres, of a place given in degrees.
@@ -130,6 +138,20 @@ pub enum Goal {
         /// How near counts, in metres.
         within_m: f64,
     },
+    /// Bring a member of the cast to a place given in degrees, safely: whoever is after them
+    /// and hard knocks on the way cost them heart.
+    Escort {
+        /// Which member.
+        member: usize,
+        /// Latitude in degrees.
+        latitude_deg: f64,
+        /// Longitude in degrees.
+        longitude_deg: f64,
+        /// How near counts, in metres.
+        within_m: f64,
+    },
+    /// Have a member of the cast lose all their heart.
+    Disheartened(usize),
     /// Be near a member of the cast for a time on end.
     Near {
         /// Which member.
@@ -393,4 +415,6 @@ pub struct Scenario {
     pub props: Vec<Prop>,
     /// Its cast, its things and its endings, if it is a mission.
     pub plot: Plot,
+    /// What makes it a place to practise in, if it is one.
+    pub practice: Option<Practice>,
 }

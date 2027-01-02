@@ -152,6 +152,37 @@ impl BeachDay {
     }
 }
 
+/// What sends swimmers and surfers out of the water: wind, in metres per second.
+const TOO_ROUGH_M_S: f64 = 11.0;
+/// Surfers come and go between these hours of the day by the sun.
+const SURFERS_COME: (f64, f64) = (6.0, 8.0);
+const SURFERS_LEAVE: (f64, f64) = (17.0, 18.8);
+
+impl BeachDay {
+    /// The share of those who ever swim who are in the sea, 0 to 1.
+    pub(crate) fn in_the_water(&self) -> f64 {
+        if self.wind_m_s > TOO_ROUGH_M_S {
+            return 0.0;
+        }
+        self.share() / FULLEST
+    }
+
+    /// The same of those who surf: they come early and in the cold, and mind a shower less
+    /// than lightning.
+    pub(crate) fn on_the_waves(&self) -> f64 {
+        let ramp =
+            |value: f64, (from, to): (f64, f64)| ((value - from) / (to - from)).clamp(0.0, 1.0);
+        if self.wind_m_s > TOO_ROUGH_M_S || self.rain_mm_h > SURFERS_MM_H {
+            return 0.0;
+        }
+        let there = ramp(self.hour, SURFERS_COME).min(1.0 - ramp(self.hour, SURFERS_LEAVE));
+        there * (1.0 - ramp(self.flood_m.abs(), DRIVEN_OFF_M))
+    }
+}
+
+/// Rain that sends surfers home, in millimetres an hour.
+const SURFERS_MM_H: f64 = 4.0;
+
 /// Whether the sea does what no tide does, so that people leave under one's eyes. `flood_m` is
 /// how far it stands over its tides, in metres.
 pub(crate) fn is_sea_unsafe(flood_m: f64) -> bool {

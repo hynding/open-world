@@ -88,6 +88,7 @@ fn start(
                     parts,
                     dirt: 0.0,
                 },
+                boot: Vec::new(),
             }),
             ..SaveGame::default()
         }

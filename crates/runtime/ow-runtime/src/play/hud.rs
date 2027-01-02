@@ -1167,6 +1167,51 @@ impl Hud {
         }
     }
 
+    /// Has the lines at the right of a window `wide_px` logical pixels wide, such as what the
+    /// radio plays, go under the buttons at the top of a touch screen they would lie behind, and
+    /// end before those at the side. The buttons are as they are for the right hand.
+    pub fn clear_top_buttons(widgets: &mut [PlacedWidget], buttons: &[[f32; 4]], wide_px: f32) {
+        let map_px = map_corner_px(widgets).map_or(MARGIN_PX, |[right_px, _]| right_px);
+        let met = |top_px: f32, bottom_px: f32, left_px: f32| {
+            buttons.iter().filter(move |[_, top, right, bottom]| {
+                *top < bottom_px && *bottom > top_px && *right > left_px
+            })
+        };
+        let mut lines: Vec<&mut PlacedWidget> = (widgets.iter_mut())
+            .filter(|placed| {
+                placed.anchor == Anchor::TopRight && matches!(placed.widget, Widget::Text { .. })
+            })
+            .collect();
+        lines.sort_by(|a, b| a.offset_px[1].total_cmp(&b.offset_px[1]));
+        let mut free_from_px = 0.0_f32;
+        for placed in lines {
+            let Widget::Text { text, size_px, .. } = &mut placed.widget else {
+                continue;
+            };
+            let line_px = *size_px * LINE_SHARE;
+            let long_px = text_width_px(text, *size_px);
+            let [x, y] = &mut placed.offset_px;
+            *y = y.max(free_from_px);
+            let left_px = wide_px + *x - long_px;
+            // Under the row it meets. Lower down the buttons are beside it, not above.
+            let row_ends_px = met(*y, *y + line_px, left_px)
+                .map(|[_, _, _, bottom]| *bottom)
+                .reduce(f32::min);
+            if let Some(ends_px) = row_ends_px {
+                *y = ends_px + BESIDE_MAP_PX * 0.5;
+                let side_px = met(*y, *y + line_px, left_px)
+                    .map(|[left, ..]| left - BESIDE_MAP_PX)
+                    .fold(wide_px - MARGIN_PX, f32::min);
+                let room_px = side_px - map_px - BESIDE_MAP_PX;
+                if long_px > room_px && room_px >= LEAST_ROOM_PX {
+                    *text = broken_to(text, room_px, *size_px).join("\n");
+                }
+                *x = side_px - wide_px;
+                free_from_px = *y + line_px * text.lines().count().max(1) as f32;
+            }
+        }
+    }
+
     /// Leaves out what would show through the board of letters on a touch screen: what is at
     /// the bottom and in its middle.
     pub fn leave_to_board(widgets: &mut Vec<PlacedWidget>) {
@@ -3101,6 +3146,57 @@ mod tests {
             (widgets[1].offset_px[1] - y).abs() > 16.0 || 640.0 + x + told_px < radio_from_px,
             "{x}"
         );
+    }
+
+    #[test]
+    fn what_the_radio_plays_goes_under_the_buttons_of_a_touch_screen() {
+        // A row at the top, and the topmost for the thumb beside what goes under it.
+        let mut buttons: Vec<[f32; 4]> = (0..6)
+            .map(|at| 480.0 + 60.0 * at as f32)
+            .map(|left| [left, 80.0, left + 48.0, 128.0])
+            .collect();
+        buttons.push([746.0, 138.0, 810.0, 200.0]);
+        let line = |y: f32, text: &str| PlacedWidget {
+            anchor: Anchor::TopRight,
+            offset_px: [-MARGIN_PX, y],
+            widget: Widget::Text {
+                text: text.to_owned(),
+                size_px: TEXT_PX,
+                color: WHITE,
+            },
+        };
+        let dial = "Radio: Dos Mareas, cumbia   (Radio turns the dial)";
+        let mut widgets = [
+            line(42.0, "13:00  clear"),
+            line(98.0, dial),
+            line(122.0, "[horn]"),
+        ];
+        Hud::clear_top_buttons(&mut widgets, &buttons, 844.0);
+        assert_eq!(widgets[0].offset_px, [-MARGIN_PX, 42.0]);
+        let spans: Vec<[f32; 4]> = (widgets.iter())
+            .filter_map(|placed| match &placed.widget {
+                Widget::Text { text, size_px, .. } => {
+                    let right = 844.0 + placed.offset_px[0];
+                    let high = size_px * LINE_SHARE * text.lines().count() as f32;
+                    let [_, y] = placed.offset_px;
+                    Some([right - block_width_px(text, *size_px), y, right, y + high])
+                }
+                _ => None,
+            })
+            .collect();
+        let meets =
+            |a: &[f32; 4], b: &[f32; 4]| a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+        for (at, span) in spans.iter().enumerate() {
+            assert!(span[0] >= 0.0, "{span:?}");
+            assert!(
+                !buttons.iter().any(|button| meets(button, span)),
+                "{span:?}"
+            );
+            assert!(
+                !spans[at + 1..].iter().any(|other| meets(other, span)),
+                "{span:?}"
+            );
+        }
     }
 
     #[test]

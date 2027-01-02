@@ -30,6 +30,10 @@ enum Target {
 enum About {
     Talk,
     Bring,
+    /// Bring them somewhere safely.
+    Guard,
+    /// It is too much for them.
+    TooMuch,
     Near,
     Away,
     Push,
@@ -46,6 +50,8 @@ enum About {
 enum Asks {
     Goal(Target, About),
     Does(Target),
+    /// Whom this other one goes after.
+    Menace(Target, usize),
 }
 
 /// What an item is chosen for.
@@ -503,6 +509,11 @@ impl Desk {
                 longitude_deg,
                 ..
             }
+            | Goal::Escort {
+                latitude_deg,
+                longitude_deg,
+                ..
+            }
             | Goal::Direct {
                 latitude_deg,
                 longitude_deg,
@@ -771,6 +782,11 @@ impl Desk {
                     longitude_deg,
                     ..
                 }
+                | Goal::Escort {
+                    latitude_deg,
+                    longitude_deg,
+                    ..
+                }
                 | Goal::Direct {
                     latitude_deg,
                     longitude_deg,
@@ -947,6 +963,12 @@ impl Desk {
         const SEEN_S: f64 = 2.0;
         let (target, about) = match asks {
             Asks::Does(target) => return Ok(Act::Go(Sheet::Does(target, person, 0))),
+            Asks::Menace(_, who) if who == person => {
+                return Err("Nobody goes after themselves: choose somebody else");
+            }
+            Asks::Menace(target, who) => {
+                return Ok(Act::Effect(target, Effect::Menace(who, person)));
+            }
             Asks::Goal(target, about) => (target, about),
         };
         let goal = match about {
@@ -967,6 +989,16 @@ impl Desk {
                 member: person,
                 beyond_m: AWAY_M,
             },
+            About::TooMuch => Goal::Disheartened(person),
+            About::Guard => {
+                let at = spot_of(here.ok_or(NOWHERE)?);
+                Goal::Escort {
+                    member: person,
+                    latitude_deg: at.latitude_deg,
+                    longitude_deg: at.longitude_deg,
+                    within_m: ow_scenario::NEAR_M,
+                }
+            }
             About::Bring => {
                 let at = spot_of(here.ok_or(NOWHERE)?);
                 Goal::Arrive {

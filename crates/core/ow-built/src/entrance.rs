@@ -445,20 +445,22 @@ pub(crate) struct Wall {
 /// nearest street, or on the nearest alley.
 fn wall_on(
     streets: &Streets,
-    first: GeoPoint,
+    building: &Building,
     corners: &[Plan],
     shortest_m: f64,
     alleys: bool,
 ) -> Option<Wall> {
+    let first = building.footprint.first().copied()?;
     let offset = streets.plan(first);
     let around = streets.around(offset, corners, alleys);
     let walls: Vec<Wall> = corners
         .iter()
         .zip(corners.iter().cycle().skip(1))
-        .filter_map(|(from, to)| {
+        .enumerate()
+        .filter_map(|(wall, (from, to))| {
             let way = (to.0 - from.0, to.1 - from.1);
             let length_m = hypot(way.0, way.1);
-            if length_m < shortest_m {
+            if length_m < shortest_m || !building.looks_out(wall) {
                 return None;
             }
             let along = (way.0 / length_m, way.1 / length_m);
@@ -594,9 +596,9 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
     let look = building.style.look();
     let door_m = if house { DOOR_M } else { DOUBLE_DOOR_M };
     let shortest_m = door_m.0 + DOOR_WALL_M - DOOR_M.0;
-    let front = wall_on(streets, first, corners, shortest_m, false);
+    let front = wall_on(streets, building, corners, shortest_m, false);
     let alley = house
-        .then(|| wall_on(streets, first, corners, GARAGE_WALL_M, true))
+        .then(|| wall_on(streets, building, corners, GARAGE_WALL_M, true))
         .flatten()
         // A wall may look on a street and on an alley. The front door goes there, and the garage
         // beside it if there is room, not over it.
@@ -866,6 +868,17 @@ pub(crate) struct Doorway {
     pub(crate) garage: Option<GarageIn>,
 }
 
+impl Doorway {
+    /// All that stands open with it, each with the number of its wall.
+    pub(crate) fn holes(&self) -> impl Iterator<Item = (usize, Hole)> + '_ {
+        let bays = self.bays.iter().flatten().map(|bay| (self.wall, *bay));
+        let garage = self.garage.iter().map(|garage| (garage.wall, garage.hole));
+        std::iter::once((self.wall, self.hole))
+            .chain(bays)
+            .chain(garage)
+    }
+}
+
 /// The houses of a tile whose front doors stand open, and its halls.
 pub(crate) struct OpenDoors<'a> {
     tile: &'a BuiltTile,
@@ -1034,6 +1047,31 @@ pub fn flat_doors(tile: &BuiltTile) -> Vec<HouseDoor> {
         door.floor_m2 = (door.floor_m2 / storeys).min(MOST_FLAT_M2);
     }
     found
+}
+
+/// Tells of each front door and each garage of the houses of a tile: the number of the building,
+/// and the corner that its wall begins at, the corners counter-clockwise, in metres from the
+/// first.
+pub(crate) fn each_door(tile: &BuiltTile, take: &mut dyn FnMut(usize, Plan)) {
+    let Some(streets) = Streets::of(tile) else {
+        return;
+    };
+    let houses = tile.buildings.iter().enumerate();
+    for (index, house) in houses.filter(|(_, it)| it.purpose == Purpose::House) {
+        let Some(first) = house.footprint.first().copied() else {
+            continue;
+        };
+        let corners = corners_of(house, &Site::at(first, f64::from(house.base_m)));
+        let Some(doors) = doors_of(&streets, house, &corners) else {
+            continue;
+        };
+        for (wall, ..) in [doors.front, doors.garage, doors.alley]
+            .into_iter()
+            .flatten()
+        {
+            take(index, wall.from);
+        }
+    }
 }
 
 fn front_doors(tile: &BuiltTile, wanted: impl Fn(&Doors, &Building) -> bool) -> Vec<HouseDoor> {

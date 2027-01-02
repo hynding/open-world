@@ -96,6 +96,7 @@ fn seated(
                 parts: ow_vehicles::Parts::WHOLE,
                 dirt: 0.0,
             },
+            boot: Vec::new(),
         }),
         ..SaveGame::default()
     };

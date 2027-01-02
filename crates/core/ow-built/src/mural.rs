@@ -171,7 +171,10 @@ pub(crate) fn mural_on(murals: &Murals<'_>, index: usize) -> Option<Mural> {
         .filter_map(|(wall, (from, to))| {
             let way = (to.0 - from.0, to.1 - from.1);
             let long_m = hypot(way.0, way.1);
-            if !(LONG_M.0..LONG_M.1).contains(&long_m) || doors.contains(&wall) {
+            if !(LONG_M.0..LONG_M.1).contains(&long_m)
+                || doors.contains(&wall)
+                || building.is_cut(wall)
+            {
                 return None;
             }
             let out = (way.1 / long_m, -way.0 / long_m);

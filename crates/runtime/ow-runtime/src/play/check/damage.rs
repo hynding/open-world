@@ -310,7 +310,7 @@ pub fn check_damage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Damage
         "loose pieces came back with the save".to_owned()
     })?;
     // The car stands where it was left, as damaged as it was.
-    let same_car = match (save.car, carried.car) {
+    let same_car = match (&save.car, &carried.car) {
         (Some(left), Some(found)) => {
             let north_m = (found.latitude_rad - left.latitude_rad) * EARTH_RADIUS_M;
             let east_m = (found.longitude_rad - left.longitude_rad)

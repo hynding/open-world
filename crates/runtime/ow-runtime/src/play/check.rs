@@ -44,12 +44,15 @@ mod breach;
 mod breakdown;
 mod bridge;
 mod brigade;
+mod broken_bridge;
 mod bucket;
 mod built;
 mod bus;
 mod buskers;
 mod cab;
 mod camp;
+mod car_fire;
+mod car_ramps;
 mod carousel;
 mod carpentry;
 mod cave;
@@ -83,6 +86,7 @@ mod drive_lead;
 mod drop;
 mod equipment;
 mod escalator;
+mod exercise;
 mod far_rescue;
 mod fares;
 mod fence;
@@ -114,6 +118,7 @@ mod haulout;
 mod heavy_helicopter;
 mod held;
 mod helicopter;
+mod hillside;
 mod hitch;
 mod home;
 mod horse;
@@ -141,6 +146,7 @@ mod lifters;
 #[cfg(test)]
 mod light_player;
 mod lines;
+mod look_through;
 #[cfg(test)]
 mod looks;
 mod low;
@@ -152,6 +158,7 @@ mod market;
 mod medics;
 mod meters;
 mod mission_deeds;
+mod mission_escort;
 mod mission_for_eight;
 mod mission_together;
 mod missions;
@@ -176,6 +183,7 @@ mod pile;
 mod playground;
 mod pool;
 mod poor_lines;
+mod practice;
 mod pursuit;
 mod quake;
 mod quarters;
@@ -282,12 +290,15 @@ pub use breach::{BreachReport, check_breach};
 pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
+pub use broken_bridge::{BrokenBridgeReport, check_broken_bridge};
 pub use bucket::{BucketReport, check_bucket};
 pub use built::{BuiltReport, check_built, check_built_together, check_map_changed};
 pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
 pub use camp::{CampReport, check_camp};
+pub use car_fire::{CarFireReport, check_car_fire};
+pub use car_ramps::{CarRampsReport, check_car_ramps};
 pub use carousel::{CarouselReport, check_carousel};
 pub use carpentry::{CarpentryReport, check_carpentry};
 pub use cave::{CaveReport, check_caves};
@@ -317,11 +328,12 @@ pub use detector::{DetectorReport, check_detector};
 pub use dig::{DigReport, check_dig};
 pub use diving::{DivingReport, check_diving};
 pub use dock::{DockReport, check_dock};
-pub use drains::{DrainReport, check_drains};
+pub use drains::{DrainReport, SewerReport, check_drains, check_sewers};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use escalator::{EscalatorReport, check_escalator};
+pub use exercise::{ExerciseReport, check_exercise};
 pub use far_rescue::{
     FarRescueReport, check_far_rescue, check_rescuers, check_rope_crew, check_stations,
 };
@@ -356,10 +368,11 @@ pub use haulout::{HauloutReport, check_haulout};
 pub use heavy_helicopter::{HeavyHelicopterReport, check_heavy_helicopter};
 pub use held::{HeldReport, check_held};
 pub use helicopter::{HelicopterReport, check_helicopter};
+pub use hillside::{HillsideReport, check_hillside};
 pub use hitch::{HitchReport, check_hitch};
 pub use home::{HomeReport, check_home};
 pub use horse::{HorseReport, check_horse};
-pub use hurt::{DeathReport, HurtReport, check_death, check_hurt};
+pub use hurt::{DeathReport, HurtReport, check_death, check_hurt, check_ways_on};
 pub use hydrant::{HydrantReport, check_hydrant};
 pub use ice_cream::{IceCreamReport, check_ice_cream};
 pub use indoors::{IndoorsReport, check_indoors};
@@ -381,6 +394,7 @@ pub use left_at_work::{LeftAtWorkReport, check_left_at_work};
 pub use lift::{LiftReport, check_lift, check_lift_beside_a_flat, check_stuck_lift};
 pub use lifters::{LiftersReport, check_lifters};
 pub use lines::{FellingReport, LinesReport, check_felling, check_lines};
+pub use look_through::{LookThroughReport, check_look_through};
 pub use low::{LowReport, check_low};
 pub use machines::{MachinesReport, WorkersReport, check_machine_workers, check_machines};
 pub use made_mission::{
@@ -392,6 +406,7 @@ pub use market::{MarketReport, check_market};
 pub use medics::{MedicsReport, check_medics};
 pub use meters::{MeterReport, check_meters};
 pub use mission_deeds::{MISSION_DEEDS, check_mission_deeds};
+pub use mission_escort::{MISSION_ESCORT, check_mission_escort};
 pub use mission_for_eight::{
     MissionForEightReport, MissionTogether, attempt_mission_together, check_mission_for_eight,
 };
@@ -416,6 +431,7 @@ pub use pile::{PileReport, check_pile};
 pub use playground::{PlaygroundReport, check_playground};
 pub use pool::{PoolReport, check_pool};
 pub use poor_lines::{PoorLineReport, check_poor_lines};
+pub use practice::{PracticeReport, check_practice};
 pub use pursuit::{
     BlockReport, PatrolReport, PursuitReport, check_block, check_patrol, check_pursuit,
 };
@@ -486,7 +502,9 @@ pub use walls::{WallsReport, check_walls};
 pub use warmth::{WarmthReport, check_warmth};
 pub use washing::{WashReport, check_car_wash};
 pub use water_main::{WaterMainReport, check_water_main};
-pub use waterspouts::{WaterspoutReport, check_waterspouts};
+pub use waterspouts::{
+    SpoutFlightReport, WaterspoutReport, check_waterspout_helicopter, check_waterspouts,
+};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
 pub use whirls::{WhirlReport, check_whirls};
@@ -553,6 +571,11 @@ const PIER_DECK_M: f32 = 7.0;
 const PIER_THICK_M: f32 = 1.0;
 /// Half the length of each side of the made-up deck, in metres.
 const DECK_HALF_M: f64 = 20.0;
+/// Half the made-up garage from west to east and from south to north, in metres.
+const GARAGE_HALF_M: (f64, f64) = (32.0, 20.0);
+/// How many floors it has over the ground, how far apart they are and how thick, in metres.
+const GARAGE_FLOORS: u32 = 2;
+const GARAGE_FLOOR_M: (f32, f32) = (3.1, 0.35);
 /// The height of the made-up cabin's walls, in metres.
 const CABIN_HEIGHT_M: f32 = 4.0;
 /// The middle of the made-up shop, in metres east of the start.
@@ -841,9 +864,13 @@ pub(super) struct Coast {
     roundabout_m: Option<f64>,
     /// Whether the street has a crown and a hole in it.
     is_rough: bool,
+    /// What kind of street it is then.
+    rough_kind: RoadKind,
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
+    /// A garage on several floors: how far east and north of the start its middle is, in metres.
+    garage_at_m: Option<(f64, f64)>,
     /// A tree one can sit in: how far east and north of the start it stands, in metres.
     spreading_tree_m: Option<(f64, f64)>,
     /// A tall palm: how far east and north of the start it stands, in metres.
@@ -947,6 +974,7 @@ impl Coast {
             crossroads: false,
             roundabout_m: None,
             is_rough: false,
+            rough_kind: RoadKind::Residential,
             bridge: false,
             lit_road_north_m: None,
             pole_north_m: None,
@@ -978,6 +1006,7 @@ impl Coast {
             hall_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
+            garage_at_m: None,
             spreading_tree_m: None,
             palm_m: None,
             orange_tree_m: None,
@@ -1094,7 +1123,7 @@ impl Coast {
 
     /// The coast with roads that meet: a main road, with a road across it
     /// and a street off it, and streets that cross each other behind.
-    fn with_crossroads() -> Result<Self, String> {
+    pub(super) fn with_crossroads() -> Result<Self, String> {
         let mut coast = Self::new()?;
         coast.crossroads = true;
         Ok(coast)
@@ -1576,7 +1605,7 @@ impl Coast {
         let mut road = self.street();
         for shift in 0..TRIES {
             let at = (f64::from(shift) * 0.25, STREET_NORTH_M);
-            road = self.street_like(at, STREET_WIDTH_M, RoadKind::Residential);
+            road = self.street_like(at, STREET_WIDTH_M, self.rough_kind);
             road.crowns = vec![0.02; road.points.len()];
             let mut tile = BuiltTile::empty(id);
             tile.roads.push(road);
@@ -1655,6 +1684,8 @@ impl Coast {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         }
     }
 
@@ -1687,6 +1718,35 @@ impl Coast {
             roof: Roof::Deck,
             ..self.block(0.0, 0.0)
         }
+    }
+
+    /// Builds a garage as the map's are: the paved ground below, and a slab for each floor.
+    fn build_garage(&self, tile: &mut BuiltTile, (east_m, north_m): (f64, f64)) {
+        let (half_wide_m, half_deep_m) = GARAGE_HALF_M;
+        let outline = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(east, north)| {
+            let to_north_m = north_m + north * half_deep_m;
+            let at = self.place(east_m + east * half_wide_m, to_north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(to_north_m) as f32,
+            }
+        });
+        let ground_m = coast_height_m(north_m + half_deep_m) as f32;
+        let (floor_m, thick_m) = GARAGE_FLOOR_M;
+        for floor in 1..=GARAGE_FLOORS {
+            tile.buildings.push(Building {
+                footprint: outline.iter().map(|corner| corner.point).collect(),
+                base_m: ground_m + floor as f32 * floor_m - thick_m,
+                height_m: thick_m,
+                roof: Roof::Deck,
+                roof_height_m: floor_m - thick_m,
+                ..self.block(east_m, north_m)
+            });
+        }
+        tile.areas.push(ow_built::PavedArea {
+            kind: ow_built::PavedKind::Garage,
+            outline: outline.to_vec(),
+        });
     }
 
     /// The made-up stair to a platform, one step to a piece, and the platform.
@@ -1911,6 +1971,12 @@ impl Coast {
                     species: TreeSpecies::Palm,
                     ..self.grove_tree(east_m, north_m)
                 });
+            }
+        }
+        if let Some((east_m, north_m)) = self.garage_at_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                self.build_garage(&mut things, (east_m, north_m));
             }
         }
         if let Some(north_m) = self.deck_north_m {
@@ -2293,6 +2359,8 @@ struct Shared {
     helicopters: usize,
     /// How many balloons that lift things are drawn.
     lift_balloons: usize,
+    /// How many pieces of bridges are drawn.
+    bridge_pieces: usize,
     /// How many aeroplanes on wheels are drawn.
     planes: usize,
     /// How many people are drawn at the bars, the helm or the tiller.
@@ -2481,6 +2549,7 @@ impl ClientModule for Scripted {
         };
         shared.helicopters = drawn_as(StandIn::Helicopter);
         shared.lift_balloons = drawn_as(StandIn::LiftBalloon);
+        shared.bridge_pieces = drawn_as(StandIn::BridgePiece) + drawn_as(StandIn::FootbridgePiece);
         shared.planes = drawn_as(StandIn::Plane);
         shared.riders = drawn_as(StandIn::Riding);
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
@@ -2885,7 +2954,7 @@ impl Session {
                 FEET_SLACK_M
             };
             // Whoever is in a storm drain is meant to be under the street.
-            let is_below = moment.activity == PlayerActivity::InDrain;
+            let is_below = moment.activity.is_under_street();
             if moment.clearance_m < -slack - self.dug_m && !is_below {
                 return Err(format!(
                     "fell through the ground on frame {}: {moment:?}",

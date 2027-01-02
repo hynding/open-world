@@ -48,6 +48,13 @@ pub(crate) fn mission_goal(
             longitude_deg: number(words.next(), "the longitude in degrees")?,
             within_m: positive(words.next(), "the distance in metres")?,
         },
+        "escort" => Goal::Escort {
+            member: member(plot, words.next())?,
+            latitude_deg: number(words.next(), "the latitude in degrees")?,
+            longitude_deg: number(words.next(), "the longitude in degrees")?,
+            within_m: positive(words.next(), "the distance in metres")?,
+        },
+        "disheartened" => Goal::Disheartened(member(plot, words.next())?),
         "near" => Goal::Near {
             member: member(plot, words.next())?,
             within_m: positive(words.next(), "the distance in metres")?,
@@ -114,6 +121,16 @@ pub(crate) fn mission_goal_words(goal: Goal, item: &str, plot: &Plot) -> Option<
             "arrive {} {latitude_deg} {longitude_deg} {within_m}",
             who(member)
         ),
+        Goal::Escort {
+            member,
+            latitude_deg,
+            longitude_deg,
+            within_m,
+        } => format!(
+            "escort {} {latitude_deg} {longitude_deg} {within_m}",
+            who(member)
+        ),
+        Goal::Disheartened(member) => format!("disheartened {}", who(member)),
         Goal::Near {
             member,
             within_m,

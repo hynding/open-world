@@ -4,17 +4,19 @@
 //! ([`BuiltTile::change`]), so that a world with the changes and one without read the same
 //! files. What is left keeps its number, and what is added comes after everything the tile has.
 
+use crate::court::seams_of;
 use crate::dock_things::floating_deck_m;
 use crate::fittings::{Fitting, FittingKind, add_fitting_models, add_fittings};
 use crate::letting::{Lets, Letting};
 use crate::lights::{STREET_LIGHTS_FROM_LEVEL, StreetLight, street_lights_meshes};
 use crate::mesh::{BuiltMesh, buildings_mesh, trees_mesh};
 use crate::rebuilding::Rebuilt;
+use crate::span::{BridgePart, parts_in};
 use crate::species::TreeSpecies;
 use crate::style::Style;
 use crate::tile::{
-    Barrier, BarrierKind, Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Purpose, Roof,
-    Tree,
+    Barrier, BarrierKind, Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Purpose, Road,
+    Roof, Tree,
 };
 use ow_geo::{Geodetic, LocalFrame, TileId};
 use ow_math::polygon::signed_area_m2;
@@ -248,7 +250,8 @@ impl Shell {
     /// A building of a tile by itself, with where its middle is. `None` for one that has been
     /// taken away or cannot be: a deck holds up what stands on it.
     pub fn of(tile: &[Building], places: &[Place], index: u32) -> Option<(Self, GeoPoint)> {
-        let building = tile.get(index as usize)?;
+        // What has been taken up stands on its own walls wherever it is put down.
+        let building = &tile.get(index as usize)?.grounded();
         if building.roof == Roof::Deck || !(3..=MOST_CORNERS).contains(&building.footprint.len()) {
             return None;
         }
@@ -350,7 +353,7 @@ impl Shell {
         if ground_m.len() != self.outline_m.len() {
             ground_m.clear();
         }
-        Building {
+        let mut building = Building {
             footprint: self.corners(added.at, added.facing_rad),
             base_m: added.base_m as f32,
             height_m: self.height_m,
@@ -361,7 +364,13 @@ impl Shell {
             purpose: self.purpose,
             style: self.style,
             ground_m,
+            courts: seams_of(&self.outline_m),
+            stilts: None,
+        };
+        if !building.has_sound_courts() {
+            building.courts.clear();
         }
+        building
     }
 
     /// Whether it is drawn in the tiles of a level.
@@ -432,14 +441,13 @@ impl MapThing {
         );
         let mut tile = BuiltTile::empty(id);
         tile.change(&Changes {
-            lets: None,
-            taken: Vec::new(),
             added: vec![Added {
                 thing: self.clone(),
                 at: SHOWN_AT,
                 base_m: 0.0,
                 facing_rad: 0.0,
             }],
+            ..Changes::default()
         });
         let mut mesh = match self {
             Self::Building(_) => buildings_mesh(&tile),
@@ -501,6 +509,8 @@ pub struct Changes {
     /// Who has the shops of the map and which houses are rebuilt, if that goes on; otherwise
     /// they are as the map has them.
     pub lets: Option<Arc<Lets>>,
+    /// The parts of bridges that are down.
+    pub down: Vec<BridgePart>,
 }
 
 /// What a tile has to be known by, for whoever keeps no more of it.
@@ -561,6 +571,11 @@ pub struct Changed {
     pub had: (u32, u32),
     /// What has become of its houses over the years.
     pub rebuilt: Rebuilt,
+    /// How many roads it had before parts of bridges were taken out, and those of them that had
+    /// one taken out, by their number, as they were.
+    pub(crate) cut: (usize, Vec<(usize, Road)>),
+    /// The parts of bridges that are down in it or reach into it.
+    pub(crate) down: Vec<BridgePart>,
     /// Its trees as the map has them, where some of them are young ([`BuiltTile::grow`]).
     pub mapped_trees: Option<Vec<Tree>>,
 }
@@ -591,13 +606,17 @@ impl Changes {
             all.taken.extend(&changes.taken);
             all.added.extend(changes.added.iter().cloned());
             all.lets = changes.lets.clone().or(all.lets);
+            all.down.extend(changes.down.iter().cloned());
         }
         all
     }
 
     /// Whether nothing is changed.
     pub fn is_empty(&self) -> bool {
-        self.taken.is_empty() && self.added.is_empty() && self.lets.is_none()
+        self.taken.is_empty()
+            && self.added.is_empty()
+            && self.lets.is_none()
+            && self.down.is_empty()
     }
 
     /// Those that are about a tile as it was read.
@@ -630,6 +649,7 @@ impl Changes {
             added: self.added_to(tile.id).cloned().collect(),
             // Each place knows itself what has become of it.
             lets: None,
+            down: parts_in(&self.down, tile.id).cloned().collect(),
         }
     }
 
@@ -652,6 +672,10 @@ impl Changes {
         w.bool(self.lets.is_some());
         if let Some(lets) = &self.lets {
             lets.write(w);
+        }
+        w.varint(self.down.len() as u64);
+        for part in &self.down {
+            part.write(w);
         }
         let point = |w: &mut ByteWriter, at: GeoPoint| {
             w.f64(at.longitude_deg);
@@ -724,6 +748,9 @@ impl Changes {
         let mut changes = Self::default();
         if r.bool()? {
             changes.lets = Some(Arc::new(Lets::read(r)?));
+        }
+        for _ in 0..r.count(50)? {
+            changes.down.push(BridgePart::read(r)?);
         }
         for _ in 0..r.count(17)? {
             changes.taken.push(Taken {
@@ -833,6 +860,7 @@ impl Changed {
         let is_known = |taken: &&Taken| self.by.taken.contains(taken);
         if changes.taken.iter().filter(is_known).count() != self.by.taken.len()
             || !self.by.added.iter().eq(changes.added_to(listed.id))
+            || !self.by.down.iter().eq(parts_in(&changes.down, listed.id))
         {
             return true;
         }
@@ -945,6 +973,7 @@ impl BuiltTile {
         if by.is_empty() {
             return;
         }
+        self.cut_bridges(&by.down);
         for taken in &by.taken {
             match taken.kind {
                 TakenKind::Building => {

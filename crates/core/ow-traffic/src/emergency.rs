@@ -70,6 +70,11 @@ rule_struct! {
         /// wake in a hospital, 1 has them go on as somebody else who is near, without what was
         /// theirs, and 2 ends their life for good.
         death: 0.0,
+        /// 1 has a player who is badly hurt choose between a hospital, coming round near by and
+        /// going on as somebody else, where `death` is 0; 0 leaves them only the hospital.
+        choice: 1.0,
+        /// How long they lie there before they are asked, in seconds.
+        asks_after_s: 1.0,
         /// What somebody they go on as has in their pocket, in dollars.
         somebody_dollars: 80.0,
         /// What a hospital charges, in dollars.

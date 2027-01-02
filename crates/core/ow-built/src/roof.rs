@@ -8,6 +8,7 @@
 //! An outline that is no such thing has a roof that slopes up from all its
 //! walls alike, as far as they go.
 
+use crate::court::Ring;
 use crate::covering::Skin;
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
@@ -100,15 +101,24 @@ fn lines(mut values: Vec<f64>) -> Vec<f64> {
 }
 
 impl Wings {
-    /// Cuts an outline, its corners counter-clockwise in metres, into wings.
-    /// `None` when its walls are not square to one another.
-    pub(crate) fn of(corners: &[Plan]) -> Option<Self> {
-        if !(4..=MOST_CORNERS).contains(&corners.len()) {
+    /// Cuts an outline, its corners counter-clockwise in metres, into wings, with the courts in
+    /// it left open, whose corners run the other way. `None` when its walls are not square to
+    /// one another.
+    pub(crate) fn of(rings: &[Ring]) -> Option<Self> {
+        let most = MOST_CORNERS * if rings.len() > 1 { 2 } else { 1 };
+        let corners: Vec<Plan> = rings
+            .iter()
+            .flat_map(|ring| &ring.corners)
+            .copied()
+            .collect();
+        if !(4..=most).contains(&corners.len()) {
             return None;
         }
-        let ways: Vec<(Plan, f64)> = corners
-            .iter()
-            .zip(corners.iter().cycle().skip(1))
+        let pairs = rings.iter().flat_map(|ring| {
+            let next = ring.corners.iter().cycle().skip(1);
+            ring.corners.iter().zip(next)
+        });
+        let ways: Vec<(Plan, f64)> = pairs
             .map(|(a, b)| {
                 let way = (b.0 - a.0, b.1 - a.1);
                 (way, hypot(way.0, way.1))
@@ -128,15 +138,20 @@ impl Wings {
         if !ways.iter().all(is_square) {
             return None;
         }
-        let turned: Vec<Plan> = corners
-            .iter()
-            .map(|c| (c.0 * along.0 + c.1 * along.1, c.1 * along.0 - c.0 * along.1))
-            .collect();
+        let turn = |c: &Plan| (c.0 * along.0 + c.1 * along.1, c.1 * along.0 - c.0 * along.1);
+        let turned: Vec<Plan> = corners.iter().map(turn).collect();
         let columns = lines(turned.iter().map(|c| c.0).collect());
         let rows = lines(turned.iter().map(|c| c.1).collect());
         let is_in = |x: f64, y: f64| {
-            let seen: Vec<Plan> = turned.iter().map(|c| (c.0 - x, c.1 - y)).collect();
-            holds_origin(&seen)
+            let mut left = turned.as_slice();
+            let holds = rings.iter().map(|ring| {
+                let (own, rest) = left.split_at(ring.corners.len());
+                left = rest;
+                let seen: Vec<Plan> = own.iter().map(|c| (c.0 - x, c.1 - y)).collect();
+                holds_origin(&seen)
+            });
+            // In the outline and in none of the courts.
+            holds.filter(|holds| *holds).count() == 1
         };
         let middles = |lines: &[f64]| -> Vec<f64> {
             lines
@@ -173,7 +188,7 @@ impl Wings {
                     })
             })
             .sum();
-        let area_m2 = signed_area_m2(corners).abs();
+        let area_m2: f64 = rings.iter().map(|ring| signed_area_m2(&ring.corners)).sum();
         let is_whole = (covered - area_m2).abs() <= MOST_ASTRAY * area_m2;
         (is_whole && !parts.is_empty()).then_some(Self { along, parts })
     }
@@ -747,7 +762,7 @@ mod tests {
     #[test]
     fn a_house_round_a_corner_has_two_wings_that_cross() {
         for angle in [0.0, 0.4, 1.7, 3.0, -2.2] {
-            let wings = Wings::of(&turned(&L, angle)).unwrap();
+            let wings = Wings::of(&[Ring::plain(&turned(&L, angle))]).unwrap();
             let mut areas: Vec<f64> = wings
                 .parts
                 .iter()
@@ -769,7 +784,7 @@ mod tests {
             (9.8, 9.0),
             (0.0, 9.0),
         ];
-        assert_eq!(Wings::of(&jog).unwrap().parts.len(), 1);
+        assert_eq!(Wings::of(&[Ring::plain(&jog)]).unwrap().parts.len(), 1);
         let slanted = [
             (0.0, 0.0),
             (10.0, 0.0),
@@ -777,9 +792,12 @@ mod tests {
             (10.0, 9.0),
             (0.0, 9.0),
         ];
-        assert_eq!(Wings::of(&slanted), None);
-        assert_eq!(Wings::of(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)]), None);
-        assert_eq!(Wings::of(&[(f64::NAN, 0.0); 5]), None);
+        assert_eq!(Wings::of(&[Ring::plain(&slanted)]), None);
+        assert_eq!(
+            Wings::of(&[Ring::plain(&[(0.0, 0.0), (1.0, 0.0), (1.0, 1.0)])]),
+            None
+        );
+        assert_eq!(Wings::of(&[Ring::plain(&[(f64::NAN, 0.0); 5])]), None);
     }
 
     /// The mesh of a sloped roof, and the way up there.

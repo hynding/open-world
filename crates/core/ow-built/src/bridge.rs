@@ -16,9 +16,9 @@ const LEDGE_M: f64 = 0.35;
 /// motorway or a railway, in metres.
 const SHOULDER_M: (f64, f64) = (1.6, 1.0);
 /// How thick the deck of a road is, in metres.
-const DECK_M: f64 = 0.9;
+pub(crate) const DECK_M: f64 = 0.9;
 /// How thick the deck of a footbridge is, in metres.
-const FOOT_DECK_M: f64 = 0.4;
+pub(crate) const FOOT_DECK_M: f64 = 0.4;
 /// How far below the road's surface the deck is drawn, in metres, so that
 /// everything that lies along the road covers it.
 const UNDER_SURFACE_M: f64 = 0.06;
@@ -45,7 +45,7 @@ const COLUMN_FROM_END_M: f64 = 9.0;
 /// what is below it.
 const COLUMN_DOWN_M: f64 = 25.0;
 /// How far along the road a column is, in metres.
-const COLUMN_ALONG_M: f64 = 1.2;
+pub(crate) const COLUMN_ALONG_M: f64 = 1.2;
 /// The share of the deck's width a column takes.
 const COLUMN_SHARE: f64 = 0.35;
 /// How much room a column leaves beside a road underneath, in metres.
@@ -218,36 +218,56 @@ fn add_bridges(mesh: &mut BuiltMesh, tile: &BuiltTile, lift_m: f64) {
                 }
             }
 
-            // A whole number of spans between the ends.
-            let room_m = to_m - from_m - COLUMN_FROM_END_M * 2.0;
-            if on_foot || room_m < 0.0 {
-                continue;
-            }
-            let columns = (room_m / COLUMNS_M).floor() + 1.0;
-            let mut column = 0.0;
-            while column < columns {
-                let middle_m = from_m + (to_m - from_m) * (column + 1.0) / (columns + 1.0);
-                column += 1.0;
-                let wide_m = half_m * COLUMN_SHARE;
-                let stands = laid.at(middle_m).is_some_and(|point| {
-                    [-wide_m, 0.0, wide_m]
-                        .iter()
-                        .all(|out_m| way.clear_below(beside(&point, *out_m), own, COLUMN_CLEAR_M))
-                });
-                if stands {
-                    let half_along_m = COLUMN_ALONG_M * 0.5;
-                    let along = between(&laid, middle_m - half_along_m, middle_m + half_along_m);
-                    let bar = Bar {
-                        right_m: -wide_m,
-                        left_m: wide_m,
-                        low_m: lift_m - thick_m - COLUMN_DOWN_M,
-                        high_m: lift_m - thick_m,
-                    };
-                    add_bar(mesh, &world, &along, &bar, deck_color);
-                }
+            let wide_m = half_m * COLUMN_SHARE;
+            for middle_m in columns_along(road, own, &laid, &way, (from_m, to_m)) {
+                let half_along_m = COLUMN_ALONG_M * 0.5;
+                let along = between(&laid, middle_m - half_along_m, middle_m + half_along_m);
+                let bar = Bar {
+                    right_m: -wide_m,
+                    left_m: wide_m,
+                    low_m: lift_m - thick_m - COLUMN_DOWN_M,
+                    high_m: lift_m - thick_m,
+                };
+                add_bar(mesh, &world, &along, &bar, deck_color);
             }
         }
     }
+}
+
+/// How far along a road, in metres, the columns are that one of its bridges stands on, which
+/// begins and ends at two places along it.
+pub(crate) fn columns_along(
+    road: &Road,
+    own: usize,
+    laid: &Laid,
+    way: &InTheWay,
+    (from_m, to_m): (f64, f64),
+) -> Vec<f64> {
+    if let Some(columns) = &road.columns {
+        // A part of it is down, and they are where they were.
+        let half_m = COLUMN_ALONG_M * 0.5;
+        let columns = columns.iter().map(|at_m| f64::from(*at_m));
+        return columns
+            .filter(|at_m| (from_m - half_m..=to_m + half_m).contains(at_m))
+            .collect();
+    }
+    // A whole number of spans between the ends.
+    let room_m = to_m - from_m - COLUMN_FROM_END_M * 2.0;
+    if road.kind == RoadKind::Path || room_m < 0.0 {
+        return Vec::new();
+    }
+    let wide_m = deck_half_width_m(road) * COLUMN_SHARE;
+    let count = (room_m / COLUMNS_M).floor() as u32 + 1;
+    (1..=count)
+        .map(|number| from_m + (to_m - from_m) * f64::from(number) / f64::from(count + 1))
+        .filter(|middle_m| {
+            laid.at(*middle_m).is_some_and(|point| {
+                [-wide_m, 0.0, wide_m]
+                    .iter()
+                    .all(|out_m| way.clear_below(beside(&point, *out_m), own, COLUMN_CLEAR_M))
+            })
+        })
+        .collect()
 }
 
 /// The parts of the way from one place to another, in metres, all along

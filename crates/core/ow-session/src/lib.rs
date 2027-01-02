@@ -11,6 +11,7 @@ mod appearance;
 mod arrivals;
 mod attempt;
 mod bans;
+mod bridges;
 mod challenge;
 mod company;
 mod craft;
@@ -41,6 +42,7 @@ mod reports;
 mod safe_places;
 mod save;
 mod snapshot;
+mod stow;
 mod structure;
 mod supply;
 mod taken;
@@ -54,6 +56,7 @@ pub use appearance::{Appearance, CarriedAt, Dents, PrimitiveShape, Rigged, SCREE
 pub use arrivals::Arrivals;
 pub use attempt::{AttemptStatus, Finish};
 pub use bans::{Ban, BanError, BanList};
+pub use bridges::{BRIDGES_FORMAT_VERSION, BRIDGES_MAGIC, BridgesDown, KeptPart, MAX_PARTS_DOWN};
 pub use challenge::{
     CHALLENGE_ASK_MAGIC, CHALLENGE_NEWS_MAGIC, ChallengeAsk, ChallengeList, ChallengeListError,
     ChallengeNews, MAX_SHARED, MAX_SHARED_EACH, SharedChallenge,
@@ -116,6 +119,7 @@ pub use reports::{Named, Report, ReportError, ReportList, WORDS_KEPT};
 pub use safe_places::{SAFE_WITHIN_M, SafePlace, SafePlaceError, SafePlaces};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
+pub use stow::KeptThing;
 pub use structure::KeptStructure;
 pub use supply::{KeptFault, MAX_QUARTERS_OUT, SUPPLY_FORMAT_VERSION, SUPPLY_MAGIC, SupplyNews};
 pub use taken::{KeptTaken, MAX_KEPT_TAKEN, TakenFrom, TakenPlace};

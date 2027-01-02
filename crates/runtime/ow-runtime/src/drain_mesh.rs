@@ -15,8 +15,7 @@ pub(crate) const TENT_M: Vec3 = Vec3::new(1.8, 1.25, 2.4);
 /// high the water has stained them.
 const STRAIGHT: f32 = 0.56;
 const STAINED: f32 = 0.24;
-/// How long the pipes are that a drain is laid of, and the joint between two, in metres.
-const PIPE_M: f32 = 2.5;
+/// How wide the joint between two pipes is, in metres.
 const JOINT_M: f32 = 0.05;
 /// How many faces its vault has, and how far apart the corners of a chamber are, in radians.
 const VAULT: u32 = 8;
@@ -28,18 +27,33 @@ const RUNG_WIDE_M: f32 = 0.38;
 /// Where the lamp of a chamber hangs, from the middle of its floor, in metres.
 pub(crate) const LAMP_AT_M: Vec3 = Vec3::new(0.0, CHAMBER_HIGH_M as f32 - 0.1, 0.75);
 
-const WET: [f32; 4] = [0.07, 0.075, 0.07, 1.0];
-const FLOOR: [f32; 4] = [0.2, 0.195, 0.18, 1.0];
-const STAIN: [f32; 4] = [0.17, 0.165, 0.135, 1.0];
-const WALL: [f32; 4] = [0.34, 0.33, 0.305, 1.0];
-const JOINT: [f32; 4] = [0.1, 0.1, 0.095, 1.0];
+/// What a drain and its chambers are painted in, and how long the lengths are that it is laid
+/// of, in metres.
+pub(crate) struct Paint {
+    pub(crate) wet: [f32; 4],
+    pub(crate) floor: [f32; 4],
+    pub(crate) stain: [f32; 4],
+    pub(crate) wall: [f32; 4],
+    pub(crate) joint: [f32; 4],
+    pub(crate) every_m: f32,
+}
+
+/// A storm drain, of concrete pipes.
+const CONCRETE: Paint = Paint {
+    wet: [0.07, 0.075, 0.07, 1.0],
+    floor: [0.2, 0.195, 0.18, 1.0],
+    stain: [0.17, 0.165, 0.135, 1.0],
+    wall: [0.34, 0.33, 0.305, 1.0],
+    joint: [0.1, 0.1, 0.095, 1.0],
+    every_m: 2.5,
+};
 const IRON: [f32; 4] = [0.045, 0.04, 0.036, 1.0];
 const RUST: [f32; 4] = [0.16, 0.075, 0.04, 1.0];
 const LAMP: [f32; 4] = [1.0, 0.93, 0.75, 1.0];
 const BLACK: [f32; 4] = [0.004, 0.004, 0.004, 1.0];
 
 /// A face that is seen from `from`.
-fn push_seen(mesh: &mut MeshData, corners: [Vec3; 4], from: Vec3, color: [f32; 4]) {
+pub(crate) fn push_seen(mesh: &mut MeshData, corners: [Vec3; 4], from: Vec3, color: [f32; 4]) {
     let [a, b, c, d] = corners;
     let normal = (c - a).cross(d - b);
     if normal.dot(from - (a + b + c + d) * 0.25) < 0.0 {
@@ -67,20 +81,28 @@ fn vault_corners(wide_m: f32) -> impl Iterator<Item = f32> {
 
 /// A storm drain as long, high and wide as `size`, whose far end is `falls_m` metres lower.
 pub(crate) fn push_drain(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
+    push_pipe(mesh, size, falls_m, &CONCRETE);
+}
+
+/// A storm drain, or a sewer, in some paint.
+pub(crate) fn push_pipe(mesh: &mut MeshData, size: Vec3, falls_m: f32, paint: &Paint) {
     let (w, h, l) = (size.x, size.y, size.z);
     let half = w * 0.5;
     // Round it once: each corner, and what is between it and the next.
     let mut round = vec![
-        (-half * 0.3, 0.0, WET),
-        (half * 0.3, 0.0, FLOOR),
-        (half, 0.04, STAIN),
-        (half, h * STAINED, WALL),
+        (-half * 0.3, 0.0, paint.wet),
+        (half * 0.3, 0.0, paint.floor),
+        (half, 0.04, paint.stain),
+        (half, h * STAINED, paint.wall),
     ];
-    round.extend(vault_corners(w).map(|aside| (aside, vault_m(aside, w, h), WALL)));
-    round.extend([(-half, h * STAINED, STAIN), (-half, 0.04, FLOOR)]);
+    round.extend(vault_corners(w).map(|aside| (aside, vault_m(aside, w, h), paint.wall)));
+    round.extend([
+        (-half, h * STAINED, paint.stain),
+        (-half, 0.04, paint.floor),
+    ]);
     let chamber_m = CHAMBER_M as f32;
     let begins = |aside: f32| (chamber_m * chamber_m - aside * aside).max(0.0).sqrt();
-    let pipes = ((l - chamber_m * 2.0) / PIPE_M).round().max(1.0);
+    let pipes = ((l - chamber_m * 2.0) / paint.every_m).round().max(1.0);
     // Where a pipe begins, from its chamber or along the drain.
     let row = |number: f32, aside: f32| match number {
         number if number <= 0.0 => begins(aside),
@@ -122,7 +144,11 @@ pub(crate) fn push_drain(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
                         at(*x0, *y0, row(to, *x0)),
                     ],
                     middle,
-                    if *color == WET { WET } else { JOINT },
+                    if *color == paint.wet {
+                        paint.wet
+                    } else {
+                        paint.joint
+                    },
                 );
             }
         }
@@ -132,6 +158,11 @@ pub(crate) fn push_drain(mesh: &mut MeshData, size: Vec3, falls_m: f32) {
 /// The chamber under a cover that is `size` wide and high, with drains that go off to the left
 /// of the rungs by these shares of a full turn, and so wide and high.
 pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 4]) {
+    push_chamber(mesh, size, drains, &CONCRETE);
+}
+
+/// The chamber of a storm drain, or of a sewer, in some paint.
+pub(crate) fn push_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 4], paint: &Paint) {
     let radius = size.x * 0.5;
     let high = size.y;
     let ceiling = (CHAMBER_HIGH_M as f32).min(high - 0.3);
@@ -188,10 +219,10 @@ pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 
         let mut walls = vec![band(
             [low(*a), low(b)].map(|up| up.max(tall * STAINED)),
             ceiling,
-            WALL,
+            paint.wall,
         )];
         if way.is_none() {
-            walls.push(band([0.0, 0.0], tall * STAINED, STAIN));
+            walls.push(band([0.0, 0.0], tall * STAINED, paint.stain));
         }
         for (wall, color) in walls {
             push_seen(mesh, wall, middle, color);
@@ -207,7 +238,7 @@ pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 
                 out(b, radius, 0.0),
             ],
             middle,
-            FLOOR,
+            paint.floor,
         );
         push_seen(
             mesh,
@@ -218,7 +249,7 @@ pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 
                 out(b, hole, ceiling),
             ],
             middle,
-            darker(WALL, 0.8),
+            darker(paint.wall, 0.8),
         );
         let up = Vec3::new(0.0, (ceiling + high) * 0.5, 0.0);
         push_seen(
@@ -230,7 +261,7 @@ pub(crate) fn push_drain_chamber(mesh: &mut MeshData, size: Vec3, drains: [f32; 
                 out(*a, hole, high),
             ],
             up,
-            darker(WALL, 0.75),
+            darker(paint.wall, 0.75),
         );
         // The cover from below.
         let top = high - 0.04;

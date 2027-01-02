@@ -58,6 +58,13 @@ pub(crate) fn wind_of(weather: &Weather, above_ground_m: f64) -> DVec3 {
     DVec3::new(east, weather.updraft_m_s(above_ground_m), -north)
 }
 
+/// The part of the air's velocity that whirls round a waterspout, in the local frame (east, up,
+/// south), in metres per second.
+pub(crate) fn whirl_of(weather: &Weather) -> DVec3 {
+    let (east, up, north) = weather.swirl;
+    DVec3::new(east, up, -north)
+}
+
 /// The weather of one tick on the ground round every player.
 pub(super) struct Skies {
     /// Where each player is, in Earth-centred metres, and the weather there.

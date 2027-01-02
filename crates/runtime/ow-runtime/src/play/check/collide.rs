@@ -156,6 +156,8 @@ fn crash(physics: Box<dyn PhysicsPort>, wreck_below: Option<f64>) -> Result<Coll
         let _ = config.rules.set("traffic.wreck_cleared_s", CLEARED_S);
         // Nobody to knock down on the way.
         let _ = config.rules.set("conflict.enabled", 0.0);
+        // A blow may set a car alight, which is tried in `car_fire.rs` and told before all else.
+        let _ = config.rules.set("car_fire.lights_a_blow", 0.0);
         if let Some(share) = wreck_below {
             let _ = config.rules.set("traffic.wreck_below", share);
         }
