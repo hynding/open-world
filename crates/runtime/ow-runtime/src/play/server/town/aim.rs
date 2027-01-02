@@ -208,7 +208,7 @@ impl PlayServer {
             return None;
         }
         let is_attacked = (self.town.people.get(index))
-            .is_some_and(|person| self.calming.has_come_at(shooter, person.id, now));
+            .is_some_and(|person| self.has_come_at_one_of(shooter, person.id, now));
         let person = self.town.people.get_mut(index)?;
         let (id, entity) = (person.id, person.entity);
         let mut dealt = Dealt {

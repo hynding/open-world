@@ -37,6 +37,10 @@ impl Town {
         let Some(person) = self.people.get_mut(index) else {
             return false;
         };
+        // Whoever wears handcuffs is held already, and for longer.
+        if person.is_cuffed {
+            return false;
+        }
         let seconds = person.held_for_s(seconds);
         if !person.composure.hold(seconds, &rules) {
             return false;

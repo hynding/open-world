@@ -6,10 +6,11 @@
 
 use super::super::medics::{CREW_RUNS_M_S, CREW_WALKS_M_S, gets_out_at, is_near_enough};
 use super::super::noise::winches_sound;
+use super::super::town::apart;
 use super::super::traffic::{Responder, Service};
 use super::super::{PlayServer, brigade};
 use super::crew::{Crew, Kind, bearing_rad, raised};
-use super::heights::{HighPlace, TURNTABLE_UP_M};
+use super::heights::{HighPlace, TURNTABLE_UP_M, is_level_with};
 use super::spots::aside;
 use super::{COMES_WITHIN_S, Call, Stage, Who, pose};
 use crate::{ServerContext, spawn_replicated};
@@ -47,6 +48,8 @@ const FEET_OVER_M: f64 = 0.1;
 const AHEAD_M: f64 = 1.1;
 /// How near somebody on a roof one of the crew takes hold of them, in metres.
 const TAKES_M: f64 = 0.9;
+/// Two ladders whose tips would be as near as this to one another are at one place, in metres.
+const SAME_EDGE_M: f64 = 6.0;
 /// How far beside the engine somebody is put down, in metres.
 const PUT_DOWN_M: f64 = 1.3;
 
@@ -192,6 +195,7 @@ impl PlayServer {
             }
         }
         crew.edge = Some(high.tip);
+        crew.feet = Some(high.feet);
         crew.engine = Some(Engine {
             number: sent,
             ladder: None,
@@ -328,6 +332,44 @@ impl PlayServer {
         Some(call)
     }
 
+    /// The crew whose ladder is still up at the roof somebody is on, for whom another was
+    /// fetched: it goes up once more.
+    pub(super) fn ladder_still_up(&mut self, call: &Call, at: Geodetic) -> Option<Crew> {
+        let tip = call.high.filter(|_| !call.is_at_window())?;
+        let index = self.far.leaving.iter().position(|crew| {
+            let ladder = crew.engine.as_ref().and_then(|it| it.ladder.as_ref());
+            ladder.is_some_and(|ladder| ladder.up <= 0.0 && ladder.share > TURNS_FOR)
+                && self.is_at_roof_of(crew, at, tip)
+        })?;
+        Some(self.far.leaving.swap_remove(index))
+    }
+
+    /// Whether a crew with a ladder is on its way to the roof somebody is on, or at work there.
+    pub(super) fn ladder_is_taken_there(&self, call: &Call, at: Geodetic) -> bool {
+        let Some(high) = call.high.filter(|_| !call.is_at_window()) else {
+            return false;
+        };
+        let crews = self
+            .far
+            .calls
+            .iter()
+            .filter_map(|other| other.crew.as_ref());
+        let mut all = crews.chain(&self.far.leaving);
+        all.any(|crew| self.is_at_roof_of(crew, at, high))
+    }
+
+    /// Whether the ladder of a crew leans, or is to lean, on the roof somebody is on.
+    fn is_at_roof_of(&self, crew: &Crew, at: Geodetic, high: HighPlace) -> bool {
+        // The tip of a ladder is outside the wall.
+        crew.kind == Kind::Ladder
+            && crew.edge.is_some_and(|edge| {
+                apart(edge, high.tip).0 < SAME_EDGE_M
+                    || crew.feet.is_some_and(|feet| {
+                        is_level_with(at, feet) && self.is_over_roof_of(at, feet)
+                    })
+            })
+    }
+
     /// Has the crew get out of its engine: one to climb, and one who stays beside it.
     fn gets_to_work(&self, crew: &Crew, car: &Responder, context: &mut ServerContext<'_>) {
         let look = self.dressed(brigade::CREW_COLOR);
@@ -426,8 +468,6 @@ fn foot_on(car: &Responder) -> Geodetic {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use super::super::super::town::apart;
 
     #[test]
     fn a_ladder_turns_first_and_then_goes_out_to_its_tip() {

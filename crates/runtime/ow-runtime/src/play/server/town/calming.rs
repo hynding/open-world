@@ -13,7 +13,7 @@ use ow_geo::Geodetic;
 use ow_math::SeededRng;
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the catalogue calls handcuffs.
 const HANDCUFFS: &str = "handcuffs";
@@ -52,6 +52,8 @@ pub struct CalmWatch {
 struct Cuffed {
     id: u64,
     left_s: f64,
+    /// Whose handcuffs they are.
+    by: PeerId,
 }
 
 /// Who was asked to calm down, and who wears handcuffs.
@@ -77,11 +79,24 @@ impl Calming {
         }
     }
 
-    /// Whether somebody came at a player a moment ago, so that holding them back is no offence.
-    pub(super) fn has_come_at(&self, peer: PeerId, id: u64, seconds: f64) -> bool {
+    /// Whether somebody came at a player a moment ago.
+    fn has_come_at(&self, peer: PeerId, id: u64, seconds: f64) -> bool {
         self.came_at
             .get(&(peer, id))
             .is_some_and(|at_s| seconds - at_s < self.rules.attacked_s)
+    }
+
+    /// Lets go of what was kept of a player who has left.
+    pub(in crate::play::server) fn forget(&mut self, peer: PeerId) {
+        self.asked.retain(|(of, _), _| *of != peer);
+        self.came_at.retain(|(of, _), _| *of != peer);
+        self.let_off_s.remove(&peer);
+    }
+
+    /// How many handcuffs of a player somebody wears.
+    pub(in crate::play::server) fn in_use_of(&self, peer: PeerId) -> u32 {
+        let theirs = self.cuffed.iter().filter(|one| one.by == peer);
+        u32::try_from(theirs.count()).unwrap_or(u32::MAX)
     }
 
     fn draw(&mut self) -> f64 {
@@ -104,6 +119,32 @@ enum Offer {
 }
 
 impl PlayServer {
+    /// Whether somebody came at a player or at a friend of theirs a moment ago, so that holding
+    /// them back is no offence.
+    pub(super) fn has_come_at_one_of(&self, peer: PeerId, id: u64, seconds: f64) -> bool {
+        let friends = self.friends.of(peer).iter().map(|(friend, _)| *friend);
+        let mut all = std::iter::once(peer).chain(friends);
+        all.any(|one| self.calming.has_come_at(one, id, seconds))
+    }
+
+    /// What a player has, as it is kept, with the handcuffs that somebody wears: whoever wears
+    /// them is not kept.
+    pub(in crate::play::server) fn belongings_kept(
+        &self,
+        peer: PeerId,
+        player: &Player,
+    ) -> Vec<(String, u32)> {
+        let mut all = Self::own_belongings(player);
+        let worn = self.calming.in_use_of(peer);
+        if worn > 0 {
+            match all.iter_mut().find(|(item, _)| item == HANDCUFFS) {
+                Some((_, count)) => *count += worn,
+                None => all.push((HANDCUFFS.to_owned(), worn)),
+            }
+        }
+        all
+    }
+
     /// What the use control would do for a player about one of these, if anything.
     fn calm_offer(&self, peer: PeerId, player: &Player, seconds: f64) -> Option<Offer> {
         let calming = &self.calming;
@@ -124,7 +165,8 @@ impl PlayServer {
         };
         let angry = self.town.people.iter().filter(|person| {
             let waits = calming.asked.get(&(peer, person.id));
-            person.foe == Some(peer)
+            // Whoever goes for a friend listens as well.
+            (person.foe).is_some_and(|foe| foe == peer || self.friends.are(peer, foe))
                 && person.composure.is_fighting()
                 && waits.is_none_or(|(_, from_s)| seconds >= *from_s)
         });
@@ -314,7 +356,7 @@ impl PlayServer {
         let seconds = context.clock.simulated_seconds();
         let hold_s = self.calming.rules.cuffs_s.max(1.0);
         let name = self.name_of_person(id);
-        let is_due = self.town.is_thief(id) || self.calming.has_come_at(peer, id, seconds);
+        let is_due = self.town.is_thief(id) || self.has_come_at_one_of(peer, id, seconds);
         let Some(player) = self.players.get_mut(&peer) else {
             return String::new();
         };
@@ -329,7 +371,11 @@ impl PlayServer {
         player.holds = None;
         person.composure = Composure::Held { left_s: hold_s };
         person.is_cuffed = true;
-        self.calming.cuffed.push(Cuffed { id, left_s: hold_s });
+        self.calming.cuffed.push(Cuffed {
+            id,
+            left_s: hold_s,
+            by: peer,
+        });
         self.calming.watch.cuffed += 1;
         let follows = if is_due {
             " They will stay here until they have calmed down."
@@ -372,12 +418,15 @@ impl PlayServer {
         }
         // Once they have let it be, they are asked afresh.
         let asked = &mut self.calming.asked;
-        asked.retain(|key, _| came_at.contains_key(key));
+        let coming: BTreeSet<u64> = came_at.keys().map(|(_, id)| *id).collect();
+        asked.retain(|(_, id), _| coming.contains(id));
         let mut dropped = Vec::new();
+        let mut gone = Vec::new();
         let mut in_cuffs = Vec::new();
         let people = &mut self.town.people;
         self.calming.cuffed.retain_mut(|one| {
             let Some(person) = people.iter_mut().find(|person| person.id == one.id) else {
+                gone.push(one.by);
                 return false;
             };
             one.left_s -= dt;
@@ -392,6 +441,12 @@ impl PlayServer {
             dropped.push(person.place);
             false
         });
+        // Nobody is near enough to see whoever wore them: they are back with their owner.
+        for peer in gone {
+            if let Some(player) = self.players.get_mut(&peer) {
+                let _ = player.inventory.add(HANDCUFFS, 1, &self.town.catalogue);
+            }
+        }
         // They have worked themselves free, and the handcuffs lie there.
         for place in dropped {
             if let Some(item) = self.town.catalogue.get(HANDCUFFS) {

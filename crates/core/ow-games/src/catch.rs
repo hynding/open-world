@@ -363,11 +363,18 @@ impl Catch {
         let player = self.players[by];
         let far_m = apart(player.at, plan);
         if self.has_fallen {
-            if far_m < PICKS_UP_M && self.ball.at.2 < 1.0 {
-                self.gets(by);
+            // Any player who gets to it may take it, whoever was to fetch it.
+            let picks_up = |number: &usize| {
+                let player = &self.players[*number];
+                (*number == by || player.taken) && apart(player.at, plan) < PICKS_UP_M
+            };
+            let found = (0..CATCHERS).find(picks_up);
+            if let Some(found) = found.filter(|_| self.ball.at.2 < 1.0) {
+                self.gets(found);
             } else if player.taken && self.held_s > WAITED_FOR_S {
-                // Somebody else goes.
+                // Somebody else goes, and has as long for it.
                 self.meant_for = (by + 1) % CATCHERS;
+                self.held_s = 0.0;
             }
             return;
         }
@@ -459,6 +466,41 @@ mod tests {
             }
         }
         assert!(caught > 10 && right >= caught, "{caught}, {right}");
+    }
+
+    #[test]
+    fn any_player_who_gets_to_a_fallen_ball_picks_it_up() {
+        let mut game = Catch::new(CatchRules::default(), 5.0, 2);
+        let lies = (0.5, 0.5);
+        game.holder = None;
+        game.has_fallen = true;
+        game.held_s = 0.0;
+        game.meant_for = 1;
+        game.ball.at = (lies.0, lies.1, 0.04);
+        game.ball.velocity = (0.0, 0.0, 0.0);
+        let hand = |at| {
+            let (looks, throws) = ((1.0, 0.0), false);
+            Some(CatchHand { at, looks, throws })
+        };
+        let mut hands = NOBODY;
+        for (number, hand_of) in hands.iter_mut().enumerate() {
+            *hand_of = hand(game.place_of(number));
+        }
+        // Each in turn has the same time for it.
+        for turn in [1, 2] {
+            for _ in 0..((WAITED_FOR_S - 1.0) / DT) as u32 {
+                game.step(DT, &hands);
+                assert_eq!((game.holder(), game.meant_for), (None, turn));
+            }
+            for _ in 0..(1.1 / DT) as u32 {
+                game.step(DT, &hands);
+            }
+        }
+        assert_eq!(game.meant_for, 3 % CATCHERS);
+        // It is not for the first to fetch it, but who is beside it may.
+        hands[0] = hand(lies);
+        game.step(DT, &hands);
+        assert_eq!(game.holder(), Some(0));
     }
 
     #[test]

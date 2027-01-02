@@ -1,14 +1,15 @@
 //! The server side of play.
 
 use super::{GroundPorts, GroundTiles, MakeTiles};
+use crate::car_loads::{is_bare, is_loaded_alike};
 use crate::sea::sea_map;
-use crate::{PlayerInputs, ServerContext, ServerModule, spawn_replicated};
+use crate::{PlayerInputs, ServerContext, ServerModule, renumber, spawn_replicated};
 use lasting::PUT_OUT_WITHIN_M;
 use ow_built::{Building, Roof};
 use ow_character::{
     Blocked, Character, CharacterRules, Gait, Ground, Intent, LooksOut, Mode, Surroundings,
 };
-use ow_entity::Entity;
+use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
 use ow_ocean::Ocean;
@@ -3342,17 +3343,20 @@ impl PlayServer {
             collider.friction = 0.4;
             let _ = physics.add_collider(body, collider);
         }
+        let size_m = Vec3::new(w, rules.height_m as f32, l);
         let (entity, net_id) = spawn_replicated(
             context.world,
             transform,
             Appearance::Figure {
                 kind: StandIn::Car,
-                size: Vec3::new(w, rules.height_m as f32, l),
+                size: size_m,
                 color,
                 ground_drop: car.rest_height_m(),
                 dents: ow_session::Dents::of(1.0 - health, [0.0; 4]),
             },
         );
+        // Nobody has a kayak on the roof of a car they have just bought.
+        let net_id = renumber(context.world, entity, |id| is_bare(id, size_m)).unwrap_or(net_id);
         let unit = CarUnit {
             car,
             kind,
@@ -3400,6 +3404,20 @@ impl PlayServer {
                 self.cars.push(unit);
                 Some(self.cars.len() - 1)
             }
+        }
+    }
+
+    /// Has a car that was just put where another stood carry what that one did, which is known by
+    /// `was`, so that nobody sees its load go, or come from nowhere.
+    fn car_keeps_load(&mut self, index: usize, was: Option<NetId>, world: &mut World) {
+        let Some((unit, was)) = self.cars.get_mut(index).zip(was) else {
+            return;
+        };
+        let made = unit.made;
+        let size_m = DVec3::new(made.width_m, made.height_m, made.length_m).as_vec3();
+        let is_alike = |id| is_loaded_alike(was, id, size_m);
+        if let Some(id) = renumber(world, unit.entity, is_alike) {
+            unit.net_id = id;
         }
     }
 
@@ -5176,7 +5194,8 @@ impl PlayServer {
                 && player.air.is_none();
             // Whoever keeps low has a lower one.
             let height_m = player.character.body_height_m(&self.character_rules);
-            if player.body_m != height_m
+            // Whoever a crew carries off pushes nobody who stands in the way.
+            if (player.body_m != height_m || player.fetched.is_some())
                 && let Some(body) = player.body.take()
             {
                 let _ = physics.remove_body(body);

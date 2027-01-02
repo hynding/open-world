@@ -73,6 +73,8 @@ pub(super) struct Crew {
     pub(super) from: Geodetic,
     /// Where they let the rope down from, or where the tip of their ladder comes to.
     pub(super) edge: Option<Geodetic>,
+    /// Where whoever a ladder was sent for stood then.
+    pub(super) feet: Option<Geodetic>,
     /// The fire engine they came in, with its ladder.
     pub(super) engine: Option<super::ladder::Engine>,
 }
@@ -285,6 +287,7 @@ impl PlayServer {
             helmsman,
             from: place,
             edge: None,
+            feet: None,
             engine: None,
         }
     }
@@ -374,6 +377,7 @@ mod tests {
             helmsman: None,
             from: at,
             edge: None,
+            feet: None,
             engine: None,
         }
     }

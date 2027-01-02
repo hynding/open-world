@@ -82,13 +82,13 @@ pub struct StoryShopsTogetherReport {
     pub frames: u32,
 }
 
-fn set_rules(config: &mut crate::play::PlayConfig, rules: &[(&str, f64)]) {
+pub(super) fn set_rules(config: &mut crate::play::PlayConfig, rules: &[(&str, f64)]) {
     for (rule, value) in rules {
         let _ = config.rules.set(rule, *value);
     }
 }
 
-fn watch<T: Clone + Default + Send + Sync + 'static>(two: &Two) -> T {
+pub(super) fn watch<T: Clone + Default + Send + Sync + 'static>(two: &Two) -> T {
     let watch = two.table.server.world().resource::<T>();
     watch.cloned().unwrap_or_default()
 }
@@ -225,7 +225,7 @@ fn in_a_shop(
     Ok((two, goods))
 }
 
-fn spot(two: &Two, at: Geodetic) -> (f64, f64) {
+pub(super) fn spot(two: &Two, at: Geodetic) -> (f64, f64) {
     let at = two.table.frame.to_local(at.to_ecef());
     (at.x, -at.z)
 }

@@ -159,6 +159,7 @@ pub use saves::{
     AUTOSAVE_EVERY_S, AUTOSAVES, FoundSave, REQUESTED_SAVE, SAVES_APART, SaveAtHand, SaveKeeper,
     SaveNews, SaveSlot, SaveWish, SavedGames, StoredGame, Unreadable, saved_games,
 };
+pub(crate) use server::renumber;
 pub use server::{
     Eyes, Lines, PlayerInputs, Server, ServerContext, ServerModule, spawn_replicated,
 };

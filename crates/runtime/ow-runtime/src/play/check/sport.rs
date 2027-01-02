@@ -13,12 +13,12 @@ use ow_sound::NoiseKind;
 
 /// Where the middle of either court is, in metres east and north of the start, and how long
 /// and wide the ground of each is, in metres.
-const COURT_M: (f64, f64) = (-20.0, -5.0);
+pub(super) const COURT_M: (f64, f64) = (-20.0, -5.0);
 const TENNIS_M: (f64, f64) = (27.0, 13.0);
 const HALF_COURT_M: (f64, f64) = (14.0, 15.0);
 const FIELD_M: (f64, f64) = (48.0, 32.0);
 const DIAMOND_M: (f64, f64) = (60.0, 60.0);
-const FOOTBALL_M: (f64, f64) = (60.0, 30.0);
+pub(super) const FOOTBALL_M: (f64, f64) = (60.0, 30.0);
 const SMALL_DIAMOND_M: (f64, f64) = (13.0, 13.0);
 const SAND_M: (f64, f64) = (23.0, 15.0);
 /// How near the goal the player of soccer kicks, in metres.

@@ -7,7 +7,7 @@
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{BUS_ROAD_EAST_M, BUS_ROAD_WIDTH_M, Coast, Session, expect};
-use crate::play::{StreetCourse, StreetRaceWatch};
+use crate::play::{PlayConfig, StreetCourse, StreetRaceWatch};
 use ow_port_physics::PhysicsPort;
 use ow_session::{Appearance, PlayerActivity, StandIn};
 
@@ -18,7 +18,7 @@ const COURSE_NORTH_M: (f64, f64) = (0.0, 150.0);
 const WATCHED_S: u32 = 60;
 const LEAVES_S: f64 = 40.0;
 /// How far from the middle of the street the player runs, in metres.
-const KEEPS_RIGHT_M: f64 = 2.5;
+pub(super) const KEEPS_RIGHT_M: f64 = 2.5;
 /// How many seconds a day has.
 const DAY_S: f64 = 86_400.0;
 
@@ -73,39 +73,52 @@ fn cars_in_street(session: &Session) -> usize {
         .count()
 }
 
+/// A coast with a road, and the race along it.
+pub(super) fn street() -> Result<(Coast, StreetCourse), String> {
+    let mut coast = Coast::new()?;
+    coast.bus_road = true;
+    let middle = [COURSE_NORTH_M.0, COURSE_NORTH_M.1]
+        .map(|north_m| coast.place(BUS_ROAD_EAST_M, north_m))
+        .to_vec();
+    let course = StreetCourse {
+        name: "Shore Road".to_owned(),
+        middle,
+        half_wide_m: f64::from(BUS_ROAD_WIDTH_M) * 0.5,
+    };
+    Ok((coast, course))
+}
+
+/// Has it be the morning of a race along this course.
+pub(super) fn is_sunday(config: &mut PlayConfig, course: StreetCourse) {
+    config.street_courses = vec![course];
+    // 1 January 1970 was a Thursday, and it is a Sunday that is wanted.
+    let day = (config.start_time.unix_seconds / DAY_S).floor() as i64;
+    let ahead = (3 - day).rem_euclid(7);
+    config.start_time = config.start_time.plus_seconds(ahead as f64 * DAY_S);
+    for (rule, value) in [
+        ("street_race.every_weeks", 1.0),
+        ("street_race.weather", 0.0),
+        ("street_race.slowest_m_s", 3.0),
+        ("traffic.density", 1.5),
+        ("traffic.parked_share", 0.0),
+        ("rescue.calls_an_hour", 0.0),
+        ("time.fixed_hour", 9.0),
+    ] {
+        let _ = config.rules.set(rule, value);
+    }
+}
+
 /// Runs a race through the streets with the adapter `physics` makes and reports what came of
 /// it, or says what went wrong.
 pub fn check_street_race(
     physics: impl Fn() -> Box<dyn PhysicsPort>,
 ) -> Result<StreetRaceReport, String> {
     let start = |is_held: bool| {
-        let mut coast = Coast::new()?;
-        coast.bus_road = true;
-        let middle = [COURSE_NORTH_M.0, COURSE_NORTH_M.1]
-            .map(|north_m| coast.place(BUS_ROAD_EAST_M, north_m))
-            .to_vec();
+        let (coast, course) = street()?;
         let mut session = Session::start(physics(), coast, |config| {
-            config.street_courses = vec![StreetCourse {
-                name: "Shore Road".to_owned(),
-                middle: middle.clone(),
-                half_wide_m: f64::from(BUS_ROAD_WIDTH_M) * 0.5,
-            }];
-            // 1 January 1970 was a Thursday, and it is a Sunday that is wanted.
-            let day = (config.start_time.unix_seconds / DAY_S).floor() as i64;
-            let ahead = (3 - day).rem_euclid(7);
-            config.start_time = config.start_time.plus_seconds(ahead as f64 * DAY_S);
-            for (rule, value) in [
-                ("street_race.enabled", f64::from(u8::from(is_held))),
-                ("street_race.every_weeks", 1.0),
-                ("street_race.weather", 0.0),
-                ("street_race.slowest_m_s", 3.0),
-                ("traffic.density", 1.5),
-                ("traffic.parked_share", 0.0),
-                ("rescue.calls_an_hour", 0.0),
-                ("time.fixed_hour", 9.0),
-            ] {
-                let _ = config.rules.set(rule, value);
-            }
+            is_sunday(config, course);
+            let held = f64::from(u8::from(is_held));
+            let _ = config.rules.set("street_race.enabled", held);
         })?;
         session.until("standing on the ground", 20.0, |m| {
             m.activity == PlayerActivity::OnFoot

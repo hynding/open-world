@@ -15,15 +15,15 @@ use ow_session::{PlayerActivity, StandIn};
 
 /// How far north of the start the middle of the building is, in metres: its front looks at the
 /// main road.
-const NORTH_M: f64 = 84.0;
+pub(super) const NORTH_M: f64 = 84.0;
 /// How high it is, in metres.
-const HIGH_M: f32 = 11.0;
+pub(super) const HIGH_M: f32 = 11.0;
 /// The longest all of it may take, in seconds.
 const WITHIN_S: f64 = 200.0;
 /// How often it is looked how things stand, in seconds.
 const LOOKS_EVERY_S: f64 = 0.25;
 /// How far up somebody has to be to be on the roof or at a window, in metres over the start.
-const UP_M: f64 = 2.5;
+pub(super) const UP_M: f64 = 2.5;
 
 /// What the check of fire crews with a ladder measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -39,32 +39,41 @@ pub struct LadderRescueReport {
     pub frames: u32,
 }
 
-/// Starts beside the main road, or so many metres north of it and over the ground.
-fn begins(physics: Box<dyn PhysicsPort>, at: Option<(f64, f64)>) -> Result<Session, String> {
+/// What is so where a fire engine is to come, with nobody stuck but who the check puts there.
+pub(super) const RULES: &[(&str, f64)] = &[
+    ("emergency.calls_an_hour", 0.0),
+    // The made-up roads are short.
+    ("emergency.comes_from_m", 100.0),
+    ("emergency.out_of_sight_m", 60.0),
+    ("time.fixed_hour", 12.0),
+    ("traffic.density", 0.5),
+    ("traffic.parked_share", 0.0),
+    ("ecology.plants", 0.0),
+    ("far_rescue.sets_out_after_s", 2.0),
+    ("far_rescue.roof_calls_an_hour", 0.0),
+    ("far_rescue.window_calls_an_hour", 0.0),
+];
+
+/// The coast with a block of flats beside the main road.
+pub(super) fn with_flats() -> Result<Coast, String> {
     let mut coast = Coast::with_crossroads()?;
     coast.tower_north_m = Some(NORTH_M);
     coast.tower_is_flats = true;
     coast.tower_high_m = HIGH_M;
+    Ok(coast)
+}
+
+/// Starts beside the main road, or so many metres north of it and over the ground.
+fn begins(physics: Box<dyn PhysicsPort>, at: Option<(f64, f64)>) -> Result<Session, String> {
+    let coast = with_flats()?;
     let start = at.map(|(north_m, aloft_m)| (coast.place(0.0, north_m), aloft_m));
     let mut session = Session::start(physics, coast, |config| {
         if let Some((place, aloft_m)) = start {
             config.start = place;
             config.aloft_m = Some(aloft_m);
         }
-        for (rule, value) in [
-            ("emergency.calls_an_hour", 0.0),
-            // The made-up roads are short.
-            ("emergency.comes_from_m", 100.0),
-            ("emergency.out_of_sight_m", 60.0),
-            ("time.fixed_hour", 12.0),
-            ("traffic.density", 0.5),
-            ("traffic.parked_share", 0.0),
-            ("ecology.plants", 0.0),
-            ("far_rescue.sets_out_after_s", 2.0),
-            ("far_rescue.roof_calls_an_hour", 0.0),
-            ("far_rescue.window_calls_an_hour", 0.0),
-        ] {
-            let _ = config.rules.set(rule, value);
+        for (rule, value) in RULES {
+            let _ = config.rules.set(rule, *value);
         }
     })?;
     session.until("standing somewhere", 20.0, |m| {
