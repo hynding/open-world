@@ -41,6 +41,9 @@ const TREES_APART_M: f64 = 1.8;
 /// The room a bed and a tree need on open ground to each side, in metres.
 const BED_ROOM_M: f64 = 0.8;
 const TREE_ROOM_M: f64 = 1.0;
+/// How much soil they need over the rock, in metres.
+const BED_SOIL_M: f64 = 0.2;
+const TREE_SOIL_M: f64 = 0.45;
 /// How old a tree is that is planted from a pot, and from an acorn, in years.
 const POT_YEARS: f32 = 0.9;
 const ACORN_YEARS: f32 = 0.05;
@@ -259,6 +262,7 @@ impl PlayServer {
         };
         let (bed_at, tree_at) = (before(BED_AHEAD_M), before(TREE_AHEAD_M));
         let owner = self.gardens_as(peer, context);
+        let sown_before = self.gardens.watch.sown;
         let said = match effect {
             Effect::Sow(crop) => self.sow((peer, owner), (&item, crop), (bed_at, heading_rad)),
             Effect::Plant(tree) => self.plant_tree((peer, owner), (&item, tree), tree_at),
@@ -268,8 +272,16 @@ impl PlayServer {
                 None => return false,
             },
         };
-        self.noise
-            .make(NoiseKind::Broke(Material::Soil), bed_at.to_ecef(), DIG_J);
+        let is_sown = self.gardens.watch.sown > sown_before;
+        let heard = match effect {
+            Effect::Sow(_) => is_sown.then_some((NoiseKind::Sows, 0.0)),
+            Effect::Water => Some((NoiseKind::Waters, 0.0)),
+            // A tree takes a hole first.
+            _ => Some((NoiseKind::Broke(Material::Soil), DIG_J)),
+        };
+        if let Some((kind, energy_j)) = heard {
+            self.noise.make(kind, bed_at.to_ecef(), energy_j);
+        }
         if let Some(player) = self.players.get_mut(&peer) {
             player.digs_from_s = seconds + EVERY_S;
             player.character.facing_rad = heading_rad;
@@ -285,6 +297,12 @@ impl PlayServer {
         let beds = self.gardens.beds.iter().filter(|it| it.owner == owner);
         let trees = self.growth.owners.iter().filter(|(_, of)| *of == owner);
         beds.count() + trees.count()
+    }
+
+    /// A word for the rock less than `deep_m` metres under a place, if there is some.
+    fn rock_within(&self, at: Geodetic, deep_m: f64) -> Option<&'static str> {
+        let (rock, from_m) = self.ground_below(at).rock?;
+        (from_m < deep_m).then_some(rock.word())
     }
 
     fn has_too_many(&self, owner: u64) -> bool {
@@ -322,6 +340,9 @@ impl PlayServer {
                 }
                 if !self.takes_root(at, BED_ROOM_M) {
                     return "Nothing grows here: it takes open earth.".to_owned();
+                }
+                if let Some(rock) = self.rock_within(at, BED_SOIL_M) {
+                    return format!("The soil is too thin here, with {rock} under it.");
                 }
                 if self.is_by_a_tree(at, BED_TO_TREE_M) {
                     return "There is a tree in the way.".to_owned();
@@ -362,6 +383,9 @@ impl PlayServer {
     ) -> String {
         if !self.takes_root(at, TREE_ROOM_M) {
             return "Nothing grows here: it takes open earth.".to_owned();
+        }
+        if let Some(rock) = self.rock_within(at, TREE_SOIL_M) {
+            return format!("The soil is too thin here, with {rock} under it.");
         }
         if self.is_by_a_tree(at, TREES_APART_M)
             || (self.gardens.nearest(at.to_ecef(), BEDS_APART_M, |_| true)).is_some()
@@ -580,6 +604,10 @@ impl PlayServer {
             unit.bed = after.pick().then_some(after);
         }
         self.gardens.watch.picked += 1;
+        if let Some(player) = self.players.get(&peer) {
+            let at = player.place.to_ecef();
+            self.noise.make(NoiseKind::Picks, at, 0.0);
+        }
         self.tell_gardener(peer, "You pick what is ripe.", seconds);
         let told = format!("a player picked {} from a bed", facts.words);
         context.ports.telemetry.log(Severity::Info, "play", &told);

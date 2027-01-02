@@ -5,6 +5,7 @@
 //! they pick from it. A tree that was felled long ago stands again, and it is a small one. A
 //! gale tears limbs off a tree, and it goes on standing.
 
+use super::sound::heard_in;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, LEVEL, ORANGE_TREE_M, Session, expect};
@@ -15,6 +16,7 @@ use ow_geo::TileId;
 use ow_port_physics::PhysicsPort;
 use ow_session::{KeptMark, PlayerActivity, SaveGame};
 use ow_sky::WorldTime;
+use ow_sound::NoiseKind;
 use ow_weather::WeatherKind;
 
 /// Where the town's own tree stands, where a wide one does for the gale, and where the player
@@ -127,6 +129,7 @@ fn bed(physics: Box<dyn PhysicsPort>) -> Result<(GardenWatch, u32), String> {
             .any(|(item, count)| item == "lettuce" && *count > 1),
         || format!("no lettuce in the bag: {bag:?}"),
     )?;
+    heard_in(&session, &[NoiseKind::Sows, NoiseKind::Picks])?;
     Ok((picked, session.frames))
 }
 
@@ -246,6 +249,7 @@ fn gale(physics: Box<dyn PhysicsPort>) -> Result<(u32, u32), String> {
         torn > 0 && lost == torn && torn <= TREE_LIMBS as u32,
         || format!("{torn} limbs came down and {lost} are missing"),
     )?;
+    heard_in(&session, &[NoiseKind::LimbFalls])?;
     Ok((torn, session.frames))
 }
 

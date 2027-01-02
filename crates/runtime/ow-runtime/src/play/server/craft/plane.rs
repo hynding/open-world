@@ -120,7 +120,7 @@ pub(super) fn step(
     let mut controls = FlightControls::default();
     match tick.input {
         Some(input) if !*wrecked => {
-            controls = plane_controls(&input, throttle, dt);
+            controls = plane_controls(&input, &gear.steady, throttle, dt);
         }
         _ => {
             // Nobody at the controls: the engine idles and,
@@ -221,7 +221,9 @@ fn meet(
         flyer.velocity = DVec3::new(0.0, flyer.velocity.y.min(0.0), 0.0);
         return;
     }
-    if !report.on_ground || *wrecked {
+    // Wheels may meet the ground and leave it again within one step.
+    let met = report.on_ground || report.touchdown_m_s.is_some();
+    if !met || *wrecked {
         return;
     }
     if let Some(sink) = report.touchdown_m_s {

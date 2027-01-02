@@ -873,7 +873,7 @@ impl PlayServer {
                 health: (player.character.health / self.character_rules.health.max(f64::EPSILON))
                     .clamp(0.0, 1.0) as f32,
                 money_cents: player.inventory.money_cents,
-                belongings: player.inventory.everything(),
+                belongings: Self::own_belongings(player),
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),

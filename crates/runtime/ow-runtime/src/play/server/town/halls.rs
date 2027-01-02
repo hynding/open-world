@@ -241,6 +241,11 @@ impl Halls {
         &self.rules
     }
 
+    /// Notes that a player has paid for something in one.
+    pub(super) fn note_paid(&mut self) {
+        self.watch.paid += 1;
+    }
+
     /// The hall whose desk a place is before, if somebody could work there.
     fn near(&self, place: Geodetic) -> Option<(HallKey, &Open)> {
         self.open
@@ -688,6 +693,10 @@ impl PlayServer {
             self.begin_asking(peer, super::asking::Whom::Desk(hall), None);
             return;
         }
+        if kind == Hall::Salon && (asks, line) == (None, 0) {
+            self.begin_fitting(peer, super::fitting::FittedAt::Salon(hall));
+            return;
+        }
         let mut next = None;
         let said = match (asks, line) {
             (Some(number), 0..=2) => {
@@ -820,7 +829,7 @@ impl PlayServer {
             Hall::Hotel => "You sleep like a stone, and feel as good as new.",
             Hall::Gym => "Good work! You are warmed up and have your breath back.",
             Hall::Church => "You light a candle. It is quiet here.",
-            _ => "Much better! See you in a few weeks.",
+            _ => "Thank you.",
         }
         .to_owned()
     }

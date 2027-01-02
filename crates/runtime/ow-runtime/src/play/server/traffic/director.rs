@@ -192,12 +192,14 @@ impl Traffic {
     /// Has the traffic be directed at these junctions and no others, each with the compass
     /// direction that whoever stands there looks in radians and where they stand in
     /// Earth-centred metres, if anybody does. `dt` is how long
-    /// it is since the last time, in seconds.
+    /// it is since the last time, in seconds. Returns where somebody has just begun to hold a
+    /// street, in the same metres: they whistle for those on it to stop.
     pub(in crate::play::server) fn direct_at(
         &mut self,
         asked: &[(u64, Option<(f64, DVec3)>)],
         dt: f64,
-    ) {
+    ) -> Vec<DVec3> {
+        let mut whistles = Vec::new();
         let before = std::mem::take(&mut self.directed);
         for (junction, director) in asked.iter().take(MOST_DIRECTED).copied() {
             // Streets seldom run where somebody happens to look.
@@ -211,6 +213,7 @@ impl Traffic {
                 (None, None) => true,
                 _ => false,
             });
+            whistles.extend(director.filter(|_| !keeps).map(|(_, stands)| stands));
             self.directed.push(Directed {
                 junction,
                 held,
@@ -221,6 +224,7 @@ impl Traffic {
         }
         let mut dark = self.directed.iter().map(|it| it.junction);
         self.dark.directed = std::array::from_fn(|_| dark.next());
+        whistles
     }
 
     /// Notes that a car has gone through a junction.

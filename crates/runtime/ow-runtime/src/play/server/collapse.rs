@@ -558,7 +558,7 @@ impl PlayServer {
             down.extend(on_it.map(|(object, ..)| *object));
         }
         for object in down {
-            self.damage.bring_down_wherever(key.0, object, context);
+            self.damage.let_fall(key.0, object, context);
         }
     }
 

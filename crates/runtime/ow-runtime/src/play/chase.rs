@@ -21,6 +21,34 @@ const THERE_RAD: f64 = 0.05;
 const HANGS_S: f64 = 1.5;
 /// How far down the view looks behind a vehicle, in radians.
 const PITCH_RAD: f64 = -0.22;
+/// How much of the way its nose points up or down the view tilts with it: on the road, where a
+/// hill would hide what comes, and in the air, where the way ahead is all there is to see.
+const TILTS_ON_ROAD: f64 = 0.7;
+const TILTS_IN_AIR: f64 = 0.6;
+/// The most it tilts so, in radians: in a dive the craft itself stays in the picture.
+const TILTS_MOST_RAD: f64 = 0.3;
+
+/// How a vehicle goes, as the view behind it sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Course {
+    /// The compass heading it faces, in radians.
+    pub(crate) heading_rad: f64,
+    /// Its speed, in metres per second.
+    pub(crate) speed_m_s: f64,
+    /// How far its nose points up, in radians: less than 0 downhill and in a dive.
+    pub(crate) nose_up_rad: f64,
+}
+
+/// How far up or down from usual the view looks behind what goes so, in radians. Waves toss a
+/// boat about, and a helicopter dips its nose to go ahead, so neither tilts it.
+fn tilt_rad(activity: PlayerActivity, course: &Course) -> f64 {
+    let share = match activity {
+        PlayerActivity::Driving | PlayerActivity::Riding => TILTS_ON_ROAD,
+        PlayerActivity::Flying => TILTS_IN_AIR,
+        _ => return 0.0,
+    };
+    (course.nose_up_rad * share).clamp(-TILTS_MOST_RAD, TILTS_MOST_RAD)
+}
 
 /// Whether the player steers what they are in, or looks out of something that others steer.
 fn is_followed(activity: PlayerActivity) -> bool {
@@ -82,15 +110,19 @@ impl Chase {
         self.comes_round = false;
     }
 
-    /// Turns the view with a vehicle that faces `heading_rad` and goes `speed_m_s`, `elapsed_s`
-    /// after the last time.
+    /// Turns the view with a vehicle on its course, `elapsed_s` after the last time.
     pub(super) fn follow(
         &mut self,
         rig: &mut CameraRig,
         activity: PlayerActivity,
-        (heading_rad, speed_m_s): (f64, f64),
+        course: Course,
         elapsed_s: f64,
     ) {
+        let Course {
+            heading_rad,
+            speed_m_s,
+            ..
+        } = course;
         let is_taken_round = is_taken_round(activity);
         if !is_followed(activity) && !is_taken_round {
             *self = Self::default();
@@ -124,7 +156,7 @@ impl Chase {
         let most_rad = MOST_RAD_S * elapsed_s;
         rig.look(
             (off_rad * share).clamp(-most_rad, most_rad),
-            (PITCH_RAD - rig.pitch_rad) * share,
+            (PITCH_RAD + tilt_rad(activity, &course) - rig.pitch_rad) * share,
         );
         self.comes_round &= off_rad.abs() > THERE_RAD;
     }
@@ -136,6 +168,37 @@ mod tests {
 
     const FRAME_S: f64 = 1.0 / 60.0;
 
+    /// On the level.
+    fn along(heading_rad: f64, speed_m_s: f64) -> Course {
+        Course {
+            heading_rad,
+            speed_m_s,
+            nose_up_rad: 0.0,
+        }
+    }
+
+    #[test]
+    fn it_looks_up_a_hill_and_down_a_descent_but_not_with_every_wave() {
+        let pitch_rad = |activity, nose_up_rad| {
+            let (mut chase, mut rig) = (Chase::default(), CameraRig::new(0.0));
+            let course = Course {
+                nose_up_rad,
+                ..along(0.0, 20.0)
+            };
+            for _ in 0..240 {
+                chase.follow(&mut rig, activity, course, FRAME_S);
+            }
+            rig.pitch_rad
+        };
+        let level = pitch_rad(PlayerActivity::Driving, 0.0);
+        assert!((level - PITCH_RAD).abs() < 0.01);
+        assert!(pitch_rad(PlayerActivity::Driving, 0.15) > level + 0.08);
+        assert!(pitch_rad(PlayerActivity::Flying, -0.2) < level - 0.1);
+        let dives = pitch_rad(PlayerActivity::Flying, -1.4);
+        assert!(dives > level - TILTS_MOST_RAD - 0.01, "{dives}");
+        assert!((pitch_rad(PlayerActivity::Boating, 0.2) - level).abs() < 0.01);
+    }
+
     /// How far the view is off from a vehicle's heading after so many seconds behind it.
     fn off_after(
         chase: &mut Chase,
@@ -144,7 +207,7 @@ mod tests {
         seconds: f64,
     ) -> f64 {
         for _ in 0..(seconds / FRAME_S) as u32 {
-            let vehicle = (heading_rad, speed_m_s);
+            let vehicle = along(heading_rad, speed_m_s);
             chase.follow(rig, PlayerActivity::Driving, vehicle, FRAME_S);
         }
         wrap_angle(heading_rad - rig.heading_rad).abs()
@@ -179,7 +242,7 @@ mod tests {
         let (mut chase, mut rig) = (Chase::default(), CameraRig::new(3.0));
         let mut climbs = |rig: &mut CameraRig, seconds: f64| {
             for _ in 0..(seconds / FRAME_S) as u32 {
-                chase.follow(rig, PlayerActivity::Climbing, (0.0, 0.0), FRAME_S);
+                chase.follow(rig, PlayerActivity::Climbing, along(0.0, 0.0), FRAME_S);
             }
         };
         climbs(&mut rig, 1.2);
@@ -197,7 +260,12 @@ mod tests {
         let (mut chase, mut rig) = (Chase::default(), CameraRig::new(3.0));
         let mut rides = |rig: &mut CameraRig, heading_rad| {
             for _ in 0..180 {
-                chase.follow(rig, PlayerActivity::OnTrain, (heading_rad, 9.0), FRAME_S);
+                chase.follow(
+                    rig,
+                    PlayerActivity::OnTrain,
+                    along(heading_rad, 9.0),
+                    FRAME_S,
+                );
             }
         };
         rides(&mut rig, 0.0);
@@ -220,7 +288,7 @@ mod tests {
     #[test]
     fn on_foot_the_view_is_the_players_own() {
         let (mut chase, mut rig) = (Chase::default(), CameraRig::new(2.0));
-        chase.follow(&mut rig, PlayerActivity::OnFoot, (0.0, 5.0), 1.0);
+        chase.follow(&mut rig, PlayerActivity::OnFoot, along(0.0, 5.0), 1.0);
         assert_eq!(rig.heading_rad, 2.0);
     }
 }

@@ -9,7 +9,7 @@ use ow_ecology::{CELL_LEVEL, Detail, Ground, Plant, plants_in};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, TileId};
 use ow_math::polygon::holds_point;
 use ow_math::{DVec3, lerp, shorter_2d};
-use ow_terrain::TerrainTile;
+use ow_terrain::{Below, Formations, Lie, TerrainTile};
 use std::collections::BTreeMap;
 
 /// The level of the sea's surface, in metres above the ellipsoid.
@@ -70,6 +70,8 @@ pub(crate) struct Bars {
     /// The outlines of pools and ponds, and of car parks.
     covered: Vec<Vec<GeoPoint>>,
     buildings: usize,
+    /// What a geologic map has under the cell, the finest last.
+    formations: Vec<Formations>,
 }
 
 /// A cell's bounds with room around for what reaches in from outside.
@@ -182,6 +184,12 @@ impl Bars {
     pub(crate) fn add_waters(&mut self, cell: TileId, tile: &TerrainTile) {
         let area = around(cell);
         let bounds = tile.id().bounds();
+        if !tile.formations().is_empty() && bounds.intersects(&cell.bounds()) {
+            let finer = |held: &Formations| held.bounds().height_rad() > bounds.height_rad();
+            let index = self.formations.partition_point(finer);
+            let formations = Formations::new(bounds, tile.formations().to_vec());
+            self.formations.insert(index, formations);
+        }
         let place = |u: f64, v: f64| {
             GeoPoint::new(
                 (bounds.west_rad + bounds.width_rad() * u).to_degrees(),
@@ -256,6 +264,8 @@ pub(crate) struct LandSurvey {
     barred_columns: usize,
     /// True where people live, and mow what is level.
     in_town: bool,
+    /// What a geologic map has under it, the finest last.
+    formations: Vec<Formations>,
 }
 
 impl LandSurvey {
@@ -288,6 +298,7 @@ impl LandSurvey {
             barred: Vec::new(),
             barred_columns: (2.0 * half_m.0 / BAR_M).ceil() as usize + 1,
             in_town: bars.buildings >= TOWN_BUILDINGS,
+            formations: bars.formations.clone(),
         };
         let east_m_per_rad = METRES_PER_RAD * center.latitude_rad.cos().max(0.01);
         let at = |east_m: f64, north_m: f64| {
@@ -488,15 +499,39 @@ impl LandSurvey {
         if self.in_town && slope_rad < TENDED_BELOW_RAD && !is_beach {
             return None;
         }
+        let hollow_m = beside - height_m;
+        let (soil_m, is_clay) = self.soil((latitude_rad, longitude_rad), steep, hollow_m);
         Some(Ground {
             height_m,
             slope_rad,
             // Downhill is against the slope.
             north: if steep > 1e-6 { -slope.z / steep } else { 0.0 },
             east: if steep > 1e-6 { -slope.x / steep } else { 0.0 },
-            hollow_m: beside - height_m,
+            hollow_m,
             coast_m,
+            soil_m,
+            is_clay,
         })
+    }
+
+    /// How deep the soil is over the rock at a place in radians that rises by so much for each
+    /// metre and lies so far below what is round it, in metres, and whether it is clay.
+    fn soil(
+        &self,
+        (latitude_rad, longitude_rad): (f64, f64),
+        rises: f64,
+        hollow_m: f64,
+    ) -> (f64, bool) {
+        let mut finest_first = self.formations.iter().rev();
+        let holds = |held: &&Formations| held.bounds().contains(latitude_rad, longitude_rad);
+        let mapped = finest_first
+            .find(holds)
+            .and_then(|held| held.at(latitude_rad, longitude_rad));
+        let Some((formation, varies)) = mapped else {
+            return (Ground::DEEP_SOIL_M, false);
+        };
+        let below = Below::new(formation, Lie { rises, hollow_m }, varies);
+        (below.soil_m(), below.is_clay())
     }
 
     /// The plants of `tile`, the cell surveyed or a part of it.

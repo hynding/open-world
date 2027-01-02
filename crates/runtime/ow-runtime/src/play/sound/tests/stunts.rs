@@ -150,7 +150,7 @@ fn what_stands_in_yards_runs_when_it_would() {
         listener.run(0.5);
         [
             Recipe::Blower,
-            Recipe::EngineLow,
+            Recipe::Generator,
             Recipe::Clucks,
             Recipe::VaneSqueak,
         ]

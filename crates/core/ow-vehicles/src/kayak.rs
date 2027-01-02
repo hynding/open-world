@@ -17,7 +17,7 @@ rule_struct! {
         /// How deep it sits in the water, in metres.
         draught_m: 0.13,
         /// The mean push of steady strokes, in newtons.
-        push_n: 52.0,
+        push_n: 60.0,
         /// The share of that push there is going backwards.
         astern_share: 0.6,
         /// How many strokes are made in a second, left and right counted apart.

@@ -312,6 +312,18 @@ const BEHIND_THE_BAR: [Ware; 13] = [
     ware(Prop::RowOfBeerBottles),
     ware(Prop::ShotGlasses),
 ];
+const BAR_GLASSES: [Ware; 5] = [
+    tinted(Prop::BeerGlass, &YELLOW),
+    ware(Prop::WineGlasses),
+    ware(Prop::CupStack),
+    tinted(Prop::BeerGlass, &YELLOW),
+    tinted(Prop::JuiceBottle, &FRUIT),
+];
+const CELLAR: [Ware; 3] = [
+    ware(Prop::WineRack),
+    tinted(Prop::Champagne, &METAL),
+    ware(Prop::WineBottle),
+];
 const BOARDS: [Ware; 1] = [ware(Prop::BoardRack)];
 const SPORTS: [Ware; 17] = [
     tinted(Prop::SoccerBall, &METAL),
@@ -650,7 +662,8 @@ impl Wares {
                 Stand::Pieces(0.0, &BAR_MACHINES),
                 Stand::Pieces(0.0, &WINE_WALLS),
                 Stand::Pieces(0.0, &HUNG_GLASSES),
-                Stand::Shelves(0.62, &BOTTLES),
+                Stand::Shelves(0.62, &CELLAR),
+                Stand::Shelves(0.46, &BAR_GLASSES),
             ],
             Self::General => &[
                 Stand::Shelves(0.37, &BOOKS),

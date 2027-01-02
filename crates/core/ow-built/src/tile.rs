@@ -11,7 +11,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 use std::fmt;
 
 /// The version of the built tile file format this crate reads and writes.
-pub const BUILT_TILE_FORMAT_VERSION: u32 = 44;
+pub const BUILT_TILE_FORMAT_VERSION: u32 = 27;
 /// The oldest version of the format this crate still reads. Version 1 has
 /// no places, versions before 3 do not say which roads are one-way or on
 /// bridges, and versions before 4 have nothing the map knows to stand along
@@ -561,6 +561,24 @@ impl PavedKind {
     /// Whether cars park on it.
     pub(crate) fn has_bays(self) -> bool {
         matches!(self, Self::CarPark | Self::Garage)
+    }
+
+    /// Whether grass grows on it.
+    pub fn is_grass(self) -> bool {
+        matches!(
+            self,
+            Self::Soccer
+                | Self::Football
+                | Self::Baseball
+                | Self::Field
+                | Self::Fairway
+                | Self::Green
+                | Self::Tee
+                | Self::Mown
+                | Self::Cemetery
+                | Self::SoldiersCemetery
+                | Self::Median
+        )
     }
 
     /// Whether it is a runway or a taxiway, which coarser tiles have as well.

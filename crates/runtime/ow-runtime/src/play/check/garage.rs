@@ -485,6 +485,7 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
             fuel: 1.0,
             stages: parts,
             parts: ow_vehicles::Parts::WHOLE,
+            dirt: 0.0,
         };
     }
     let mut session = Session::start(physics(), paved()?, |config| {
@@ -529,6 +530,7 @@ pub fn check_garage(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Garage
                 fuel: HALF_FULL,
                 stages: [0, 1, 0],
                 parts: ow_vehicles::Parts::WHOLE,
+                dirt: 0.0,
             },
         }),
         ..game

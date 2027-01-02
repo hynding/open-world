@@ -1,11 +1,11 @@
 //! What a player sends to the server and what the server tells that player.
 
-use crate::{AttemptStatus, NetId, Offered, read_horizon, write_horizon};
+use crate::{AttemptStatus, Guise, NetId, Offered, read_horizon, write_horizon};
 use ow_assembly::{PartyChange, WheelParties, WheelState};
 use ow_ecology::Growth;
 use ow_math::{Quat, Vec3};
 use ow_terrain::Ground;
-use ow_weather::{LandWind, LowCloud, Weather, WeatherKind};
+use ow_weather::{LandWind, LowCloud, MOST_SPOUTS, Spout, Weather, WeatherKind};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const INPUT_MAGIC: [u8; 4] = *b"OWPI";
@@ -295,6 +295,8 @@ pub struct PlayerInput {
     pub lens_rad: f32,
     /// Hold a guard up against blows.
     pub guard: bool,
+    /// Fly an aeroplane with the stick alone, without the steady hand that keeps it in trim.
+    pub flies_by_hand: bool,
     /// The server's tick that the player was shown the others at when
     /// this was sent, so that the server can judge by what they saw. 0
     /// when nothing has been shown, or nothing is held back.
@@ -330,7 +332,8 @@ impl PlayerInput {
         w.u8(u8::from(self.sprint)
             | u8::from(self.jump) << 1
             | u8::from(self.crouch) << 2
-            | u8::from(self.guard) << 3);
+            | u8::from(self.guard) << 3
+            | u8::from(self.flies_by_hand) << 4);
         w.f32(self.pitch_rad);
         w.varint(u64::from(self.use_presses));
         w.varint(u64::from(self.gear_presses));
@@ -408,6 +411,7 @@ impl PlayerInput {
             picture_presses,
             lens_rad,
             guard: flags & 8 != 0,
+            flies_by_hand: flags & 16 != 0,
             seen_tick: r.varint()?,
         })
     }
@@ -503,11 +507,13 @@ pub enum PlayerActivity {
     OnDome,
     /// At the controls of a working machine: a forklift, a digger or a crane.
     Operating,
+    /// On a diving board, or in the air before it.
+    OnBoard,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -551,6 +557,7 @@ impl PlayerActivity {
         Self::OnBars,
         Self::OnDome,
         Self::Operating,
+        Self::OnBoard,
     ];
 
     /// The activity's code on the wire.
@@ -612,6 +619,7 @@ impl PlayerActivity {
             Self::OnBars => "on the bars",
             Self::OnDome => "on the climbing dome",
             Self::Operating => "working a machine",
+            Self::OnBoard => "on a diving board",
         }
     }
 
@@ -797,6 +805,8 @@ pub struct PlayerStatus {
     pub fireworks_of: u8,
     /// Whether aeroplanes show figures over the sea now.
     pub has_air_show: bool,
+    /// The waterspouts that are there, at most [`MOST_SPOUTS`]. They go by the seconds of play.
+    pub spouts: Vec<Spout>,
     /// Whether the player looks through a telescope.
     pub looks_through: bool,
     /// The grappling line the player hangs on, if they do.
@@ -836,6 +846,9 @@ pub struct PlayerStatus {
     /// The number of the person whom the player goes on as since they died, or 0 for
     /// themselves.
     pub somebody: u64,
+    /// What the player has on to see how it looks, in a shop or at a hairdresser's, and whether
+    /// they have paid for it: then it is how they look from now on.
+    pub fitting: Option<(Guise, bool)>,
 }
 
 /// How the aeroplane a player flies is rigged. Shares travel in steps of a 255th.
@@ -915,6 +928,48 @@ fn weather_numbers(weather: &Weather) -> [f64; 18] {
         weather.land.sheltered,
         weather.land.shelter_m,
     ]
+}
+
+/// Writes what a waterspout is told by.
+fn write_spout(w: &mut ByteWriter, spout: &Spout) {
+    w.varint(u64::from(spout.number));
+    w.f64(spout.begins.0);
+    w.f64(spout.begins.1);
+    w.f64(spout.began_s);
+    let (east, north) = spout.goes_m_s;
+    for number in [spout.lasts_s, east, north, spout.radius_m, spout.tall_m] {
+        w.f32(number as f32);
+    }
+    // How long after it began it came ashore.
+    let landed_s = spout.landed_s.map_or(-1.0, |at_s| at_s - spout.began_s);
+    w.f32(landed_s as f32);
+}
+
+/// Reads what [`write_spout`] wrote.
+fn read_spout(r: &mut ByteReader<'_>) -> Result<Spout, WireError> {
+    let number = r.varint()?.min(u64::from(u32::MAX)) as u32;
+    let mut exact = || match r.f64()? {
+        number if number.is_finite() => Ok(number),
+        _ => Err(WireError::WrongMagic),
+    };
+    let (latitude_rad, longitude_rad, began_s) = (exact()?, exact()?, exact()?);
+    let mut next = || match r.f32()? {
+        number if number.is_finite() => Ok(f64::from(number)),
+        _ => Err(WireError::WrongMagic),
+    };
+    let lasts_s = next()?;
+    let goes_m_s = (next()?, next()?);
+    let (radius_m, tall_m, after_s) = (next()?, next()?, next()?);
+    Ok(Spout {
+        number,
+        begins: (latitude_rad, longitude_rad),
+        began_s,
+        lasts_s,
+        goes_m_s,
+        radius_m: radius_m.clamp(1.0, 200.0),
+        tall_m: tall_m.clamp(10.0, 3_000.0),
+        landed_s: (after_s >= 0.0).then_some(began_s + after_s),
+    })
 }
 
 fn read_header(r: &mut ByteReader<'_>, magic: [u8; 4]) -> Result<(), WireError> {
@@ -1021,7 +1076,17 @@ impl PlayerStatus {
         w.u8(self.holiday & 3 | dressed << 2);
         w.u8(u8::from(self.line.is_some())
             | u8::from(self.has_air_show) << 1
-            | (self.fireworks_of & 7) << 2);
+            | (self.fireworks_of & 7) << 2
+            | (self.spouts.len().min(MOST_SPOUTS) as u8) << 5);
+        for spout in self.spouts.iter().take(MOST_SPOUTS) {
+            write_spout(&mut w, spout);
+        }
+        if !self.spouts.is_empty() {
+            let (east, up, north) = self.weather.swirl;
+            for number in [east, up, north] {
+                w.short_f32(number as f32);
+            }
+        }
         if let Some(line) = self.line {
             w.f32(line.to_hook_m.x);
             w.f32(line.to_hook_m.y);
@@ -1076,6 +1141,10 @@ impl PlayerStatus {
         w.string(&self.watches);
         Offered::write(self.offered, &mut w);
         w.varint(self.somebody);
+        Guise::write(self.fitting.map(|(guise, _)| guise), &mut w);
+        w.u8(u8::from(
+            self.fitting.is_some_and(|(_, is_bought)| is_bought),
+        ));
         w.into_bytes()
     }
 
@@ -1141,6 +1210,7 @@ impl PlayerStatus {
             has_fireworks: false,
             fireworks_of: 0,
             has_air_show: false,
+            spouts: Vec::new(),
             looks_through: false,
             line: None,
             injuries: [0; 4],
@@ -1158,6 +1228,7 @@ impl PlayerStatus {
             watches: String::new(),
             offered: None,
             somebody: 0,
+            fitting: None,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -1229,6 +1300,7 @@ impl PlayerStatus {
                 shelter_m,
             },
             horizon: read_horizon(&mut r)?,
+            swirl: (0.0, 0.0, 0.0),
         };
         status.input_sequence = small(r.varint()?);
         let wheels = r.varint()?;
@@ -1277,6 +1349,13 @@ impl PlayerStatus {
         let flags = r.u8()?;
         status.has_air_show = flags & 2 != 0;
         status.fireworks_of = flags >> 2 & 7;
+        for _ in 0..flags >> 5 & 3 {
+            status.spouts.push(read_spout(&mut r)?);
+        }
+        if !status.spouts.is_empty() {
+            let mut next = || r.short_f32().map(finite);
+            status.weather.swirl = (next()?, next()?, next()?);
+        }
         if flags & 1 != 0 {
             let line = HeldLine {
                 to_hook_m: Vec3::new(r.f32()?, r.f32()?, r.f32()?),
@@ -1338,6 +1417,9 @@ impl PlayerStatus {
         status.watches = r.string()?.to_owned();
         status.offered = Offered::read(&mut r)?;
         status.somebody = r.varint()?;
+        let tried = Guise::read(&mut r)?;
+        let is_bought = r.u8()? != 0;
+        status.fitting = tried.map(|guise| (guise, is_bought));
         Ok(status)
     }
 }
@@ -1368,6 +1450,7 @@ mod tests {
             bag_presses: 1,
             wheel_presses: 3,
             push_presses: 5,
+            flies_by_hand: true,
             phone_presses: 3,
             strike_presses: 7,
             picture_presses: 8,
@@ -1454,6 +1537,16 @@ mod tests {
             has_fireworks: true,
             fireworks_of: 3,
             has_air_show: true,
+            spouts: vec![Spout {
+                number: 70,
+                begins: (0.593_25, -2.068_5),
+                began_s: 812.25,
+                lasts_s: 300.0,
+                goes_m_s: (2.5, 4.25),
+                radius_m: 11.5,
+                tall_m: 480.0,
+                landed_s: Some(990.5),
+            }],
             looks_through: true,
             line: Some(HeldLine {
                 to_hook_m: Vec3::new(3.5, -12.0, 20.25),
@@ -1515,6 +1608,7 @@ mod tests {
             watches: "Ada".to_owned(),
             offered: Some(Offered::Thing(NetId(77))),
             somebody: 90_001,
+            fitting: Some((Guise::invented(7).with(crate::Feature::Hair, 3), true)),
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,
@@ -1530,6 +1624,7 @@ mod tests {
             }],
             shaking_m_s: 0.25,
             weather: Weather {
+                swirl: (4.0, 2.0, -3.0),
                 kind: WeatherKind::Rain,
                 cloud_cover: 1.0,
                 rain_mm_h: 4.5,

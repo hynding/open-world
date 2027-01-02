@@ -42,6 +42,10 @@ const SHIFT_S: f32 = 0.22;
 /// What a closed throttle holds the car back with at the red line, as a share of the
 /// engine's greatest turning force.
 const ENGINE_BRAKES: f32 = 0.22;
+/// What an electric motor holds a car back with once nobody gives power, in metres per second
+/// squared, and below which speed that fades, in metres per second: it charges the battery.
+const MOTOR_SLOWS_M_S2: f32 = 1.1;
+const MOTOR_FADES_M_S: f32 = 4.0;
 /// The handbrake throws the car into a slide when the wheel is turned by more than this share
 /// of its way, 0 to 1. With the wheel straight the rear wheels are held just short of locking.
 const THROWN_FROM_STEER: f32 = 0.2;
@@ -505,8 +509,9 @@ impl Car {
                 at_wheels * self.speed_m_s.abs() / radius
             } else {
                 // The motor can take no more from the wheels than it gives.
-                let brakes_w = controls.brake.clamp(0.0, 1.0)
-                    * rules.brake_force_n as f32
+                let fades = (self.speed_m_s.abs() / MOTOR_FADES_M_S).min(1.0);
+                let brakes_w = (controls.brake.clamp(0.0, 1.0) * rules.brake_force_n as f32
+                    + rules.mass_kg as f32 * MOTOR_SLOWS_M_S2 * fades)
                     * self.speed_m_s.abs();
                 -brakes_w
                     .min(self.motor_torque(1.0, self.speed_m_s) * self.speed_m_s.abs() / radius)
@@ -514,8 +519,11 @@ impl Car {
             wheel_torque = at_wheels * f32::from(self.gear) * rules.drive_efficiency as f32;
         }
         // What an engine holds a car back with that nobody gives gas.
-        let engine_brakes_n = if self.electric || throttle > 0.0 || self.shift_left_s > 0.0 {
+        let engine_brakes_n = if throttle > 0.0 || self.shift_left_s > 0.0 {
             0.0
+        } else if self.electric {
+            let fades = (self.speed_m_s.abs() / MOTOR_FADES_M_S).min(1.0);
+            rules.mass_kg as f32 * MOTOR_SLOWS_M_S2 * fades
         } else {
             ENGINE_BRAKES
                 * rules.engine_torque_n_m as f32
@@ -890,6 +898,21 @@ mod tests {
         assert!(rig.car.grounded.iter().all(|g| *g));
         assert!(rig.rotation.rotate(Vec3::Y).y > 0.999);
         assert!(rig.position.x.abs() < 0.01 && rig.position.z.abs() < 0.01);
+    }
+
+    #[test]
+    fn an_electric_car_slows_itself_once_the_power_is_let_go_and_stands() {
+        let mut rig = Rig::new(CarRules::realistic());
+        rig.car.electric = true;
+        rig.run(1.0, CarControls::default());
+        rig.run(6.0, full_throttle());
+        let was = rig.forward_speed();
+        rig.run(1.0, CarControls::default());
+        let slows = was - rig.forward_speed();
+        assert!((0.9..2.2).contains(&slows), "{slows} m/s in a second");
+        assert!(rig.car.engine_power_w < 0.0, "{}", rig.car.engine_power_w);
+        rig.run(40.0, CarControls::default());
+        assert!(rig.forward_speed().abs() < 1.0, "{}", rig.forward_speed());
     }
 
     #[test]

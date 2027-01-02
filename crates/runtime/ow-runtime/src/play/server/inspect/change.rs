@@ -67,7 +67,7 @@ impl PlayServer {
             Command::Rule(name, Some(value)) => self.set_rule(name, *value, context),
             Command::Travel(latitude, longitude) => done(
                 self.send_player(peer, *latitude, *longitude),
-                "You are there as soon as the ground is",
+                "You will be there in a moment",
                 "Get out of what you are in first",
             ),
             Command::Hour(hour) => {

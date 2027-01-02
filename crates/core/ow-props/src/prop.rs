@@ -3811,6 +3811,10 @@ props! {
     CupsOfGelato "cups-of-gelato" (0.214, 0.13, 0.084) shop_food::cups_of_gelato;
     /// A tray of small bites for a party.
     TrayOfCanapes "tray-of-canapes" (0.392, 0.07, 0.392) shop_food::tray_of_canapes;
+    /// The stand of a diving board with the back half of the board.
+    DivingStand "diving-stand" (0.64, 1.22, 1.9) outdoors::diving_stand;
+    /// The front half of a diving board, which bends.
+    DivingPlank "diving-plank" (0.46, 0.056, 1.7) outdoors::diving_plank;
     // The ninth library.
     /// A table with piles of jeans.
     TableOfJeans "table-of-jeans" (1.44, 1.0, 0.86) clothes_islands::table_of_jeans;
