@@ -281,6 +281,7 @@ fn by_car(
                 parts: ow_vehicles::Parts::WHOLE,
                 dirt: 0.0,
             },
+            boot: Vec::new(),
         }),
         ..save
     };

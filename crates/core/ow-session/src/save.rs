@@ -1,5 +1,6 @@
 //! A saved game: what must be kept to carry on a session another day.
 
+use crate::bridges::{read_spans, write_spans};
 use crate::company::{KeptCompanion, read_company, write_company};
 use crate::craft::{KeptCraft, MAX_KEPT_CRAFTS, read_crafts, write_crafts};
 use crate::errand::{KeptErrand, read_errand, write_errand};
@@ -14,6 +15,7 @@ use crate::lasting::{
 use crate::look::CarLook;
 use crate::mission::{KeptMissions, read_missions, write_missions};
 use crate::opinion::{read_regard, write_regard};
+use crate::stow::{KeptThing, read_stolen, read_stowed, write_stolen, write_stowed};
 use crate::structure::{KeptStructure, read_structures, write_structures};
 use crate::supply::{KeptFault, read_faults, write_faults};
 use crate::taken::{KeptTaken, read_taken, write_taken};
@@ -23,7 +25,11 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 23;
+pub const SAVE_FORMAT_VERSION: u32 = 24;
+/// The first version that says which bridges are down.
+const BRIDGES_SINCE: u32 = 24;
+/// The first version that says what is stolen and what lies in the boots of cars.
+const STOWED_SINCE: u32 = 24;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -43,7 +49,7 @@ const LIFE_BYTES: usize = 4;
 const LEAST_NAME_BYTES: usize = 1;
 
 /// The player's car as it was when the game was saved.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct SavedCar {
     /// The car's latitude, in radians.
     pub latitude_rad: f64,
@@ -61,6 +67,8 @@ pub struct SavedCar {
     /// What is in its tank and what has been fitted. As made in a save from
     /// before that was kept.
     pub fit: CarFit,
+    /// What lies in its boot. Nothing in a save from before that was kept.
+    pub boot: Vec<KeptThing>,
 }
 
 impl SavedCar {
@@ -100,6 +108,9 @@ pub struct SaveGame {
     pub money_cents: i64,
     /// What the player carries: each kind of thing and how many.
     pub belongings: Vec<(String, u32)>,
+    /// How many of those things belong to somebody else. Empty in a save from before that
+    /// was kept.
+    pub stolen: Vec<(String, u32)>,
     /// Which of those things they wear and hold. Empty in a save from
     /// before that was kept.
     pub in_use: Vec<String>,
@@ -164,6 +175,8 @@ pub struct SaveGame {
     /// What grows that the map does not have, and the gardens of players. Nothing in a save
     /// from before those were kept.
     pub garden: crate::KeptGarden,
+    /// The parts of bridges that are down. None in a save from before they could fall.
+    pub bridges: Vec<crate::KeptPart>,
 }
 
 /// Why a save could not be read.
@@ -292,6 +305,10 @@ impl SaveGame {
         for car in self.car.iter().chain(kept_cars(&self.other_cars)) {
             write_dirt(&mut to, car.fit.dirt);
         }
+        write_spans(&mut to, &self.bridges);
+        write_stolen(&mut to, &self.stolen);
+        let cars = self.car.iter().chain(kept_cars(&self.other_cars));
+        write_stowed(&mut to, &self.players, cars);
         to.into_bytes()
     }
 
@@ -339,6 +356,7 @@ impl SaveGame {
                         health: from.f32()?,
                         look: None,
                         fit: CarFit::default(),
+                        boot: Vec::new(),
                     };
                     if !car.is_sound() {
                         return Err(SaveError::BadValue("a car that cannot be"));
@@ -507,6 +525,19 @@ impl SaveGame {
                 car.fit.dirt = read_dirt(&mut from)?.ok_or(CANNOT_BE)?;
             }
         }
+        let bridges = if version >= BRIDGES_SINCE {
+            const CANNOT_BE: SaveError = SaveError::BadValue("a bridge that cannot be");
+            read_spans(&mut from)?.ok_or(CANNOT_BE)?
+        } else {
+            Vec::new()
+        };
+        let mut stolen = Vec::new();
+        if version >= STOWED_SINCE {
+            const CANNOT_BE: SaveError = SaveError::BadValue("something put away that cannot be");
+            stolen = read_stolen(&mut from)?.ok_or(CANNOT_BE)?;
+            let cars = car.iter_mut().chain(&mut other_cars);
+            read_stowed(&mut from, &mut players, cars)?.ok_or(CANNOT_BE)?;
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -529,6 +560,7 @@ impl SaveGame {
             health,
             money_cents,
             belongings,
+            stolen,
             in_use,
             errand,
             regard,
@@ -550,6 +582,7 @@ impl SaveGame {
             ended_lives,
             faults,
             garden,
+            bridges,
             stunts,
             taken,
         })
@@ -600,6 +633,7 @@ fn read_cars(from: &mut ByteReader<'_>) -> Result<Vec<SavedCar>, SaveError> {
                 _ => return Err(CANNOT_BE),
             },
             fit: CarFit::read(from)?.ok_or(CANNOT_BE)?,
+            boot: Vec::new(),
         };
         if !car.is_sound() {
             return Err(CANNOT_BE);
@@ -668,11 +702,11 @@ mod tests {
         assert_eq!(save.damage.len(), 2);
         // Written again it differs in its version and in saying that there are no missions, as it keeps no
         // vehicle.
-        let again = save.encode();
+        let again = without_dirt(&save);
         let after_version = SAVE_MAGIC.len() + size_of::<u32>();
         let after_all = again.len() - MISSION_BYTES;
         assert_eq!(again[after_version..after_all], bytes[after_version..]);
-        assert_eq!(SaveGame::decode(&again).unwrap(), save);
+        assert_eq!(SaveGame::decode(&save.encode()).unwrap(), save);
     }
 
     fn sample() -> SaveGame {
@@ -699,6 +733,7 @@ mod tests {
             health: 0.75,
             money_cents: -1_250,
             belongings: vec![("beach-towel".to_owned(), 2), ("wingsuit".to_owned(), 1)],
+            stolen: Vec::new(),
             in_use: vec!["sun-hat".to_owned()],
             errand: Some(KeptErrand {
                 asked_by: 77,
@@ -731,6 +766,7 @@ mod tests {
             life: 0,
             ended_lives: Vec::new(),
             garden: crate::KeptGarden::default(),
+            bridges: Vec::new(),
             players: Vec::new(),
             pets: Vec::new(),
             marks: Vec::new(),
@@ -754,6 +790,7 @@ mod tests {
                 health: 0.9,
                 look: None,
                 fit: CarFit::default(),
+                boot: Vec::new(),
             }],
             car: Some(SavedCar {
                 latitude_rad: 0.5937,
@@ -771,6 +808,7 @@ mod tests {
                     parts: Parts::WHOLE.with(9, Held::Off),
                     dirt: 0.0,
                 },
+                boot: Vec::new(),
             }),
         }
     }
@@ -781,11 +819,19 @@ mod tests {
         assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
     }
 
-    /// A save without the dirt of its cars at its end, which came with version 23.
+    /// A save without the dirt of its cars, which came with version 23, and the bridges after it.
     fn without_dirt(save: &SaveGame) -> Vec<u8> {
         let mut bytes = save.encode();
         let cars = usize::from(save.car.is_some()) + save.other_cars.len();
-        bytes.truncate(bytes.len() - cars * 4);
+        let mut spans = ByteWriter::new();
+        write_spans(&mut spans, &save.bridges);
+        write_stolen(&mut spans, &save.stolen);
+        write_stowed(
+            &mut spans,
+            &save.players,
+            save.car.iter().chain(kept_cars(&save.other_cars)),
+        );
+        bytes.truncate(bytes.len() - cars * 4 - spans.into_bytes().len());
         bytes
     }
 
@@ -897,6 +943,7 @@ mod tests {
             },
             money_cents: -20,
             belongings: save.belongings.clone(),
+            stolen: save.stolen.clone(),
             in_use: save.in_use.clone(),
             errand: save.errand.clone(),
             regard: save.regard.clone(),
@@ -908,6 +955,7 @@ mod tests {
         }];
         (save.life, save.ended_lives) = (3, vec![1, 2]);
         save.faults = crate::supply::example();
+        save.bridges = crate::bridges::example();
         save
     }
 
@@ -941,6 +989,7 @@ mod tests {
         // One of version 19 knows of nothing that had failed, nor of what grows.
         let mut before = save.clone();
         before.faults.clear();
+        before.bridges.clear();
         let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - FAULTS_BYTES - GARDEN_BYTES);
         bytes[4..8].copy_from_slice(&19_u32.to_le_bytes());
@@ -1030,6 +1079,50 @@ mod tests {
     const FAULTS_BYTES: usize = 1;
     /// What nothing that grows takes, which came with version 21.
     const GARDEN_BYTES: usize = 12;
+    /// The byte no bridges that are down take.
+    const BRIDGES_BYTES: usize = 1;
+
+    #[test]
+    fn a_save_from_before_bridges_fell_still_reads() {
+        let mut save = sample();
+        save.garden = crate::growing::tests::sample();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - BRIDGES_BYTES - STOW_BYTES);
+        bytes[4..8].copy_from_slice(&(BRIDGES_SINCE - 1).to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        save.bridges = crate::bridges::example();
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save.clone()));
+        save.bridges[0].since_s = f64::NAN;
+        assert!(SaveGame::decode(&save.encode()).is_err());
+    }
+
+    /// What nothing stolen and nothing in any boot takes, which came with version 24.
+    const STOW_BYTES: usize = 3;
+
+    #[test]
+    fn what_is_stolen_and_what_lies_in_boots_is_kept() {
+        let mut save = sample();
+        save.stolen = vec![("wingsuit".to_owned(), 1)];
+        let boot = vec![KeptThing {
+            item: "rod".to_owned(),
+            count: 3,
+            stolen: 2,
+        }];
+        save.other_cars[0].boot = boot.clone();
+        save.players.push(KeptPlayer {
+            token: 9,
+            ..KeptPlayer::default()
+        });
+        save.players.push(KeptPlayer {
+            token: 10,
+            stolen: vec![("bat".to_owned(), 1)],
+            ..KeptPlayer::default()
+        });
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save.clone()));
+        // No more can be stolen than there is.
+        save.other_cars[0].boot[0].stolen = 4;
+        assert!(SaveGame::decode(&save.encode()).is_err());
+    }
 
     #[test]
     fn a_save_from_before_gardens_were_kept_still_reads() {
@@ -1228,6 +1321,7 @@ mod tests {
             health: 1.5,
             look: None,
             fit: CarFit::default(),
+            boot: Vec::new(),
         });
         assert!(SaveGame::decode(&save.encode()).is_err());
         let bytes = SaveGame {

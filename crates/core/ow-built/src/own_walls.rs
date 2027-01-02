@@ -492,7 +492,7 @@ fn add_to(mesh: &mut BuiltMesh, building: &Building, streets: &Streets, open: Op
     for (wall, (from, to)) in ends.enumerate() {
         let way = (to.0 - from.0, to.1 - from.1);
         let long_m = hypot(way.0, way.1);
-        if long_m.is_nan() || long_m < SHORTEST_M {
+        if long_m.is_nan() || long_m < SHORTEST_M || building.is_cut(wall) {
             continue;
         }
         let is_here = |door: &&DoorIn| {

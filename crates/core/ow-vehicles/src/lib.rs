@@ -16,6 +16,7 @@
 
 mod bike;
 mod boat;
+mod boot;
 mod car;
 mod dirt;
 mod electric;
@@ -41,6 +42,7 @@ pub use bike::{
     SkateRules, SkateboardRules,
 };
 pub use boat::{Boat, BoatControls, BoatRules};
+pub use boot::BootRules;
 pub use car::{Car, CarControls, CarForce, CarRules, CarView, WHEELS, WheelContact};
 pub use dirt::{DirtRules, dirt_of_paint, is_dirty, paint_strength};
 pub use electric::ElectricRules;

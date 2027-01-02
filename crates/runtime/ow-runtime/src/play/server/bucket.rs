@@ -341,6 +341,7 @@ impl PlayServer {
             true
         });
         for place in watered {
+            self.car_fires.wet(place, rules.douses_within_m);
             for (tile, index) in self.burning_beside(place, rules.douses_within_m) {
                 let key = Damage::tree_key(index);
                 let mut condition = self.damage.book.condition(tile, key);

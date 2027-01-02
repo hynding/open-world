@@ -1198,6 +1198,9 @@ impl PlayServer {
         ) else {
             return String::new();
         };
+        if player.keeps_lent(&stack.item) {
+            return crate::play::server::practice::ONLY_LENT.to_owned();
+        }
         let name = self.name_of(&stack.item).to_owned();
         let mut store = self.store_of(home);
         store.capacity_kg = self.houses.rules.stores_kg;

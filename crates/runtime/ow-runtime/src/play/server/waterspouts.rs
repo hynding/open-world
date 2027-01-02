@@ -292,16 +292,17 @@ impl PlayServer {
             for (peer, player) in players.iter_mut() {
                 let far_m = great_circle_distance_m(player.place, foot);
                 let told = waterspouts.told.entry((*peer, spout.number)).or_default();
-                // What is said already is read first.
-                let is_told = (player.said.as_ref()).is_some_and(|(_, until_s)| seconds < *until_s);
-                if is_told || !player.world_known || player.is_below() {
+                if !player.world_known || player.is_below() {
                     continue;
                 }
+                // What is said already is read before news of one far off, and not before that it
+                // is upon them.
+                let is_told = (player.said.as_ref()).is_some_and(|(_, until_s)| seconds < *until_s);
                 let words = if far_m < NEAR_M && !told.comes && spout.landed_s.is_none() {
                     told.comes = true;
                     told.begins = true;
                     "The waterspout is close. Get away from it, and off the water".to_owned()
-                } else if far_m < TOLD_WITHIN_M && !told.begins {
+                } else if far_m < TOLD_WITHIN_M && !told.begins && !is_told {
                     told.begins = true;
                     let to = LocalFrame::at(player.place).to_local(foot.to_ecef());
                     let way = compass_words(to.x.atan2(-to.z));

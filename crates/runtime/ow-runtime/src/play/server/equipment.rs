@@ -1116,7 +1116,7 @@ impl PlayServer {
         });
         // Whoever keeps the shop puts it back where it belongs.
         for owed in tidied {
-            self.put_back(&owed);
+            self.back_on_shelf(&owed);
         }
         self.equipment.marks.retain(|(entity, until_s)| {
             let stays = now < *until_s;
@@ -1333,6 +1333,9 @@ impl PlayServer {
         let item = self.town.catalogue.get(&stack.item)?.clone();
         if !Self::has_hands_free(player) {
             return Some("Not here: stand on the ground first.".to_owned());
+        }
+        if player.keeps_lent(&stack.item) {
+            return Some(super::practice::ONLY_LENT.to_owned());
         }
         player.inventory.remove(&stack.item, stack.count).ok()?;
         let owed = player.unpaid.part_with(&stack.item, stack.count);

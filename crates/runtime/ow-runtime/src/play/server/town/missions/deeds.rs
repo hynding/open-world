@@ -179,7 +179,7 @@ impl Town {
 
 impl PlayServer {
     /// What there is to do in the mission of `offer`, if somebody has taken it on.
-    fn run_by<'a>(&'a self, offer: &Offer) -> Option<(PeerId, &'a Runner)> {
+    pub(super) fn run_by<'a>(&'a self, offer: &Offer) -> Option<(PeerId, &'a Runner)> {
         let lead = offer.by?;
         let on = self.players.get(&lead)?.jobs.begun()?;
         Some((lead, &on.runner))
@@ -408,7 +408,9 @@ impl PlayServer {
     pub(super) fn step_deeds(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         self.direct_traffic(dt);
         self.mend_objects(dt);
-        self.step_raids(dt, context.world);
+        let mut blameless = self.step_raids(dt, context.world);
+        blameless.extend(self.step_escorts(dt, context));
+        self.town.lets_stop(blameless);
         self.look_about(dt, context);
         self.put_up_objects(context);
     }
@@ -526,8 +528,9 @@ impl PlayServer {
     }
 
     /// Has those of a cast who are after an object break it once they are there, and give up
-    /// when somebody knocks them down.
-    fn step_raids(&mut self, dt: f64, world: &mut World) {
+    /// when somebody knocks them down. Returns the numbers of those whom it is no offence to
+    /// stop.
+    fn step_raids(&mut self, dt: f64, world: &mut World) -> BTreeSet<u64> {
         let breaks_in_s = self.missions.rules.breaks_in_s.max(0.1);
         let mut blameless = BTreeSet::new();
         for index in 0..self.missions.offers.len() {
@@ -595,7 +598,7 @@ impl PlayServer {
                 }
             }
         }
-        self.town.lets_stop(blameless);
+        blameless
     }
 
     /// Has those whom a mission asks about be wary of who follows them: they look round now and

@@ -173,6 +173,8 @@ mod tests {
             purpose: crate::Purpose::Other,
             style: crate::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         }
     }
 

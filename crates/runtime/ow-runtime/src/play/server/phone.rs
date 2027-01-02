@@ -5,6 +5,8 @@
 //! A cab that is called comes along the roads: see [`super::cabs`]. Where no road leads the
 //! ride is not driven: the player waits for it, pays, and gets out where they wanted to go.
 
+mod people;
+
 use super::PlayServer;
 use super::cabs::Drive;
 use super::eclipses::{eclipse_ahead, eclipse_words};
@@ -92,6 +94,8 @@ pub(super) enum Page {
     Told,
     /// What goes on in the town today and in the days to come.
     WhatsOn,
+    /// The people they know, and which page of them.
+    People(usize),
 }
 
 /// Where a cab goes.
@@ -301,7 +305,7 @@ impl PlayServer {
     /// The lines of a phone.
     pub(super) fn phone_lines(
         &self,
-        player: &super::Player,
+        (peer, player): (PeerId, &super::Player),
         page: Page,
         said: &str,
         seconds: f64,
@@ -413,9 +417,11 @@ impl PlayServer {
                 lines.extend(self.whats_on_lines(seconds));
                 lines.push("People in the street tell you the way once it is on.".to_owned());
             }
+            Page::People(page) => lines.extend(self.people_lines(peer, player, page)),
             Page::Messages => {
                 lines.push("1 What I was told".to_owned());
                 lines.push("2 What is on in town".to_owned());
+                lines.push("3 People I know".to_owned());
                 if player.phone.messages.is_empty() {
                     lines.push("No messages.".to_owned());
                 }
@@ -499,7 +505,12 @@ impl PlayServer {
             (Page::Home | Page::Jobs, 7) => (Page::Stunts, String::new()),
             (Page::Messages, 0) => (Page::Told, String::new()),
             (Page::Messages, 1) => (Page::WhatsOn, String::new()),
-            (Page::Told | Page::WhatsOn, 8) => (Page::Messages, String::new()),
+            (Page::Messages, 2) => (Page::People(0), String::new()),
+            (Page::People(page), line) if line != 8 => {
+                self.choose_person(peer, page, line);
+                return;
+            }
+            (Page::Told | Page::WhatsOn | Page::People(_), 8) => (Page::Messages, String::new()),
             (_, 8) => (Page::Home, String::new()),
             (Page::Jobs, _) => {
                 self.choose_job(peer, line, context);

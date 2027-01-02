@@ -821,7 +821,7 @@ pub(crate) fn add_home(
             }
         }
         let on = walls.finish(index, around.near);
-        for piece in wall_pieces(length_m, 0.0, walls.height_m(), &outer) {
+        for piece in wall_pieces(length_m, 0.0, walls.top_m(index), &outer) {
             mesh.windowed_wall(
                 on,
                 &|along_m, up_m| at(along_m, up_m, 0.0),

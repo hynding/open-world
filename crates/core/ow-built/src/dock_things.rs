@@ -408,6 +408,7 @@ mod tests {
                 at: was.point,
             }],
             added: vec![put(on_dock), put(ashore)],
+            ..Changes::default()
         });
         let after = dock_things(&tile);
         assert_eq!(after.len(), before.len());

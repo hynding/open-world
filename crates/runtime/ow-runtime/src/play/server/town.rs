@@ -161,7 +161,7 @@ use ow_agents::{LifeRules, TheftRules};
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, Stage, door_of};
 use ow_character::Mode;
-use ow_destruction::Material;
+use ow_destruction::{Material, comes_to_circle_m};
 use ow_economy::{
     Customer, DeliveryRules, EconomyRules, FareRules, GoodsRules, HallRules, HireRules,
     RebuildRules, RoundRules, Shop, ShopKind, SupplyRules, TenancyRules, TillRules, TradeError,
@@ -180,12 +180,13 @@ use ow_session::{Appearance, PlayerInput, PrimitiveShape, ServerArea, StandIn};
 use ow_sound::NoiseKind;
 use parties::Party;
 use riders::{AtStop, Rider};
-pub(super) use shelves::NEXT_PAGE;
+pub(super) use shelves::{NEXT_PAGE, PER_PAGE, page_after, page_of};
 use std::collections::{BTreeMap, BTreeSet};
 use streets::StreetMap;
 pub(super) use treats::{ICE_CREAM_M, ice_cream_color};
 pub(super) use trucks::CLEAR_OF_CARS_M;
 use trucks::FoodTruck;
+pub(super) use work::way;
 use yard_sales::YardSale;
 
 /// How long a player is told that a shop does not serve them, in seconds.
@@ -258,6 +259,8 @@ const BOARDS_ASIDE_M: f64 = 0.7;
 /// is walked under, in metres.
 const UNDERFOOT_M: f64 = 0.25;
 const OVERHEAD_M: f64 = 1.9;
+/// How near tape people on foot come, in metres.
+const TAPE_OFF_M: f64 = 1.5;
 const RUNS_ASIDE_TIMES: f64 = 2.5;
 /// The least path each runner in a race has, in metres.
 const LEAST_BETWEEN_RUNNERS_M: f64 = 2.0;
@@ -320,8 +323,8 @@ pub(super) enum Panel {
     Bag {
         said: String,
         page: usize,
-        /// Whether what is chosen is put down rather than used.
-        putting_down: bool,
+        /// What becomes of what is chosen.
+        how: BagUse,
     },
     /// The wheel of what they can hold, and which page of it.
     Wheel { page: usize },
@@ -382,9 +385,24 @@ pub(super) enum Panel {
         page: super::phone::Page,
         said: String,
     },
+    /// How somebody who is badly hurt goes on.
+    WayOn(super::hurt::ways_on::Asks),
     /// A panel that the script of a mod shows: the mod, by its place among those there are, and
     /// the panel among its own.
     OfMod { index: usize, panel: usize },
+}
+
+/// What becomes of what a player chooses from the list of what they carry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum BagUse {
+    /// It is used.
+    Using,
+    /// It is put down.
+    PuttingDown,
+    /// It goes into the boot of the car they stand by.
+    Stowing,
+    /// It comes out of that boot, whose things are listed.
+    TakingOut,
 }
 
 /// What a player does at a counter.
@@ -821,6 +839,8 @@ pub(super) struct Town {
     wet: Vec<Geodetic>,
     /// Places along the walls that players have built.
     boarded: Vec<Geodetic>,
+    /// What crews have closed off with tape, each with how far round it, in metres.
+    taped: Vec<(Geodetic, f64)>,
     /// Where the cars of the players stand, which nobody stops in.
     parked: Vec<Geodetic>,
     shops: Vec<ShopUnit>,
@@ -980,7 +1000,7 @@ pub(super) fn given(person: &Identity) -> &str {
 }
 
 /// How someone on the street with a number looks, at the size of most people in metres.
-fn on_the_street(id: u64, size: Vec3) -> Appearance {
+pub(super) fn on_the_street(id: u64, size: Vec3) -> Appearance {
     let guise = guises::guise_of(&identity(id));
     Appearance::Figure {
         kind: StandIn::Person,
@@ -1220,6 +1240,7 @@ impl Town {
             eyes: Vec::new(),
             law_watch: LawWatch::default(),
             boarded: Vec::new(),
+            taped: Vec::new(),
             crossing_watch: CrossingWatch::default(),
             knocked: 0,
             fines_cents: 0,
@@ -2039,7 +2060,22 @@ impl Town {
                             && is_ahead(at, (local.x, -local.z))
                     })
                 });
-                if is_shut_off {
+                let is_taped = person
+                    .walker
+                    .place(&person.line)
+                    .is_some_and(|(at, faces)| {
+                        self.taped.iter().any(|(place, radius_m)| {
+                            let local = person.frame.to_local(place.to_ecef());
+                            let from = (at.0 - local.x, at.1 + local.z);
+                            let towards = faces.sin_cos();
+                            let ahead_m = comes_to_circle_m(from, towards, radius_m + TAPE_OFF_M);
+                            ahead_m.is_some_and(|ahead_m| ahead_m < TAPE_OFF_M)
+                        })
+                    });
+                if is_taped {
+                    watch.turned_at_tape += 1;
+                }
+                if is_shut_off || is_taped {
                     person.walker.turn_back();
                     watch.turned_at_boards += 1;
                 }
@@ -2660,6 +2696,7 @@ impl PlayServer {
             .chain(self.blasts.craters())
             .collect();
         self.town.boarded = self.boards();
+        self.town.taped = self.cordons.places().collect();
         let far = self.turns(context.clock.tick().0);
         self.town.walk(
             dt,
@@ -2755,6 +2792,7 @@ impl PlayServer {
                 Panel::Closed | Panel::Bag { .. } | Panel::Wheel { .. } | Panel::Phone { .. } => {
                     true
                 }
+                Panel::WayOn(_) => player.hurt.is_some(),
                 Panel::Job => talking.contains(peer),
                 Panel::Lifters { .. } => with_lifters.contains(peer),
                 Panel::Pet { pet, .. } => Self::is_at_pet(&self.pets, (*peer, player.place), *pet),
@@ -2968,7 +3006,7 @@ impl PlayServer {
                 _ => Panel::Bag {
                     said: String::new(),
                     page: 0,
-                    putting_down: false,
+                    how: BagUse::Using,
                 },
             };
         }
@@ -3000,6 +3038,7 @@ impl PlayServer {
                 self.pick_at_pier(peer, choice);
             }
             Panel::Closed => self.choose_aboard(peer, line, context),
+            Panel::WayOn(asks) => self.choose_way_on(peer, asks, line, context),
             Panel::Job => self.answer_job(peer, line, context),
             Panel::Lifters { .. } => self.choose_lifters(peer, line, input, context),
             Panel::Friend { friend, page, .. } => {
@@ -3144,7 +3183,7 @@ impl PlayServer {
                     Panel::Bag {
                         said,
                         page,
-                        putting_down: false,
+                        how: BagUse::Using,
                     }
                 };
             }
@@ -3240,7 +3279,7 @@ impl PlayServer {
         player.panel = Panel::Bag {
             said,
             page,
-            putting_down: false,
+            how: BagUse::Using,
         };
         self.tell_mod_of_item(peer, &id, context);
     }
@@ -3429,6 +3468,7 @@ impl PlayServer {
         match &player.panel {
             Panel::OfMod { index, panel } => self.mod_panel_lines(peer, (*index, *panel)),
             Panel::Closed => Vec::new(),
+            Panel::WayOn(asks) => super::hurt::ways_on::lines(*asks),
             Panel::Job => self.job_lines(player),
             Panel::Lifters { said } => self.lifter_lines(peer, said),
             Panel::Friend { friend, said, page } => self.friend_lines(player, *friend, said, *page),
@@ -3439,7 +3479,7 @@ impl PlayServer {
             Panel::Guess { counter, said } => self.guess_lines(*counter, said),
             Panel::Hall { hall, asks, said } => self.hall_lines(player, *hall, *asks, said),
             Panel::Fitting { at, said } => self.fitting_lines(player, *at, said),
-            Panel::Phone { page, said } => self.phone_lines(player, *page, said, seconds),
+            Panel::Phone { page, said } => self.phone_lines((peer, player), *page, said, seconds),
             Panel::Pet { pet, said } => self.pet_lines(player, *pet, said),
             Panel::House { house, doing, said } => self.house_lines(player, house, *doing, said),
             Panel::Lift { block, page } => self.button_lines(*block, *page),
@@ -3450,11 +3490,7 @@ impl PlayServer {
                 doing,
             } => self.counter_lines(player, *shop, said, (*page, *doing), seconds),
             Panel::Till { shop, stint } => self.till_lines(*shop, stint),
-            Panel::Bag {
-                said,
-                page,
-                putting_down,
-            } => self.bag_lines(player, said, *page, *putting_down),
+            Panel::Bag { said, page, how } => self.bag_lines(player, said, *page, *how),
             Panel::Wheel { page } => self.wheel_lines(player, *page),
             Panel::Talk { person, said } => {
                 let name = self
@@ -3565,6 +3601,8 @@ mod tests {
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         });
         // A door in the middle of the south wall.
         let place = Place {

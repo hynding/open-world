@@ -7,6 +7,7 @@ use crate::earth::flat_distance_m;
 use crate::first_steps::{FirstStep, Seen, Watch};
 use crate::settings::{OUTINGS_FIRST, Stands, Todo};
 use ow_geo::Geodetic;
+use ow_scenario::Scenario;
 use ow_session::{PlayerActivity, PlayerStatus};
 
 /// What the task of a player is called while they take their first steps.
@@ -55,9 +56,22 @@ pub struct Newcomers {
     pub shop: Option<Outing>,
     /// What else there is to do. Those that are worth going a long way for come first.
     pub outings: Vec<Outing>,
+    /// The place where nothing counts and everything can be tried, as the text of its
+    /// scenario, if the world has one.
+    pub practice: Option<String>,
 }
 
 impl Newcomers {
+    /// Whether the player is at the place to practise in, or `None` where there is none.
+    pub(super) fn practice_stands(&self, context: &ClientContext<'_>) -> Option<Stands> {
+        let place = Scenario::parse(self.practice.as_deref()?).ok()?;
+        let attempt = context.status.and_then(|status| status.attempt.as_ref());
+        Some(match attempt {
+            Some(attempt) if attempt.chosen && attempt.id == place.id => Stands::On,
+            _ => Stands::Off,
+        })
+    }
+
     /// What there is to do from a place: what is nearest, then some of what is farther off, then
     /// all the others, each with how far off it is in metres.
     fn near(&self, here: Geodetic) -> Vec<(&Outing, f64)> {
@@ -79,7 +93,8 @@ impl Newcomers {
         let as_given = near.clone();
         near.sort_by(|a, b| a.1.total_cmp(&b.1));
         let rest = near.split_off(NEAREST.min(near.len()));
-        let is_far = |one: &(&Outing, f64)| rest.contains(one);
+        // The rides, the sea and the shops are what somebody new is led to anyway.
+        let is_far = |one: &(&Outing, f64)| rest.contains(one) && self.outings.contains(one.0);
         near.extend(as_given.into_iter().filter(is_far).take(FARTHER));
         let others: Vec<_> = rest.into_iter().filter(|one| !near.contains(one)).collect();
         near.extend(others);
@@ -137,6 +152,7 @@ impl Welcome {
         newcomers: &Newcomers,
         here: Option<Geodetic>,
     ) -> Todo {
+        let practice = newcomers.practice_stands(context);
         let near = here.map_or(Vec::new(), |here| newcomers.near(here));
         self.offered = near.iter().map(|(outing, _)| (*outing).clone()).collect();
         Todo {
@@ -145,6 +161,7 @@ impl Welcome {
             } else {
                 Stands::Off
             },
+            practice,
             outings: near
                 .into_iter()
                 .map(|(outing, far_m)| format!("{}: {}", outing.words, far(far_m)))
@@ -348,15 +365,15 @@ mod tests {
         let words: Vec<&str> = near.iter().map(|(one, _)| one.words.as_str()).collect();
         let expected = [
             "The sea",
-            "Rides",
             "Horses",
+            "Rides",
             "Chess",
             "Shops",
             "Rings",
             "Aeroplane",
         ];
         assert_eq!(words, expected);
-        let told = (far(near[0].1), far(near[1].1));
+        let told = (far(near[0].1), far(near[2].1));
         assert_eq!(told, ("110 m".to_owned(), "2.2 km".to_owned()));
     }
 }

@@ -1,16 +1,19 @@
-//! The storm drains under the streets: whoever stands on an iron cover lifts it, climbs down
+//! The storm drains and the sewers under the streets: whoever stands on an iron cover lifts it, climbs down
 //! the rungs and walks from chamber to chamber, and comes up again under another one.
 //!
 //! The ground is whole over them: whoever is below is carried through the drains by their own
 //! rules, and not by the physics of the world above. What is seen of the drains is there only
 //! while somebody is in them.
 
+mod sewers;
+
 use super::offered::{COVER_M, Sight};
 use super::playground::{AtPlay, On};
 use super::{PlayServer, Player};
 use crate::{PlayerInputs, ServerContext, spawn_replicated};
 use ow_assembly::DrainRules;
-use ow_built::{CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, MANHOLE_M, MOST_LINKS};
+use ow_assembly::SewerRules;
+use ow_built::{CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, MANHOLE_M, MOST_LINKS, Pipe};
 use ow_character::Mode;
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame, TileId};
@@ -19,7 +22,9 @@ use ow_math::{DVec3, Vec3, hypot, wrap_angle};
 use ow_port_net::PeerId;
 use ow_port_physics::PhysicsPort;
 use ow_port_telemetry::Severity;
-use ow_session::{Appearance, Dents, StandIn, TakenFrom, TakenPlace};
+use ow_session::{Appearance, Dents, PlayerActivity, StandIn, TakenFrom, TakenPlace};
+pub use sewers::BlockSewer;
+use sewers::{Inside, Sewers};
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::{PI, TAU};
 
@@ -79,6 +84,8 @@ pub(super) struct Below {
     /// Which of the drains that are out.
     net: u64,
     phase: Phase,
+    /// Whether it is a storm drain or a sewer.
+    pipe: Pipe,
     /// The place over their head on the street.
     over: Geodetic,
 }
@@ -88,6 +95,14 @@ impl Below {
     /// comes back inside the ground.
     pub(super) fn over(&self) -> Geodetic {
         self.over
+    }
+
+    /// What they are shown to do there.
+    pub(super) fn activity(&self) -> PlayerActivity {
+        match self.pipe {
+            Pipe::Drain => PlayerActivity::InDrain,
+            Pipe::Sewer => PlayerActivity::InSewer,
+        }
     }
 }
 
@@ -102,6 +117,8 @@ struct Net {
     open: BTreeMap<usize, Entity>,
     /// What has washed up, by its chamber: what it is worth in cents, and where it lies.
     finds: BTreeMap<usize, (i64, Geodetic, Entity)>,
+    /// What is in them beside, in sewers.
+    inside: Inside,
 }
 
 /// What goes on in the drains, kept as a resource of the server's world for checks and tools to
@@ -117,23 +134,47 @@ pub struct DrainWatch {
     pub chambers: Vec<(Geodetic, i64)>,
     /// How many pieces of them are there to be seen.
     pub pieces: usize,
+    /// How many rats are in them.
+    pub rats: usize,
+    /// How many sewers were blocked in this session, and how many of them players cleared.
+    pub blocked: (u32, u32),
+    /// The cover that a blocked sewer runs over at, and the one to climb down under to clear it.
+    pub runs_over: Option<(Geodetic, Geodetic)>,
 }
 
 /// The drains that somebody is in, and what was found there.
 pub(super) struct Underground {
     pub(super) rules: DrainRules,
+    pub(super) sewers: Sewers,
     out: BTreeMap<u64, Net>,
     next: u64,
     watch: DrainWatch,
 }
 
 impl Underground {
-    pub(super) fn new(rules: DrainRules) -> Self {
+    pub(super) fn new(rules: DrainRules, sewers: SewerRules) -> Self {
         Self {
             rules,
+            sewers: Sewers::new(sewers),
             out: BTreeMap::new(),
             next: 0,
             watch: DrainWatch::default(),
+        }
+    }
+
+    /// Whether somebody can climb down into these at all.
+    fn is_open(&self, pipe: Pipe) -> bool {
+        match pipe {
+            Pipe::Drain => self.rules.enabled >= 0.5,
+            Pipe::Sewer => self.sewers.rules.enabled >= 0.5,
+        }
+    }
+
+    /// Whether they are too full of water to climb down into in so much rain.
+    fn are_flooded(&self, pipe: Pipe, rain_mm_h: f64) -> bool {
+        match pipe {
+            Pipe::Drain => self.rules.are_flooded(rain_mm_h),
+            Pipe::Sewer => self.sewers.rules.are_flooded(rain_mm_h),
         }
     }
 }
@@ -193,7 +234,12 @@ impl Net {
             parts: Vec::new(),
             open: BTreeMap::new(),
             finds: BTreeMap::new(),
+            inside: Inside::default(),
             laid,
+        };
+        let (chamber, drain) = match net.laid.pipe {
+            Pipe::Drain => (StandIn::DrainChamber, StandIn::Drain),
+            Pipe::Sewer => (StandIn::SewerChamber, StandIn::Sewer),
         };
         for (index, shaft) in net.laid.shafts.iter().enumerate() {
             let legs = Self::goes_off(&net.laid, index);
@@ -221,7 +267,7 @@ impl Net {
             let high_m = (shaft.top.height_m - shaft.floor_m) as f32;
             let size = Vec3::new(wide_m, high_m, wide_m);
             let at = PlayServer::person_transform(shaft.floor(), rungs_rad);
-            let look = piece(StandIn::DrainChamber, size, color, 0.0);
+            let look = piece(chamber, size, color, 0.0);
             net.parts.push(spawn_replicated(world, at, look).0);
             if let Some(cents) = washed_up(shaft.cover).filter(|_| index > 0) {
                 // To the left of the rungs, or to their right where a drain goes off there.
@@ -249,7 +295,7 @@ impl Net {
             let size = Vec3::new(DRAIN_WIDE_M as f32, DRAIN_HIGH_M as f32, long_m as f32);
             let falls_m = (from.height_m - to.height_m) as f32;
             let at = PlayServer::person_transform(from, heading_to(from, to));
-            let look = piece(StandIn::Drain, size, CONCRETE, falls_m);
+            let look = piece(drain, size, CONCRETE, falls_m);
             net.parts.push(spawn_replicated(world, at, look).0);
         }
         net.put_things(world);
@@ -263,6 +309,7 @@ impl Net {
             .into_iter()
             .chain(self.open.into_values())
             .chain(finds)
+            .chain(self.inside.entities())
         {
             world.despawn(entity);
         }
@@ -284,9 +331,7 @@ impl Net {
 impl PlayServer {
     /// Whether a player can use their hands at a cover.
     fn can_lift_cover(&self, player: &Player) -> bool {
-        self.underground.rules.enabled >= 0.5
-            && player.speed_m_s < STANDS_M_S
-            && Self::has_hands_free(player)
+        player.speed_m_s < STANDS_M_S && Self::has_hands_free(player)
     }
 
     /// The iron cover a player stands on: its tile and its place among the covers there.
@@ -318,6 +363,7 @@ impl PlayServer {
                 let is_level = (cover.height_m - here.height_m).abs() < 1.5;
                 if away_m < REACH_M
                     && is_level
+                    && self.underground.is_open(cover.pipe)
                     && nearest.is_none_or(|(least_m, _)| away_m < least_m)
                 {
                     nearest = Some((away_m, (tile.id, index)));
@@ -343,14 +389,25 @@ impl PlayServer {
         if let Some(On::Drain(below)) = player.at_play.map(|play| play.on) {
             return Some(self.prompt_below(player, below).to_owned());
         }
-        self.cover_under(player)?;
-        let is_flooded = (self.underground.rules).are_flooded(player.below.rain_mm_h);
-        let words = if is_flooded {
-            "The storm drain is full of rushing water"
-        } else {
-            "Press E to lift the cover and climb down"
+        let (tile, cover) = self.cover_under(player)?;
+        let pipe = self.pipe_of(tile, cover)?;
+        let is_flooded = (self.underground).are_flooded(pipe, player.below.rain_mm_h);
+        let words = match pipe {
+            _ if self.runs_over(tile, cover) => {
+                "Foul water comes up here. Climb down under the next cover"
+            }
+            Pipe::Drain if is_flooded => "The storm drain is full of rushing water",
+            Pipe::Sewer if is_flooded => "The sewer is full of water",
+            Pipe::Drain => "Press E to lift the cover and climb down",
+            Pipe::Sewer => "Press E to lift the cover and climb down into the sewer",
         };
         Some(words.to_owned())
+    }
+
+    /// What lies under a cover.
+    fn pipe_of(&self, tile: TileId, cover: usize) -> Option<Pipe> {
+        let (_, work) = (self.ground.built_worked()).find(|(built, _)| built.id == tile)?;
+        Some(work.manholes.0.get(cover)?.pipe)
     }
 
     fn prompt_below(&self, player: &Player, below: Below) -> &'static str {
@@ -363,11 +420,13 @@ impl PlayServer {
         if Self::purse_near(net, player.place).is_some() {
             return "Press E to pick up the purse";
         }
-        let rules = &self.underground.rules;
+        if net.inside.is_by_plug(player.place) {
+            return "Press E to break up what blocks the sewer";
+        }
         if net.laid.shaft_at(player.place, RUNGS_WITHIN_M).is_some() {
             return "Press E to climb up to the street";
         }
-        if rules.are_flooded(player.below.rain_mm_h) {
+        if (self.underground).are_flooded(below.pipe, player.below.rain_mm_h) {
             return "The water is rising. Go to the nearest ladder";
         }
         ""
@@ -444,7 +503,11 @@ impl PlayServer {
         };
         let physics = context.ports.physics.as_ref();
         let seconds = context.clock.simulated_seconds();
-        let is_flooded = (self.underground.rules).are_flooded(player.below.rain_mm_h);
+        let Some(pipe) = self.pipe_of(tile, cover) else {
+            return false;
+        };
+        let is_flooded = (self.underground).are_flooded(pipe, player.below.rain_mm_h)
+            || self.runs_over(tile, cover);
         let joined = (self.underground.out.iter())
             .filter(|(_, net)| net.tile == tile)
             .find_map(|(id, net)| {
@@ -456,17 +519,31 @@ impl PlayServer {
             let day = self.day_number(seconds);
             let seed = self.config.weather_seed ^ u64::from(tile.x) << 32 ^ u64::from(tile.y);
             let Underground {
-                rules, out, next, ..
+                rules,
+                sewers,
+                out,
+                next,
+                ..
             } = &mut self.underground;
             let takings = &self.takings;
+            let number = |cover: usize| seed.wrapping_add(cover as u64);
+            let finds = match laid.pipe {
+                Pipe::Drain => *rules,
+                Pipe::Sewer => DrainRules {
+                    finds_share: sewers.rules.finds_share,
+                    ..*rules
+                },
+            };
             let washed_up = |cover: usize| {
-                let number = seed.wrapping_add(cover as u64);
-                let cents = rules.washed_up_cents(number, day);
+                let cents = finds.washed_up_cents(number(cover), day);
                 cents.filter(|_| takings.on(chamber_of(tile, cover), day as i64) == 0)
             };
             let id = *next;
             *next += 1;
-            out.insert(id, Net::set_up((tile, laid), washed_up, context.world));
+            let mut net = Net::set_up((tile, laid), washed_up, context.world);
+            let about = (&sewers.rules, sewers.block);
+            net.fill_sewers(about, number, day, context.world);
+            out.insert(id, net);
             Some((id, 0))
         });
         let Some((id, shaft)) = found else {
@@ -491,6 +568,7 @@ impl PlayServer {
         let below = Below {
             net: id,
             phase: Phase::Down(shaft, 0.0),
+            pipe,
             over: top,
         };
         if let Some(player) = self.players.get_mut(&peer) {
@@ -502,8 +580,12 @@ impl PlayServer {
             player.fighter.bout.call_off();
         }
         self.underground.watch.went.0 += 1;
+        let what = match pipe {
+            Pipe::Drain => "storm drain",
+            Pipe::Sewer => "sewer",
+        };
         let told = format!(
-            "a player climbed down into a storm drain at {:.6}, {:.6}",
+            "a player climbed down into a {what} at {:.6}, {:.6}",
             top.latitude_deg(),
             top.longitude_deg()
         );
@@ -577,6 +659,15 @@ impl PlayServer {
             }
             return;
         }
+        if self.clear_sewer(peer, below, context) {
+            return;
+        }
+        let (Some(net), Some(player)) = (
+            self.underground.out.get(&below.net),
+            self.players.get(&peer),
+        ) else {
+            return;
+        };
         let Some(shaft) = net.laid.shaft_at(player.place, RUNGS_WITHIN_M) else {
             return;
         };
@@ -697,11 +788,17 @@ impl PlayServer {
                         } else {
                             rules.walk_speed_m_s
                         };
-                        let goes_m = fast * push * drains.pace_in(rain_mm_h) * dt;
+                        let pace = match at.pipe {
+                            Pipe::Drain => drains.pace_in(rain_mm_h),
+                            Pipe::Sewer => 1.0,
+                        };
+                        let goes_m = fast * push * pace * dt;
                         let frame = LocalFrame::at(place);
                         let step = ow_character::heading_vector(way_rad) * goes_m;
                         let to = Geodetic::from_ecef(frame.to_world(step));
-                        if let Some((kept, _)) = net.laid.kept_in(to) {
+                        let kept = (net.laid.kept_in(to))
+                            .filter(|(kept, _)| !net.inside.is_in_the_way(place, *kept));
+                        if let Some((kept, _)) = kept {
                             let gone = frame.to_local(kept.to_ecef());
                             speed_m_s = hypot(gone.x, gone.z) / dt.max(1e-6);
                             place = kept;
@@ -741,7 +838,9 @@ impl PlayServer {
         open: &BTreeSet<(u64, usize)>,
         context: &mut ServerContext<'_>,
     ) {
-        let Underground { out, watch, .. } = &mut self.underground;
+        let Underground {
+            out, watch, sewers, ..
+        } = &mut self.underground;
         let left: Vec<u64> = out
             .keys()
             .filter(|id| !used.contains(id))
@@ -792,6 +891,8 @@ impl PlayServer {
         });
         watch.chambers = covers.collect();
         watch.pieces = out.values().map(|net| net.parts.len()).sum();
+        watch.rats = out.values().map(|net| net.inside.rats.len()).sum();
+        watch.blocked = sewers.blocks;
         context.world.insert_resource(watch.clone());
     }
 }

@@ -141,6 +141,7 @@ pub fn check_car_wash(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Wash
                 dirt: DIRT,
                 ..CarFit::default()
             },
+            boot: Vec::new(),
         }),
         ..SaveGame::default()
     };

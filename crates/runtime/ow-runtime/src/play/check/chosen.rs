@@ -73,7 +73,7 @@ fn dash(coast: &Coast, vehicle: Option<PropKind>) -> Result<Draft, String> {
     Ok(draft)
 }
 
-fn ask(session: &mut Session, ask: &ChallengeAsk) -> Result<(), String> {
+pub(super) fn ask(session: &mut Session, ask: &ChallengeAsk) -> Result<(), String> {
     let client = session.simulation.client_mut().ok_or("no client half")?;
     client
         .ports_mut()
@@ -83,7 +83,7 @@ fn ask(session: &mut Session, ask: &ChallengeAsk) -> Result<(), String> {
 }
 
 /// How many bicycles and motorcycles there are.
-fn bikes(session: &Session) -> usize {
+pub(super) fn bikes(session: &Session) -> usize {
     let world = session.simulation.server().map(|server| server.world());
     world.map_or(0, |world| {
         let looks = world.iter::<Appearance>();

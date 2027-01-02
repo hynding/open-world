@@ -246,14 +246,17 @@ impl PlayServer {
                 return;
             };
             let name = self.name_of(item).to_owned();
-            let is_lent = player.jobs.lent(item) >= player.inventory.count(item);
+            let is_lent = player.lent(item) >= player.inventory.count(item);
+            // What is not theirs stays so in other hands.
+            let mut own = player.inventory.clone();
             let took = !is_lent
                 && self.players.get_mut(&friend).is_some_and(|other| {
                     let catalogue = &self.town.catalogue;
-                    other.inventory.add(item, 1, catalogue).is_ok()
+                    own.hand_over(item, 1, &mut other.inventory, catalogue)
+                        .is_ok()
                 });
             if took && let Some(player) = self.players.get_mut(&peer) {
-                let _ = player.inventory.remove(item, 1);
+                player.inventory = own;
                 given = Some(name);
             } else if is_lent {
                 said = "That is only lent to you.".to_owned();

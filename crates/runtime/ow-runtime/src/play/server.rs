@@ -36,14 +36,18 @@ mod bells;
 mod bench;
 mod berths;
 mod blast;
+mod boots;
 mod breach;
+mod bridges;
 mod brigade;
 mod bucket;
 mod cabs;
+mod car_fires;
 mod car_park_arms;
 mod challenges;
 mod chess;
 mod collapse;
+mod cordon;
 mod course;
 pub(crate) mod craft;
 mod damage;
@@ -53,6 +57,7 @@ mod drains;
 mod eclipses;
 mod equipment;
 mod escalators;
+mod exercise;
 mod far_rescue;
 mod fetch;
 mod fire;
@@ -96,6 +101,7 @@ mod pier;
 mod places;
 mod playground;
 mod power;
+mod practice;
 mod quake;
 mod ragdoll;
 mod refresh;
@@ -118,6 +124,8 @@ mod swell;
 mod takings;
 mod thicket;
 pub(crate) mod town;
+pub(crate) use surf::rider_on;
+pub(crate) use surge::lies_open;
 pub(crate) use town::KEEPER_COLOR;
 mod traffic;
 mod treetops;
@@ -185,11 +193,13 @@ pub use bench::BenchWatch;
 pub use blast::{BlastWatch, GoOff};
 pub use brigade::BrigadeWatch;
 pub use bucket::BucketWatch;
+pub use car_fires::{BurnCar, CarFireWatch};
 pub use car_park_arms::ArmWatch;
 pub use carpentry::CarpentryWatch;
 pub use charging::ChargingWatch;
 pub use chess::{ChessWatch, PlacedChessTable};
 pub use collapse::CollapseWatch;
+pub use cordon::CordonWatch;
 pub use craft::CraftWatch;
 use craft::{Air, CraftUnit, GearRules};
 pub use damage::DamageWatch;
@@ -228,8 +238,10 @@ pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
     far_rescue::crew::WINCHMAN_COLOR,
 ];
 pub use bells::{BellKind, BellWatch};
+pub use bridges::{BreakBridge, BridgeWatch, MendBridges};
 pub use diving::DivingWatch;
-pub use drains::DrainWatch;
+pub use drains::{BlockSewer, DrainWatch};
+pub use exercise::ExerciseWatch;
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use flowers::FlowerWatch;
 pub use garden::GardenWatch;
@@ -544,6 +556,8 @@ pub struct PlayConfig {
     pub courts: Vec<PlacedCourt>,
     /// The missions people on the streets offer.
     pub missions: Vec<Scenario>,
+    /// The place to practise in that players may ask to be taken to, if there is one.
+    pub practice: Option<Scenario>,
     /// Where cabs that are called go.
     pub cab_stops: Vec<CabStop>,
     /// The hospitals of the world, and where whoever leaves one stands.
@@ -619,6 +633,7 @@ impl PlayConfig {
             landmarks: Vec::new(),
             courts: Vec::new(),
             missions: Vec::new(),
+            practice: None,
             cab_stops: Vec::new(),
             hospitals: Vec::new(),
             police_stations: Vec::new(),
@@ -647,6 +662,15 @@ impl PlayConfig {
         self.start_time = WorldTime::from_unix_seconds(
             midnight + hour.rem_euclid(24.0) * 3_600.0 - offset_h * 3_600.0,
         );
+    }
+}
+
+/// What a session is about that is about nothing else.
+fn free_play() -> Scenario {
+    Scenario {
+        id: "free-play".to_owned(),
+        title: "Free play".to_owned(),
+        ..Scenario::default()
     }
 }
 
@@ -767,6 +791,8 @@ struct Player {
     runner: Runner,
     /// The challenge they began themselves, if the runner's is one.
     chosen: Option<challenges::Chosen>,
+    /// What is theirs, put aside while they practise where nothing counts.
+    practice: Option<Box<practice::Practice>>,
     /// How far above the ground they are put when they are put somewhere, in metres, where
     /// what they follow begins in the sky.
     aloft_m: Option<f64>,
@@ -929,6 +955,8 @@ struct CarUnit {
     washing: Option<washing::Washing>,
     /// How far its engine, brakes and tyres have been made better.
     stages: ow_vehicles::TuneStages,
+    /// What lies in its boot.
+    boot: ow_inventory::Inventory,
     /// True while a mending that has been paid for is under way.
     mending: bool,
     /// The second of play at which somebody last got in, if anyone has.
@@ -1574,8 +1602,11 @@ pub struct PlayServer {
     /// The water mains under the roads.
     water_mains: water_mains::WaterMains,
     gas: gas::GasMains,
+    car_fires: car_fires::CarFires,
+    cordons: cordon::Cordons,
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
+    bridges: bridges::Bridges,
     holes: dig::Holes,
     castles: sandcastle::Castles,
     orchard: orchard::Orchard,
@@ -1604,6 +1635,7 @@ pub struct PlayServer {
     rings: rings::Rows,
     playgrounds: playground::Playgrounds,
     diving: diving::Diving,
+    exercise: exercise::Exercise,
     stunt_counts: ow_games::StuntCounts,
     treetops: treetops::Treetops,
     underground: drains::Underground,
@@ -1782,15 +1814,16 @@ impl PlayServer {
             // Nobody calls out to a player who has something else to do.
             config.missions.clear();
         }
+        if config.scenario.practice.is_some() {
+            // Whoever is first is taken there at once, and may ask for it again.
+            let given = std::mem::replace(&mut config.scenario, free_play());
+            config.practice = Some(given.clone());
+            given_at_once = Some(given);
+        }
         if config.scenario.is_mission() {
             given_mission = Some(config.scenario.to_text());
-            let free = Scenario {
-                id: "free-play".to_owned(),
-                title: "Free play".to_owned(),
-                ..Scenario::default()
-            };
             // One given in a file stands for the one of its name that ships.
-            let given = std::mem::replace(&mut config.scenario, free);
+            let given = std::mem::replace(&mut config.scenario, free_play());
             match config.missions.iter_mut().find(|it| it.id == given.id) {
                 _ if given.offered_by().is_none() && given.start.is_some() => {
                     given_at_once = Some(given);
@@ -1810,7 +1843,7 @@ impl PlayServer {
         if let Some(save) = config.load.as_ref().filter(|_| !is_a_servers) {
             config.start = Geodetic::new(save.latitude_rad, save.longitude_rad, 0.0);
             // Whoever saved at the wheel wakes standing beside the car.
-            if let Some(car) = save.car {
+            if let Some(car) = &save.car {
                 let car_at = Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0);
                 let frame = LocalFrame::at(car_at);
                 let apart = frame.to_local(config.start.to_ecef());
@@ -1847,6 +1880,11 @@ impl PlayServer {
             .load
             .as_ref()
             .map_or_else(Default::default, |save| save.garden.clone());
+        let kept_bridges = config
+            .load
+            .as_mut()
+            .map(|save| std::mem::take(&mut save.bridges))
+            .unwrap_or_default();
         let kept_marks = config
             .load
             .as_mut()
@@ -1872,13 +1910,13 @@ impl PlayServer {
         // The first car waits like the others where it was left far from where play starts.
         let start = config.start.to_ecef();
         if let Some(save) = &mut config.load
-            && let Some(car) = save.car
+            && let Some(car) = &save.car
             && Geodetic::new(car.latitude_rad, car.longitude_rad, config.start.height_m)
                 .to_ecef()
                 .distance(start)
                 > PUT_OUT_WITHIN_M
         {
-            cars_due.push(car);
+            cars_due.push(car.clone());
             save.car = None;
         }
         let crafts_due = config
@@ -1925,6 +1963,7 @@ impl PlayServer {
         let mut time_rules = TimeRules::default();
         let mut inspect_rules = ow_inspect::InspectRules::default();
         let mut traffic_rules = ow_traffic::TrafficRules::default();
+        let mut journey_rules = ow_traffic::JourneyRules::default();
         let mut collection_rules = ow_traffic::CollectionRules::default();
         let mut ice_cream_rules = ow_traffic::IceCreamRules::default();
         let mut school_rules = ow_traffic::SchoolRules::default();
@@ -1940,6 +1979,9 @@ impl PlayServer {
         let mut sling_rules = ow_flight::SlingRules::default();
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
+        let mut cordon_rules = ow_destruction::CordonRules::default();
+        let mut car_fire_rules = ow_destruction::CarFireRules::default();
+        let mut bridge_rules = ow_destruction::BridgeRules::default();
         let mut structure_rules = ow_destruction::StructureRules::default();
         let mut mending_rules = ow_destruction::MendingRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
@@ -1993,9 +2035,11 @@ impl PlayServer {
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut chess_rules = ow_games::ChessRules::default();
         let mut pier_rules = ow_games::PierRules::default();
+        let mut exercise_rules = ow_games::ExerciseRules::default();
         let mut playground_rules = ow_games::PlaygroundRules::default();
         let mut diving_rules = ow_games::DivingRules::default();
         let mut drain_rules = ow_assembly::DrainRules::default();
+        let mut sewer_rules = ow_assembly::SewerRules::default();
         let mut stunt_counts = ow_games::StuntCounts::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
@@ -2081,6 +2125,7 @@ impl PlayServer {
             .and_then(|()| time_rules.apply(&rules))
             .and_then(|()| inspect_rules.apply(&rules))
             .and_then(|()| traffic_rules.apply(&rules))
+            .and_then(|()| journey_rules.apply(&rules))
             .and_then(|()| collection_rules.apply(&rules))
             .and_then(|()| ice_cream_rules.apply(&rules))
             .and_then(|()| school_rules.apply(&rules))
@@ -2109,8 +2154,11 @@ impl PlayServer {
             .and_then(|()| sling_rules.apply(&rules))
             .and_then(|()| main_rules.apply(&rules))
             .and_then(|()| gas_rules.apply(&rules))
+            .and_then(|()| car_fire_rules.apply(&rules))
+            .and_then(|()| cordon_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
+            .and_then(|()| bridge_rules.apply(&rules))
             .and_then(|()| mending_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
             .and_then(|()| growth_rules.apply(&rules))
@@ -2130,6 +2178,7 @@ impl PlayServer {
             .and_then(|()| garage.electric.apply(&rules))
             .and_then(|()| garage.dirt.apply(&rules))
             .and_then(|()| garage.tune.apply(&rules))
+            .and_then(|()| garage.boot.apply(&rules))
             .and_then(|()| garage.ground.apply(&rules))
             .and_then(|()| cab_rules.apply(&rules))
             .and_then(|()| property_rules.apply(&rules))
@@ -2151,7 +2200,9 @@ impl PlayServer {
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| playground_rules.apply(&rules))
             .and_then(|()| diving_rules.apply(&rules))
+            .and_then(|()| exercise_rules.apply(&rules))
             .and_then(|()| drain_rules.apply(&rules))
+            .and_then(|()| sewer_rules.apply(&rules))
             .and_then(|()| stunt_counts.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
@@ -2265,6 +2316,7 @@ impl PlayServer {
                     refuel_rules,
                     bus_lines,
                 );
+                traffic.journeys.rules = journey_rules;
                 traffic.draw_of(chance);
                 traffic.know_halls(config_at_start.halls.clone(), gala_rules);
                 let stations = config_at_start.stations.fire.iter();
@@ -2278,8 +2330,11 @@ impl PlayServer {
             machines: machines::Machines::default(),
             water_mains: water_mains::WaterMains::new(main_rules),
             gas: gas::GasMains::new(gas_rules),
+            car_fires: car_fires::CarFires::new(car_fire_rules),
+            cordons: cordon::Cordons::new(cordon_rules),
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
+            bridges: bridges::Bridges::new(bridge_rules, kept_bridges),
             mending: mending::Mending::new(mending_rules, &book, &kept_marks),
             host: None,
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
@@ -2303,9 +2358,10 @@ impl PlayServer {
             rings: rings::Rows::new(rings_rules),
             playgrounds: playground::Playgrounds::new(playground_rules),
             diving: diving::Diving::new(diving_rules),
+            exercise: exercise::Exercise::new(exercise_rules),
             stunt_counts,
             treetops: treetops::Treetops::default(),
-            underground: drains::Underground::new(drain_rules),
+            underground: drains::Underground::new(drain_rules, sewer_rules),
             camp: town::Camp::default(),
             whirls: whirls::Whirls::new(whirl_rules),
             waterspouts: waterspouts::Waterspouts::new(spout_rules),
@@ -2471,6 +2527,7 @@ impl PlayServer {
             self.weather_model.rules().rule_set(),
             self.year.rules().rule_set(),
             self.traffic.rules.rule_set(),
+            self.traffic.journeys.rules.rule_set(),
             self.trams.rules.rule_set(),
             self.railway.rules.rule_set(),
             self.wildlife.rules.rule_set(),
@@ -2492,6 +2549,8 @@ impl PlayServer {
             self.slings.rules.rule_set(),
             self.water_mains.rules.rule_set(),
             self.gas.rules.rule_set(),
+            self.car_fires.rules.rule_set(),
+            self.cordons.rules.rule_set(),
             self.collapses.rules().rule_set(),
             self.mending.rules().rule_set(),
             self.holes.rules.rule_set(),
@@ -2516,6 +2575,7 @@ impl PlayServer {
             self.garage.dirt.rule_set(),
             self.garage.fuel.rule_set(),
             self.garage.tune.rule_set(),
+            self.garage.boot.rule_set(),
             self.cab_rules.rule_set(),
             self.houses.rules.rule_set(),
             self.households.rules.rule_set(),
@@ -2803,6 +2863,9 @@ impl PlayServer {
                 );
             }
             inventory.capacity_kg = room_kg;
+            for (item, count) in &save.stolen {
+                inventory.mark_stolen(item, *count);
+            }
             homes = save.homes.clone();
             brings = save.company.clone();
             regard = ow_agents::Regard::kept(
@@ -2944,6 +3007,7 @@ impl PlayServer {
                 speed_m_s: 0.0,
                 runner: Runner::new(self.config.scenario.clone()),
                 chosen: None,
+                practice: None,
                 aloft_m: self.config.aloft_m,
                 asks_from_s: 0.0,
                 use_presses: 0,
@@ -3010,7 +3074,7 @@ impl PlayServer {
         }
         // Someone handed over at the wheel is given their car as soon
         // as there is ground to stand it on.
-        if let Some(car) = brought {
+        if let Some(car) = brought.clone() {
             self.arriving.insert(peer, car);
         }
         if let Some(ride) = rode {
@@ -3043,6 +3107,8 @@ impl PlayServer {
         } else {
             self.free_mission(peer, context);
         }
+        // It counts where they were before they practised.
+        let was_at = self.ends_practice(peer);
         let Some(mut player) = self.players.remove(&peer) else {
             return;
         };
@@ -3051,7 +3117,10 @@ impl PlayServer {
         }
         self.leave_props(peer);
         self.leaves_goods(&mut player, context.world);
-        let place = self.kept_place(&player);
+        let place = was_at.map_or_else(|| self.kept_place(&player), |(place, _)| place);
+        if let Some((_, facing_rad)) = was_at {
+            player.character.facing_rad = facing_rad;
+        }
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {
             eyes.forget(peer);
@@ -3096,7 +3165,7 @@ impl PlayServer {
                     regard: player.regard.clone(),
                     homes: player.homes.clone(),
                     brings: Vec::new(),
-                    car: player.driving,
+                    car: player.driving.filter(|_| was_at.is_none()),
                     brought: None,
                     rode: None,
                     rides_with: 0,
@@ -3239,6 +3308,7 @@ impl PlayServer {
             dirt: 0.0,
             washing: None,
             stages: [0; ow_vehicles::TUNED_PARTS],
+            boot: self.empty_boot(kind),
             mending: false,
             used_s: None,
             is_first: false,
@@ -3518,16 +3588,18 @@ impl PlayServer {
         let spot = |forward_m: f64, right_m: f64| spot(forward_m + shift.0, right_m + shift.1);
         // The car of a session carried on from a save stands where it was
         // left, as it was left.
-        let kept = self.config.load.as_ref().and_then(|save| save.car);
-        let car_at = kept.map_or_else(
+        let kept = self.config.load.as_ref().and_then(|save| save.car.clone());
+        let car_at = kept.as_ref().map_or_else(
             || {
                 let at = self.clear_of_buildings(&spot, CAR_PARKED_AT_M, CAR_ROOM_M);
                 spot(at.0, at.1)
             },
             |car| Geodetic::new(car.latitude_rad, car.longitude_rad, 0.0),
         );
-        let car_heading_rad = kept.map_or(self.config.heading_rad, |car| car.heading_rad);
-        let car_health = kept.map_or(1.0, |car| f64::from(car.health));
+        let car_heading_rad = kept
+            .as_ref()
+            .map_or(self.config.heading_rad, |car| car.heading_rad);
+        let car_health = kept.as_ref().map_or(1.0, |car| f64::from(car.health));
         if !self
             .ground
             .is_ready_at(car_at.latitude_rad, car_at.longitude_rad)
@@ -3549,7 +3621,7 @@ impl PlayServer {
             self.world_spawned = true;
             return;
         }
-        let car_deck_m = kept.map_or(self.config.deck_m, |car| car.height_m);
+        let car_deck_m = kept.as_ref().map_or(self.config.deck_m, |car| car.height_m);
         let (latitude_rad, longitude_rad) = (car_at.latitude_rad, car_at.longitude_rad);
         let is_on_its_way = !self.ground.has_town_around(latitude_rad, longitude_rad);
         if let Some(deck_m) = car_deck_m
@@ -3560,7 +3632,7 @@ impl PlayServer {
             return;
         }
         self.world_spawned = true;
-        let look = kept.and_then(|car| car.look);
+        let look = kept.as_ref().and_then(|car| car.look);
         let index = if kept.is_none() && self.has_a_car_already(car_at) {
             None
         } else {
@@ -3582,6 +3654,7 @@ impl PlayServer {
         }
         if let (Some(index), Some(car)) = (index, kept) {
             self.fit_car(index, car.fit);
+            self.fill_boot(index, &car.boot);
         }
         let starts_at_home = self.starts_at_home();
         // They go to one side of the start or another together.
@@ -3962,9 +4035,10 @@ impl PlayServer {
             return;
         }
         if (self.players.get(&peer)).is_some_and(|player| player.at_play.is_some()) {
-            if !self.use_board(peer, context) {
-                self.use_playground(peer, context);
+            if self.use_mat(peer, context) || self.use_board(peer, context) {
+                return;
             }
+            self.use_playground(peer, context);
             return;
         }
         if self.sit_on_branch(peer, context) {
@@ -4106,6 +4180,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_board(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_mat(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_drain(peer, context) {
@@ -4453,8 +4530,8 @@ impl PlayServer {
             return self.drain_prompt(player).unwrap_or_default();
         }
         if player.at_play.is_some() {
-            let words = self.playground_prompt(player);
-            return words
+            return (self.exercise_prompt(player))
+                .or_else(|| self.playground_prompt(player))
                 .or_else(|| self.board_prompt(player))
                 .unwrap_or_default();
         }
@@ -4593,6 +4670,7 @@ impl PlayServer {
                 .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.playground_prompt(player))
                 .or_else(|| self.board_prompt(player))
+                .or_else(|| self.exercise_prompt(player))
                 .or_else(|| self.drain_prompt(player))
                 .or_else(|| self.tent_prompt(peer, player))
                 .or_else(|| self.detector_prompt(peer))
@@ -5150,6 +5228,7 @@ impl PlayServer {
                 longitude_deg: player.place.longitude_rad.to_degrees(),
                 script_done: player.script_done,
                 stunt: None,
+                vehicle: player.driving.map(|_| ow_scenario::PropKind::Car),
             });
         }
         for (peer, ridden_m, came_off) in rides_ended {
@@ -5445,7 +5524,10 @@ impl ServerModule for PlayServer {
         // The ground around every player, and around where the car waits.
         let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
         places.extend(self.car_spots());
-        places.extend(self.crafts.iter().map(|unit| unit.place));
+        let (rooted, others): (Vec<_>, Vec<_>) =
+            (self.crafts.iter()).partition(|unit| unit.craft.is_rooted());
+        places.extend(others.into_iter().map(|unit| unit.place));
+        (self.ground).stand_at(rooted.into_iter().map(|unit| unit.place).collect());
         places.extend(self.stage.awaited());
         places.extend(self.golf.awaited());
         // And around the neighbours' players who can see over the edge:
@@ -5643,6 +5725,11 @@ impl ServerModule for PlayServer {
                 {
                     self.chop(peer, context);
                 }
+                if let Some(player) = self.players.get_mut(&peer)
+                    && let Some(item) = player.inventory.in_hand()
+                {
+                    player.runner.tried(item);
+                }
             }
             let Some(player) = self.players.get_mut(&peer) else {
                 continue;
@@ -5682,7 +5769,9 @@ impl ServerModule for PlayServer {
             self.step_playgrounds(&inputs, dt, context);
             self.step_diving(&inputs, dt, context);
             self.step_treetops(&inputs, context);
+            self.step_exercise(&inputs, dt, context);
             self.step_drains(&inputs, dt, context);
+            self.step_sewers(dt, context);
             self.step_camp(context);
             self.step_whirls(context);
             self.step_flowers(context);
@@ -5746,6 +5835,8 @@ impl ServerModule for PlayServer {
             self.step_brigade(dt, context);
             self.step_water_mains(context);
             self.step_gas(dt, context);
+            self.step_car_fires(dt, context);
+            self.step_cordons(dt, context);
             self.step_blasts(context);
             self.step_hydrants(dt, context);
             self.step_buckets(dt, context);
@@ -5783,6 +5874,7 @@ impl ServerModule for PlayServer {
         context.timed("play.damage", |context| {
             self.step_damage(dt, context);
             self.step_collapses(context);
+            self.step_bridges(context);
             self.step_mending(context);
         });
         self.write_down_vehicles(context);
@@ -5804,6 +5896,7 @@ impl ServerModule for PlayServer {
             }
         }
         self.step_stage(context);
+        self.step_practice(context);
         self.step_noise(context);
         self.undo_harm();
         self.hand_over(context);

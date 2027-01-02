@@ -103,6 +103,16 @@ rule_struct! {
         pulls_over_s: 1.5,
         /// How near the officer must come to stop the player, in metres.
         reach_m: 2.5,
+        /// 1 has officers look through the bag and the car of whoever they have stopped, and take
+        /// what belongs to somebody else; 0 has them leave both alone.
+        searches: 1.0,
+        /// How near a car stands that whoever they have stopped drove last, for them to look
+        /// through it, in metres.
+        searches_car_m: 15.0,
+        /// What each thing they find adds to the penalty, in dollars.
+        found_dollars: 60.0,
+        /// The most that what they find adds to it, in dollars.
+        found_most_dollars: 300.0,
         /// How long an officer holds somebody on foot whom they have stopped, in seconds; 0 for
         /// not at all.
         holds_s: 4.0,

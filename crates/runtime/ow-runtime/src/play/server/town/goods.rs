@@ -72,7 +72,7 @@ pub struct GoodsWatch {
     /// How many things have been put back where they belong, and how many stands a delivery has
     /// filled again.
     pub put_back: u32,
-    /// See `put_back`.
+    /// See `back_on_shelf`.
     pub filled: u32,
     /// Where things are that can be taken now: a few of each stand.
     pub near: Vec<Geodetic>,
@@ -231,7 +231,7 @@ impl PlayServer {
     }
 
     /// Puts something back where it belongs, if its stand is still up.
-    pub(in crate::play::server) fn put_back(&mut self, owed: &Owed) {
+    pub(in crate::play::server) fn back_on_shelf(&mut self, owed: &Owed) {
         let (tile, key) = owed.stand;
         let mut condition = self.damage.book.condition(tile, key);
         if !condition.wall_is_lost(owed.section) {
@@ -675,6 +675,10 @@ impl PlayServer {
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
+        // Officers who search their bag know these from what is theirs.
+        for owed in player.unpaid.has.iter().filter(|owed| owed.shop == shop) {
+            player.inventory.mark_stolen(&owed.item, 1);
+        }
         let (has, broke) = player.unpaid.settle(shop);
         player.unpaid.out_since_s = None;
         let keeper = self.shop_of(shop).and_then(|(_, unit)| {

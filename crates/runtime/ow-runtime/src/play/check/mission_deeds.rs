@@ -48,15 +48,17 @@ const PUMP: &str = "scenario pump\ntitle The pump\n\
     end broken | The pump is gone for good.\n\
     end noticed | Moe runs for it.\n";
 
-fn attempted(
-    mission: &str,
+/// Has the automatic player go for an ending of a mission whose places are so many metres east
+/// and north of the start.
+pub(super) fn attempted(
+    (mission, places_m): (&str, &[(f64, f64)]),
     coast: &Coast,
     ending: &str,
     physics: Box<dyn PhysicsPort>,
 ) -> Result<MissionAttempt, String> {
     let mut text = mission.to_owned();
-    for (name, (east_m, north_m)) in ('A'..).zip(PLACES_M) {
-        let at: Geodetic = coast.place(east_m, north_m);
+    for (name, (east_m, north_m)) in ('A'..).zip(places_m) {
+        let at: Geodetic = coast.place(*east_m, *north_m);
         let degrees = format!("{} {}", at.latitude_deg(), at.longitude_deg());
         text = text.replace(&format!("{{{name}}}"), &degrees);
     }
@@ -87,7 +89,7 @@ pub fn check_mission_deeds(
 ) -> Result<f64, String> {
     let coast = Coast::with_crossroads()?;
     let well = format!("{PUMP}end well | The square is itself again.\n");
-    let seen = attempted(&well, &coast, ending, physics())?;
+    let seen = attempted((&well, &PLACES_M), &coast, ending, physics())?;
     let ended = seen.ended.as_ref();
     let (at_s, ended) = ended.ok_or_else(|| format!("no ending {ending}: {seen:?}"))?;
     expect(ended == ending && seen.failures.is_empty(), || {
@@ -118,6 +120,8 @@ mod tests {
 
     #[test]
     fn who_comes_too_near_is_seen() {
-        assert!(took_s(MISSION_DEEDS[2]) > 60.0);
+        // The traffic she directs is soon through.
+        let took_s = took_s(MISSION_DEEDS[2]);
+        assert!(took_s > 50.0, "{took_s} s");
     }
 }

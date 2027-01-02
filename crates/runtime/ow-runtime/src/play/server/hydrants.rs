@@ -40,6 +40,9 @@ pub struct HydrantWatch {
     pub put_out: u32,
 }
 
+/// How high water has to go to throw somebody off their feet, in metres.
+const THROWS_FROM_M: f64 = 1.0;
+
 /// Water that comes up out of a pipe.
 pub(super) struct Jet {
     /// What is seen of it.
@@ -98,6 +101,13 @@ impl Hydrants {
     /// Has water come up.
     pub(super) fn run(&mut self, jet: Jet) {
         self.jets.push(jet);
+    }
+
+    /// Has the water stop that comes up at a place.
+    pub(super) fn stop_at(&mut self, place: Geodetic) {
+        for jet in self.jets.iter_mut().filter(|jet| jet.place == place) {
+            jet.left_s = 0.0;
+        }
     }
 
     /// Where it comes up.
@@ -179,7 +189,13 @@ impl PlayServer {
                 rules.lifts_n,
                 context.ports.physics.as_mut(),
             );
-            self.throw_off(jet.place, context);
+            if looks {
+                self.car_fires.wet(jet.place, rules.douses_within_m);
+            }
+            // What only wells up throws nobody off their feet.
+            if jet.high_m >= THROWS_FROM_M {
+                self.throw_off(jet.place, context);
+            }
             true
         });
         self.hydrants.jets = jets;

@@ -18,6 +18,8 @@ pub(super) struct Deeds {
     pub(super) pictured: Vec<(Subject, usize)>,
     /// How many cars went through a junction, and where it is, in degrees.
     pub(super) cars: Vec<((f64, f64), u32, usize)>,
+    /// Which items were used in the hand.
+    pub(super) tried: BTreeSet<String>,
     pub(super) took: BTreeMap<usize, usize>,
     pub(super) mended: BTreeMap<usize, usize>,
 }
@@ -26,6 +28,13 @@ impl Runner {
     /// One of those who are on the mission takes a picture with this in it.
     pub fn picture(&mut self, of: Subject, by: usize) {
         self.deeds.pictured.push((of, by));
+    }
+
+    /// The player uses an item they have in their hand.
+    pub fn tried(&mut self, item: &str) {
+        if !self.scenario.steps.is_empty() {
+            self.deeds.tried.insert(item.to_owned());
+        }
     }
 
     /// So many cars went through a junction, at a latitude and a longitude in degrees, where
@@ -60,7 +69,7 @@ impl Runner {
         (!self.routed.contains(&member)).then_some(object)
     }
 
-    /// Somebody of the cast who was after an object gives up.
+    /// Somebody of the cast who was after an object or somebody else gives up.
     pub fn rout(&mut self, member: usize) {
         self.routed.insert(member);
     }
@@ -163,6 +172,12 @@ impl Runner {
             }
             Effect::Raid(member, object) => {
                 self.raids.insert(*member, *object);
+                self.menaces.remove(member);
+                self.routed.remove(member);
+            }
+            Effect::Menace(member, whom) => {
+                self.menaces.insert(*member, *whom);
+                self.raids.remove(member);
                 self.routed.remove(member);
             }
             // Whoever is sent elsewhere is after nothing any more.
@@ -171,6 +186,7 @@ impl Runner {
             | Effect::Go(member)
             | Effect::Send(member, ..) => {
                 self.raids.remove(member);
+                self.menaces.remove(member);
                 self.routed.remove(member);
             }
             _ => {}
@@ -267,6 +283,7 @@ impl Runner {
             }
             let by = self.done_by(goal, seen.0);
             self.tasks_done.insert(index);
+            self.is_safe(goal);
             for effect in &effects {
                 self.note(effect, by);
             }
@@ -417,6 +434,10 @@ impl Runner {
             Some(Goal::Defend { object, .. }) => {
                 let whole = (self.whole(object) * 100.0).ceil();
                 words.push_str(&format!("  {whole:.0}% whole"));
+            }
+            Some(Goal::Escort { member, .. }) => {
+                let heart = (self.heart(member) * 100.0).ceil();
+                words.push_str(&format!("  Heart left: {heart:.0}%"));
             }
             _ => {}
         }
