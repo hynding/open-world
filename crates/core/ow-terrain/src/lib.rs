@@ -18,8 +18,8 @@ mod stream;
 mod tile;
 
 pub use basin::{
-    Basin, BasinCorner, BasinKind, BasinMesh, BasinPart, Footing, Fountain, build_basin_mesh,
-    fountains_of,
+    Basin, BasinCorner, BasinKind, BasinMesh, BasinPart, DivingSpot, Footing, Fountain,
+    build_basin_mesh, diving_spots_of, fountains_of,
 };
 pub use bore::{Bore, BoreSection, InBore};
 pub use cut::{Cut, cut_out};

@@ -3,7 +3,7 @@
 use crate::company::{KeptCompanion, read_company, write_company};
 use crate::craft::{KeptCraft, MAX_KEPT_CRAFTS, read_crafts, write_crafts};
 use crate::errand::{KeptErrand, read_errand, write_errand};
-use crate::fit::{CarFit, read_parts, write_parts};
+use crate::fit::{CarFit, read_dirt, read_parts, write_dirt, write_parts};
 use crate::growing::{read_garden, write_garden};
 use crate::home::{KeptHome, read_homes, write_homes};
 use crate::lasting::{
@@ -23,7 +23,7 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 22;
+pub const SAVE_FORMAT_VERSION: u32 = 23;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -289,6 +289,9 @@ impl SaveGame {
         write_taken(&mut to, &self.taken);
         write_faults(&mut to, &self.faults);
         write_garden(&mut to, &self.garden);
+        for car in self.car.iter().chain(kept_cars(&self.other_cars)) {
+            write_dirt(&mut to, car.fit.dirt);
+        }
         to.into_bytes()
     }
 
@@ -498,6 +501,12 @@ impl SaveGame {
         } else {
             crate::KeptGarden::default()
         };
+        if version >= 23 {
+            const CANNOT_BE: SaveError = SaveError::BadValue("a car dirtier than can be");
+            for car in car.iter_mut().chain(&mut other_cars) {
+                car.fit.dirt = read_dirt(&mut from)?.ok_or(CANNOT_BE)?;
+            }
+        }
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -760,6 +769,7 @@ mod tests {
                     fuel: 0.35,
                     stages: [1, 0, 2],
                     parts: Parts::WHOLE.with(9, Held::Off),
+                    dirt: 0.0,
                 },
             }),
         }
@@ -771,10 +781,34 @@ mod tests {
         assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
     }
 
+    /// A save without the dirt of its cars at its end, which came with version 23.
+    fn without_dirt(save: &SaveGame) -> Vec<u8> {
+        let mut bytes = save.encode();
+        let cars = usize::from(save.car.is_some()) + save.other_cars.len();
+        bytes.truncate(bytes.len() - cars * 4);
+        bytes
+    }
+
+    #[test]
+    fn how_dirty_each_car_is_is_kept_and_a_save_from_before_has_clean_ones() {
+        let clean = sample();
+        let mut save = sample();
+        save.other_cars[0].fit.dirt = 0.4;
+        if let Some(car) = &mut save.car {
+            car.fit.dirt = 0.9;
+        }
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save.clone()));
+        let mut bytes = without_dirt(&save);
+        bytes[4..8].copy_from_slice(&18_u32.to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(clean));
+        save.other_cars[0].fit.dirt = 1.5;
+        assert!(SaveGame::decode(&save.encode()).is_err());
+    }
+
     #[test]
     fn what_was_built_is_kept_and_a_save_from_before_still_reads() {
         let mut save = sample();
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - BUILT_BYTES - LASTING_BYTES);
         bytes[4..8].copy_from_slice(&11_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
@@ -791,7 +825,7 @@ mod tests {
     #[test]
     fn missions_are_kept_and_a_save_from_before_they_were_still_reads() {
         let mut save = sample();
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - MISSION_BYTES);
         bytes[4..8].copy_from_slice(&10_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
@@ -907,7 +941,7 @@ mod tests {
         // One of version 19 knows of nothing that had failed, nor of what grows.
         let mut before = save.clone();
         before.faults.clear();
-        let mut bytes = before.encode();
+        let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - FAULTS_BYTES - GARDEN_BYTES);
         bytes[4..8].copy_from_slice(&19_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
@@ -917,22 +951,22 @@ mod tests {
         (before.life, before.ended_lives) = (0, Vec::new());
         // Nor of what was taken, which came later still.
         before.taken.clear();
-        let mut bytes = before.encode();
+        let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - FATE_BYTES * 2 - LIVES_BYTES - TAKEN_BYTES);
         bytes[4..8].copy_from_slice(&17_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
         // One of version 16 says nothing of stunts either.
         before.players[0].stunts = crate::KeptStunts::default();
-        let mut bytes = before.encode();
+        let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - (STUNT_BYTES + FATE_BYTES) * 2 - LIVES_BYTES - TAKEN_BYTES);
         bytes[4..8].copy_from_slice(&16_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before.clone()));
         // One of version 15 knows of one dog, and has no look, name or trust of it.
         before.pets.truncate(1);
-        let mut bytes = before.encode();
+        let mut bytes = without_dirt(&before);
         let mut without = before.clone();
         without.pets.clear();
-        let without = without.encode();
+        let without = without_dirt(&without);
         let count_at = (8..).find(|at| bytes[*at] != without[*at]).unwrap();
         bytes.drain(count_at + 1..count_at + 8);
         bytes.truncate(bytes.len() - (STUNT_BYTES + FATE_BYTES) * 2 - LIVES_BYTES - TAKEN_BYTES);
@@ -940,7 +974,7 @@ mod tests {
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // One of version 13 says nothing of anybody's work.
         let before = sample();
-        let mut bytes = before.encode();
+        let mut bytes = without_dirt(&before);
         bytes.truncate(
             bytes.len() - WORK_BYTES - STUNT_BYTES - FATE_BYTES - LIVES_BYTES - TAKEN_BYTES,
         );
@@ -948,7 +982,7 @@ mod tests {
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
         // Without all that, it is one of version 12.
         let before = sample();
-        let mut bytes = before.encode();
+        let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - LASTING_BYTES);
         bytes[4..8].copy_from_slice(&12_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(before));
@@ -1032,7 +1066,7 @@ mod tests {
     fn a_save_from_before_parts_came_off_still_reads() {
         let mut save = sample();
         forget_the_parts(&mut save);
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         // Two cars, and a motorcycle with its strength.
         bytes.truncate(bytes.len() - 2 * PARTS_BYTES - (4 + PARTS_BYTES) - MISSION_BYTES);
         bytes[4..8].copy_from_slice(&9_u32.to_le_bytes());
@@ -1045,7 +1079,8 @@ mod tests {
         forget_the_parts(&mut save);
         let mut bytes = save.encode();
         // Three is no way for a part to be.
-        let last = bytes.len() - 1 - MISSION_BYTES;
+        let after = save.encode().len() - without_dirt(&save).len() + MISSION_BYTES;
+        let last = bytes.len() - 1 - after;
         bytes[last] = 3;
         assert!(SaveGame::decode(&bytes).is_err());
     }
@@ -1061,7 +1096,7 @@ mod tests {
         let mut save = sample();
         save.crafts.clear();
         forget_the_parts(&mut save);
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         // One car more than the first, with its own parts.
         bytes.truncate(bytes.len() - CRAFT_BYTES - PARTS_BYTES);
         bytes[4..8].copy_from_slice(&7_u32.to_le_bytes());
@@ -1075,7 +1110,7 @@ mod tests {
         save.other_cars.clear();
         save.crafts.clear();
         forget_the_parts(&mut save);
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - COMPANY_BYTES);
         bytes[4..8].copy_from_slice(&6_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
@@ -1091,7 +1126,7 @@ mod tests {
         if let Some(car) = &mut save.car {
             car.fit = CarFit::default();
         }
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - FIT_BYTES);
         bytes[4..8].copy_from_slice(&5_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
@@ -1127,7 +1162,7 @@ mod tests {
         let mut save = sample();
         save.errand = None;
         forget_the_rest(&mut save);
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - 3 - FIT_BYTES);
         bytes[4..8].copy_from_slice(&4_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
@@ -1139,7 +1174,7 @@ mod tests {
         save.in_use.clear();
         save.errand = None;
         forget_the_rest(&mut save);
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - 4 - FIT_BYTES);
         bytes[4..8].copy_from_slice(&3_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
@@ -1158,7 +1193,7 @@ mod tests {
         // A version 2 save is a newer one without what is in the car and
         // without the last six bytes before it, which say whether the heights are known, what is in use, whether
         // there is an errand, what colour the car is and what people think.
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - 6 - FIT_BYTES);
         bytes[4..8].copy_from_slice(&2_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save));
@@ -1180,7 +1215,7 @@ mod tests {
         // is in use, whether there is an errand, what people think, what
         // houses there are, who is along, what other cars there are, what there is to
         // ride, what missions there were and what was built, and without all that came later.
-        let mut bytes = save.encode();
+        let mut bytes = without_dirt(&save);
         bytes.truncate(bytes.len() - 12 - LASTING_BYTES);
         bytes[4..8].copy_from_slice(&1_u32.to_le_bytes());
         assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));

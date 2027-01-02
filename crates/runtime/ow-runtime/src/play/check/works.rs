@@ -80,7 +80,7 @@ pub fn check_works(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WorksRe
     };
     let none = start(10.0, 0.0)?;
     let watch: WorksWatch = resource(&none);
-    expect(watch.sites.is_empty(), || {
+    expect(watch.sites.is_empty() && watch.renewed.is_empty(), || {
         format!("there are works with the rule off: {watch:?}")
     })?;
     let night = start(22.0, 1.0)?;
@@ -96,6 +96,12 @@ pub fn check_works(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<WorksRe
     expect(
         watch.sites.len() == 1 && watch.loose >= 10 && watch.crew == 3,
         || format!("no lane is closed: {watch:?}"),
+    )?;
+    // Every road has works every week here, so last week's asphalt lies there too, in one
+    // stretch for each lane that had them.
+    expect(
+        !watch.renewed.is_empty() && watch.renewed.iter().all(|(_, pieces)| *pieces > 0),
+        || format!("earlier works have left nothing new: {watch:?}"),
     )?;
     let loose = watch.loose;
     let mut beside_s = 0;

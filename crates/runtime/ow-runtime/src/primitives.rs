@@ -9,7 +9,7 @@ use crate::body::{
     Cloth, Fineness, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh,
 };
 use crate::breaker_mesh::breaker_mesh;
-use crate::car_mesh::{push_car, push_open_hood, push_police_car};
+use crate::car_mesh::{dirt_in, push_car, push_open_hood, push_police_car, soil};
 use crate::chess_mesh::push_chess_table;
 use crate::cleaners_mesh::{push_platform, push_ropes};
 use crate::dents::knock_in;
@@ -1125,7 +1125,9 @@ pub(crate) fn part_in_place(
     let floor = -ground_drop;
     match build {
         Build::Car => {
-            push_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
+            let (dirt, paint) = dirt_in(color);
+            push_car(&mut mesh, (size, floor, ground_drop), paint, &mut marks);
+            soil(&mut mesh, size, floor, dirt);
             knock_in(&mut mesh, size, floor, dents);
         }
         Build::Motorcycle => push_bike(&mut mesh, size, floor, color, &mut marks),
@@ -1249,7 +1251,9 @@ pub(crate) fn figure_mesh_of(
             body_mesh(&mut mesh, h, floor, (color, looks), &pose, fineness);
         }
         StandIn::Car => {
-            push_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
+            let (dirt, paint) = dirt_in(color);
+            push_car(&mut mesh, (size, floor, ground_drop), paint, &mut marks);
+            soil(&mut mesh, size, floor, dirt);
             knock_in(&mut mesh, size, floor, dents);
         }
         StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {

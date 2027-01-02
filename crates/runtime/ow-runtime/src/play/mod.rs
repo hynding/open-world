@@ -58,9 +58,9 @@ pub use server::{
     BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain, COURT_KEPT_CLEAR_M, CabStop, CampWatch,
     CarpentryWatch, ChargingWatch, ChessWatch, CollapseWatch, CompanyWatch, ConflictWatch,
     CraftWatch, CrossingWatch, DailyWatch, DamageWatch, DeliveryWatch, DetectorWatch, DigWatch,
-    DrainWatch, EquipmentWatch, FailSupply, FarRescueWatch, FareWatch, FishingWatch, FixtureWatch,
-    FlatsWatch, Flood, FlowerWatch, GardenWatch, GasWatch, GetIntoTrouble, GetStuck, GoOff,
-    GolfWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch,
+    DivingWatch, DrainWatch, EquipmentWatch, FailSupply, FarRescueWatch, FareWatch, FishingWatch,
+    FixtureWatch, FlatsWatch, Flood, FlowerWatch, GardenWatch, GasWatch, GetIntoTrouble, GetStuck,
+    GoOff, GolfWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch,
     HauloutWatch, HitchWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch,
     LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED,
     MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendingWatch, MeterWatch, MissionState, MissionWatch,
@@ -73,9 +73,9 @@ pub use server::{
     SnakeWatch, SportWatch, Stable, StreetWatch, StrikeWatch, StuntWatch, SupplyWatch, SurfWatch,
     SurgeWatch, Surprise, SurpriseWatch, TakeIll, TelescopeWatch, TheftWatch, ThicketWatch,
     TillWatch, TimeRules, TrafficWatch, TrainWatch, TramWatch, TreetopWatch, TsunamiWave,
-    TurnoverWatch, VisitWatch, VisitedHome, VolleyWatch, VoyageWatch, WheelWatch, WildlifeWatch,
-    WindowCleanerWatch, WishWatch, WorksWatch, Yard, YardKind, YardWatch, look_over_mod,
-    permission_for,
+    TurnoverWatch, VisitWatch, VisitedHome, VolleyWatch, VoyageWatch, WashWatch, WheelWatch,
+    WildlifeWatch, WindowCleanerWatch, WishWatch, WorksWatch, Yard, YardKind, YardWatch,
+    look_over_mod, permission_for,
 };
 pub use server::{ArmWatch, FunRunWatch, GalaWatch};
 pub(crate) use server::{

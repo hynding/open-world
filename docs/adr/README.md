@@ -714,3 +714,9 @@ core crate, and any exception to the engineering standards.
 | [1740](1740-an-eighth-library-of-models.md) | An eighth library of models, for bars, roofs, tables and where goods come in |
 | [1741](1741-roofs-and-shop-doors-are-furnished-from-the-tile.md) | Roofs and shop doors are furnished from the tile, not in it |
 | [1742](1742-graves-keep-clear-of-tombs.md) | Graves keep clear of whatever stands among them |
+| [1750](1750-a-diving-board-is-a-spring-with-one-rider.md) | A diving board is a spring with one rider |
+| [1751](1751-what-is-tried-on-is-seen-and-not-owned.md) | What is tried on is seen by all and not owned |
+| [1752](1752-dirt-is-in-the-strength-of-a-cars-paint.md) | Dirt is in the strength of a car's paint |
+| [1753](1753-car-washes-stand-where-a-car-can-drive-through.md) | Car washes stand where a car can drive through |
+| [1754](1754-traffic-follows-the-day-of-the-week.md) | Traffic follows the day of the week, and mended lanes stay dark |
+| [1755](1755-the-air-is-worked-out-from-traffic-sun-and-smoke.md) | The air is worked out from traffic, sun and smoke |

@@ -10,7 +10,7 @@ use super::{Lane, Ride, Slot, Traffic, TrafficCar};
 use ow_built::{BuiltTile, Purpose};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, hypot};
-use ow_traffic::{RoadClass, SchoolRules};
+use ow_traffic::{DriversDay, RoadClass, SchoolRules};
 
 /// Buildings nearer each other than this are one school, in metres.
 const ONE_SCHOOL_M: f64 = 130.0;
@@ -33,6 +33,8 @@ const MORE_EVERY_M: f64 = 38.0;
 const MORE_SALT: u64 = 0x7363_6872;
 /// Days are counted from a Thursday, which is so many after a Monday.
 const FIRST_WEEKDAY: i64 = 3;
+/// The day of the week, counted from 0 for Monday, that the weekend begins with.
+const FIRST_OF_WEEKEND: i64 = 5;
 
 /// Where cars stop before a school.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -272,6 +274,19 @@ impl PlayServer {
         let day = (self.local_hours(seconds) / 24.0).floor() as i64;
         let rules = self.traffic.schools();
         rules.is_holiday(ow_agents::month_and_day(day))
+    }
+
+    /// What sort of day it is for those who drive after so many seconds of play.
+    pub(in crate::play::server) fn drivers_day(&self, seconds: f64) -> DriversDay {
+        let day = (self.local_hours(seconds) / 24.0).floor() as i64;
+        let is_weekend = (day + FIRST_WEEKDAY).rem_euclid(7) >= FIRST_OF_WEEKEND;
+        if is_weekend && self.traffic.rules.weekends >= 0.5 {
+            DriversDay::Weekend
+        } else if self.is_school_holiday(seconds) {
+            DriversDay::SchoolHoliday
+        } else {
+            DriversDay::School
+        }
     }
 
     /// Whether cars bring children to school or fetch them after so many seconds of play.

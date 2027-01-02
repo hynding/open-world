@@ -1,6 +1,6 @@
 //! What a player sends to the server and what the server tells that player.
 
-use crate::{AttemptStatus, NetId, Offered, read_horizon, write_horizon};
+use crate::{AttemptStatus, Guise, NetId, Offered, read_horizon, write_horizon};
 use ow_assembly::{PartyChange, WheelParties, WheelState};
 use ow_ecology::Growth;
 use ow_math::{Quat, Vec3};
@@ -507,11 +507,13 @@ pub enum PlayerActivity {
     OnDome,
     /// At the controls of a working machine: a forklift, a digger or a crane.
     Operating,
+    /// On a diving board, or in the air before it.
+    OnBoard,
 }
 
 impl PlayerActivity {
     /// Every activity, in the order of their codes on the wire.
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::Waiting,
         Self::OnFoot,
         Self::Falling,
@@ -555,6 +557,7 @@ impl PlayerActivity {
         Self::OnBars,
         Self::OnDome,
         Self::Operating,
+        Self::OnBoard,
     ];
 
     /// The activity's code on the wire.
@@ -616,6 +619,7 @@ impl PlayerActivity {
             Self::OnBars => "on the bars",
             Self::OnDome => "on the climbing dome",
             Self::Operating => "working a machine",
+            Self::OnBoard => "on a diving board",
         }
     }
 
@@ -842,6 +846,9 @@ pub struct PlayerStatus {
     /// The number of the person whom the player goes on as since they died, or 0 for
     /// themselves.
     pub somebody: u64,
+    /// What the player has on to see how it looks, in a shop or at a hairdresser's, and whether
+    /// they have paid for it: then it is how they look from now on.
+    pub fitting: Option<(Guise, bool)>,
 }
 
 /// How the aeroplane a player flies is rigged. Shares travel in steps of a 255th.
@@ -1134,6 +1141,10 @@ impl PlayerStatus {
         w.string(&self.watches);
         Offered::write(self.offered, &mut w);
         w.varint(self.somebody);
+        Guise::write(self.fitting.map(|(guise, _)| guise), &mut w);
+        w.u8(u8::from(
+            self.fitting.is_some_and(|(_, is_bought)| is_bought),
+        ));
         w.into_bytes()
     }
 
@@ -1217,6 +1228,7 @@ impl PlayerStatus {
             watches: String::new(),
             offered: None,
             somebody: 0,
+            fitting: None,
         };
         status.money_cents = r.signed_varint()?;
         let lines = r.varint()?;
@@ -1405,6 +1417,9 @@ impl PlayerStatus {
         status.watches = r.string()?.to_owned();
         status.offered = Offered::read(&mut r)?;
         status.somebody = r.varint()?;
+        let tried = Guise::read(&mut r)?;
+        let is_bought = r.u8()? != 0;
+        status.fitting = tried.map(|guise| (guise, is_bought));
         Ok(status)
     }
 }
@@ -1593,6 +1608,7 @@ mod tests {
             watches: "Ada".to_owned(),
             offered: Some(Offered::Thing(NetId(77))),
             somebody: 90_001,
+            fitting: Some((Guise::invented(7).with(crate::Feature::Hair, 3), true)),
             wheels: vec![WheelState {
                 angle_rad: 1.25,
                 rate_rad_s: 0.25,

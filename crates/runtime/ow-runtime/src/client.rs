@@ -1579,6 +1579,10 @@ impl Client {
     /// How the player looks: as they chose, or else always the same for their name. Whoever
     /// plays by themselves has none, and goes by the one that a player gets who gives none.
     pub(crate) fn own_look(&self) -> Guise {
+        // What is being tried on is seen before anything else.
+        if let Some((tried, _)) = self.status.as_ref().and_then(|status| status.fitting) {
+            return tried;
+        }
         // Whoever died goes on as somebody else.
         let somebody = self.status.as_ref().map_or(0, |status| status.somebody);
         if somebody != 0 {
@@ -1649,6 +1653,9 @@ impl Client {
 
     /// Asks to look so, where that has not been asked for yet.
     fn ask_look(&mut self) {
+        if let Some((bought, true)) = self.status.as_ref().and_then(|status| status.fitting) {
+            self.settings.look = Some(bought.as_figure(None));
+        }
         let is_in = self.session.welcome.is_some() || self.status.is_some();
         let wanted = self.chosen_look();
         if is_in && self.look_asked != Some(wanted) {
