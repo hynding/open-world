@@ -1253,23 +1253,15 @@ fn trees_of(
     felled: &[(u32, TreeLook)],
     (near, day): (bool, f64),
 ) -> BuiltMesh {
-    let tile = tile_with_trees(id, trees, buildings, near);
+    let mut tile = BuiltTile::empty(id);
+    tile.trees = trees.to_vec();
     let look = |index| look_of(felled, index);
     if near {
+        tile.buildings = buildings.to_vec();
         trees_look_as(&tile, &look, day)
     } else {
         trees_mesh_as(&tile, &look, day)
     }
-}
-
-/// A tile with only what its trees are made of.
-fn tile_with_trees(id: TileId, trees: &[Tree], buildings: &[Building], near: bool) -> BuiltTile {
-    let mut tile = BuiltTile::empty(id);
-    tile.trees = trees.to_vec();
-    if near {
-        tile.buildings = buildings.to_vec();
-    }
-    tile
 }
 
 impl BuiltContent {

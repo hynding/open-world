@@ -1903,13 +1903,13 @@ pub fn trees_mesh_as(
     day_of_year: f64,
 ) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    add_trees(
+    add_trees_as(
         &mut mesh,
         tile,
-        0..tile.trees.len(),
         look,
         day_of_year,
-        false,
+        0..tile.trees.len(),
+        add_tree,
     );
     mesh
 }
@@ -1926,53 +1926,35 @@ pub fn trees_look_as(
     day_of_year: f64,
 ) -> BuiltMesh {
     let mut mesh = BuiltMesh::new(tile);
-    add_trees(
-        &mut mesh,
-        tile,
-        0..tile.trees.len(),
-        look,
-        day_of_year,
-        true,
-    );
+    add_trees_look(&mut mesh, tile, look, day_of_year, 0..tile.trees.len());
     mesh
 }
 
-/// Adds those trees of a tile whose places in its list are in `which`, as [`trees_look_as`] has
-/// them where they are seen from `near`, and as [`trees_mesh_as`] has them otherwise. All of a
-/// tile's take tens of milliseconds, so they can be made some at a time.
-pub fn add_trees(
+/// Adds some of the trees of [`trees_look_as`] to a mesh: those whose places in the tile's list
+/// are in `which`. Added one lot after another, all of them make the same mesh.
+pub fn add_trees_look(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
-    which: std::ops::Range<usize>,
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
-    near: bool,
+    which: Range<usize>,
 ) {
-    if !near {
-        return trees_grown_as(mesh, tile, which, look, day_of_year, add_tree);
-    }
     let walls = crate::prune::Solid::of(&tile.buildings);
-    trees_grown_as(
-        mesh,
-        tile,
-        which,
-        look,
-        day_of_year,
-        |mesh, tree, burning, day| {
-            let from = (mesh.positions.len(), mesh.indices.len());
-            add_near_tree(mesh, tree, burning, day);
-            walls.prune(mesh, tree, from);
-        },
-    );
+    let grow = |mesh: &mut BuiltMesh, tree: &Tree, burning: (bool, u8), day: f64| {
+        let from = (mesh.positions.len(), mesh.indices.len());
+        add_near_tree(mesh, tree, burning, day);
+        walls.prune(mesh, tree, from);
+    };
+    add_trees_as(mesh, tile, look, day_of_year, which, grow);
     mesh.uvs.resize(mesh.positions.len(), SOLID_UV);
 }
 
-fn trees_grown_as(
+fn add_trees_as(
     mesh: &mut BuiltMesh,
     tile: &BuiltTile,
-    which: std::ops::Range<usize>,
     look: &dyn Fn(u32) -> TreeLook,
     day_of_year: f64,
+    which: Range<usize>,
     grow: impl Fn(&mut BuiltMesh, &Tree, (bool, u8), f64),
 ) {
     let trees = tile.trees.iter().enumerate();

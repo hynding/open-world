@@ -2,23 +2,20 @@
 //! other leaves with the season. All the trees of a busy tile take some 50 ms of a page to make, so
 //! a job makes them, some in each step.
 
-use super::{
-    BuiltLayer, CHANGED_PRIORITY, DrawnBuilt, Part, away_m, felled_in, look_of, tile_with_trees,
-};
+use super::{BuiltLayer, CHANGED_PRIORITY, DrawnBuilt, Part, away_m, felled_in, look_of, trees_of};
 use crate::earth::split_mesh::{Cutting, Packing, ReadySurfaces};
 use crate::earth::tiles::TileInbox;
 use crate::ports::ClientPorts;
 use crate::steps::{self, Rest, Step};
-use ow_built::{Building, BuiltMesh, BuiltTile, Tree, TreeLook, add_trees};
+use ow_built::{Building, BuiltMesh, BuiltTile, Tree, TreeLook, add_trees_look};
 use ow_geo::{Geodetic, TileId};
 use ow_math::DVec3;
 use ow_port_render::MeshPacker;
 use ow_port_task::TaskId;
 use std::sync::Arc;
 
-/// How many trees are made in one step: a few milliseconds of a page. Those near by have some ten
-/// times as much to them as others.
-const TREES_AT_A_TIME: [usize; 2] = [200, 16];
+/// How many trees are made in one step: a few milliseconds of a page.
+const TREES_AT_A_TIME: usize = 40;
 
 /// The trees of a tile as they have been made, and what they were made from.
 struct MadeTrees {
@@ -37,25 +34,32 @@ pub(super) fn grow(
     felled: Vec<(u32, TreeLook)>,
     (near, day): (bool, f64),
 ) -> Step<BuiltMesh> {
-    let tile = tile_with_trees(id, &trees, &buildings, near);
+    if !near {
+        return Step::more(move || {
+            Step::Done(trees_of(id, (&trees, &buildings), &felled, (near, day)))
+        });
+    }
+    let mut tile = BuiltTile::empty(id);
+    tile.trees = trees.to_vec();
+    tile.buildings = buildings.to_vec();
     let mesh = BuiltMesh::new(&tile);
-    grow_on(tile, mesh, (felled, near, day), 0)
+    grow_on(tile, mesh, (felled, day), 0)
 }
 
 fn grow_on(
     tile: BuiltTile,
     mut mesh: BuiltMesh,
-    (felled, near, day): (Vec<(u32, TreeLook)>, bool, f64),
+    (felled, day): (Vec<(u32, TreeLook)>, f64),
     from: usize,
 ) -> Step<BuiltMesh> {
     if from >= tile.trees.len() {
         return Step::Done(mesh);
     }
     Step::more(move || {
-        let to = from + TREES_AT_A_TIME[usize::from(near)];
+        let to = from + TREES_AT_A_TIME;
         let look = |index| look_of(&felled, index);
-        add_trees(&mut mesh, &tile, from..to, &look, day, near);
-        grow_on(tile, mesh, (felled, near, day), to)
+        add_trees_look(&mut mesh, &tile, &look, day, from..to);
+        grow_on(tile, mesh, (felled, day), to)
     })
 }
 
