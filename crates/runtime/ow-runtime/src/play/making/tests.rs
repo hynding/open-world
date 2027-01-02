@@ -402,7 +402,7 @@ impl Player {
     }
 
     /// Goes back to the sheet that a mission opens with.
-    fn to_the_first_sheet(&mut self) {
+    fn show_first_sheet(&mut self) {
         while !(self.lines().iter()).any(|line| line.contains("Keep it and stop")) {
             self.back(1);
         }
@@ -662,7 +662,7 @@ fn a_mission_follows_from_another_and_begins_on_the_phone() {
         "It is noted for later",
     ]);
     player.write("A new note", "friendly");
-    player.to_the_first_sheet();
+    player.show_first_sheet();
     player.choose("Keep it and stop");
 
     player.workshop.open();
@@ -681,14 +681,14 @@ fn a_mission_follows_from_another_and_begins_on_the_phone() {
     player.choose_all(&["2 You were so kind", "Only: in any case"]);
     player.choose_all(&["Only if something else", "An earlier mission went so"]);
     player.choose("friendly");
-    player.to_the_first_sheet();
+    player.show_first_sheet();
     player.choose_all(&["Name, start", "Comes after: nothing", "friendly"]);
     assert!(
         (player.lines().iter()).any(|line| line.contains("Comes after: My mission: friendly")),
         "{:?}",
         player.lines()
     );
-    player.to_the_first_sheet();
+    player.show_first_sheet();
 
     let (scenario, _) = player.tries(true);
     assert!(scenario.is_offered_by_phone());
