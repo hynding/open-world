@@ -93,6 +93,20 @@ impl Language {
         static BOOKS: OnceLock<Phrasebooks> = OnceLock::new();
         BOOKS.get_or_init(Phrasebooks::default).line(self, text)
     }
+
+    /// What the game's own book says for one whole phrase, without reading the book.
+    ///
+    /// To read a book takes some milliseconds and keeps it in memory, too much only to know a
+    /// line of a language that nobody here reads.
+    pub(crate) fn whole_phrase(self, phrase: &str) -> Option<&'static str> {
+        let book: &'static str = match self {
+            Self::English => return None,
+            Self::Spanish => SPANISH,
+            Self::Arabic => ARABIC,
+        };
+        let mut entries = book.lines().rev();
+        entries.find_map(|line| line.strip_prefix(phrase)?.strip_prefix(" = "))
+    }
 }
 
 /// The books of phrases that a player reads by: the game's own, and what the world they are in

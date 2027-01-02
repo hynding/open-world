@@ -14,6 +14,8 @@ mod camps;
 mod evenings;
 mod filmed;
 mod gatherings;
+mod handling;
+mod lawns;
 mod machines;
 mod mixer;
 mod others;
@@ -25,6 +27,7 @@ mod score;
 mod squares;
 mod steps;
 mod talk;
+mod troubles;
 mod worn;
 
 pub(crate) use brought::LONGEST_S as LONGEST_MOD_SOUND_S;
@@ -47,7 +50,7 @@ use ow_sound::{EarRules, NoiseKind, Recipe};
 const OWN_WITHIN_M: f64 = 2.5;
 
 /// What goes on longer than its sound is long: it is said anew before that ends.
-const GO_ON: [NoiseKind; 8] = [
+const GO_ON: [NoiseKind; 9] = [
     NoiseKind::Saws,
     NoiseKind::Winch,
     NoiseKind::Pump,
@@ -56,6 +59,7 @@ const GO_ON: [NoiseKind; 8] = [
     NoiseKind::LiftRuns,
     NoiseKind::CoastSiren,
     NoiseKind::Leaks,
+    NoiseKind::Washes,
 ];
 
 /// How much louder it is to put down a building than something small, in decibels, and how fast
@@ -135,6 +139,8 @@ pub struct WorldSound {
     camps: camps::Camps,
     evenings: evenings::Evenings,
     gatherings: gatherings::Gatherings,
+    troubles: troubles::Troubles,
+    handling: handling::Handling,
     air: air::Air,
     radios: radio::Radios,
     music: score::Music,
@@ -156,6 +162,8 @@ impl WorldSound {
             camps: camps::Camps::default(),
             evenings: evenings::Evenings::default(),
             gatherings: gatherings::Gatherings::default(),
+            troubles: troubles::Troubles::default(),
+            handling: handling::Handling::default(),
             air: air::Air::default(),
             radios: radio::Radios::default(),
             music: score::Music::default(),
@@ -179,6 +187,8 @@ impl WorldSound {
         self.others = others::Others::default();
         self.outings = outings::Outings::default();
         self.gatherings = gatherings::Gatherings::default();
+        self.troubles = troubles::Troubles::default();
+        self.handling = handling::Handling::default();
         self.evenings = evenings::Evenings::default();
         self.air = air::Air::default();
         self.mixer.cut();
@@ -273,6 +283,9 @@ impl WorldSound {
             self.camps.sound(scene, &mut self.mixer);
             self.evenings.sound(scene, &mut self.mixer);
             self.gatherings.sound(scene, &mut self.mixer);
+            self.troubles.sound(scene, &mut self.mixer);
+            self.handling.sound(scene, &mut self.mixer);
+            lawns::sound(scene, &mut self.mixer);
             squares::sound(scene, &mut self.mixer);
             if self.hearing.score && scene.film.is_none() {
                 let gives_way = has_music || self.mixer.has_other_music(scene.ear.translation);

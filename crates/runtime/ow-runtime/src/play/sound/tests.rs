@@ -16,6 +16,7 @@ use std::collections::BTreeSet;
 
 mod evenings;
 mod music;
+mod newest;
 mod places;
 mod stunts;
 

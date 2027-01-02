@@ -13,10 +13,11 @@ use ow_character::Mode;
 use ow_entity::{Entity, World};
 use ow_games::{ExerciseRules, Meeting, Move};
 use ow_geo::{Geodetic, LocalFrame, TileId};
-use ow_math::{DVec3, SeededRng, Vec3};
+use ow_math::{DVec3, SeededRng, Transform, Vec3};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, PrimitiveShape, StandIn};
+use ow_sound::NoiseKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::f64::consts::PI;
 
@@ -118,6 +119,9 @@ impl Exercise {
     }
 }
 
+/// How high the mouth of whoever leads is over their feet, in metres.
+const MOUTH_UP_M: f64 = 1.55;
+
 /// The figure of somebody who does something.
 fn figure_of(does: Move) -> StandIn {
     match does {
@@ -131,6 +135,17 @@ fn figure_of(does: Move) -> StandIn {
         Move::Squats => StandIn::Squatting,
         Move::PushUps => StandIn::PushingUp,
         Move::SideBends => StandIn::SideBending,
+    }
+}
+
+/// What is heard as whoever leads a meeting goes over to something else: a word of what comes
+/// next, and a bowl as everybody sits down.
+fn says_of(meeting: Meeting, does: StandIn) -> Option<NoiseKind> {
+    match (meeting, does) {
+        (_, StandIn::Person) => None,
+        (Meeting::Yoga, StandIn::YogaSeated) => Some(NoiseKind::SingingBowl),
+        (Meeting::Yoga, _) => Some(NoiseKind::Guides),
+        (Meeting::Fitness, _) => Some(NoiseKind::Coaches),
     }
 }
 
@@ -304,6 +319,16 @@ impl PlayServer {
         let now_s = context.clock.simulated_seconds();
         let rules = self.exercise.rules;
         for group in self.exercise.out.values_mut() {
+            let leads_to = figure_of(rules.move_at(group.meeting, now_s - group.leader.late_s));
+            if leads_to != group.leader.does
+                && let Some(says) = says_of(group.meeting, leads_to)
+                && let Some(stands) = context.world.get::<Transform>(group.leader.entity)
+            {
+                // From the mouth of whoever leads.
+                let feet = stands.translation;
+                let mouth = feet + feet.normalize_or(DVec3::Y) * MOUTH_UP_M;
+                self.noise.make(says, mouth, 0.0);
+            }
             for one in group.people.values_mut().chain([&mut group.leader]) {
                 let does = figure_of(rules.move_at(group.meeting, now_s - one.late_s));
                 if does != one.does {
@@ -509,7 +534,9 @@ impl PlayServer {
             let look = on_the_street(id, size);
             let shown = Self::person_transform(at, heading_rad);
             let (entity, _) = spawn_replicated(world, shown, look.clone());
-            guises::put_on(world, entity, guises::guise_of(&identity(id)));
+            // Nobody does star jumps with a bag on their back or in a long dress.
+            let guise = guises::guise_of(&identity(id)).for_a_run();
+            guises::put_on(world, entity, guise);
             Partaker {
                 entity,
                 look,

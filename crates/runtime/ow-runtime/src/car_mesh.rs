@@ -5,13 +5,16 @@ use crate::apart::Marks;
 use crate::bike_mesh::tube;
 use crate::car_carrier_mesh::push_car_carrier;
 use crate::golf_cart_mesh::push_golf_cart;
-use crate::primitives::{push_box, push_wheel, shade};
+use crate::primitives::{push_box, push_wheel_of, shade};
 use crate::tow_truck_mesh::push_tow_truck;
 use crate::trailer_mesh::push_trailer;
 use crate::van_mesh::{push_box_truck, push_van};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
 use ow_vehicles::{CarKind, car_part};
+
+mod cabin;
+pub(crate) use cabin::{DRIVER_M, driver_in, push_inside, take_panes};
 
 pub(crate) const GLASS: [f32; 4] = [0.05, 0.07, 0.09, 1.0];
 /// The top of a window, where the sky is seen in it.
@@ -45,8 +48,6 @@ const SIDE: [(f32, f32); 6] = [
 ];
 /// How high on the side the handles of the doors are, the same.
 const HANDLE_UP: f32 = 0.78;
-/// How many pieces a long stretch of the body between two stations is made of.
-const STRETCH: usize = 2;
 /// How thick a post between two windows is, in metres.
 const POST_M: f32 = 0.055;
 /// How much larger than its wheel an arch is.
@@ -90,7 +91,7 @@ struct Cabin {
 /// their own.
 trait Body: Sized {
     fn stations(self) -> &'static [Station];
-    fn along(self) -> Vec<Station>;
+    fn along(self, stretch: usize) -> Vec<Station>;
     fn cabin(self) -> Cabin;
 }
 
@@ -164,7 +165,7 @@ impl Body for CarKind {
     }
 
     /// The same with more places between those that are far apart, on a curve through them.
-    fn along(self) -> Vec<Station> {
+    fn along(self, stretch: usize) -> Vec<Station> {
         let stations = self.stations();
         let at = |index: usize| stations.get(index).copied();
         let mut along = Vec::new();
@@ -183,8 +184,8 @@ impl Body for CarKind {
                     (c - a) / wide.max(1e-3)
                 }
             };
-            for step in 1..STRETCH {
-                let t = step as f32 / STRETCH as f32;
+            for step in 1..stretch {
+                let t = step as f32 / stretch as f32;
                 let long = to.0 - from.0;
                 let curve = |a: f32, b: f32, c: f32, d: f32| {
                     let first = slope(a, b, c, to.0 - before.0) * long;
@@ -388,13 +389,96 @@ fn push_disc(
     }
 }
 
+/// How round the round parts of a car are.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rounds {
+    /// How many sides its tyres, their arches and their rims have.
+    wheel: u32,
+    arch: u32,
+    rim: u32,
+    /// How many pieces a long stretch of its body is drawn in.
+    stretch: usize,
+    /// Whether its rims have spokes with room between them, and not holes.
+    has_spokes: bool,
+}
+
+impl Rounds {
+    /// Of a car among many, and of one that is looked at from close by.
+    const PLAIN: Self = Self {
+        wheel: 12,
+        arch: 11,
+        rim: 10,
+        stretch: 2,
+        has_spokes: false,
+    };
+    const FINE: Self = Self {
+        wheel: 28,
+        arch: 26,
+        rim: 24,
+        stretch: 4,
+        has_spokes: true,
+    };
+
+    /// How round a car is that is looked at from close by, or not.
+    pub(crate) fn of(is_near: bool) -> Self {
+        if is_near { Self::FINE } else { Self::PLAIN }
+    }
+}
+
+/// How many spokes a rim has; from where to where the room between two of them is, as shares of
+/// the radius of the tyre; and how wide it is there to each side, in radians.
+const SPOKES: u32 = 7;
+const BETWEEN_SPOKES: [(f32, f32); 2] = [(0.19, 0.2), (0.54, 0.34)];
+
+/// Adds the rim of a wheel on a side of a car: its disc, and what is dark in it.
+fn push_rim(mesh: &mut MeshData, (at, radius): (Vec3, f32), floor: f32, side: f32, rounds: Rounds) {
+    push_disc(mesh, rounds.rim, at, radius * 0.62, floor, side, RIM);
+    let out = Vec3::X * side * 0.003;
+    let on = |share: f32, angle: f32| {
+        at + out + Vec3::new(0.0, angle.cos(), angle.sin()) * radius * share
+    };
+    if !rounds.has_spokes {
+        for hole in 0..5 {
+            let angle = hole as f32 / 5.0 * std::f32::consts::TAU;
+            push_disc(mesh, 4, on(0.4, angle), radius * 0.13, floor, side, DARK);
+        }
+        return;
+    }
+    for spoke in 0..SPOKES {
+        let angle = spoke as f32 / SPOKES as f32 * std::f32::consts::TAU;
+        let [(near, narrow), (far, wide)] = BETWEEN_SPOKES;
+        let mut corners = [
+            on(near, angle - narrow),
+            on(far, angle - wide),
+            on(far, angle + wide),
+            on(near, angle + narrow),
+        ];
+        if side < 0.0 {
+            corners.reverse();
+        }
+        push_face(mesh, corners, DARK);
+    }
+    push_disc(mesh, 10, at + out, radius * 0.09, floor, side, DARK);
+}
+
 /// Adds a car so many metres wide, high and long that stands on `floor`,
 /// facing -Z, painted `color`, and marks its parts.
 pub(crate) fn push_car(
     mesh: &mut MeshData,
+    dims: (Vec3, f32, f32),
+    color: [f32; 4],
+    marks: &mut Marks,
+) {
+    push_car_of(mesh, dims, color, marks, Rounds::PLAIN);
+}
+
+/// The same as round as `rounds` says.
+pub(crate) fn push_car_of(
+    mesh: &mut MeshData,
     (size, floor, drop): (Vec3, f32, f32),
     color: [f32; 4],
     marks: &mut Marks,
+    rounds: Rounds,
 ) {
     let (w, h, l) = (size.x, size.y, size.z);
     let body = CarKind::of_size(size);
@@ -415,7 +499,7 @@ pub(crate) fn push_car(
     let at_z = |share: f32| (share - 0.5) * l;
 
     // The body: a sheet over it from sill to sill, and a dark floor under it.
-    let stations = body.along();
+    let stations = body.along(rounds.stretch);
     let foot_at = |along: f32| {
         // The ends curve up from below.
         let end = (0.5 - (along - 0.5).abs()).min(0.06) / 0.06;
@@ -533,26 +617,17 @@ pub(crate) fn push_car(
     for side in [-1.0_f32, 1.0] {
         for axle in [front_axle, rear_axle] {
             let middle = Vec3::new(side * (half + 0.003), floor + radius, at_z(axle));
-            push_disc(mesh, 11, middle, radius * ARCH, low, side, DARK);
+            push_disc(mesh, rounds.arch, middle, radius * ARCH, low, side, DARK);
             let hub = Vec3::new(side * (half - 0.095), floor + radius, at_z(axle));
             let part = car_part::WHEELS + usize::from(axle > 0.5) * 2 + usize::from(side > 0.0);
             if marks.is_open(part) {
                 let disc = Vec3::new(side * (half + 0.006), hub.y, hub.z);
-                push_disc(mesh, 10, disc, radius * 0.5, floor, side, RIM);
+                push_disc(mesh, rounds.rim, disc, radius * 0.5, floor, side, RIM);
             }
             let from = mesh.positions.len();
-            push_wheel(mesh, hub, radius, 0.21, DARK);
+            push_wheel_of(mesh, rounds.wheel, (hub, radius, 0.21), DARK);
             let face = Vec3::new(side * (half + 0.013), hub.y, hub.z);
-            push_disc(mesh, 10, face, radius * 0.62, floor, side, RIM);
-            for spoke in 0..5 {
-                let angle = spoke as f32 / 5.0 * std::f32::consts::TAU;
-                let middle = Vec3::new(
-                    side * (half + 0.016),
-                    hub.y + angle.cos() * radius * 0.4,
-                    hub.z + angle.sin() * radius * 0.4,
-                );
-                push_disc(mesh, 4, middle, radius * 0.13, floor, side, DARK);
-            }
+            push_rim(mesh, (face, radius), floor, side, rounds);
             marks.mark(part, from, mesh);
         }
         // The gaps round the doors, and their handles.
@@ -788,9 +863,19 @@ pub(crate) fn dirt_in(color: [f32; 4]) -> (f32, [f32; 4]) {
     (ow_vehicles::dirt_of_paint(strength), [r, g, b, 1.0])
 }
 
-/// Puts dirt on a car whose wheels stand on `floor`, more the lower down, and none on its
-/// windows and lamps. `dirt` is 0 to 1.
-pub(crate) fn soil(mesh: &mut MeshData, size: Vec3, floor: f32, dirt: f32) {
+/// How dark tyres, floors and mats are at most, and how much bluer than they are red.
+const RUBBER_MOST: f32 = 0.081;
+const RUBBER_BLUER: (f32, f32) = (1e-4, 0.011);
+
+/// Whether a colour is that of tyres, seals and bumpers.
+pub(crate) fn is_rubber([red, green, blue, _]: [f32; 4]) -> bool {
+    red == green && red < RUBBER_MOST && (RUBBER_BLUER.0..RUBBER_BLUER.1).contains(&(blue - red))
+}
+
+/// Puts dirt on a car of a paint whose wheels stand on `floor`, more the lower down, and none on
+/// its windows and lamps. `dirt` is 0 to 1. Dust dulls the coat over the paint, which is in the
+/// alpha of each vertex, and tyres have none.
+pub(crate) fn soil(mesh: &mut MeshData, (size, floor): (Vec3, f32), paint: [f32; 4], dirt: f32) {
     if dirt <= 0.0 {
         return;
     }
@@ -803,6 +888,8 @@ pub(crate) fn soil(mesh: &mut MeshData, size: Vec3, floor: f32, dirt: f32) {
         // Patches, so that it does not look like paint.
         let patch = 0.85 + 0.15 * (at[0] * 7.3 + at[1] * 11.9 + at[2] * 5.1).sin();
         let share = dirt * DUST_HIDES * (1.0 + (DUST_HIGH_UP - 1.0) * up.sqrt()) * patch;
+        let has_coat = is_rubber(paint) || !is_rubber(*color);
+        color[3] = if has_coat { 1.0 - share } else { 0.0 };
         for (channel, dust) in color.iter_mut().zip(DUST) {
             *channel += (dust - *channel) * share;
         }
@@ -816,10 +903,11 @@ pub(crate) fn push_police_car(
     (size, floor, drop): (Vec3, f32, f32),
     color: [f32; 4],
     marks: &mut Marks,
+    rounds: Rounds,
 ) {
     const DOORS: [f32; 4] = [0.86, 0.87, 0.88, 1.0];
     const LIGHTS: [[f32; 4]; 2] = [[0.45, 0.02, 0.02, 1.0], [0.02, 0.06, 0.45, 1.0]];
-    push_car(mesh, (size, floor, drop), color, marks);
+    push_car_of(mesh, (size, floor, drop), color, marks, rounds);
     let (w, h, l) = (size.x, size.y, size.z);
     for side in [-1.0, 1.0] {
         // The doors, a little outside the paint: the front one goes with the door.
@@ -866,7 +954,7 @@ pub(crate) fn push_open_hood(mesh: &mut MeshData, size: Vec3, floor: f32, color:
 /// over it.
 fn hood_of(size: Vec3, floor: f32) -> ((f32, f32), impl Fn(f32, f32, f32) -> Vec3 + use<>) {
     let body = CarKind::of_size(size);
-    let stations = body.along();
+    let stations = body.along(Rounds::PLAIN.stretch);
     let at = move |along: f32, side: f32, up_m: f32| {
         let (wide, high) = shares_at(&stations, along);
         Vec3::new(
@@ -1052,7 +1140,7 @@ fn push_trunk(
     skin: OnSide<'_>,
     marks: &mut Marks,
 ) {
-    let stations = body.along();
+    let stations = body.along(Rounds::PLAIN.stretch);
     let inside = [shade(color, 0.6), DARK];
     if has_boot(body) {
         let (from, to) = (body.cabin().foot.1 + 0.015, 0.985);
@@ -1252,6 +1340,19 @@ fn add_cabin(
     }
 }
 
+/// Whether the cabin of a kind of car can be looked into from close by.
+pub(crate) fn has_cabin(body: CarKind) -> bool {
+    matches!(
+        body,
+        CarKind::Saloon
+            | CarKind::Hatchback
+            | CarKind::Estate
+            | CarKind::Pickup
+            | CarKind::Electric
+            | CarKind::Sports
+    )
+}
+
 /// How thick the roof is in the middle, in metres.
 const ROOF_M: f32 = 0.05;
 /// The roof from right to left: how far out, as a share of its half width, and how high,
@@ -1286,19 +1387,21 @@ mod tests {
             &mut Marks::new(Parts::WHOLE),
         );
         let mut dirty = clean.clone();
-        soil(&mut dirty, size, -0.52, 0.0);
+        soil(&mut dirty, (size, -0.52), paint, 0.0);
         assert_eq!(dirty.colors, clean.colors);
-        soil(&mut dirty, size, -0.52, dirt);
+        soil(&mut dirty, (size, -0.52), paint, dirt);
         let (mut low, mut high) = (1.0_f32, 1.0_f32);
         for (at, (was, is)) in clean
             .positions
             .iter()
             .zip(clean.colors.iter().zip(&dirty.colors))
         {
-            assert_eq!(is[3], 1.0);
             if is_glass(*was) {
                 assert_eq!(was, is);
+            } else if is_rubber(*was) {
+                assert_eq!(is[3], 0.0, "no coat on tyres");
             } else if *was == paint {
+                assert!(0.0 < is[3] && is[3] < 1.0, "the coat is dulled");
                 let side = if at[1] < 0.0 { &mut low } else { &mut high };
                 *side = side.min(is[0] / was[0]);
             }

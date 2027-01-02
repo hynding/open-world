@@ -12,8 +12,10 @@ use ow_destruction::{CordonRules, tape_round};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, Transform, Vec3};
+use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, StandIn};
+use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 /// How high a post is and how thick its foot, in metres.
@@ -64,7 +66,8 @@ struct Cordon {
     to_come: Vec<(Geodetic, Transform, f64)>,
     next_in_s: f64,
     lengths: Vec<Length>,
-    told_s: f64,
+    /// When each player was last asked to leave.
+    told_s: BTreeMap<PeerId, f64>,
 }
 
 /// The places closed off in a session.
@@ -122,7 +125,7 @@ impl PlayServer {
             to_come,
             next_in_s: 0.0,
             lengths: Vec::new(),
-            told_s: f64::NEG_INFINITY,
+            told_s: BTreeMap::new(),
         });
     }
 
@@ -228,18 +231,23 @@ impl PlayServer {
                 }
                 !is_torn
             });
-            if now_s - one.told_s >= rules.told_every_s {
-                let within_m = one.radius_m - 1.0;
-                for player in self.players.values_mut() {
-                    let (off_m, up_m) = apart(one.place, player.place);
-                    let can_leave = player.world_known && player.hurt.is_none();
-                    if off_m < within_m && up_m.abs() < 4.0 && can_leave {
-                        one.told_s = now_s;
-                        player.said = Some((
-                            "Stay behind the tape, please.".to_owned(),
-                            now_s + TOLD_FOR_S,
-                        ));
-                    }
+            // Each for themselves: whoever follows a friend under the tape is told as well.
+            one.told_s
+                .retain(|_, told_s| now_s - *told_s < rules.told_every_s);
+            let within_m = one.radius_m - 1.0;
+            for (peer, player) in &mut self.players {
+                let (off_m, up_m) = apart(one.place, player.place);
+                let is_within = off_m < within_m && up_m.abs() < 4.0 && player.world_known;
+                if is_within
+                    && !player.is_below()
+                    && player.hurt.is_none()
+                    && !one.told_s.contains_key(peer)
+                {
+                    one.told_s.insert(*peer, now_s);
+                    player.said = Some((
+                        "Stay behind the tape, please.".to_owned(),
+                        now_s + TOLD_FOR_S,
+                    ));
                 }
             }
         }

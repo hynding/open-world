@@ -23,7 +23,6 @@ impl Traffic {
                         speed_m_s: car.driver.speed_m_s,
                         is_electric: car.kind.is_electric(),
                         fuel: car.energy,
-                        is_held: false,
                         has_driver: car.parks.is_none(),
                         flaming: Flaming::CAR,
                         on_land: true,

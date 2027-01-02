@@ -21,6 +21,7 @@ mod burials;
 mod car_park;
 mod car_park_gate;
 mod car_ramps;
+mod ceilings;
 mod changes;
 mod cladding;
 mod collection;
@@ -54,6 +55,7 @@ mod home;
 mod house_number;
 mod household;
 mod interior;
+mod islands;
 mod ladder;
 mod lawns;
 mod leaves;
@@ -75,6 +77,7 @@ mod parking;
 mod piles;
 mod playground;
 mod prune;
+mod put_down;
 mod rebuilding;
 mod rings;
 mod roof;
@@ -143,8 +146,8 @@ pub use drains::{
     CHAMBER_HIGH_M, CHAMBER_M, DRAIN_HIGH_M, DRAIN_WIDE_M, Drains, Leg, Shaft, WALKS_OFF_WALL_M,
 };
 pub use entrance::{
-    HouseDoor, Lift, add_entrances, door_steps, door_treads, flat_doors, home_deep_m, house_doors,
-    lifts,
+    ENTRANCE_PARTS, HouseDoor, Lift, add_entrances, add_entrances_part, door_steps, door_treads,
+    flat_doors, home_deep_m, house_doors, lifts,
 };
 pub use escalator::{ESCALATOR_STEP_M, Escalator, escalators};
 pub use facade::{
@@ -179,6 +182,7 @@ pub use holes::{Pothole, add_puddles, potholes};
 pub use home::{HomeRoom, InnerWall, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
 pub use household::{HomeInside, HomeSpot, HomeSpotKind, home_inside};
+pub use islands::add_solid_islands;
 pub use ladder::{Ladder, ladders};
 pub use lawns::{Lawn, MEETS_IN_M, lawns};
 pub use leaves::{LeafPicture, leaf_picture};

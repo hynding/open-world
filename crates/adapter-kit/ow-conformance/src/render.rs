@@ -3,10 +3,11 @@
 use crate::report::{Report, ensure, ensure_eq, ensure_err, must};
 use ow_math::{DVec3, Transform};
 use ow_port_render::{
-    BlockFormat, Bluffs, CameraDesc, EnvironmentDesc, Foam, Grain, InstanceDesc, InstanceHandle,
-    LightDesc, LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc, MaterialHandle,
-    MeshBones, MeshData, MeshHandle, Plume, ReadyMesh, Relief, RenderError, RenderPort, Ripple,
-    SeaDesc, Shallows, Shimmer, Slabs, Swell, TextureData, TextureFormat, TextureHandle,
+    BlockFormat, Bluffs, CameraDesc, EnvironmentDesc, Finish, Foam, Grain, InstanceDesc,
+    InstanceHandle, LightDesc, LightKind, LightMask, MAX_RIPPLES, MAX_SWELL, MaterialDesc,
+    MaterialHandle, MeshBones, MeshData, MeshHandle, Plume, ReadyMesh, Relief, RenderError,
+    RenderPort, Ripple, SeaDesc, Shallows, Shimmer, Slabs, Swell, TextureData, TextureFormat,
+    TextureHandle,
 };
 
 fn triangle() -> MeshData {
@@ -614,6 +615,31 @@ pub fn check_render(port: &mut dyn RenderPort) -> Report {
             port.create_material(swaying(f32::NAN)),
             "a material that sways by no distance that can be",
         )?;
+        for finish in [
+            Finish::Skin,
+            Finish::Cloth,
+            Finish::Denim,
+            Finish::Hair,
+            Finish::Lacquer,
+            Finish::Glass,
+        ] {
+            let finished = |alpha_blend: bool| MaterialDesc {
+                finish: Some(finish),
+                alpha_blend,
+                ..MaterialDesc::default()
+            };
+            let made = must(
+                port.create_material(finished(finish == Finish::Glass)),
+                "a material with a finish",
+            )?;
+            must(port.destroy_material(made), "destroy_material")?;
+            if finish == Finish::Glass {
+                ensure_err(
+                    port.create_material(finished(false)),
+                    "clear glass that hides what is behind it",
+                )?;
+            }
+        }
         let clear = |clear_within_m: f32| MaterialDesc {
             clear_within_m,
             ..MaterialDesc::default()

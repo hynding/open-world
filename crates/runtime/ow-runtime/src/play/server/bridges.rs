@@ -14,7 +14,7 @@ use super::struck::Oncoming;
 use crate::bridge_piece_mesh::PARAPET_M;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{BridgePart, RoadKind, bridge_parts};
-use ow_destruction::{BridgeRules, Material, Quake, blast_kpa, share_failing};
+use ow_destruction::{BridgeRules, Quake, blast_kpa, share_failing};
 use ow_entity::{Entity, World};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, SeededRng, Transform, Vec3};
@@ -53,6 +53,9 @@ const LOSES_MOST: f64 = 0.4;
 const CAR_LOSES: f64 = 0.7;
 /// How much farther out than a person such a car ends up, in metres.
 const CAR_OUT_M: f64 = 1.5;
+/// Whoever asks for a bridge to fall means the street, not the footway that has a bridge of its
+/// own beside it: a footway counts as so much farther off, in metres.
+const FOOTWAY_LATER_M: f64 = 40.0;
 /// How far apart the places are that drivers keep off, in metres, and how far before the edge
 /// the first is.
 const KEEPS_OFF_EVERY_M: f64 = 3.0;
@@ -134,6 +137,14 @@ pub(super) struct Bridges {
     /// Who has been told which are down.
     told: BTreeSet<PeerId>,
     watch: BridgeWatch,
+}
+
+/// How much farther off than it is a bridge counts for whoever asks for the nearest, in metres.
+fn later_m(kind: RoadKind) -> f64 {
+    match kind {
+        RoadKind::Path => FOOTWAY_LATER_M,
+        _ => 0.0,
+    }
 }
 
 impl Bridges {
@@ -384,6 +395,7 @@ impl PlayServer {
             .flat_map(bridge_parts)
             .map(|part| (Line::of(&part).middle().to_ecef().distance(here), part))
             .filter(|(away_m, _)| *away_m <= within_m)
+            .map(|(away_m, part)| (away_m + later_m(part.kind), part))
             .collect();
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.into_iter()
@@ -420,7 +432,7 @@ impl PlayServer {
         let now_s = context.clock.simulated_seconds();
         let at = line.middle();
         self.noise.make(
-            NoiseKind::Creak,
+            NoiseKind::SpanCracks,
             at.to_ecef(),
             self.weight_of(&part, &line) * 4.0,
         );
@@ -601,11 +613,8 @@ impl PlayServer {
             ..middle
         };
         let energy_j = self.weight_of(&it.part, &it.line) * falls_m * 0.5;
-        self.noise.make(
-            NoiseKind::Broke(Material::Concrete),
-            lies.to_ecef(),
-            energy_j,
-        );
+        self.noise
+            .make(NoiseKind::SpanFalls, lies.to_ecef(), energy_j);
         self.bridges.watch.fallen += 1;
         let asked = ReportScene {
             place: lies,
@@ -659,9 +668,7 @@ impl PlayServer {
         let conflict = self.town.conflict;
         let ground = &self.ground;
         for (who, player) in (0_u64..).zip(self.players.values_mut()) {
-            let is_aboard =
-                player.driving.is_some() || player.riding.is_some() || player.air.is_some();
-            if is_aboard {
+            if !player.is_in_the_open() || player.air.is_some() {
                 continue;
             }
             if is_on(player.place) {
@@ -838,3 +845,16 @@ impl PlayServer {
 
 /// How far beside a piece somebody is still hit by it, in metres.
 const PERSON_M_OVER: f64 = 0.4;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_street_falls_before_the_footway_beside_it() {
+        let (street, footway) = (RoadKind::Major, RoadKind::Path);
+        assert!(39.5 + later_m(street) < 39.0 + later_m(footway));
+        // One that is alone near the player still does.
+        assert!(5.0 + later_m(footway) < 200.0 + later_m(street));
+    }
+}

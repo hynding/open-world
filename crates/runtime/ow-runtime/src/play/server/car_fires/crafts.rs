@@ -88,7 +88,6 @@ impl PlayServer {
             speed_m_s: unit.craft.velocity().length(),
             is_electric: false,
             fuel: unit.fuel,
-            is_held: unit.rider.is_some(),
             has_driver: false,
             flaming,
             on_land: !is_up && !floats(&unit.craft) && !self.is_awash(unit.place),

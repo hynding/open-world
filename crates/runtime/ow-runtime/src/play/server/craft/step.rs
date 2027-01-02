@@ -10,9 +10,10 @@ use crate::play::lead::{Wheels, run_dry};
 use crate::play::server::car_fires::Which;
 use crate::play::server::decks::{craft_body, is_solid, solid_at};
 use crate::play::server::parts::{Shed, show_parts};
-use crate::play::server::{Around, PlayServer};
+use crate::play::server::{Air, Around, PlayServer};
 use crate::{PlayerInputs, ServerContext};
 use ow_destruction::DestructionRules;
+use ow_flight::Freefall;
 use ow_geo::Geodetic;
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
@@ -335,15 +336,21 @@ impl PlayServer {
     }
 
     /// Hurts a rider who was stopped at `speed_m_s` metres per second, and tips them out of
-    /// the craft at `index` unless that is `usize::MAX`.
+    /// the craft at `index` unless that is `usize::MAX`. Whoever rides along with them fares no
+    /// better.
     fn throw_rider(&mut self, peer: PeerId, index: usize, speed_m_s: f64) {
-        if let Some(player) = self.players.get_mut(&peer) {
-            let excess = speed_m_s - self.character_rules.safe_landing_speed_m_s;
-            if excess > 0.0 {
-                player.character.health = (player.character.health
-                    - excess * self.character_rules.fall_damage_per_m_s)
-                    .max(0.0);
-            }
+        let riding = self.players.get(&peer).and_then(|player| player.riding);
+        let craft = riding.and_then(|index| self.crafts.get(index));
+        let craft = craft.map(|unit| (unit.net_id, unit.place, unit.craft.velocity()));
+        let friends: Vec<PeerId> = craft.map_or_else(Vec::new, |(id, ..)| {
+            let all = self.players.iter();
+            all.filter(|(_, player)| player.along.is_some_and(|along| along.vehicle == id))
+                .map(|(peer, _)| *peer)
+                .collect()
+        });
+        self.stopped_short(peer, speed_m_s);
+        for friend in &friends {
+            self.stopped_short(*friend, speed_m_s);
         }
         // Who has nothing left falls off what they ride.
         let off = self
@@ -351,10 +358,54 @@ impl PlayServer {
             .get(&peer)
             .filter(|player| !player.character.is_alive())
             .and_then(|player| player.riding);
-        if let Some(index) = off.or(Some(index).filter(|index| *index != usize::MAX)) {
+        let off = off.or(Some(index).filter(|index| *index != usize::MAX));
+        if let Some(index) = off {
             // Out of a ditched aeroplane or a drowned motorcycle,
             // whatever speed it had is gone.
             self.thrown_off_craft(peer, index);
+        }
+        let Some((_, from, velocity)) = craft else {
+            return;
+        };
+        for friend in friends {
+            let is_gone = (self.players.get(&friend)).is_some_and(|it| !it.character.is_alive());
+            if off.is_some() || is_gone {
+                self.thrown_beside(friend, peer, from, velocity);
+            }
+        }
+    }
+
+    /// Takes from a player's health what it costs to be stopped at so many metres per second.
+    fn stopped_short(&mut self, peer: PeerId, speed_m_s: f64) {
+        let excess = speed_m_s - self.character_rules.safe_landing_speed_m_s;
+        if let Some(player) = self.players.get_mut(&peer).filter(|_| excess > 0.0) {
+            player.character.health = (player.character.health
+                - excess * self.character_rules.fall_damage_per_m_s)
+                .max(0.0);
+        }
+    }
+
+    /// Throws whoever rode along off a craft at `from` with its velocity in metres per second,
+    /// to the other side of it than whoever steered it came off at.
+    fn thrown_beside(&mut self, friend: PeerId, rider: PeerId, from: Geodetic, velocity: DVec3) {
+        let Some((place, is_falling)) = (self.players.get(&rider))
+            .map(|rider| (rider.place, matches!(rider.air, Some(Air::Freefall(_)))))
+        else {
+            return;
+        };
+        let frame = frame_under(from);
+        let off = frame.to_local(place.to_ecef());
+        let beside = place_of(&frame, DVec3::new(-off.x, place.height_m, -off.z));
+        self.is_put_out(friend);
+        if let Some(player) = self.players.get_mut(&friend) {
+            player.place = beside;
+            player.world_known = true;
+            if is_falling {
+                let at = DVec3::new(0.0, beside.height_m, 0.0);
+                player.air = Some(Air::Freefall(Freefall::new(at, velocity)));
+            } else {
+                player.character.velocity = velocity;
+            }
         }
     }
 
