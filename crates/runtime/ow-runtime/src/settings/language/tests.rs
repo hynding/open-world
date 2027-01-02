@@ -158,6 +158,11 @@ fn ladders_games_on_fields_and_buses_to_a_place_are_told() {
             "You 7, them 14. Q throws to whoever you look at, or run",
             "Tú 7, ellos 14. Q lanza a quien mires, o corre",
         ),
+        ("They are coming up for you now.", "Ahora suben a por ti."),
+        (
+            "Ada is home from the race, 12th in 9:05.",
+            "Ada ha vuelto de la carrera: 12th en 9:05.",
+        ),
         (
             "In a row: 6. Fetch the ball",
             "Seguidas: 6. Ve por la pelota",

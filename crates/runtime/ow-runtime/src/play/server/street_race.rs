@@ -784,6 +784,7 @@ impl PlayServer {
     /// One tick of the players who run.
     fn players_run_on(&mut self, dt: f64, seconds: f64, context: &mut ServerContext<'_>) {
         let rules = self.street_race.rules;
+        let mut home = Vec::new();
         let race = &mut self.street_race;
         race.entrants
             .retain(|peer, _| self.players.contains_key(peer));
@@ -817,6 +818,7 @@ impl PlayServer {
                 race.watch.finished += 1;
                 let result = rules.result(entrant.day, closed.long_m(), clock_s);
                 let (place, clock) = (place_text(result.place), clock_text(clock_s));
+                home.push((*peer, format!("is home from the race, {place} in {clock}.")));
                 let mut told = format!("{place} of {} in {clock}.", result.of);
                 if result.cents > 0 {
                     told.push_str(&format!(" Here is {}.", money_text(result.cents)));
@@ -836,6 +838,9 @@ impl PlayServer {
                 continue;
             };
             player.said = Some((said, seconds + TOLD_FOR_S));
+        }
+        for (peer, words) in home {
+            self.tell_friends(peer, &words, seconds);
         }
     }
 }

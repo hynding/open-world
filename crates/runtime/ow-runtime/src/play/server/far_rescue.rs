@@ -332,7 +332,9 @@ impl PlayServer {
         if asked.is_some() || tick.is_multiple_of(EVERY_TICKS) {
             self.look_who_is_stuck(asked, dt, context);
         }
-        for call in std::mem::take(&mut self.far.calls) {
+        // Each in turn, with the others where they can be asked of.
+        for _ in 0..self.far.calls.len() {
+            let call = self.far.calls.remove(0);
             if let Some(call) = self.go_on_far(call, dt, context) {
                 self.far.calls.push(call);
             }
@@ -789,6 +791,19 @@ impl PlayServer {
             if call.since_s >= rules.holds_out_s {
                 self.gets_away(call, context);
                 return None;
+            }
+            if let Some(crew) = self.ladder_still_up(&call, at) {
+                call.crew = Some(crew);
+                call.goes_on_to(Stage::LineDown);
+                if let Who::Player(peer) = &call.who {
+                    self.tell_player(*peer, "They are coming up for you now.", context);
+                }
+                return Some(call);
+            }
+            // One ladder has room there, and whoever called first comes down first.
+            if self.ladder_is_taken_there(&call, at) {
+                call.since_s = call.since_s.min(call.sets_out_s);
+                return Some(call);
             }
             let looks = context.clock.tick().0.is_multiple_of(EVERY_TICKS / 2);
             if call.since_s >= call.sets_out_s && looks {

@@ -16,5 +16,6 @@ impl PlayServer {
         self.waterspouts.forget(peer);
         self.detectors.forget(peer);
         self.occasions.forget(peer);
+        self.calming.forget(peer);
     }
 }

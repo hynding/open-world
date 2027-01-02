@@ -1237,6 +1237,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn friends_share_a_ladder_a_race_a_side_and_a_quarrel() {
+            let report = check_rescues_together(|| $engine).unwrap();
+            println!("{report:?}");
+        }
+
+        #[test]
         fn a_push_lands_on_whom_the_pusher_saw() {
             let report = check_rewind(|| $engine).unwrap();
             assert!(report.landed > 0, "{report:?}");

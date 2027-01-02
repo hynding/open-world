@@ -116,6 +116,8 @@ pub struct SportWatch {
     pub in_use: (usize, usize),
     /// How many players have a place at one now.
     pub joined: usize,
+    /// How many of them are on one side and on the other, in games with sides of several.
+    pub sides: (usize, usize),
     /// How many times a tennis ball has been struck, and how many of those a player did.
     pub struck: (u32, u32),
     /// How many points of tennis have been won.
@@ -285,6 +287,15 @@ impl Match {
             Self::Soccer(_) => !Soccer::is_keeper(seat),
             Self::Baseball(_) => seat >= FIELDERS,
             _ => true,
+        }
+    }
+
+    /// Which of two sides a place is on, in a game that has sides of several.
+    fn side_of(&self, seat: usize) -> Option<usize> {
+        match self {
+            Self::Soccer(_) => Some(side_of(seat)),
+            Self::Football(_) => Some(squad_of(seat)),
+            _ => None,
         }
     }
 
@@ -490,6 +501,21 @@ pub(super) struct Sports {
 }
 
 impl Sports {
+    /// How many players are on one side and on the other, in games with sides of several.
+    fn on_sides(&self) -> (usize, usize) {
+        let mut sides = (0, 0);
+        for one in &self.playing {
+            for (seat, _) in (one.taken.iter().enumerate()).filter(|(_, who)| who.is_some()) {
+                match one.game.side_of(seat) {
+                    Some(0) => sides.0 += 1,
+                    Some(_) => sides.1 += 1,
+                    None => {}
+                }
+            }
+        }
+        sides
+    }
+
     pub(super) fn new(
         tennis: TennisRules,
         (basketball, soccer, baseball): (BasketballRules, SoccerRules, BaseballRules),
@@ -1083,13 +1109,24 @@ impl PlayServer {
         let Some(one) = index.and_then(|index| self.sports.playing.get_mut(index)) else {
             return false;
         };
-        // The free place nearest to where they stand.
+        // The free place nearest to where they stand, on the side of a friend who plays.
+        let friends_side = (one.taken.iter().enumerate()).find_map(|(seat, who)| {
+            let is_friend = who.is_some_and(|who| self.friends.are(peer, who));
+            one.game.side_of(seat).filter(|_| is_friend)
+        });
         let at = one.lie.of(here);
         let away = |seat: &usize| {
             let home = one.game.waits_at(*seat);
             (home.0 - at.0).hypot(home.1 - at.1)
         };
-        let Some(seat) = one.free().min_by(|a, b| away(a).total_cmp(&away(b))) else {
+        let apart_from_them = |seat: &usize| {
+            let side = one.game.side_of(*seat);
+            friends_side.is_some_and(|theirs| side != Some(theirs))
+        };
+        let Some(seat) = one.free().min_by(|a, b| {
+            let sides = apart_from_them(a).cmp(&apart_from_them(b));
+            sides.then(away(a).total_cmp(&away(b)))
+        }) else {
             return false;
         };
         one.taken[seat] = Some(peer);
@@ -1143,6 +1180,7 @@ impl PlayServer {
             football_in_use: 0,
             catch_in_use: 0,
             joined: 0,
+            sides: self.sports.on_sides(),
             may_play: false,
             be_at: None,
             aim_at: None,

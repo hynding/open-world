@@ -130,6 +130,19 @@ impl PlayServer {
         })
     }
 
+    /// Whether a place is on the roof somebody else stands on, or in the air over it.
+    pub(super) fn is_over_roof_of(&self, stands: Geodetic, other: Geodetic) -> bool {
+        self.roof_under(stands).is_some_and(|(frame, corners)| {
+            let at = frame.to_local(other.to_ecef());
+            inside(&corners, (at.x, -at.z))
+        })
+    }
+
+    /// Whether a place is on the roof of a building, however high that is.
+    pub(super) fn is_on_a_roof(&self, place: Geodetic) -> bool {
+        self.roof_under(place).is_some()
+    }
+
     /// Whether the ladder of a fire engine on the nearest road gets to a place, clear of
     /// other buildings, trees and whatever else is solid.
     fn ladder_reaches(

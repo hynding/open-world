@@ -116,7 +116,7 @@ impl PlayServer {
                 .flatten()
                 // From a roof only a helicopter takes them, and nobody from a window.
                 .filter(|with| match someone.plight {
-                    Plight::OnARoof => *with == With::Helicopter,
+                    Plight::OnARoof if call.high.is_some() => *with == With::Helicopter,
                     Plight::AtAWindow => false,
                     _ => true,
                 })
@@ -304,7 +304,8 @@ impl PlayServer {
                 self.sea_over_m(player.place)
                     .is_some_and(|deep_m| deep_m < LET_OUT_IN_M)
             } else {
-                is_down
+                // From the next roof they could not get down either.
+                is_down && !self.is_on_a_roof(player.place)
             };
             if unit.is_none() {
                 // Both in the water again.
@@ -350,14 +351,19 @@ impl PlayServer {
         Some(call)
     }
 
-    /// Has somebody be on the ground or in the water where they are, with nobody who has
-    /// them: a crew comes soon.
+    /// Has somebody be on the ground or in the water where they are, or on the roof they were
+    /// over, with nobody who has them: a crew comes soon.
     fn is_let_down(&self, mut call: Call, context: &mut ServerContext<'_>) -> Call {
         call.since_s = call.sets_out_s * 0.5;
         if let Who::Stranded(someone) = &mut call.who {
             someone.lets_go(context.world);
-            let swims = self.stands_or_swims(&mut someone.place, context);
-            call.is_sea = swims;
+            if call.high.is_some() && self.is_over_roof_of(someone.stuck_at, someone.place) {
+                // Back where the ladder gets to them, and not in the rooms below.
+                someone.place = someone.stuck_at;
+            } else {
+                call.high = None;
+                call.is_sea = self.stands_or_swims(&mut someone.place, context);
+            }
         }
         call
     }

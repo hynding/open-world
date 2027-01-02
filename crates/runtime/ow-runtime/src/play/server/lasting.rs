@@ -150,7 +150,7 @@ impl PlayServer {
             ),
             stunts: player.stunts.bests.0,
             money_cents: own.money_cents,
-            belongings: Self::own_belongings(player),
+            belongings: self.belongings_kept(peer, player),
             stolen: own.all_stolen(),
             in_use: own.in_use().map(str::to_owned).collect(),
             errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
