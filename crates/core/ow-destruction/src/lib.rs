@@ -56,6 +56,7 @@ mod material;
 mod mending;
 mod quake;
 mod sandcastle;
+mod scene;
 mod sinkhole;
 mod slide;
 mod structure;
@@ -65,7 +66,7 @@ pub use blast::{BlastRules, blast_kpa};
 pub use bridge::{BridgeRules, FallsAs, fallen_m};
 pub use brigade::BrigadeRules;
 pub use buried::{Buried, BuriedRules, buried_near};
-pub use car_fire::{Blaze, CarFireRules};
+pub use car_fire::{Blaze, CarFireRules, Flaming};
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FALLEN, FRONT_DOOR,
     LAMP_GLASS, MOST_DOOR_STEPS, MOST_FLAT, MOST_GARAGE_UP, MOST_LESS_DEEP, MOST_OPEN_FLATS,
@@ -88,6 +89,7 @@ pub use quake::{
     Quake, QuakeRules, aftershocks, peak_velocity_m_s, shaking_seconds, share_failing,
 };
 pub use sandcastle::{CASTLE_PARTS, CastlePart, SandcastleRules, castle_part};
+pub use scene::SceneRules;
 pub use sinkhole::{SINKHOLE_CORNERS, SinkholeRules, sinkhole_edge};
 pub use slide::SlideRules;
 pub use structure::{StructureRules, overborne};

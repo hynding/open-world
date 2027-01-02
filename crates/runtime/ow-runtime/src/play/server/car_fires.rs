@@ -1,15 +1,19 @@
-//! Cars that lose fuel and burn, the players' own and those of the traffic.
+//! Cars that lose fuel and burn, the players' own and those of the traffic, and what else has
+//! an engine: motorcycles, boats and aircraft (see [`crafts`]).
 //!
 //! A hard blow opens a tank or lights an engine, a breakdown may end in flames, and a fire
 //! may reach the next car. First there is smoke and a driver who pulls over and gets out,
 //! then flames until the car is a black shell. Fire crews, a broken hydrant and a
 //! helicopter's bucket put it out. It never reaches trees or buildings.
 
-use super::PlayServer;
+mod crafts;
+
+use super::craft::CraftUnit;
 use super::town::apart;
 use super::trams::moved;
+use super::{PlayServer, Player};
 use crate::{ServerContext, spawn_replicated};
-use ow_destruction::CarFireRules;
+use ow_destruction::{CarFireRules, Flaming};
 use ow_entity::Entity;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DQuat, SeededRng, Transform, Vec3};
@@ -30,8 +34,10 @@ const SOOT_STEP: f64 = 0.125;
 /// flames, and this much while there is only smoke.
 const ENGINE_M: f32 = 1.3;
 const SMOKE_M: f64 = 0.6;
-/// How far towards its front a car's engine is, as a share of half its length.
-const ENGINE_AT: f64 = 0.55;
+/// How far towards its back a car's tank is, as a share of half its length.
+const TANK_AT: f64 = 0.55;
+/// How wide what shows a fire is that is not on the road, in metres: no soot lies under it.
+const ALOFT_M: f32 = 0.02;
 /// How long a car that was put out goes on smoking, in seconds.
 const SMOKES_AFTER_S: f64 = 25.0;
 /// How thick fuel lies on a road, in metres, how far across it gets, and by what steps the
@@ -69,6 +75,8 @@ pub enum BurnCar {
     Own,
     /// The tank of that car is to open.
     OpenTank,
+    /// The motorcycle, boat or aircraft nearest to the first player is to catch fire.
+    Craft,
 }
 
 /// What has come of burning cars in a session, kept as a resource of the server's world for
@@ -89,6 +97,8 @@ pub struct CarFireWatch {
     pub put_out: u32,
     /// See [`CarFireWatch::put_out`].
     pub burnt_out: u32,
+    /// How many boats went down when they were burnt out.
+    pub sunk: u32,
     /// Where the last one is or was.
     pub place: Option<Geodetic>,
 }
@@ -100,6 +110,8 @@ pub(super) enum Which {
     Ours(usize, NetId),
     /// One of the traffic, by its number.
     Traffic(u64),
+    /// A motorcycle, a boat or an aircraft, by its number.
+    Craft(NetId),
 }
 
 /// A car as a fire sees it.
@@ -120,9 +132,18 @@ pub(super) struct Hull {
     pub(super) is_held: bool,
     /// Whether somebody of the town drives it.
     pub(super) has_driver: bool,
+    /// Where its flames are and how high they get.
+    pub(super) flaming: Flaming,
+    /// Whether it is on dry land, where fuel lies under it.
+    pub(super) on_land: bool,
 }
 
 impl Hull {
+    /// Whether it is in the air.
+    fn is_up(&self) -> bool {
+        self.flaming.flies && !self.on_land
+    }
+
     /// How far from its side a place is, in metres: 0 inside it.
     pub(super) fn off_m(&self, place: Geodetic) -> f64 {
         let (right, ahead) = self.seen_from_it(place);
@@ -316,10 +337,19 @@ impl CarFires {
         })
     }
 
+    /// The cases of those of a list of motorcycles, boats and aircraft that smoke or burn.
+    fn alight_among(&self, crafts: &[NetId]) -> Vec<u32> {
+        let cases = self.cases.iter().filter(|case| case.burns_s().is_some());
+        cases
+            .filter(|case| matches!(case.of, Which::Craft(id) if crafts.contains(&id)))
+            .map(|case| case.number)
+            .collect()
+    }
+
     /// Closes the hole in the tank of a car that players drive, as whoever mends it does.
     pub(super) fn closes_tank(&mut self, car: NetId) {
         for case in &mut self.cases {
-            if matches!(case.of, Which::Ours(_, id) if id == car) {
+            if matches!(case.of, Which::Ours(_, id) | Which::Craft(id) if id == car) {
                 case.is_open = false;
             }
         }
@@ -362,7 +392,13 @@ impl PlayServer {
                     fuel: unit.fuel,
                     is_held: unit.driver.is_some(),
                     has_driver: false,
+                    flaming: Flaming::CAR,
+                    on_land: true,
                 })
+            }
+            Which::Craft(id) => {
+                let unit = self.crafts.iter().find(|unit| unit.net_id == id)?;
+                self.craft_hull(unit)
             }
         }
     }
@@ -374,7 +410,12 @@ impl PlayServer {
             self.hull_of(which).map(|hull| (which, hull))
         });
         let traffic = self.traffic.hulls();
+        let crafts = self.crafts.iter().filter_map(|unit| {
+            let hull = self.craft_hull(unit)?;
+            Some((Which::Craft(unit.net_id), hull))
+        });
         ours.chain(traffic.map(|(id, hull)| (Which::Traffic(id), hull)))
+            .chain(crafts)
             .collect()
     }
 
@@ -414,6 +455,10 @@ impl PlayServer {
             }
         }
         let looks = tick.is_multiple_of(LOOK_EVERY_TICKS);
+        self.sink_burnt_boats(dt, context);
+        if looks {
+            self.sea_puts_crafts_out();
+        }
         if looks && !self.car_fires.cases.is_empty() {
             self.spread_car_fires(dt * LOOK_EVERY_TICKS as f64, &mut rng, context);
         }
@@ -479,16 +524,23 @@ impl PlayServer {
         let Some(eye) = players.first().copied() else {
             return;
         };
-        let nearest = |ours: bool| {
+        let nearest = |is_one: fn(&Which) -> bool| {
             let hulls = self.all_hulls().into_iter();
             hulls
-                .filter(|(which, _)| matches!(which, Which::Ours(..)) == ours)
+                .filter(|(which, _)| is_one(which))
                 .map(|(which, hull)| (hull.place.to_ecef().distance(eye), which))
                 .filter(|(away_m, _)| *away_m < ASKED_WITHIN_M)
                 .min_by(|a, b| a.0.total_cmp(&b.0))
                 .map(|(_, which)| which)
         };
-        let (own, others) = (nearest(true), nearest(false));
+        let own = nearest(|which| matches!(which, Which::Ours(..)));
+        let others = nearest(|which| matches!(which, Which::Traffic(_)));
+        if request == Some(BurnCar::Craft) {
+            if let Some(which) = nearest(|which| matches!(which, Which::Craft(_))) {
+                self.light_car(which, context);
+            }
+            return;
+        }
         if from_traffic {
             // One that drives by and has room to pull over is more to see than one at the
             // kerb, and one that drives anywhere near more than one far off.
@@ -530,6 +582,9 @@ impl PlayServer {
     ) {
         let rules = self.car_fires.rules;
         for blow in blows {
+            let Some(hull) = self.hull_of(blow.on) else {
+                continue;
+            };
             if rules.opens_tank(blow.share, blow.from_behind) {
                 self.open_tank(blow.on, context);
             }
@@ -537,7 +592,7 @@ impl PlayServer {
             let is_hard = blow.share >= rules.opens_from * 0.5;
             if is_hard
                 && blow.health < rules.lights_below
-                && rng.chance(rules.lights_a_blow.clamp(0.0, 1.0))
+                && rng.chance(crafts::lights_a_blow(&rules, &hull).clamp(0.0, 1.0))
             {
                 self.light_car(blow.on, context);
             }
@@ -587,7 +642,12 @@ impl PlayServer {
             Severity::Info,
             "play",
             &format!(
-                "a car begins to smoke at {:.6}, {:.6}",
+                "{} begins to smoke at {:.6}, {:.6}",
+                if matches!(which, Which::Craft(_)) {
+                    hull.flaming.called
+                } else {
+                    "a car"
+                },
                 hull.place.latitude_deg(),
                 hull.place.longitude_deg()
             ),
@@ -672,7 +732,8 @@ impl PlayServer {
             Stage::Leaks => {
                 if hull.is_held && now_s - case.told_s >= TOLD_EVERY_S {
                     case.told_s = now_s;
-                    self.tell_aboard(case.of, "Your car is losing fuel.", now_s);
+                    let words = format!("Your {} is losing fuel.", hull.flaming.name());
+                    self.tell_aboard(case.of, &words, now_s);
                 }
                 return case.is_open;
             }
@@ -689,6 +750,9 @@ impl PlayServer {
                 if since_s >= rules.lasts_s(hull.is_electric) {
                     case.stage = Stage::Out(SMOKES_AFTER_S);
                     self.car_fires.watch.burnt_out += 1;
+                    if let Which::Craft(id) = case.of {
+                        self.burnt_craft_sinks(id);
+                    }
                     context.ports.telemetry.log(
                         Severity::Info,
                         "play",
@@ -703,7 +767,19 @@ impl PlayServer {
         self.show_fire(case, &hull, flame_m, context);
         if hull.is_held && case.burns_s().is_some() && now_s - case.told_s >= TOLD_EVERY_S {
             case.told_s = now_s;
-            self.tell_aboard(case.of, "Your car is on fire. Get out!", now_s);
+            let words = if matches!(case.of, Which::Craft(_)) && hull.is_up() {
+                format!(
+                    "Your {} is on fire. Land it, or press E to jump!",
+                    hull.flaming.name()
+                )
+            } else {
+                format!(
+                    "Your {} is on fire. Get {}!",
+                    hull.flaming.name(),
+                    hull.flaming.off
+                )
+            };
+            self.tell_aboard(case.of, &words, now_s);
         }
         true
     }
@@ -762,9 +838,10 @@ impl PlayServer {
                     self.paint_car(index, [red, green, blue], context);
                 }
             }
+            Which::Craft(id) => self.burn_craft(id, (blaze.spread, black), context.world),
         }
         self.harm_by_car_fire(case.of, hull, dt);
-        blaze.flame_m
+        blaze.flame_m * hull.flaming.high
     }
 
     /// Takes so much out of a car's tank, as a share of a full one.
@@ -776,6 +853,11 @@ impl PlayServer {
                     unit.fuel = (unit.fuel - lost).max(0.0);
                 }
             }
+            Which::Craft(id) => {
+                for unit in self.crafts.iter_mut().filter(|unit| unit.net_id == id) {
+                    unit.fuel = (unit.fuel - lost).max(0.0);
+                }
+            }
         }
     }
 
@@ -783,6 +865,7 @@ impl PlayServer {
     fn harm_by_car_fire(&mut self, of: Which, hull: &Hull, dt: f64) {
         let rules = self.car_fires.rules;
         let least = self.town.strike.health_least.clamp(0.0, 1.0) * self.character_rules.health;
+        let crafts = &self.crafts;
         for player in self.players.values_mut() {
             let is_inside = match of {
                 Which::Ours(index, net_id) => {
@@ -790,6 +873,7 @@ impl PlayServer {
                         || player.along.is_some_and(|along| along.vehicle == net_id)
                 }
                 Which::Traffic(_) => false,
+                Which::Craft(id) => is_on(player, id, crafts),
             };
             let is_open = player.driving.is_none() && player.riding.is_none();
             let (_, up_m) = apart(hull.place, player.place);
@@ -807,12 +891,16 @@ impl PlayServer {
 
     /// Tells the players in a car something.
     fn tell_aboard(&mut self, of: Which, words: &str, now_s: f64) {
-        let Which::Ours(index, net_id) = of else {
-            return;
-        };
+        let crafts = &self.crafts;
         for player in self.players.values_mut() {
-            let is_inside = player.driving == Some(index)
-                || player.along.is_some_and(|along| along.vehicle == net_id);
+            let is_inside = match of {
+                Which::Ours(index, net_id) => {
+                    player.driving == Some(index)
+                        || player.along.is_some_and(|along| along.vehicle == net_id)
+                }
+                Which::Craft(id) => is_on(player, id, crafts),
+                Which::Traffic(_) => false,
+            };
             if is_inside {
                 player.said = Some((words.to_owned(), now_s + TOLD_FOR_S));
             }
@@ -853,11 +941,18 @@ impl PlayServer {
         flame_m: f64,
         context: &mut ServerContext<'_>,
     ) {
-        let engine = moved(hull.place, hull.heading_rad, hull.half_m.1 * ENGINE_AT, 0.0);
+        let (ahead, up_m) = hull.flaming.engine;
+        let mut engine = moved(hull.place, hull.heading_rad, hull.half_m.1 * ahead, 0.0);
+        engine.height_m += up_m;
         let at = lies_at(engine, hull.heading_rad);
         // By steps, so that it is not sent anew each tick.
-        let high_m = ((flame_m.max(SMOKE_M)) * 5.0).round() / 5.0;
-        let size = Vec3::new(ENGINE_M, high_m as f32, ENGINE_M);
+        let high_m = ((flame_m.max(SMOKE_M * hull.flaming.high)) * 5.0).round() / 5.0;
+        let across_m = if matches!(case.of, Which::Craft(_)) {
+            ALOFT_M
+        } else {
+            ENGINE_M
+        };
+        let size = Vec3::new(across_m, high_m as f32, across_m);
         let Some(entity) = case.fire else {
             let looks = plain(StandIn::CarFire, size, FUEL);
             case.fire = Some(spawn_replicated(context.world, at, looks).0);
@@ -888,12 +983,7 @@ impl PlayServer {
         litres: f64,
         context: &mut ServerContext<'_>,
     ) {
-        let under = moved(
-            hull.place,
-            hull.heading_rad,
-            -hull.half_m.1 * ENGINE_AT,
-            0.0,
-        );
+        let under = moved(hull.place, hull.heading_rad, -hull.half_m.1 * TANK_AT, 0.0);
         if let Some(pool) = case
             .pool
             .take_if(|pool| apart(pool.at, under).0 > POOL_LEFT_M)
@@ -901,7 +991,7 @@ impl PlayServer {
             self.car_fires.left.push(pool);
         }
         // Nothing gathers under a car that drives.
-        if hull.speed_m_s.abs() > 1.0 {
+        if hull.speed_m_s.abs() > 1.0 || !hull.on_land {
             return;
         }
         let Some(pool) = &mut case.pool else {
@@ -928,6 +1018,13 @@ impl PlayServer {
             *looks = pool_of(step(pool.across_m) * POOL_STEP_M);
         }
     }
+}
+
+/// Whether a player rides, flies or is a passenger of one of these.
+fn is_on(player: &Player, id: NetId, crafts: &[CraftUnit]) -> bool {
+    let rides = player.riding.and_then(|index| crafts.get(index));
+    rides.is_some_and(|unit| unit.net_id == id)
+        || player.along.is_some_and(|along| along.vehicle == id)
 }
 
 /// Something that lies on the ground at a place, turned as a compass direction.
@@ -969,6 +1066,8 @@ mod tests {
             fuel: 1.0,
             is_held: false,
             has_driver: false,
+            flaming: Flaming::CAR,
+            on_land: true,
         }
     }
 

@@ -109,6 +109,7 @@ mod replay;
 mod rescue;
 mod rides;
 mod rings;
+mod scenes;
 mod script;
 mod shows;
 mod stage;
@@ -226,6 +227,7 @@ pub use lifts::LiftWatch;
 pub(crate) use looks::{is_own_color, look_of, own_color};
 pub use pier::PierWatch;
 pub use places::PlaceWatch;
+pub use scenes::{ReportScene, SceneKind, SceneWatch};
 pub use stunts::StuntWatch;
 pub use washing::WashWatch;
 pub use yards::{Yard, YardKind, YardWatch};
@@ -1596,6 +1598,7 @@ pub struct PlayServer {
     gas: gas::GasMains,
     car_fires: car_fires::CarFires,
     cordons: cordon::Cordons,
+    scenes: scenes::Scenes,
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
     bridges: bridges::Bridges,
@@ -1970,6 +1973,7 @@ impl PlayServer {
         let mut hydrant_rules = ow_destruction::HydrantRules::default();
         let mut gas_rules = ow_destruction::GasRules::default();
         let mut cordon_rules = ow_destruction::CordonRules::default();
+        let mut scene_rules = ow_destruction::SceneRules::default();
         let mut car_fire_rules = ow_destruction::CarFireRules::default();
         let mut bridge_rules = ow_destruction::BridgeRules::default();
         let mut structure_rules = ow_destruction::StructureRules::default();
@@ -2038,6 +2042,8 @@ impl PlayServer {
         let mut gala_rules = ow_agents::GalaRules::default();
         let mut lap_rules = ow_games::LapRules::default();
         let mut basketball_rules = ow_games::BasketballRules::default();
+        let mut soccer_rules = ow_games::SoccerRules::default();
+        let mut baseball_rules = ow_games::BaseballRules::default();
         let mut power_rules = ow_assembly::PowerRules::default();
         let mut bell_rules = ow_assembly::BellRules::default();
         let mut surge_rules = ow_ocean::SurgeRules::default();
@@ -2145,6 +2151,7 @@ impl PlayServer {
             .and_then(|()| gas_rules.apply(&rules))
             .and_then(|()| car_fire_rules.apply(&rules))
             .and_then(|()| cordon_rules.apply(&rules))
+            .and_then(|()| scene_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
             .and_then(|()| bridge_rules.apply(&rules))
@@ -2199,6 +2206,8 @@ impl PlayServer {
             .and_then(|()| gala_rules.apply(&rules))
             .and_then(|()| lap_rules.apply(&rules))
             .and_then(|()| basketball_rules.apply(&rules))
+            .and_then(|()| soccer_rules.apply(&rules))
+            .and_then(|()| baseball_rules.apply(&rules))
             .and_then(|()| power_rules.apply(&rules))
             .and_then(|()| bell_rules.apply(&rules))
             .and_then(|()| surge_rules.apply(&rules))
@@ -2235,7 +2244,7 @@ impl PlayServer {
         let trains = trains::Trains::new(train_rules, &config.landmarks);
         let sports = sport::Sports::new(
             tennis_rules,
-            basketball_rules,
+            (basketball_rules, soccer_rules, baseball_rules),
             volley_rules,
             config.weather_seed,
         );
@@ -2320,6 +2329,7 @@ impl PlayServer {
             gas: gas::GasMains::new(gas_rules),
             car_fires: car_fires::CarFires::new(car_fire_rules),
             cordons: cordon::Cordons::new(cordon_rules),
+            scenes: scenes::Scenes::new(scene_rules),
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
             bridges: bridges::Bridges::new(bridge_rules, kept_bridges),
@@ -2538,6 +2548,7 @@ impl PlayServer {
             self.gas.rules.rule_set(),
             self.car_fires.rules.rule_set(),
             self.cordons.rules.rule_set(),
+            self.scenes.rules.rule_set(),
             self.collapses.rules().rule_set(),
             self.mending.rules().rule_set(),
             self.holes.rules.rule_set(),
@@ -2576,6 +2587,8 @@ impl PlayServer {
             self.courts.rules.rule_set(),
             self.sports.tennis.rule_set(),
             self.sports.basketball.rule_set(),
+            self.sports.soccer.rule_set(),
+            self.sports.baseball.rule_set(),
             self.golf.rules.rule_set(),
             self.laps.rules.rule_set(),
             self.occasions.holiday.rule_set(),
@@ -5811,6 +5824,7 @@ impl ServerModule for PlayServer {
             self.step_water_mains(context);
             self.step_gas(dt, context);
             self.step_car_fires(dt, context);
+            self.step_scenes(dt, context);
             self.step_cordons(dt, context);
             self.step_blasts(context);
             self.step_hydrants(dt, context);

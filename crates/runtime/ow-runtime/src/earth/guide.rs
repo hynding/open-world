@@ -1,10 +1,13 @@
-//! Finding a place by its name, and the way there along the roads.
+//! Finding a place by its name, and the way there: along the roads, or straight over the
+//! ground and the water for whoever flies or is in a boat.
 
+use ow_agents::compass_words;
 use ow_built::{Label, Road, RoadKind};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::DVec3;
 use ow_port_render::MeshData;
 use ow_routes::{RoadGraph, Travel, WayClass, search};
+use ow_session::PlayerActivity;
 
 /// How far beyond the straight line between the two ends roads are taken
 /// into the search for a way, in metres.
@@ -12,8 +15,13 @@ const ROADS_BEYOND_M: f64 = 1_200.0;
 /// The speed a walker is taken to keep where there is no road, in metres
 /// per second.
 const WALKING_M_S: f64 = 1.4;
-/// The width of the line drawn along the way, in metres.
+/// The width of the line drawn along the way, in metres, and for whoever flies over it as a
+/// share of how high they are, to this much at the most.
 const RIBBON_WIDTH_M: f64 = 1.1;
+const FLOWN_WIDE: f64 = 0.02;
+const FLOWN_WIDE_MOST_M: f64 = 9.0;
+/// How much of a flown way is drawn, in metres.
+const FLOWN_DRAWN_M: f64 = 4_000.0;
 /// How far above the ground the line is drawn, in metres: clear of the
 /// road surface.
 const RIBBON_LIFT_M: f64 = 0.7;
@@ -47,6 +55,55 @@ pub struct ShopSign {
     pub at: Geodetic,
 }
 
+/// What somebody goes to a place by.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum By {
+    /// Their feet, or what goes where those do.
+    Foot,
+    /// Something that keeps to the roads.
+    Road,
+    /// An aircraft, at so many metres per second.
+    Air(f64),
+    /// A boat, at so many metres per second.
+    Water(f64),
+}
+
+/// How fast an aeroplane, a helicopter and a boat are taken to go, in metres per second, unless
+/// they go much faster or slower.
+const USUAL_M_S: [f64; 3] = [55.0, 40.0, 9.0];
+
+impl By {
+    /// What a player goes by, from what they do and how fast, in metres per second.
+    pub fn of(activity: PlayerActivity, speed_m_s: f64) -> Self {
+        // Nobody is told of hours while they wait to take off.
+        let usual = |number: usize| {
+            let usual_m_s = USUAL_M_S[number];
+            if speed_m_s > usual_m_s * 0.5 {
+                speed_m_s
+            } else {
+                usual_m_s
+            }
+        };
+        match activity {
+            PlayerActivity::Flying => Self::Air(usual(0)),
+            PlayerActivity::Helicopter => Self::Air(usual(1)),
+            PlayerActivity::Boating
+            | PlayerActivity::Sailing
+            | PlayerActivity::JetSkiing
+            | PlayerActivity::Paddling
+            | PlayerActivity::Windsurfing
+            | PlayerActivity::Kayaking
+            | PlayerActivity::Submerged => Self::Water(if speed_m_s > 1.0 {
+                speed_m_s
+            } else {
+                USUAL_M_S[2]
+            }),
+            activity if activity.in_vehicle() => Self::Road,
+            _ => Self::Foot,
+        }
+    }
+}
+
 /// The way to a place the player asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Guide {
@@ -61,8 +118,8 @@ pub struct Guide {
     pub length_m: f64,
     /// The time it takes, in seconds.
     pub seconds: f64,
-    /// Whether it was worked out for driving.
-    pub driving: bool,
+    /// What it was worked out for.
+    pub by: By,
 }
 
 /// Takes the first stretch of a line away, unless that is most of it. `road_m` goes with its
@@ -139,7 +196,8 @@ fn class_of(kind: RoadKind) -> Option<WayClass> {
     })
 }
 
-/// Works out the way from one place to another along `roads`. Where no
+/// Works out the way from one place to another along `roads`, or as the crow flies for whoever
+/// is in the air or in a boat. Where no
 /// road joins the two, the way is the straight line between them. A place whose height is zero
 /// is one whose height is not known.
 pub fn plan<'a>(
@@ -147,8 +205,20 @@ pub fn plan<'a>(
     roads: impl Iterator<Item = &'a Road>,
     from: Geodetic,
     target: Geodetic,
-    driving: bool,
+    by: By,
 ) -> Guide {
+    if let By::Air(m_s) | By::Water(m_s) = by {
+        let length_m = flat_distance_m(from, target);
+        let level = |at: Geodetic| Geodetic::new(at.latitude_rad, at.longitude_rad, 0.0);
+        return Guide {
+            name: name.to_owned(),
+            target,
+            line: vec![level(from), level(target)],
+            length_m,
+            seconds: length_m / m_s.max(1.0),
+            by,
+        };
+    }
     let frame = LocalFrame::at(Geodetic::new(from.latitude_rad, from.longitude_rad, 0.0));
     let local = |latitude_deg: f64, longitude_deg: f64| {
         let at = frame.to_local(Geodetic::from_degrees(latitude_deg, longitude_deg, 0.0).to_ecef());
@@ -188,7 +258,11 @@ pub fn plan<'a>(
             graph.add_way_at(&points, &heights, class);
         }
     }
-    let travel = if driving { Travel::Drive } else { Travel::Walk };
+    let travel = if by == By::Road {
+        Travel::Drive
+    } else {
+        Travel::Walk
+    };
     let raised = |point: (f64, f64), height_m: f64| {
         let at = Geodetic::from_ecef(frame.to_world(DVec3::new(point.0, 0.0, -point.1)));
         Geodetic::new(at.latitude_rad, at.longitude_rad, height_m)
@@ -232,7 +306,7 @@ pub fn plan<'a>(
                 line,
                 length_m: route.length_m + off_road,
                 seconds: route.seconds + off_road / WALKING_M_S,
-                driving,
+                by,
             }
         }
         None => Guide {
@@ -241,7 +315,7 @@ pub fn plan<'a>(
             line: vec![back((0.0, 0.0)), back(end)],
             length_m: straight,
             seconds: straight / WALKING_M_S,
-            driving,
+            by,
         },
     }
 }
@@ -258,7 +332,8 @@ impl Guide {
         is_level && flat_distance_m(here, self.target) <= within_m
     }
 
-    /// What to tell the player: the name, how far and how long.
+    /// What to tell the player: the name, how far and how long, and which way where there is no
+    /// road to keep to.
     pub fn words(&self) -> String {
         let far = if self.length_m < 950.0 {
             format!("{:.0} m", (self.length_m / 10.0).round() * 10.0)
@@ -266,10 +341,23 @@ impl Guide {
             format!("{:.1} km", self.length_m / 1_000.0)
         };
         let minutes = (self.seconds / 60.0).ceil().max(1.0);
+        let how = match self.by {
+            By::Foot => "on foot",
+            By::Road => "by car",
+            By::Air(_) => "by air",
+            By::Water(_) => "by boat",
+        };
+        if matches!(self.by, By::Foot | By::Road) {
+            return format!("{}: {far}, about {minutes:.0} min {how}", self.name);
+        }
+        let bearing_rad = self.line.first().map_or(0.0, |from| {
+            let way = LocalFrame::at(*from).to_local(self.target.to_ecef());
+            way.x.atan2(-way.z)
+        });
+        let way = compass_words(bearing_rad);
         format!(
-            "{}: {far}, about {minutes:.0} min {}",
-            self.name,
-            if self.driving { "by car" } else { "on foot" }
+            "{}: {far} to the {way}, about {minutes:.0} min {how}",
+            self.name
         )
     }
 
@@ -278,8 +366,15 @@ impl Guide {
     /// high. `ground_m` gives the height of the ground at a latitude and
     /// longitude in radians, which in a tunnel is its roadway for what is no
     /// higher than its last number.
-    /// `None` when the line is too short to draw.
+    /// `None` when the line is too short to draw, or leads over the water.
     pub fn ribbon(&self, from_m: f64, ground_m: GroundUnder<'_>) -> Option<(DVec3, MeshData)> {
+        if matches!(self.by, By::Water(_)) {
+            return None;
+        }
+        let wide_m = match self.by {
+            By::Air(_) => (from_m * FLOWN_WIDE).clamp(RIBBON_WIDTH_M, FLOWN_WIDE_MOST_M),
+            _ => RIBBON_WIDTH_M,
+        };
         let first = *self.line.first()?;
         let frame = LocalFrame::at(Geodetic::new(first.latitude_rad, first.longitude_rad, 0.0));
         let flat: Vec<(f64, f64)> = self
@@ -317,6 +412,9 @@ impl Guide {
             return None;
         }
         start_later(&mut path, &mut road_m);
+        if matches!(self.by, By::Air(_)) {
+            path.truncate((FLOWN_DRAWN_M / RIBBON_STEP_M) as usize);
+        }
         let mut mesh = MeshData::default();
         let mut height = None;
         for (index, point) in path.iter().enumerate() {
@@ -347,9 +445,9 @@ impl Guide {
             let up = height? + RIBBON_LIFT_M;
             for sign in [-0.5, 0.5] {
                 let corner = Geodetic::from_ecef(frame.to_world(DVec3::new(
-                    point.0 + side.0 * sign * RIBBON_WIDTH_M,
+                    point.0 + side.0 * sign * wide_m,
                     0.0,
-                    -(point.1 + side.1 * sign * RIBBON_WIDTH_M),
+                    -(point.1 + side.1 * sign * wide_m),
                 )));
                 let world = Geodetic::new(corner.latitude_rad, corner.longitude_rad, up).to_ecef();
                 let local = world - frame.origin;
@@ -456,13 +554,13 @@ mod tests {
         let up =
             |at: Geodetic, height_m| Geodetic::new(at.latitude_rad, at.longitude_rad, height_m);
         let target = up(at(150.0, 1.0), 7.5);
-        let guide = plan("Games", roads.iter(), up(here(), 3.0), target, false);
+        let guide = plan("Games", roads.iter(), up(here(), 3.0), target, By::Foot);
         assert!(guide.line.iter().any(|at| at.height_m > 7.0));
         assert!(!guide.is_reached(up(target, 3.0), 12.0));
         assert!(guide.is_reached(up(target, 7.2), 12.0));
         assert!(!guide.is_reached(up(here(), 7.2), 12.0));
         // Where nothing is known of the level, being near is enough.
-        let ground = plan("Bench", roads.iter(), here(), at(150.0, 1.0), false);
+        let ground = plan("Bench", roads.iter(), here(), at(150.0, 1.0), By::Foot);
         assert!(ground.is_reached(up(target, 3.0), 12.0));
     }
 
@@ -474,23 +572,60 @@ mod tests {
             road(RoadKind::Residential, &[(300.0, 0.0), (300.0, 400.0)]),
         ];
         let target = at(300.0, 400.0);
-        let guide = plan("Corner Shop", roads.iter(), here(), target, false);
+        let guide = plan("Corner Shop", roads.iter(), here(), target, By::Foot);
         assert!((guide.length_m - 700.0).abs() < 2.0, "{}", guide.length_m);
         assert_eq!(guide.words(), "Corner Shop: 700 m, about 9 min on foot");
-        let driven = plan("Corner Shop", roads.iter(), here(), target, true);
+        let driven = plan("Corner Shop", roads.iter(), here(), target, By::Road);
         assert!(driven.seconds < guide.seconds / 3.0);
         assert!(driven.words().ends_with("by car"));
 
         let none: [Road; 0] = [];
-        let straight = plan("Corner Shop", none.iter(), here(), target, false);
+        let straight = plan("Corner Shop", none.iter(), here(), target, By::Foot);
         assert!((straight.length_m - 500.0).abs() < 1.0);
         assert_eq!(straight.line.len(), 2);
     }
 
     #[test]
+    fn whoever_flies_or_is_in_a_boat_is_led_straight_there() {
+        let roads = [road(RoadKind::Residential, &[(0.0, 0.0), (300.0, 0.0)])];
+        let high = Geodetic {
+            height_m: 300.0,
+            ..here()
+        };
+        let target = at(-3_000.0, 3_000.0);
+        let by = By::of(PlayerActivity::Helicopter, 5.0);
+        let flown = plan("The pier", roads.iter(), high, target, by);
+        assert_eq!(
+            flown.words(),
+            "The pier: 4.2 km to the north-west, about 2 min by air"
+        );
+        assert!(flown.is_reached(
+            Geodetic {
+                height_m: 200.0,
+                ..target
+            },
+            100.0
+        ));
+        let level = |_: f64, _: f64, _: f64| Some(0.0);
+        let (_, strip) = flown.ribbon(high.height_m, &level).unwrap();
+        let wide_m = (0..3)
+            .map(|axis| strip.positions[0][axis] - strip.positions[1][axis])
+            .map(|apart| apart * apart)
+            .sum::<f32>()
+            .sqrt();
+        assert!(wide_m > RIBBON_WIDTH_M as f32 * 2.0, "{wide_m}");
+        let by = By::of(PlayerActivity::Boating, 12.0);
+        let boated = plan("The pier", roads.iter(), here(), target, by);
+        assert!(boated.words().ends_with("about 6 min by boat"));
+        assert!(boated.ribbon(1.0, &level).is_none());
+        assert_eq!(By::of(PlayerActivity::Driving, 20.0), By::Road);
+        assert_eq!(By::of(PlayerActivity::OnFoot, 1.0), By::Foot);
+    }
+
+    #[test]
     fn the_line_is_drawn_as_a_strip_over_the_ground() {
         let roads = [road(RoadKind::Residential, &[(0.0, 0.0), (100.0, 0.0)])];
-        let guide = plan("There", roads.iter(), here(), at(100.0, 0.0), false);
+        let guide = plan("There", roads.iter(), here(), at(100.0, 0.0), By::Foot);
         let (origin, mesh) = guide.ribbon(12.0, &|_, _, _| Some(12.0)).unwrap();
         assert!(origin.distance(here().to_ecef()) < 0.01);
         assert!(mesh.positions.len() >= 4 && mesh.positions.len() % 2 == 0);
@@ -515,7 +650,7 @@ mod tests {
     #[test]
     fn the_line_goes_through_a_tunnel_from_its_mouth_and_over_it_from_the_hill() {
         let roads = [road(RoadKind::Major, &[(0.0, 0.0), (200.0, 0.0)])];
-        let guide = plan("There", roads.iter(), here(), at(200.0, 0.0), true);
+        let guide = plan("There", roads.iter(), here(), at(200.0, 0.0), By::Road);
         // A hill 20 m high from 60 m to 140 m on, with a roadway at 12 m through it, whose
         // ceiling is at 17 m.
         let frame = LocalFrame::at(here());

@@ -260,7 +260,8 @@ impl PlayServer {
                             at: None,
                             hosed_s: 0.0,
                         });
-                        self.close_off(engine, call.place, context);
+                        let radius_m = self.cordons.rules.radius_m;
+                        self.close_off(engine, (call.place, radius_m), context);
                         call.stage = Stage::Out {
                             engine,
                             crew: crew.into(),

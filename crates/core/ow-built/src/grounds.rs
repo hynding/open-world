@@ -108,6 +108,12 @@ const FOOTBALL_M: Measures = Measures {
 const NEARLY: f64 = 0.2;
 /// The least a court may be shrunk for people to play on it.
 const PLAYED_FROM: f64 = 0.9;
+/// The same for a soccer field, which people play on however small it is.
+const SOCCER_FROM: f64 = 0.3;
+/// The same for a diamond.
+const BASEBALL_FROM: f64 = 0.5;
+/// How far it is from one base to the next on a full diamond, in metres.
+const FULL_BASE_M: f64 = 27.43;
 /// The most courts there are beside one another and after one another.
 const MOST_COURTS: f64 = 12.0;
 
@@ -334,7 +340,7 @@ fn diamond(laid: &Laid<'_>) -> Option<(Court, f64)> {
         best = Some((score, court, a_m.min(b_m)));
     }
     let (_, court, side_m) = best?;
-    let base_m: f64 = if side_m > 85.0 { 27.43 } else { 18.29 };
+    let base_m: f64 = if side_m > 85.0 { FULL_BASE_M } else { 18.29 };
     Some((court, base_m.min(side_m * 0.45)))
 }
 
@@ -822,17 +828,19 @@ pub(crate) fn add_grounds(mesh: &mut BuiltMesh, tile: &BuiltTile) {
     });
 }
 
-/// A court or a basket of a tile, for those who play there.
+/// A court, a field or a basket of a tile, for those who play there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GameCourt {
-    /// Which game: [`PavedKind::Tennis`], [`PavedKind::Volleyball`] or
-    /// [`PavedKind::Basketball`].
+    /// Which game: [`PavedKind::Tennis`], [`PavedKind::Volleyball`],
+    /// [`PavedKind::Basketball`], [`PavedKind::Soccer`] or [`PavedKind::Baseball`].
     pub kind: PavedKind,
-    /// The middle of the court, or of the end line under a basket.
+    /// The middle of the court, of the end line under a basket, or the plate of a diamond.
     pub point: GeoPoint,
-    /// The compass direction from one end of the court to the other, or from under the basket
-    /// into the court, in radians.
+    /// The compass direction from one end of the court to the other, from under the basket into
+    /// the court, or from the plate to second base, in radians.
     pub heading_rad: f64,
+    /// How large it is, as a share of a full one.
+    pub scale: f64,
 }
 
 /// The courts of a tile that are as large as their game wants them.
@@ -844,16 +852,30 @@ pub fn game_courts(tile: &BuiltTile) -> Vec<GameCourt> {
             PavedKind::Tennis => courts(laid, &TENNIS_M),
             PavedKind::Volleyball => courts(laid, &VOLLEYBALL_M),
             PavedKind::Basketball => hoops(laid),
+            PavedKind::Soccer => courts(laid, &SOCCER_M),
+            PavedKind::Baseball => diamond(laid)
+                .map(|(court, base_m)| Court {
+                    scale: base_m / FULL_BASE_M,
+                    ..court
+                })
+                .into_iter()
+                .collect(),
             _ => return,
+        };
+        let least = match kind {
+            PavedKind::Soccer => SOCCER_FROM,
+            PavedKind::Baseball => BASEBALL_FROM,
+            _ => PLAYED_FROM,
         };
         found.extend(
             courts
                 .iter()
-                .filter(|court| court.scale > PLAYED_FROM)
+                .filter(|court| court.scale > least)
                 .map(|court| GameCourt {
                     kind,
                     point: point_at(frame, court.at),
                     heading_rad: court.along.0.atan2(court.along.1),
+                    scale: court.scale,
                 }),
         );
     });
@@ -1461,7 +1483,10 @@ pub(crate) mod tests {
         assert_eq!(count(PavedKind::Tennis, 18.0, 8.0), 0);
         assert_eq!(count(PavedKind::Basketball, 29.0, 18.0), 2);
         assert_eq!(count(PavedKind::Volleyball, 23.0, 15.0), 1);
-        assert_eq!(count(PavedKind::Soccer, 105.0, 68.0), 0);
+        assert_eq!(count(PavedKind::Soccer, 105.0, 68.0), 1);
+        assert_eq!(count(PavedKind::Baseball, 90.0, 90.0), 1);
+        assert_eq!(count(PavedKind::Baseball, 20.0, 20.0), 0);
+        assert_eq!(count(PavedKind::Football, 112.0, 52.0), 0);
     }
 
     #[test]

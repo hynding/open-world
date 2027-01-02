@@ -40,7 +40,7 @@ use crate::earth::garlands::GarlandLights;
 use crate::earth::glow::GlowLayer;
 use crate::earth::grills;
 use crate::earth::grunion::GrunionLayer;
-use crate::earth::guide::ShopSign;
+use crate::earth::guide::{By, ShopSign};
 use crate::earth::headlights::{HeadlightLayer, Outside};
 use crate::earth::hearing::Surroundings;
 use crate::earth::heavens::{HeavensLayer, HeavensStats, Looks};
@@ -278,6 +278,9 @@ const EAR_MOST_M_S: f64 = 150.0;
 const GUIDE_REFRESH_FRAMES: u32 = 90;
 /// How near the place a player must come to have arrived, in metres.
 const ARRIVED_WITHIN_M: f64 = 12.0;
+/// The same for whoever flies over it, and for whoever comes to it in a boat.
+const FLOWN_TO_WITHIN_M: f64 = 120.0;
+const BOATED_TO_WITHIN_M: f64 = 30.0;
 /// How far somebody on foot is moved from one frame to the next, in metres, when they did not
 /// go there but were brought.
 const SET_DOWN_BEYOND_M: f64 = 60.0;
@@ -826,7 +829,7 @@ impl Play {
             line: Vec::new(),
             length_m: 0.0,
             seconds: 0.0,
-            driving: false,
+            by: By::Foot,
         });
         self.guide_age = GUIDE_REFRESH_FRAMES;
     }
@@ -2203,7 +2206,7 @@ impl EarthViewer {
 
         // The search: a name typed and entered, then the way to it, kept
         // up to date as the player moves.
-        let driving = status.activity.in_vehicle();
+        let by = By::of(status.activity, f64::from(status.speed_m_s));
         let mut replan = false;
         let own = context.session.welcome.as_ref();
         let own = own.map_or("", |welcome| welcome.name.as_str());
@@ -2218,7 +2221,7 @@ impl EarthViewer {
                 line: Vec::new(),
                 length_m: 0.0,
                 seconds: 0.0,
-                driving,
+                by,
             });
             replan = true;
         }
@@ -2246,7 +2249,7 @@ impl EarthViewer {
                         line: Vec::new(),
                         length_m: 0.0,
                         seconds: 0.0,
-                        driving,
+                        by,
                     });
                     replan = true;
                 }
@@ -2264,7 +2267,12 @@ impl EarthViewer {
         }
         play.guide_age += 1;
         if let Some(guide) = &play.guide {
-            if guide.is_reached(place, ARRIVED_WITHIN_M) {
+            let within_m = match by {
+                By::Air(_) => FLOWN_TO_WITHIN_M,
+                By::Water(_) => BOATED_TO_WITHIN_M,
+                By::Foot | By::Road => ARRIVED_WITHIN_M,
+            };
+            if guide.is_reached(place, within_m) {
                 play.notice = (format!("You have arrived at {}", guide.name), NOTICE_S);
                 context.ports.telemetry.log(
                     Severity::Info,
@@ -2275,7 +2283,7 @@ impl EarthViewer {
                 play.erase_guide(context.ports.render.as_mut());
             } else if replan || play.guide_age >= GUIDE_REFRESH_FRAMES {
                 let roads = self.built.iter().flat_map(BuiltLayer::roads);
-                let fresh = plan(&guide.name, roads, place, guide.target, driving);
+                let fresh = plan(&guide.name, roads, place, guide.target, by);
                 if replan {
                     context.ports.telemetry.log(
                         Severity::Info,

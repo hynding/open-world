@@ -746,3 +746,7 @@ core crate, and any exception to the engineering standards.
 | [1870](1870-a-part-of-a-bridge-falls-as-a-change-to-the-map.md) | A part of a bridge falls as a change to the map |
 | [1871](1871-the-larger-streets-have-sewers.md) | Under the larger streets lie sewers, and under the others storm drains |
 | [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |
+| [1990](1990-whatever-has-a-tank-burns.md) | Motorcycles, boats and aircraft burn as cars do |
+| [1991](1991-police-and-ambulance-crews-close-places-off.md) | Police and ambulance crews close places off too |
+| [1992](1992-games-on-fields-know-only-their-field.md) | Soccer and baseball are games that know only their field |
+| [1993](1993-the-way-by-air-and-by-water.md) | Who flies or is in a boat is led straight there |
