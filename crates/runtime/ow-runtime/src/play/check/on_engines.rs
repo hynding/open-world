@@ -157,6 +157,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn players_are_told_what_breaks_and_not_all_that_is_broken_again() {
+            let report = check_busy_world($engine).unwrap();
+            assert!(report.changes_bytes < report.whole_bytes, "{report:?}");
+        }
+
+        #[test]
         fn a_cab_comes_and_drives_a_player() {
             let report = check_cab(|| $engine).unwrap();
             assert!(report.took_s.1 > 10.0, "{report:?}");

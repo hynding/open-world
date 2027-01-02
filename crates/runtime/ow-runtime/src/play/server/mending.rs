@@ -225,9 +225,17 @@ impl Mending {
                 }
             }
         }
+        // The marks of one tile come one after the other.
+        let mut there: (Option<TileId>, BTreeSet<ObjectKey>) = (None, BTreeSet::new());
         self.marks.retain(|(tile, thing), _| {
-            let damage = book.tile(*tile);
-            damage.is_some_and(|damage| damage.iter().any(|(key, _)| thing_of(key) == *thing))
+            if there.0 != Some(*tile) {
+                let damage = book
+                    .tile(*tile)
+                    .into_iter()
+                    .flat_map(|damage| damage.iter());
+                there = (Some(*tile), damage.map(|(key, _)| thing_of(key)).collect());
+            }
+            there.1.contains(thing)
         });
         self.before = book.clone();
     }

@@ -10,7 +10,7 @@ use crate::settings::{SettingsKeeper, Tilting};
 use crate::{ClientPorts, FilesHere, OriginTracker, Presenter, SaveWish, Settings, StoredGame};
 use ow_built::Escalator;
 use ow_built::{Changes, Grove, Lets};
-use ow_destruction::{DamageBook, DestructionRules};
+use ow_destruction::{DamageBook, DamageChanges, DestructionRules};
 use ow_geo::LocalFrame;
 use ow_math::{DVec3, Quat, Transform, Vec3, hypot};
 use ow_nature::NatureRules;
@@ -1443,11 +1443,16 @@ impl Client {
                         }
                     })
                     .map_err(|error| error.to_string()),
-                // The record is sent whole and in order, so the newest
-                // replaces whatever was held.
+                // The record comes whole at first and then what changes of it, in order.
                 Some(MessageKind::Damage) => DamageBook::decode(&bytes)
                     .map(|book| {
                         self.damage = book;
+                        self.damage_news += 1;
+                    })
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::DamageChanges) => DamageChanges::decode(&bytes)
+                    .map(|changes| {
+                        self.damage.take_in(&changes);
                         self.damage_news += 1;
                     })
                     .map_err(|error| error.to_string()),
