@@ -3,6 +3,7 @@
 use crate::devices::{
     Alphabet, Aside, Brawl, Device, Devices, InHand, Moment, Rumbler, Shown, Spelling, Steering,
 };
+use crate::gait::{GroundAsked, GroundFound};
 use crate::health::{self, Health};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
@@ -781,6 +782,16 @@ impl ClientContext<'_> {
     /// Says how much higher than it is to draw each thing that stands on a street, in metres.
     pub(crate) fn raise(&mut self, raised_m: BTreeMap<NetId, f32>) {
         self.aside.raised_m = raised_m;
+    }
+
+    /// Takes the places where the ground has to be known for the feet of whoever is drawn.
+    pub(crate) fn take_ground_asked(&mut self) -> Vec<GroundAsked> {
+        std::mem::take(&mut self.aside.ground_asked)
+    }
+
+    /// Says what the ground is like there.
+    pub(crate) fn find_ground(&mut self, found: Vec<GroundFound>) {
+        self.aside.ground_found = found;
     }
 
     /// Says which figures of the client's own are drawn with the next frame, in
@@ -2234,6 +2245,8 @@ impl Client {
         self.presenter.look_from_within(self.aside.within);
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
+        self.presenter.found_ground(&self.aside.ground_found);
+        self.aside.ground_found.clear();
         let moves_s = if self.aside.dressing {
             real_seconds
         } else {
@@ -2258,6 +2271,7 @@ impl Client {
             self.ports.render.as_mut(),
         );
         self.snapshot.entities.truncate(from_server);
+        self.aside.ground_asked = self.presenter.asks_ground();
         let wanted = self.presenter.take_wanted_characters();
         self.aside.characters_wanted.extend(wanted);
         if let Err(error) = synced {
@@ -2286,6 +2300,7 @@ impl Client {
         aside.fights = self.brawl.follow(self.status.as_ref(), real_seconds);
         // Asked for while the scene was presented, for the modules of this frame.
         self.aside.characters_wanted = std::mem::take(&mut aside.characters_wanted);
+        self.aside.ground_asked = std::mem::take(&mut aside.ground_asked);
         for words in std::mem::take(&mut aside.tells) {
             self.tell(&words);
         }
@@ -2851,6 +2866,46 @@ mod tests {
         client.frame(0.1);
         let told: Vec<Vec<u8>> = told.try_iter().map(|it| it.into_iter().collect()).collect();
         assert_eq!(told, [vec![], vec![4], vec![]]);
+    }
+
+    #[test]
+    fn the_ground_under_feet_is_asked_of_who_knows_it() {
+        struct Land(std::sync::mpsc::Sender<usize>);
+        impl ClientModule for Land {
+            fn name(&self) -> &str {
+                "land"
+            }
+            fn frame(&mut self, context: &mut ClientContext<'_>) {
+                let found = context.take_ground_asked().into_iter();
+                let found = found.map(|asked| GroundFound {
+                    asked,
+                    at: None,
+                    toes: None,
+                });
+                let found: Vec<GroundFound> = found.collect();
+                let _ = self.0.send(found.len());
+                context.find_ground(found);
+            }
+        }
+        let (tell, told) = std::sync::mpsc::channel();
+        let mut client = Client::new(ClientPorts::null());
+        client.add_module(Box::new(Land(tell)));
+        let size = Vec3::new(0.5, 1.8, 0.3);
+        client.snapshot.entities.push(ReplicatedEntity {
+            id: NetId(3),
+            transform: Transform::from_translation(DVec3::Y * 6.4e6),
+            appearance: Appearance::figure(StandIn::Person, size, [1.0; 4]),
+            guise: None,
+        });
+        client.status = Some(PlayerStatus {
+            follow: Some(NetId(3)),
+            ..PlayerStatus::default()
+        });
+        for _ in 0..3 {
+            client.frame(0.1);
+        }
+        // Both feet of whoever stands there, once: in the frame after they were drawn first.
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), [0, 2, 0]);
     }
 
     #[test]

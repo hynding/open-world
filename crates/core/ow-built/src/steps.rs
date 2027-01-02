@@ -559,7 +559,16 @@ fn may_be_on(flight: &Road, at: GeoPoint) -> bool {
 /// How high the tread of a flight of steps is that somebody at a place stands on, in metres
 /// above the ellipsoid, if it is no higher than `below_m`. `None` where no steps are.
 pub fn step_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64> {
-    let flights = (tile.roads.iter()).filter(|road| road.steps && may_be_on(road, at));
+    tread_height_m(tile.roads.iter(), at, below_m)
+}
+
+/// The same of those of `roads` that are flights of steps.
+pub fn tread_height_m<'a>(
+    roads: impl Iterator<Item = &'a Road>,
+    at: GeoPoint,
+    below_m: f64,
+) -> Option<f64> {
+    let flights = roads.filter(|road| road.steps && may_be_on(road, at));
     flights
         .filter_map(|road| {
             let first = road.points.first()?;

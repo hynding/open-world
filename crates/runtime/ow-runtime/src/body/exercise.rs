@@ -60,6 +60,7 @@ impl Pose {
                     out_rad: 0.08,
                     elbow_rad: 0.04,
                     in_rad: 0.0,
+                    ..Side::default()
                 }; 2],
                 leans_rad: 2.3,
                 hips_up_m: Some(PEAK_UP_M),
@@ -75,6 +76,7 @@ impl Pose {
                     out_rad: 0.34,
                     elbow_rad: 0.45,
                     in_rad: 0.0,
+                    ..Side::default()
                 }; 2],
                 leans_rad: 0.02,
                 hips_up_m: Some(SITS_ON_MAT_M),
@@ -119,6 +121,7 @@ impl Pose {
                         out_rad: 0.15 + 0.35 * down,
                         elbow_rad: 0.05 + 1.6 * down,
                         in_rad: 0.0,
+                        ..Side::default()
                     }; 2],
                     leans_rad: PI * 0.5 - tilt,
                     hips_up_m: Some(high_m + (low_m - high_m) * down),

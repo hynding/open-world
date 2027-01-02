@@ -1,7 +1,7 @@
 //! Bodies that fall limp, and how they get back on their feet.
 
-use crate::BodyPlan;
-use ow_math::{Transform, Vec3};
+use crate::{BodyPlan, LimbKind};
+use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_rules::rule_struct;
 
 rule_struct! {
@@ -31,6 +31,15 @@ rule_struct! {
     }
 }
 
+/// How much of getting up is done when somebody has their feet under them.
+const CROUCHES_AT: f64 = 0.55;
+/// How far the trunk, the upper arms and forearms, and the thighs and shins
+/// of somebody low on their feet are turned, in radians: ahead at the lower
+/// end where that is more than 0.
+const CROUCH_TRUNK_RAD: f32 = -0.75;
+const CROUCH_ARMS_RAD: (f32, f32) = (0.35, 0.9);
+const CROUCH_LEGS_RAD: (f32, f32) = (1.55, -0.55);
+
 impl BodyPlan {
     /// Where each part is on a body standing at `feet`, facing its -Z.
     pub fn standing(&self, feet: &Transform) -> Vec<Transform> {
@@ -46,49 +55,120 @@ impl BodyPlan {
 
     /// Where each part is on the way from lying as `lying` says to standing
     /// at `feet`, with `share` of the way done, 0 to 1. The joints hold all
-    /// the way. A list that is not of this body's parts gives it standing.
+    /// the way. A person first gets their feet under them and then
+    /// straightens their knees. A list that is not of this body's parts
+    /// gives it standing.
     pub fn getting_up(&self, lying: &[Transform], feet: &Transform, share: f64) -> Vec<Transform> {
-        let mut poses = self.standing(feet);
-        if lying.len() != poses.len() {
-            return poses;
+        let standing = self.standing(feet);
+        if lying.len() != standing.len() {
+            return standing;
         }
         let share = share.clamp(0.0, 1.0);
-        let done = share * share * (3.0 - 2.0 * share);
-        let turned = done as f32;
-        if let (Some(trunk), Some(lay)) = (poses.first_mut(), lying.first()) {
-            trunk.translation = lay.translation + (trunk.translation - lay.translation) * done;
-            trunk.rotation = lay.rotation.slerp(trunk.rotation, turned);
+        let Some(crouching) = self.crouching(feet) else {
+            return self.between(lying, &standing, eased(share));
+        };
+        if share < CROUCHES_AT {
+            return self.between(lying, &crouching, eased(share / CROUCHES_AT));
+        }
+        let up = eased((share - CROUCHES_AT) / (1.0 - CROUCHES_AT));
+        let mut poses = self.between(&crouching, &standing, up);
+        self.put_on_feet(&mut poses, feet);
+        poses
+    }
+
+    /// The same body low on its feet, if it is that of a person.
+    fn crouching(&self, feet: &Transform) -> Option<Vec<Transform>> {
+        let is_person = self.limbs.iter().any(|limb| limb.kind == LimbKind::Shin);
+        let mut poses = is_person.then(|| self.standing(feet))?;
+        for (pose, limb) in poses.iter_mut().zip(&self.limbs) {
+            let ahead_rad = match limb.kind {
+                LimbKind::Trunk => CROUCH_TRUNK_RAD,
+                LimbKind::Hips => CROUCH_TRUNK_RAD * 0.5,
+                LimbKind::Head => CROUCH_TRUNK_RAD * 0.3,
+                LimbKind::UpperArm => CROUCH_ARMS_RAD.0,
+                LimbKind::Forearm => CROUCH_ARMS_RAD.1,
+                LimbKind::Thigh => CROUCH_LEGS_RAD.0,
+                LimbKind::Shin => CROUCH_LEGS_RAD.1,
+                LimbKind::Limb => 0.0,
+            };
+            pose.rotation = feet.rotation * Quat::from_rotation_x(ahead_rad);
+        }
+        self.join(&mut poses);
+        self.put_on_feet(&mut poses, feet);
+        Some(poses)
+    }
+
+    /// Moves a whole body so that the middle between its soles is at `feet`.
+    fn put_on_feet(&self, poses: &mut [Transform], feet: &Transform) {
+        let soles = self.limbs.iter().zip(&*poses);
+        let soles = soles.filter(|(limb, _)| limb.kind == LimbKind::Shin);
+        let (mut off, mut many) = (DVec3::ZERO, 0.0);
+        for (limb, pose) in soles {
+            let sole = Vec3::new(0.0, -limb.size_m.y * 0.5, 0.0);
+            off += pose.translation + (pose.rotation * sole).as_dvec3() - feet.translation;
+            many += 1.0;
+        }
+        if many > 0.0 {
+            for pose in poses {
+                pose.translation -= off / many;
+            }
+        }
+    }
+
+    /// Part of the way from one pose to another, every joint holding.
+    fn between(&self, from: &[Transform], to: &[Transform], share: f64) -> Vec<Transform> {
+        let mut poses = to.to_vec();
+        let turned = share as f32;
+        if let (Some(trunk), Some(was)) = (poses.first_mut(), from.first()) {
+            trunk.translation = was.translation + (trunk.translation - was.translation) * share;
+            trunk.rotation = was.rotation.slerp(trunk.rotation, turned);
         }
         for link in &self.links {
-            let (Some(from), Some(from_lay), Some(to_lay)) = (
-                poses.get(link.from).copied(),
-                lying.get(link.from),
-                lying.get(link.to),
-            ) else {
+            let bent = |poses: &[Transform]| {
+                let (from, to) = (poses.get(link.from)?, poses.get(link.to)?);
+                Some(from.rotation.inverse() * to.rotation)
+            };
+            let Some((was, will)) = bent(from).zip(bent(to)) else {
                 continue;
             };
-            // On a standing body every part is turned the same way.
-            let bent = from_lay.rotation.inverse() * to_lay.rotation;
-            let rotation = from.rotation * bent.slerp(ow_math::Quat::IDENTITY, turned);
+            let Some(holds) = poses.get(link.from).map(|pose| pose.rotation) else {
+                continue;
+            };
+            if let Some(pose) = poses.get_mut(link.to) {
+                pose.rotation = holds * was.slerp(will, turned);
+            }
+        }
+        self.join(&mut poses);
+        poses
+    }
+
+    /// Puts every part where the joint to the one that holds it is, the
+    /// trunk staying where it is.
+    fn join(&self, poses: &mut [Transform]) {
+        for link in &self.links {
             let arm = |part: usize| -> Vec3 {
                 self.limbs
                     .get(part)
                     .map_or(Vec3::ZERO, |limb| link.at_m - limb.middle_m)
             };
+            let Some(from) = poses.get(link.from).copied() else {
+                continue;
+            };
             let joint = from.translation + (from.rotation * arm(link.from)).as_dvec3();
             if let Some(to) = poses.get_mut(link.to) {
-                to.rotation = rotation;
-                to.translation = joint - (rotation * arm(link.to)).as_dvec3();
+                to.translation = joint - (to.rotation * arm(link.to)).as_dvec3();
             }
         }
-        poses
     }
+}
+
+fn eased(share: f64) -> f64 {
+    share * share * (3.0 - 2.0 * share)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ow_math::{DVec3, Quat};
 
     fn joints_hold(plan: &BodyPlan, poses: &[Transform]) {
         for link in &plan.links {
@@ -117,6 +197,14 @@ mod tests {
         for step in 0..=10 {
             let poses = plan.getting_up(&lying, &feet, f64::from(step) / 10.0);
             joints_hold(&plan, &poses);
+        }
+        // Half way they are low, on their feet and not as stiff as a plank.
+        let low = plan.getting_up(&lying, &feet, 0.55);
+        let sole_m = |pose: &Transform| (pose.translation - feet.translation).length() as f32;
+        assert!(low[0].translation.y - feet.translation.y < 0.95);
+        let shins = plan.limbs.iter().zip(&low);
+        for (limb, pose) in shins.filter(|(limb, _)| limb.kind == LimbKind::Shin) {
+            assert!(sole_m(pose) < limb.size_m.y, "{}", sole_m(pose));
         }
         let start = plan.getting_up(&lying, &feet, 0.0);
         assert!(start[0].translation.distance(lying[0].translation) < 1e-6);

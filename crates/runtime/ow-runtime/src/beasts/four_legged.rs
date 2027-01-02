@@ -1,6 +1,6 @@
 //! The bodies of animals on four legs, and where their parts are as they go.
 
-use super::{Motion, Stride, Way, set_down};
+use super::{Motion, Stride, Way, hangs, leaps};
 use crate::primitives::push_box;
 use crate::tube::{Ring, Tube, push_tube};
 use ow_math::{Quat, Transform, Vec3};
@@ -20,10 +20,17 @@ const WAGS_RAD: f32 = 0.55;
 const SWINGS_TAIL_RAD: f32 = 0.09;
 /// How high a gallop, a bound and a hop take the body, as a share of how long its legs are,
 /// and how far it tips up and down in each, in radians.
-const GALLOP: (f32, f32) = (0.07, 0.06);
+const GALLOP: (f32, f32) = (0.09, 0.07);
 const BOUND: (f32, f32) = (0.5, 0.05);
 const HOP: (f32, f32) = (0.85, 0.2);
 
+/// How far it goes up and down at a walk and a trot, as a share of the same, and how far its head
+/// nods with each step at a walk and at a gallop, in radians.
+const BOBS: f32 = 0.018;
+const NODS_RAD: (f32, f32) = (0.05, 0.1);
+
+/// How much further its legs are drawn up in a bound or a hop, as a share of the same.
+const TUCKS: f32 = 0.5;
 /// How far its thighs and its shins turn forward as an animal sits, in radians, how high its
 /// hips are then, as a share of half the depth of its thigh, and how much of the way its head
 /// is turned back to level.
@@ -174,9 +181,30 @@ impl Build {
         Vec3::new(size.x / made.x, size.y / made.y, size.z / made.z)
     }
 
+    /// How long the legs of one of `size` are, in metres.
+    pub(super) fn leg_m(&self, size: Vec3) -> f32 {
+        self.hind.joint.y * self.scale(size).y
+    }
+
+    /// Where the feet of one of `size` are as it stands, from the ground under its middle: the
+    /// hind and the fore one of the left side, then those of the right, in metres.
+    pub(super) fn homes(&self, size: Vec3) -> [Vec3; 4] {
+        let scale = self.scale(size);
+        [
+            (&self.hind, -1.0),
+            (&self.fore, -1.0),
+            (&self.hind, 1.0),
+            (&self.fore, 1.0),
+        ]
+        .map(|(leg, side)| {
+            let behind = leg.joint.z + leg.bend.1;
+            Vec3::new(leg.joint.x * side, 0.0, behind).mul_elements(scale)
+        })
+    }
+
     /// How it strides at a speed in metres per second.
     pub(super) fn stride(&self, size: Vec3, speed_m_s: f32) -> Stride {
-        Stride::of(self.way, self.hind.joint.y * self.scale(size).y, speed_m_s)
+        Stride::of(self.way, self.leg_m(size), speed_m_s)
     }
 
     fn painted(&self, on: On, color: [f32; 4]) -> impl Fn(Vec3, Vec3) -> [f32; 4] + use<> {
@@ -348,30 +376,30 @@ impl Build {
     /// with its head up or down.
     pub(super) fn posed(&self, size: Vec3, motion: &Motion) -> Transform {
         let stride = self.stride(size, motion.speed_m_s);
-        let moves = (stride.bend_rad / 1.35).min(1.0) * stride.gallops;
         let (high, tips_rad) = match self.way {
             Way::Gallops => GALLOP,
             Way::Stots => BOUND,
             Way::Hops => HOP,
         };
-        let turn = motion.strides * TAU;
-        let leg_m = self.hind.joint.y * self.scale(size).y;
-        // Off the ground while the legs come forward.
-        let up_m = (-turn.sin()).max(0.0) * high * leg_m * moves;
+        let leg_m = self.leg_m(size);
+        let moves = (stride.bend_rad / 1.35).min(1.0) * stride.gallops;
+        let (leaps, tips) = leaps(self.way, motion.strides);
         // A slow hop is a low one.
-        let up_m = up_m.min(stride.long_m * 0.2);
-        let tips = Quat::from_rotation_x(turn.cos() * -tips_rad * moves);
-        let level = Quat::from_rotation_x(-motion.told_rad);
+        let leaps_m = (leaps * high * leg_m).min(stride.long_m * 0.2) * moves;
+        // It rides over the two feet that bear it at a walk and a trot, up and down twice.
+        let bobs = (motion.strides * 2.0 * TAU).cos() * (1.0 - stride.gallops);
+        let bobs_m = bobs * BOBS * leg_m * (stride.bend_rad / 0.7).min(1.0);
+        let up_m = leaps_m + bobs_m - motion.paces.lowers_m(self.way, &stride, leg_m);
         if motion.sat <= 0.0 {
-            return Transform::from_translation(level.rotate(Vec3::Y * up_m).as_dvec3())
-                .with_rotation(level * tips);
+            return motion.paces.rides(up_m, tips * tips_rad * moves);
         }
+        let level = Quat::from_rotation_x(-motion.told_rad);
         // It leans back over its hips, which come down to the ground.
-        let leans = Quat::from_rotation_x(self.leans_back_rad() * motion.sat);
+        let leans = Quat::from_rotation_x(self.leans_back_rad(motion.sat));
         let hip =
             Vec3::new(0.0, self.hind.joint.y, self.hind.joint.z).mul_elements(self.scale(size));
-        let lowered = Vec3::Y * ((self.sitting_hip_m() - self.hind.joint.y) * self.scale(size).y);
-        let at = hip + lowered * motion.sat - leans.rotate(hip);
+        let lowers_m = (self.hind.joint.y - self.hip_m(motion.sat)) * self.scale(size).y;
+        let at = hip - Vec3::Y * lowers_m - leans.rotate(hip);
         Transform::from_translation(level.rotate(at).as_dvec3()).with_rotation(level * leans)
     }
 
@@ -380,11 +408,23 @@ impl Build {
         self.hind.top.1 * HAUNCH_SHARE
     }
 
-    /// How far it leans back as it sits, in radians: until its front legs, straight under
+    /// How high they are when it has so much of sitting down done, 0 to 1: its hind legs fold
+    /// under it and never go into the ground.
+    fn hip_m(&self, sat: f32) -> f32 {
+        let leg = &self.hind;
+        let (thigh_rad, shin_rad) = (SITS_RAD.0 * sat, SITS_RAD.1 * sat);
+        let (down, behind) = leg.bend;
+        let hock = Quat::from_rotation_x(thigh_rad).rotate(Vec3::new(0.0, -down, behind));
+        let sole_m = hock.y - (leg.joint.y - down) * shin_rad.cos();
+        (leg.joint.y + (self.sitting_hip_m() - leg.joint.y) * sat).max(-sole_m)
+    }
+
+    /// How far it leans back when it has so much of sitting down done, in radians: until its front legs, straight under
     /// it, just reach the ground.
-    fn leans_back_rad(&self) -> f32 {
-        let apart_m = (self.hind.joint.z - self.fore.joint.z).max(1e-3);
-        let over_m = self.fore.joint.y - self.sitting_hip_m();
+    fn leans_back_rad(&self, sat: f32) -> f32 {
+        let (hind, fore) = (self.hind.joint, self.fore.joint);
+        let apart_m = (hind.z - fore.z).max(1e-3);
+        let over_m = hind.y + (fore.y - hind.y) * sat - self.hip_m(sat);
         (over_m / apart_m).clamp(-0.95, 0.95).asin()
     }
 
@@ -398,9 +438,14 @@ impl Build {
         };
         let stride = self.stride(size, motion.speed_m_s);
         let mut parts = [(LimbPart::Head, Transform::IDENTITY); 10];
-        let nods = 0.05 * stride.swing_rad * (motion.strides * 2.0 * TAU).sin();
+        // Its head goes down as a forefoot comes down, and reaches on with a gallop.
+        let (walks, gallops) = NODS_RAD;
+        let moves = (stride.bend_rad / 0.7).min(1.0);
+        let nods = (walks * (1.0 - stride.gallops) * (motion.strides * 2.0 * TAU).cos()
+            - gallops * stride.gallops * leaps(self.way, motion.strides).1)
+            * moves;
         // What does not lean back with the trunk as it sits is turned forward again.
-        let upright_rad = -self.leans_back_rad() * motion.sat;
+        let upright_rad = -self.leans_back_rad(motion.sat);
         let head = Quat::from_rotation_x(upright_rad * HEAD_UPRIGHT)
             * Quat::from_rotation_y(motion.turned_rad * (1.0 - motion.lowered * 0.5))
             * Quat::from_rotation_x(nods - motion.lowered * self.feeds_rad);
@@ -423,21 +468,34 @@ impl Build {
             (&self.hind, 1.0, LimbPart::HindUpper, LimbPart::HindLower),
             (&self.fore, 1.0, LimbPart::ForeUpper, LimbPart::ForeLower),
         ];
-        let steps = legs.into_iter().zip(set_down(self.way));
-        for (((leg, side, upper, lower), set_down), parts) in steps.zip(parts[2..].chunks_mut(2)) {
-            let turn = (motion.strides - stride.at(set_down)) * TAU;
-            // Forward when it is set down, and coming forward again in the second half.
-            let swung_rad = stride.swing_rad * turn.cos();
-            let bent_rad = stride.bend_rad * (-turn.sin()).max(0.0);
+        let rides = self.posed(size, motion);
+        let (leg_m, homes) = (self.leg_m(size), self.homes(size));
+        // In a bound its legs are drawn up under it.
+        let tucks_m = match self.way {
+            Way::Gallops => 0.0,
+            Way::Stots | Way::Hops => {
+                let moves = (stride.bend_rad / 1.35).min(1.0) * stride.gallops;
+                (leaps(self.way, motion.strides).0 * TUCKS * leg_m).min(stride.long_m * 0.2) * moves
+            }
+        };
+        let legs = legs.into_iter().enumerate().zip(parts[2..].chunks_mut(2));
+        for ((index, (leg, side, upper, lower)), parts) in legs {
             let joint = Vec3::new(leg.joint.x * side, leg.joint.y, leg.joint.z);
-            // A turn about X takes what hangs down towards -Z, which is ahead.
-            // As it sits its thighs lie forward and its shins back under them.
             let is_hind = upper == LimbPart::HindUpper;
-            let (thigh_rad, shin_rad) = if is_hind { SITS_RAD } else { (0.0, 0.0) };
-            let upper_rad = swung_rad + bent_rad * 0.4 + thigh_rad * motion.sat + upright_rad;
-            let lower_rad = swung_rad - bent_rad * 0.8 + shin_rad * motion.sat + upright_rad;
-            let upper_turned = Quat::from_rotation_x(upper_rad);
-            let lower_turned = Quat::from_rotation_x(lower_rad);
+            let sole = motion.paces.sole(index, &rides, leg_m, &stride, tucks_m);
+            let sole = sole.unwrap_or(homes[index]);
+            let sole = Vec3::new(sole.x / scale.x, sole.y / scale.y, sole.z / scale.z);
+            let lower_m = leg.joint.y - leg.bend.0;
+            let (mut upper_turned, mut lower_turned) =
+                hangs(sole - joint, leg.bend, lower_m, is_hind);
+            if motion.sat > 0.0 {
+                // As it sits its thighs lie forward and its shins back under them, and its
+                // forelegs are straight.
+                let (thigh_rad, shin_rad) = if is_hind { SITS_RAD } else { (0.0, 0.0) };
+                let sits = |rad: f32| Quat::from_rotation_x(rad + upright_rad);
+                upper_turned = upper_turned.slerp(sits(thigh_rad), motion.sat);
+                lower_turned = lower_turned.slerp(sits(shin_rad), motion.sat);
+            }
             let (down, behind) = leg.bend;
             let knee = joint + upper_turned.rotate(Vec3::new(0.0, -down, behind));
             if let [first, second] = parts {

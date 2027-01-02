@@ -7,6 +7,7 @@ mod carried;
 mod coarse;
 mod dress;
 mod exercise;
+mod feet;
 mod figure;
 mod form;
 mod hair;

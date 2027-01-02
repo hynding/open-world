@@ -7,7 +7,7 @@ use crate::tube::{Ring, Tube, push_tube};
 use ow_math::{Quat, Transform, Vec3};
 use ow_port_render::MeshData;
 use ow_wildlife::{PetKind, Species};
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 
 /// From how far on with folding its wings a bird that comes down lets its legs be seen, 0 to 1,
 /// and how far aside each is, as a share of its length.
@@ -520,6 +520,8 @@ const SHANK_SIDES: usize = 5;
 const SHANK: f32 = 0.018;
 const TOES: f32 = 0.1;
 const SHANK_SWINGS_RAD: f32 = 0.6;
+/// How far a foot is drawn up on its way, as a share of the leg.
+const SHANK_LIFTS: f32 = 0.22;
 /// How far aside of the middle its legs are.
 const SHANKS_ASIDE: f32 = 0.08;
 
@@ -684,16 +686,28 @@ impl Build {
     pub(super) fn shanks(&self, size: Vec3, motion: &Motion) -> [(bool, Transform); 2] {
         [false, true].map(|is_right| {
             let (side, later) = if is_right { (1.0, 0.5) } else { (-1.0, 0.0) };
-            let turn = (motion.strides + later) * TAU;
+            let through = (motion.strides + later).fract();
             let goes = (motion.speed_m_s / 0.3).min(1.0);
-            let swung = Quat::from_rotation_x(turn.cos() * SHANK_SWINGS_RAD * goes);
+            // For half a stride a foot stays where it is while the bird goes over it, and then
+            // it is drawn up and put ahead.
+            let (ahead, lifted) = if through < 0.5 {
+                (1.0 - 4.0 * through, 0.0)
+            } else {
+                let share = 2.0 * through - 1.0;
+                let eased = share * share * (3.0 - 2.0 * share);
+                (2.0 * eased - 1.0, (share * PI).sin())
+            };
+            let swung = (ahead * SHANK_SWINGS_RAD.sin()).asin() * goes;
+            let swung = Quat::from_rotation_x(swung);
             let (leg, aside) = if self.is_on_foot() {
                 (self.leg, SHANKS_ASIDE)
             } else {
                 // Its body has been raised by them.
                 (0.0, STANDS_ASIDE)
             };
-            let hip = Vec3::new(aside * side, leg, 0.0) * size.z;
+            let long = self.leg.max(self.stands);
+            let hip = Vec3::new(aside * side, leg + SHANK_LIFTS * long * lifted * goes, 0.0);
+            let hip = hip * size.z;
             let at = Transform {
                 translation: hip.as_dvec3(),
                 // They stay upright as it bends down.
