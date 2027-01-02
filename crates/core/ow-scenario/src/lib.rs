@@ -34,12 +34,16 @@
 //! A mission is a scenario with a cast, talks, stages that lead to one
 //! another in more ways than one and several endings: see [`Plot`].
 //!
+//! An [`experiment`] has no player who follows steps: a town is lived through many times over,
+//! and what is counted there comes out as tables.
+//!
 //! The [`Runner`] is fed what the player did each tick as an
 //! [`Observation`] and reports steps as they complete. It knows nothing
 //! about how the world is simulated.
 
 mod builtin;
 mod draft;
+pub mod experiment;
 mod mission_draft;
 mod mission_rules;
 mod parse;

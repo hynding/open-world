@@ -183,7 +183,8 @@ impl PlayServer {
         }
     }
 
-    fn happens(&mut self, happening: Happening) {
+    /// Has something happen to the world.
+    pub(in crate::play::server) fn happens(&mut self, happening: Happening) {
         let surprise = match happening {
             Happening::Quake(magnitude) => {
                 self.quakes.ask(magnitude);

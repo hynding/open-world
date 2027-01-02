@@ -677,21 +677,21 @@ pub(super) struct Damage {
     /// The change of the book each player was last sent.
     told: BTreeMap<PeerId, u64>,
     /// How many trees have come down in this session.
-    felled: u32,
+    pub(super) felled: u32,
     /// How many of those players brought down with an axe.
     felled_by_hand: u32,
     /// How many street lights have come down in this session.
-    lights_down: u32,
+    pub(super) lights_down: u32,
     /// How many street lamps something thrown or fired has broken.
     lamps_broken: u32,
-    windows_broken: u32,
+    pub(super) windows_broken: u32,
     /// How many windows of houses and offices are broken.
     panes_broken: usize,
     /// The feet of the hydrants that have come off since they were last looked at.
     pub(super) hydrants_off: Vec<Geodetic>,
-    fittings_down: u32,
+    pub(super) fittings_down: u32,
     panels_down: u32,
-    poles_down: u32,
+    pub(super) poles_down: u32,
     piles_down: u32,
 }
 

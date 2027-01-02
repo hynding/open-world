@@ -566,7 +566,8 @@ impl Town {
             films: false,
         };
         let mut at = door;
-        if let Some(height_m) = ground.surface_m(at.latitude_rad, at.longitude_rad, here.height_m) {
+        if let Some(height_m) = ground.walked_on_m(at.latitude_rad, at.longitude_rad, here.height_m)
+        {
             at.height_m = height_m;
         }
         let faces_rad = person.heading_rad;

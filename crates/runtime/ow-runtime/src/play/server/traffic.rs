@@ -31,6 +31,7 @@ mod pumps;
 mod riders;
 pub(super) mod runaway;
 mod schools;
+mod shut;
 mod signals;
 mod standing;
 mod surface;
@@ -349,6 +350,10 @@ const ON_TRACK_M: f64 = 1.9;
 const ROOM_FOR_OTHERS_M: f64 = 1.0;
 /// How slow a car is that counts as standing, in metres per second.
 const STANDING_M_S: f64 = 0.3;
+/// How long something stands within a junction before its driver works their way out past the
+/// others that stand there across it, in seconds: each of them may wait for the next in a
+/// ring, and then none would ever go.
+const WORKS_OUT_FROM_S: f64 = 15.0;
 /// How near something standing ahead must be for a driver to count as
 /// held up by it, in metres of clear road.
 const HELD_WITHIN_M: f64 = 3.0;
@@ -796,6 +801,9 @@ struct TrafficCar {
     blows: [f64; 4],
     /// What holds its parts, once it has been struck.
     fixings: Option<ow_vehicles::Fixings>,
+    /// How long it has stood within a junction, or before one that it has been let go into, in
+    /// seconds.
+    stuck_s: f64,
     /// How much longer its driver stays stopped after a crash, in seconds.
     halted_s: f64,
     /// Whether its tyres are flat.
@@ -856,6 +864,12 @@ pub(super) struct Traffic {
     pump_watch: RefuelWatch,
     /// The stretches that road works close.
     closed: Vec<works::Closure>,
+    /// The lanes nobody may drive into, and the places they are shut by: each in Earth-centred
+    /// metres at sea level, and how far from it, in metres.
+    shut: BTreeSet<(TileId, usize)>,
+    shut_by: Vec<(DVec3, f64)>,
+    /// What the seeds of a tile are mixed with, for who drives there.
+    salt: u64,
     /// How fast everybody goes for the grip there is in this world, as a share of usual.
     pub(super) pace: f64,
     /// The share of the cars that are police on patrol, 0 to 1.
@@ -1320,6 +1334,7 @@ fn put_out(
         health: 1.0,
         blows: [0.0; 4],
         fixings: None,
+        stuck_s: 0.0,
         halted_s: 0.0,
         is_flat: false,
         is_broken: false,
@@ -1407,6 +1422,9 @@ impl Traffic {
             pace: 1.0,
             patrol_share: 0.0,
             closed: Vec::new(),
+            shut: BTreeSet::new(),
+            shut_by: Vec::new(),
+            salt: 0,
             since_filled: FILL_EVERY_TICKS,
             since_parked: 0,
             set_off_in_s: 0.0,
@@ -1490,7 +1508,7 @@ impl Traffic {
 
     /// Splits the roads of a tile that has just arrived into lanes.
     fn roads_arrive(&mut self, tile: &BuiltTile, worked: &BuiltWork) {
-        let tile_seed = tile_seed(tile.id);
+        let tile_seed = tile_seed(tile.id) ^ self.salt;
         let every = self.rules.car_every_m.max(10.0);
         let mut lanes = Vec::new();
         let mut lights = Vec::new();
@@ -1720,6 +1738,7 @@ impl Traffic {
             }
         }
         self.see_stations(ground);
+        self.find_shut_lanes();
         self.since_filled = FILL_EVERY_TICKS;
         self.settled = here;
         true
@@ -1865,6 +1884,7 @@ impl Traffic {
                             away_m < room || (away_m < in_lane_m && *in_lane == (*tile, number))
                         })
                         || PlayServer::is_ceded(ceded, slot.home)
+                        || self.shut.contains(&(*tile, number))
                         || Self::is_closed(&self.closed, lane, (*tile, number), slot.along_m)
                     {
                         continue;
@@ -1928,7 +1948,20 @@ impl Traffic {
     /// one that starts near there and does not double straight back,
     /// chosen by the car's own number so that it is the same every run.
     /// At a dead end the car turns round onto the same road's other lane.
+    ///
+    /// Nobody drives into a street that is shut, unless there is no other way at all.
     fn next_lane(&self, car: &TrafficCar) -> Option<(TileId, usize)> {
+        self.next_lane_but(car, &self.shut).or_else(|| {
+            (!self.shut.is_empty()).then(|| self.next_lane_but(car, &BTreeSet::new()))?
+        })
+    }
+
+    /// The same, where nobody drives into some lanes.
+    fn next_lane_but(
+        &self,
+        car: &TrafficCar,
+        shut: &BTreeSet<(TileId, usize)>,
+    ) -> Option<(TileId, usize)> {
         let lane = self.lanes.get(&car.tile)?.get(car.lane)?;
         let facing = {
             let frame = LocalFrame::at(car.place);
@@ -1950,6 +1983,7 @@ impl Traffic {
         for (tile, list) in &self.lanes {
             for (number, other) in list.iter().enumerate() {
                 if (*tile, number) == (car.tile, car.lane)
+                    || shut.contains(&(*tile, number))
                     || !lane.leads_to(other)
                     || (other.entry_height_m() - lane.exit_height_m()).abs() > LEVELS_APART_M
                     || (car.ride == Ride::Bicycle && other.class == RoadClass::Motorway)
@@ -2432,6 +2466,7 @@ impl Traffic {
                     slow = Some(found);
                 }
             };
+            let works_out = turn.is_some() && car.stuck_s >= WORKS_OUT_FROM_S;
             let mut others_seen: Vec<Seen> = Vec::new();
             let half_m = car.half_m;
             let mut beside_it = Beside::default();
@@ -2519,7 +2554,10 @@ impl Traffic {
                         }
                     }
                 }
-                let found = if standing {
+                let is_across = along < SAME_WAY && placed.speed_m_s < STANDING_M_S;
+                let found = if works_out && is_across && !placed.stays {
+                    None
+                } else if standing {
                     seen_standing(placed.at, reach(Some(placed.heading_rad), placed.half_m))
                 } else {
                     seen(placed.at, placed.half_m.0)
@@ -3063,6 +3101,12 @@ impl Traffic {
                 };
                 let step = driver.step(dt, &self.rules, usual, ahead, turn.length_m());
                 car.driver.speed_m_s = driver.speed_m_s;
+                // Whoever works their way out does so until they are across.
+                car.stuck_s = if driver.speed_m_s < STANDING_M_S || works_out {
+                    car.stuck_s + dt
+                } else {
+                    0.0
+                };
                 turn.at_m = driver.along_m;
                 car.turn = (!step.at_end).then_some(turn);
                 car.lie_on(lane, dt, potholes);
@@ -3111,6 +3155,11 @@ impl Traffic {
                 car.move_across(aside_m, beside_it, dt);
             }
             let step = car.driver.step(dt, &self.rules, usual, ahead, lane_length);
+            car.stuck_s = if car.let_go && car.driver.speed_m_s < STANDING_M_S {
+                car.stuck_s + dt
+            } else {
+                0.0
+            };
             if step.at_end || lane.left_m(car.driver.along_m) <= early_m {
                 finished.push(index);
                 continue;
@@ -3204,6 +3253,7 @@ impl Traffic {
             (car.aside_m, car.lean_rad, car.rounding) = (aside_m, 0.0, stays_out_m.is_some());
             car.passing = None;
             car.came_by = came_by;
+            car.stuck_s = 0.0;
             car.next = None;
             car.from = Some((car.tile, car.lane));
             car.slowed_s = 0.0;
