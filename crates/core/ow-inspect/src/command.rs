@@ -55,7 +55,7 @@ const fn it(
 }
 
 /// Every command there is.
-pub const COMMANDS: [CommandHelp; 52] = [
+pub const COMMANDS: [CommandHelp; 54] = [
     it(
         "help",
         "[command]",
@@ -177,6 +177,13 @@ pub const COMMANDS: [CommandHelp; 52] = [
     it("tsunami", "metres", "has a tsunami come", Needs::Change),
     it("blackout", "seconds", "cuts the power", Needs::Change),
     it("landslide", "", "brings a steep bank down", Needs::Change),
+    it(
+        "bridge",
+        "",
+        "brings a part of a bridge down",
+        Needs::Change,
+    ),
+    it("sewer", "", "has a sewer blocked", Needs::Change),
     it("main", "", "bursts a water main near by", Needs::Change),
     it("gas", "", "has a gas main leak near by", Needs::Change),
     it(
@@ -369,6 +376,10 @@ pub enum Happening {
     Blackout(f64),
     /// A bank that comes down.
     Landslide,
+    /// The nearest part of a bridge that gives way.
+    Bridge,
+    /// A sewer that is blocked and runs over.
+    Sewer,
     /// A water main that bursts.
     Main,
     /// A gas main that leaks.
@@ -687,6 +698,8 @@ impl Command {
             "tsunami" => Self::Happen(Happening::Tsunami(rest.number((0.1, 30.0))?)),
             "blackout" => Self::Happen(Happening::Blackout(rest.number((1.0, 86_400.0))?)),
             "landslide" => Self::Happen(Happening::Landslide),
+            "bridge" => Self::Happen(Happening::Bridge),
+            "sewer" => Self::Happen(Happening::Sewer),
             "main" => Self::Happen(Happening::Main),
             "gas" => Self::Happen(Happening::Gas),
             "fire" => Self::Happen(Happening::Fire(rest.number_or(50.0, (1.0, 200.0))?)),

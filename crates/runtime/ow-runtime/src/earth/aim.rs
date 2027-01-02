@@ -152,6 +152,7 @@ fn kind_of(kind: StandIn) -> Option<bool> {
         | StandIn::MountainLion
         | StandIn::Skunk
         | StandIn::Opossum
+        | StandIn::Rat
         | StandIn::SeaLion
         | StandIn::HarbourSeal
         | StandIn::Horse => Some(true),

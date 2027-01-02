@@ -453,6 +453,12 @@ pub enum StandIn {
     /// A hole where a road has fallen in, measured in the same way. The client opens the road
     /// over it.
     Sinkhole,
+    /// A piece of the deck of a bridge that has come down, with the road on it and a low wall
+    /// along each side. The size is how wide, how thick and how long it is; the origin is on
+    /// the road in the middle, and the road runs along Z.
+    BridgePiece,
+    /// The same of a bridge for people on foot.
+    FootbridgePiece,
     /// A person on the seat of a swing with their legs out ahead of them and their hands on its
     /// chains, measured as they are standing.
     SwingingOut,
@@ -519,11 +525,37 @@ pub enum StandIn {
     LowerSoil,
     /// Rock that shows at the bottom of such a hole, given in the same way.
     RockFloor,
+    /// A sewer main, seen from within: laid and sized as a [`StandIn::Drain`] is.
+    Sewer,
+    /// The chamber under a cover that sewers go off from, as a [`StandIn::DrainChamber`] is.
+    SewerChamber,
+    /// A rat.
+    Rat,
+    /// What has set hard in a sewer and blocks it: fat and rags, as wide and high as it.
+    Blockage,
+    /// Somebody on a mat with both arms up, as in yoga.
+    YogaReaching,
+    /// Somebody on one leg with the other foot against it and the arms up.
+    YogaTree,
+    /// Somebody in a long step with the arms out.
+    YogaWarrior,
+    /// Somebody on hands and feet with the hips up.
+    YogaDownDog,
+    /// Somebody seated on a mat with the legs crossed.
+    YogaSeated,
+    /// Somebody who jumps with arms and legs out and in.
+    StarJumping,
+    /// Somebody who goes down with bent knees and up again.
+    Squatting,
+    /// Somebody who lets themselves down on their hands and pushes up again.
+    PushingUp,
+    /// Somebody who bends to one side and to the other.
+    SideBending,
 }
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 176] = [
+    pub const ALL: [Self; 191] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -677,6 +709,8 @@ impl StandIn {
         Self::TroubledPlane,
         Self::Sagging,
         Self::Sinkhole,
+        Self::BridgePiece,
+        Self::FootbridgePiece,
         Self::SwingingOut,
         Self::SwingingBack,
         Self::GoingDown,
@@ -700,6 +734,19 @@ impl StandIn {
         Self::GasPlume,
         Self::LowerSoil,
         Self::RockFloor,
+        Self::Sewer,
+        Self::SewerChamber,
+        Self::Rat,
+        Self::Blockage,
+        Self::YogaReaching,
+        Self::YogaTree,
+        Self::YogaWarrior,
+        Self::YogaDownDog,
+        Self::YogaSeated,
+        Self::StarJumping,
+        Self::Squatting,
+        Self::PushingUp,
+        Self::SideBending,
     ];
 
     /// Whether it is a locomotive or a car of a train on a main line.

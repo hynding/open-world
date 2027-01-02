@@ -233,6 +233,10 @@ pub struct Road {
     /// The roundabout it is part of, if it is. Its cars go round the middle against the clock,
     /// so that it is on their left, and the centre line runs as they do.
     pub round: Option<Round>,
+    /// How far along it the columns of its bridges are, in metres, once a part of one has come
+    /// down ([`BridgePart`](crate::BridgePart)): they stay where they were. It is never in a
+    /// file.
+    pub columns: Option<Vec<f32>>,
 }
 
 /// A roundabout: the ring that cars go round on.

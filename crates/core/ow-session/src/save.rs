@@ -1,5 +1,6 @@
 //! A saved game: what must be kept to carry on a session another day.
 
+use crate::bridges::{read_spans, write_spans};
 use crate::company::{KeptCompanion, read_company, write_company};
 use crate::craft::{KeptCraft, MAX_KEPT_CRAFTS, read_crafts, write_crafts};
 use crate::errand::{KeptErrand, read_errand, write_errand};
@@ -23,7 +24,9 @@ use ow_wire::{ByteReader, ByteWriter, WireError};
 
 const SAVE_MAGIC: [u8; 4] = *b"OWSV";
 /// The version written after the magic of a save.
-pub const SAVE_FORMAT_VERSION: u32 = 23;
+pub const SAVE_FORMAT_VERSION: u32 = 24;
+/// The first version that says which bridges are down.
+const BRIDGES_SINCE: u32 = 24;
 /// The oldest version of a save that is still read.
 const OLDEST_SAVE_VERSION: u32 = 1;
 /// The most kinds of thing a save's belongings may list.
@@ -164,6 +167,8 @@ pub struct SaveGame {
     /// What grows that the map does not have, and the gardens of players. Nothing in a save
     /// from before those were kept.
     pub garden: crate::KeptGarden,
+    /// The parts of bridges that are down. None in a save from before they could fall.
+    pub bridges: Vec<crate::KeptPart>,
 }
 
 /// Why a save could not be read.
@@ -292,6 +297,7 @@ impl SaveGame {
         for car in self.car.iter().chain(kept_cars(&self.other_cars)) {
             write_dirt(&mut to, car.fit.dirt);
         }
+        write_spans(&mut to, &self.bridges);
         to.into_bytes()
     }
 
@@ -507,6 +513,12 @@ impl SaveGame {
                 car.fit.dirt = read_dirt(&mut from)?.ok_or(CANNOT_BE)?;
             }
         }
+        let bridges = if version >= BRIDGES_SINCE {
+            const CANNOT_BE: SaveError = SaveError::BadValue("a bridge that cannot be");
+            read_spans(&mut from)?.ok_or(CANNOT_BE)?
+        } else {
+            Vec::new()
+        };
         if !from.is_finished() {
             return Err(SaveError::BadValue("bytes after its end"));
         }
@@ -550,6 +562,7 @@ impl SaveGame {
             ended_lives,
             faults,
             garden,
+            bridges,
             stunts,
             taken,
         })
@@ -731,6 +744,7 @@ mod tests {
             life: 0,
             ended_lives: Vec::new(),
             garden: crate::KeptGarden::default(),
+            bridges: Vec::new(),
             players: Vec::new(),
             pets: Vec::new(),
             marks: Vec::new(),
@@ -781,11 +795,13 @@ mod tests {
         assert_eq!(SaveGame::decode(&save.encode()), Ok(save));
     }
 
-    /// A save without the dirt of its cars at its end, which came with version 23.
+    /// A save without the dirt of its cars, which came with version 23, and the bridges after it.
     fn without_dirt(save: &SaveGame) -> Vec<u8> {
         let mut bytes = save.encode();
         let cars = usize::from(save.car.is_some()) + save.other_cars.len();
-        bytes.truncate(bytes.len() - cars * 4);
+        let mut spans = ByteWriter::new();
+        write_spans(&mut spans, &save.bridges);
+        bytes.truncate(bytes.len() - cars * 4 - spans.into_bytes().len());
         bytes
     }
 
@@ -908,6 +924,7 @@ mod tests {
         }];
         (save.life, save.ended_lives) = (3, vec![1, 2]);
         save.faults = crate::supply::example();
+        save.bridges = crate::bridges::example();
         save
     }
 
@@ -941,6 +958,7 @@ mod tests {
         // One of version 19 knows of nothing that had failed, nor of what grows.
         let mut before = save.clone();
         before.faults.clear();
+        before.bridges.clear();
         let mut bytes = without_dirt(&before);
         bytes.truncate(bytes.len() - FAULTS_BYTES - GARDEN_BYTES);
         bytes[4..8].copy_from_slice(&19_u32.to_le_bytes());
@@ -1030,6 +1048,22 @@ mod tests {
     const FAULTS_BYTES: usize = 1;
     /// What nothing that grows takes, which came with version 21.
     const GARDEN_BYTES: usize = 12;
+    /// The byte no bridges that are down take.
+    const BRIDGES_BYTES: usize = 1;
+
+    #[test]
+    fn a_save_from_before_bridges_fell_still_reads() {
+        let mut save = sample();
+        save.garden = crate::growing::tests::sample();
+        let mut bytes = save.encode();
+        bytes.truncate(bytes.len() - BRIDGES_BYTES);
+        bytes[4..8].copy_from_slice(&(BRIDGES_SINCE - 1).to_le_bytes());
+        assert_eq!(SaveGame::decode(&bytes), Ok(save.clone()));
+        save.bridges = crate::bridges::example();
+        assert_eq!(SaveGame::decode(&save.encode()), Ok(save.clone()));
+        save.bridges[0].since_s = f64::NAN;
+        assert!(SaveGame::decode(&save.encode()).is_err());
+    }
 
     #[test]
     fn a_save_from_before_gardens_were_kept_still_reads() {

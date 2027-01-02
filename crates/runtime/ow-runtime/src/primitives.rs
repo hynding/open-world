@@ -1255,6 +1255,15 @@ pub(crate) fn figure_mesh_of(
         | StandIn::SwingingOut
         | StandIn::SwingingBack
         | StandIn::GoingDown
+        | StandIn::YogaReaching
+        | StandIn::YogaTree
+        | StandIn::YogaWarrior
+        | StandIn::YogaDownDog
+        | StandIn::YogaSeated
+        | StandIn::StarJumping
+        | StandIn::Squatting
+        | StandIn::PushingUp
+        | StandIn::SideBending
         | StandIn::Struggling
         | StandIn::Floating
         | StandIn::Kneeling
@@ -1405,6 +1414,9 @@ pub(crate) fn figure_mesh_of(
         }
         StandIn::Drain => crate::drain_mesh::push_drain(&mut mesh, size, ground_drop),
         StandIn::DrainChamber => crate::drain_mesh::push_drain_chamber(&mut mesh, size, color),
+        StandIn::Sewer => crate::sewer_mesh::push_sewer(&mut mesh, size, ground_drop),
+        StandIn::SewerChamber => crate::sewer_mesh::push_sewer_chamber(&mut mesh, size, color),
+        StandIn::Blockage => crate::sewer_mesh::push_blockage(&mut mesh, size, color),
         StandIn::OpenManhole => {
             crate::drain_mesh::push_open_manhole(&mut mesh, size, floor, color);
         }
@@ -1412,6 +1424,10 @@ pub(crate) fn figure_mesh_of(
         StandIn::LiftBalloon => crate::lifter_mesh::push_balloon(&mut mesh, size, color),
         StandIn::GasThruster => crate::lifter_mesh::push_thruster(&mut mesh, size, color),
         StandIn::GasPlume => crate::lifter_mesh::push_plume(&mut mesh, size, color),
+        StandIn::BridgePiece | StandIn::FootbridgePiece => {
+            let is_path = kind == StandIn::FootbridgePiece;
+            crate::bridge_piece_mesh::push_bridge_piece(&mut mesh, size, is_path);
+        }
         StandIn::Sagging => push_sagging(&mut mesh, size, floor),
         StandIn::Sinkhole => push_sinkhole(&mut mesh, size, floor),
         StandIn::Flier | StandIn::Wingsuit => {
@@ -1528,7 +1544,8 @@ pub(crate) fn figure_mesh_of(
         | StandIn::Bobcat
         | StandIn::MountainLion
         | StandIn::Skunk
-        | StandIn::Opossum => {
+        | StandIn::Opossum
+        | StandIn::Rat => {
             push_beast(&mut mesh, kind, size, floor, color);
         }
         StandIn::Horse => push_horse(&mut mesh, size, floor, color),

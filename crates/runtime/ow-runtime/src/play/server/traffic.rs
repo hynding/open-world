@@ -21,6 +21,7 @@ mod cordoned;
 mod director;
 mod emergency;
 mod galas;
+mod gaps;
 mod ice_cream;
 mod inspected;
 mod journeys;
@@ -934,6 +935,9 @@ pub(super) struct Traffic {
     shut_by: Vec<(DVec3, f64)>,
     /// What crews have closed off, each under its number.
     cordons: BTreeMap<u64, cordoned::Cordoned>,
+    /// The places where a road is gone, or something large lies on it: each in Earth-centred
+    /// metres at sea level, how high it is and how far from it, in metres.
+    gaps: Vec<(DVec3, f64, f64)>,
     /// What the seeds of a tile are mixed with, for who drives there.
     salt: u64,
     /// How fast everybody goes for the grip there is in this world, as a share of usual.
@@ -1510,6 +1514,7 @@ impl Traffic {
             shut: BTreeSet::new(),
             shut_by: Vec::new(),
             cordons: BTreeMap::new(),
+            gaps: Vec::new(),
             salt: 0,
             since_filled: FILL_EVERY_TICKS,
             since_parked: 0,
@@ -1819,7 +1824,8 @@ impl Traffic {
         self.forget_bays_without_roads(world, physics);
         for (tile, worked) in ground.built_worked() {
             if !self.settled.contains(&tile.id) {
-                self.roads_arrive(tile, worked);
+                // Lanes go on over what is down: nobody is let onto them.
+                self.roads_arrive(&tile.with_bridges_whole(), worked);
                 self.fills_since_roads = 0;
             }
         }
@@ -3772,6 +3778,17 @@ impl PlayServer {
             parked: true,
             driven: false,
             moving: false,
+            speed_m_s: 0.0,
+            heading_rad: None,
+        }));
+        // Nor does anybody go round a gap in the road.
+        in_the_way.extend(self.bridges.kept_off().map(|place| InTheWay {
+            half_m: None,
+            place,
+            track: Track::None,
+            parked: false,
+            driven: false,
+            moving: true,
             speed_m_s: 0.0,
             heading_rad: None,
         }));

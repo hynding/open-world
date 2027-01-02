@@ -511,6 +511,9 @@ impl Pose {
     /// How a figure of a kind holds itself while it goes nowhere.
     pub(crate) fn of(kind: StandIn) -> Self {
         let stands = Self::standing();
+        if let Some(pose) = Self::exercising(kind, 0.0) {
+            return pose;
+        }
         match kind {
             StandIn::Sitting | StandIn::Riding => {
                 let rides = kind == StandIn::Riding;

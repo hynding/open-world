@@ -50,6 +50,7 @@ impl Traffic {
     pub(super) fn find_shut_lanes(&mut self) {
         self.ways_changed();
         self.shut.clear();
+        self.find_gaps();
         let shut_by: Vec<(DVec3, f64)> =
             (self.shut_by.iter().copied().chain(self.cordoned_places())).collect();
         if shut_by.is_empty() {

@@ -306,6 +306,7 @@ impl PlayServer {
             pets: self.kept_pets(),
             marks: self.mending.marks(),
             garden: self.garden_as_kept(),
+            bridges: self.bridges.kept(),
             life: self.life_number,
             ended_lives: Vec::new(),
             taken: self.takings.kept(self.days(seconds).floor() as i64),

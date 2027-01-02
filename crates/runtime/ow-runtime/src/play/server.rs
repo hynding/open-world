@@ -37,6 +37,7 @@ mod bench;
 mod berths;
 mod blast;
 mod breach;
+mod bridges;
 mod brigade;
 mod bucket;
 mod cabs;
@@ -55,6 +56,7 @@ mod drains;
 mod eclipses;
 mod equipment;
 mod escalators;
+mod exercise;
 mod far_rescue;
 mod fetch;
 mod fire;
@@ -233,8 +235,10 @@ pub(crate) const UNIFORM_COLORS: [[f32; 4]; 3] = [
     far_rescue::crew::WINCHMAN_COLOR,
 ];
 pub use bells::{BellKind, BellWatch};
+pub use bridges::{BreakBridge, BridgeWatch, MendBridges};
 pub use diving::DivingWatch;
-pub use drains::DrainWatch;
+pub use drains::{BlockSewer, DrainWatch};
+pub use exercise::ExerciseWatch;
 pub use far_rescue::{FarRescueWatch, GetStuck, RescueStations};
 pub use flowers::FlowerWatch;
 pub use garden::GardenWatch;
@@ -1576,6 +1580,7 @@ pub struct PlayServer {
     cordons: cordon::Cordons,
     blasts: blast::Blasts,
     collapses: collapse::Collapses,
+    bridges: bridges::Bridges,
     holes: dig::Holes,
     castles: sandcastle::Castles,
     orchard: orchard::Orchard,
@@ -1604,6 +1609,7 @@ pub struct PlayServer {
     rings: rings::Rows,
     playgrounds: playground::Playgrounds,
     diving: diving::Diving,
+    exercise: exercise::Exercise,
     stunt_counts: ow_games::StuntCounts,
     treetops: treetops::Treetops,
     underground: drains::Underground,
@@ -1846,6 +1852,11 @@ impl PlayServer {
             .load
             .as_ref()
             .map_or_else(Default::default, |save| save.garden.clone());
+        let kept_bridges = config
+            .load
+            .as_mut()
+            .map(|save| std::mem::take(&mut save.bridges))
+            .unwrap_or_default();
         let kept_marks = config
             .load
             .as_mut()
@@ -1941,6 +1952,7 @@ impl PlayServer {
         let mut gas_rules = ow_destruction::GasRules::default();
         let mut cordon_rules = ow_destruction::CordonRules::default();
         let mut car_fire_rules = ow_destruction::CarFireRules::default();
+        let mut bridge_rules = ow_destruction::BridgeRules::default();
         let mut structure_rules = ow_destruction::StructureRules::default();
         let mut mending_rules = ow_destruction::MendingRules::default();
         let mut blast_rules = ow_destruction::BlastRules::default();
@@ -1994,9 +2006,11 @@ impl PlayServer {
         let mut volley_rules = ow_games::VolleyballRules::default();
         let mut chess_rules = ow_games::ChessRules::default();
         let mut pier_rules = ow_games::PierRules::default();
+        let mut exercise_rules = ow_games::ExerciseRules::default();
         let mut playground_rules = ow_games::PlaygroundRules::default();
         let mut diving_rules = ow_games::DivingRules::default();
         let mut drain_rules = ow_assembly::DrainRules::default();
+        let mut sewer_rules = ow_assembly::SewerRules::default();
         let mut stunt_counts = ow_games::StuntCounts::default();
         let mut rings_rules = ow_games::RingsRules::default();
         let mut tennis_rules = ow_games::TennisRules::default();
@@ -2114,6 +2128,7 @@ impl PlayServer {
             .and_then(|()| cordon_rules.apply(&rules))
             .and_then(|()| blast_rules.apply(&rules))
             .and_then(|()| structure_rules.apply(&rules))
+            .and_then(|()| bridge_rules.apply(&rules))
             .and_then(|()| mending_rules.apply(&rules))
             .and_then(|()| dig_rules.apply(&rules))
             .and_then(|()| growth_rules.apply(&rules))
@@ -2154,7 +2169,9 @@ impl PlayServer {
             .and_then(|()| rings_rules.apply(&rules))
             .and_then(|()| playground_rules.apply(&rules))
             .and_then(|()| diving_rules.apply(&rules))
+            .and_then(|()| exercise_rules.apply(&rules))
             .and_then(|()| drain_rules.apply(&rules))
+            .and_then(|()| sewer_rules.apply(&rules))
             .and_then(|()| stunt_counts.apply(&rules))
             .and_then(|()| tennis_rules.apply(&rules))
             .and_then(|()| golf_rules.apply(&rules))
@@ -2285,6 +2302,7 @@ impl PlayServer {
             cordons: cordon::Cordons::new(cordon_rules),
             blasts: blast::Blasts::new(blast_rules),
             collapses: collapse::Collapses::new(structure_rules),
+            bridges: bridges::Bridges::new(bridge_rules, kept_bridges),
             mending: mending::Mending::new(mending_rules, &book, &kept_marks),
             host: None,
             holes: dig::Holes::new(dig_rules, config_at_start.weather_seed),
@@ -2308,9 +2326,10 @@ impl PlayServer {
             rings: rings::Rows::new(rings_rules),
             playgrounds: playground::Playgrounds::new(playground_rules),
             diving: diving::Diving::new(diving_rules),
+            exercise: exercise::Exercise::new(exercise_rules),
             stunt_counts,
             treetops: treetops::Treetops::default(),
-            underground: drains::Underground::new(drain_rules),
+            underground: drains::Underground::new(drain_rules, sewer_rules),
             camp: town::Camp::default(),
             whirls: whirls::Whirls::new(whirl_rules),
             waterspouts: waterspouts::Waterspouts::new(spout_rules),
@@ -3966,9 +3985,10 @@ impl PlayServer {
             return;
         }
         if (self.players.get(&peer)).is_some_and(|player| player.at_play.is_some()) {
-            if !self.use_board(peer, context) {
-                self.use_playground(peer, context);
+            if self.use_mat(peer, context) || self.use_board(peer, context) {
+                return;
             }
+            self.use_playground(peer, context);
             return;
         }
         if self.sit_on_branch(peer, context) {
@@ -4110,6 +4130,9 @@ impl PlayServer {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_board(peer, context) {
+            return;
+        }
+        if !in_a_car && !car_in_reach && self.use_mat(peer, context) {
             return;
         }
         if !in_a_car && !car_in_reach && self.use_drain(peer, context) {
@@ -4451,8 +4474,8 @@ impl PlayServer {
             return self.drain_prompt(player).unwrap_or_default();
         }
         if player.at_play.is_some() {
-            let words = self.playground_prompt(player);
-            return words
+            return (self.exercise_prompt(player))
+                .or_else(|| self.playground_prompt(player))
                 .or_else(|| self.board_prompt(player))
                 .unwrap_or_default();
         }
@@ -4591,6 +4614,7 @@ impl PlayServer {
                 .or_else(|| self.rings_prompt(player))
                 .or_else(|| self.playground_prompt(player))
                 .or_else(|| self.board_prompt(player))
+                .or_else(|| self.exercise_prompt(player))
                 .or_else(|| self.drain_prompt(player))
                 .or_else(|| self.tent_prompt(peer, player))
                 .or_else(|| self.detector_prompt(peer))
@@ -5680,7 +5704,9 @@ impl ServerModule for PlayServer {
             self.step_playgrounds(&inputs, dt, context);
             self.step_diving(&inputs, dt, context);
             self.step_treetops(&inputs, context);
+            self.step_exercise(&inputs, dt, context);
             self.step_drains(&inputs, dt, context);
+            self.step_sewers(dt, context);
             self.step_camp(context);
             self.step_whirls(context);
             self.step_flowers(context);
@@ -5783,6 +5809,7 @@ impl ServerModule for PlayServer {
         context.timed("play.damage", |context| {
             self.step_damage(dt, context);
             self.step_collapses(context);
+            self.step_bridges(context);
             self.step_mending(context);
         });
         self.write_down_vehicles(context);

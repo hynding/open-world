@@ -736,3 +736,6 @@ core crate, and any exception to the engineering standards.
 | [1823](1823-crews-close-a-place-off.md) | Crews close a place off with tape |
 | [1840](1840-who-crosses-a-junction-together.md) | Cars whose ways do not cross go through a junction together |
 | [1841](1841-drivers-go-somewhere.md) | Drivers go somewhere, by the way that takes the least time |
+| [1870](1870-a-part-of-a-bridge-falls-as-a-change-to-the-map.md) | A part of a bridge falls as a change to the map |
+| [1871](1871-the-larger-streets-have-sewers.md) | Under the larger streets lie sewers, and under the others storm drains |
+| [1872](1872-who-meets-on-a-lawn-is-not-of-the-crowd.md) | Who meets on a lawn is not one of the crowd |

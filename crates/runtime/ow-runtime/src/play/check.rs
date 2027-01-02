@@ -44,6 +44,7 @@ mod breach;
 mod breakdown;
 mod bridge;
 mod brigade;
+mod broken_bridge;
 mod bucket;
 mod built;
 mod bus;
@@ -85,6 +86,7 @@ mod drive_lead;
 mod drop;
 mod equipment;
 mod escalator;
+mod exercise;
 mod far_rescue;
 mod fares;
 mod fence;
@@ -284,6 +286,7 @@ pub use breach::{BreachReport, check_breach};
 pub use breakdown::{BreakdownReport, check_breakdown};
 pub use bridge::{BridgeReport, check_bridge};
 pub use brigade::{BrigadeReport, check_brigade};
+pub use broken_bridge::{BrokenBridgeReport, check_broken_bridge};
 pub use bucket::{BucketReport, check_bucket};
 pub use built::{BuiltReport, check_built, check_built_together, check_map_changed};
 pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
@@ -321,11 +324,12 @@ pub use detector::{DetectorReport, check_detector};
 pub use dig::{DigReport, check_dig};
 pub use diving::{DivingReport, check_diving};
 pub use dock::{DockReport, check_dock};
-pub use drains::{DrainReport, check_drains};
+pub use drains::{DrainReport, SewerReport, check_drains, check_sewers};
 pub use drive_lead::{DriveLeadReport, check_drive_lead};
 pub use drop::{DropReport, check_drop_tower};
 pub use equipment::{EquipmentReport, check_equipment};
 pub use escalator::{EscalatorReport, check_escalator};
+pub use exercise::{ExerciseReport, check_exercise};
 pub use far_rescue::{
     FarRescueReport, check_far_rescue, check_rescuers, check_rope_crew, check_stations,
 };
@@ -852,6 +856,8 @@ pub(super) struct Coast {
     roundabout_m: Option<f64>,
     /// Whether the street has a crown and a hole in it.
     is_rough: bool,
+    /// What kind of street it is then.
+    rough_kind: RoadKind,
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
@@ -960,6 +966,7 @@ impl Coast {
             crossroads: false,
             roundabout_m: None,
             is_rough: false,
+            rough_kind: RoadKind::Residential,
             bridge: false,
             lit_road_north_m: None,
             pole_north_m: None,
@@ -1590,7 +1597,7 @@ impl Coast {
         let mut road = self.street();
         for shift in 0..TRIES {
             let at = (f64::from(shift) * 0.25, STREET_NORTH_M);
-            road = self.street_like(at, STREET_WIDTH_M, RoadKind::Residential);
+            road = self.street_like(at, STREET_WIDTH_M, self.rough_kind);
             road.crowns = vec![0.02; road.points.len()];
             let mut tile = BuiltTile::empty(id);
             tile.roads.push(road);
@@ -2342,6 +2349,8 @@ struct Shared {
     helicopters: usize,
     /// How many balloons that lift things are drawn.
     lift_balloons: usize,
+    /// How many pieces of bridges are drawn.
+    bridge_pieces: usize,
     /// How many aeroplanes on wheels are drawn.
     planes: usize,
     /// How many people are drawn at the bars, the helm or the tiller.
@@ -2530,6 +2539,7 @@ impl ClientModule for Scripted {
         };
         shared.helicopters = drawn_as(StandIn::Helicopter);
         shared.lift_balloons = drawn_as(StandIn::LiftBalloon);
+        shared.bridge_pieces = drawn_as(StandIn::BridgePiece) + drawn_as(StandIn::FootbridgePiece);
         shared.planes = drawn_as(StandIn::Plane);
         shared.riders = drawn_as(StandIn::Riding);
         shared.animals = (drawn_as(StandIn::Bird), drawn_as(StandIn::Dolphin));
@@ -2934,7 +2944,7 @@ impl Session {
                 FEET_SLACK_M
             };
             // Whoever is in a storm drain is meant to be under the street.
-            let is_below = moment.activity == PlayerActivity::InDrain;
+            let is_below = moment.activity.is_under_street();
             if moment.clearance_m < -slack - self.dug_m && !is_below {
                 return Err(format!(
                     "fell through the ground on frame {}: {moment:?}",

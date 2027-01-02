@@ -980,7 +980,7 @@ pub(super) fn given(person: &Identity) -> &str {
 }
 
 /// How someone on the street with a number looks, at the size of most people in metres.
-fn on_the_street(id: u64, size: Vec3) -> Appearance {
+pub(super) fn on_the_street(id: u64, size: Vec3) -> Appearance {
     let guise = guises::guise_of(&identity(id));
     Appearance::Figure {
         kind: StandIn::Person,

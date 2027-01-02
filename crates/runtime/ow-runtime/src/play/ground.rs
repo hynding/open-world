@@ -2273,6 +2273,7 @@ mod tests {
                 facing_rad: 1.0,
             }],
             lets: None,
+            ..Changes::default()
         };
         ground.change(changes.clone());
         assert!(!ground.has_every_change());

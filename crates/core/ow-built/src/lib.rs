@@ -53,6 +53,7 @@ mod house_number;
 mod household;
 mod interior;
 mod ladder;
+mod lawns;
 mod leaves;
 mod lettering;
 mod letting;
@@ -84,6 +85,7 @@ mod shopfront;
 mod solar;
 mod solar_tables;
 mod solid;
+mod span;
 mod species;
 mod speed_sign;
 mod stock;
@@ -173,6 +175,7 @@ pub use home::{HomeRoom, InnerWall, home_rooms};
 pub use house_number::{MailStop, add_house_numbers, house_numbers, mail_stops, mail_stops_before};
 pub use household::{HomeInside, HomeSpot, HomeSpotKind, home_inside};
 pub use ladder::{Ladder, ladders};
+pub use lawns::{Lawn, MEETS_IN_M, lawns};
 pub use leaves::{LeafPicture, leaf_picture};
 pub use lettering::{add_shop_names, sign_letters};
 pub use letting::{Held, Lets, Letting, Stage, Terms};
@@ -181,7 +184,7 @@ pub use lights::{
     street_lights_in, street_lights_meshes,
 };
 pub use machines::{Machine, machines};
-pub use manholes::{MANHOLE_M, MOST_LINKS, Manhole, drains_between, manholes};
+pub use manholes::{MANHOLE_M, MOST_LINKS, Manhole, Pipe, drains_between, manholes};
 pub use mesh::linear as linear_color;
 pub use mesh::{
     BUILDING_PARTS, Breach, BuiltMesh, DOOR_HEIGHT_M, DOOR_STEP_M, DOOR_WIDTH_M, Door,
@@ -217,6 +220,7 @@ pub use ruin::{FALLEN, clear_of, clear_ruins, footprint_m2, is_fallen, sections_
 pub use runoff::runoff_mesh;
 pub use shop_doors::shop_door_things;
 pub use shopfront::{Awning, ShopWindow, shop_awnings, shop_windows};
+pub use span::{BridgePart, bridge_parts};
 pub use species::{Dress, Fruit, TreeSpecies};
 pub use speed_sign::{SpeedSign, add_speed_signs, speed_limit_mph, speed_signs, speed_signs_in};
 pub use stock::{Stocking, add_next_stand, add_stock};

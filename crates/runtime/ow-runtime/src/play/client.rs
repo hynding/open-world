@@ -1008,7 +1008,7 @@ impl PlayControls {
             _ if activity.airborne() => AIRBORNE_DISTANCE,
             _ => 1.0,
         };
-        if activity == PlayerActivity::InDrain && rig.kind == CameraKind::ThirdPerson {
+        if activity.is_under_street() && rig.kind == CameraKind::ThirdPerson {
             at.height_m -= DRAIN_LOWER_M;
             rig.pitch_rad = rig.pitch_rad.max(-DRAIN_STEEPEST_RAD);
         }
@@ -1116,7 +1116,7 @@ impl PlayControls {
         } else {
             CLOSE_M
         };
-        let on_foot = matches!(activity, PlayerActivity::OnFoot | PlayerActivity::InDrain);
+        let on_foot = activity == PlayerActivity::OnFoot || activity.is_under_street();
         self.is_close = !free && on_foot && near_m < limit_m;
         if !free {
             rig.distance_m *= self.drawn_out;
