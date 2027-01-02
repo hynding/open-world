@@ -46,8 +46,8 @@ pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]
 pub(crate) use hud::panel_line_middle_px;
 pub(crate) use hud::{
-    BAR_WIDE_PX, MAP_ENDS_PX, MAP_UPRIGHT_PX, TOP_LINES_PX, panel_line_at_px, prompt_lines,
-    text_width_px,
+    BAR_WIDE_PX, MAP_ENDS_PX, MAP_UPRIGHT_PX, TOP_LINES_PX, broken_to, panel_line_at_px,
+    prompt_lines, text_width_px,
 };
 pub use hud::{Hud, MapShape, MapSign, Minimap};
 pub(crate) use level::horizon;

@@ -13,11 +13,12 @@ buttons or over the edge, for each kept clear of some of the others and not of a
 
 - **What is at the sides is laid first, and what is in the middle keeps clear of all of it**: the map,
   the buttons, the speed and the radio.
-- **Where words do not fit at their size they are tried smaller**, down to 0.56 of it, sentences run together,, before any
+- **Where words do not fit at their size they are tried smaller**, down to 0.56 of it and with
+  sentences run together, before any
   goes under a button.
 - **The speed goes under the small map** where the buttons reach over it.
-- **On a small phone held upright** the small map is 128 pixels wide, the credits are written
-  smaller, and the time of day goes without the weather while there is a task or a list.
+- **On a phone held upright** the credits are written smaller, a task as well, and the time of day goes
+  without the weather while there is a task or a list. On a small one the small map is 128 pixels wide.
 - **What is told beside a task goes over what is offered**, on any phone.
 - **The radio's line goes without the key for it** where there is no room, for a button has its name.
 

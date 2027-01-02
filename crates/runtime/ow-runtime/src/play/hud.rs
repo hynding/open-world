@@ -2384,7 +2384,7 @@ fn words_of(line: &str) -> Vec<String> {
 
 /// A line broken between its words so that each part is at most `room_px` wide, where a word
 /// allows it.
-fn broken_to(line: &str, room_px: f32, size_px: f32) -> Vec<String> {
+pub(crate) fn broken_to(line: &str, room_px: f32, size_px: f32) -> Vec<String> {
     let mut parts: Vec<String> = Vec::new();
     for word in words_of(line) {
         match parts.last_mut() {

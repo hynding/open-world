@@ -1612,7 +1612,7 @@ impl EarthViewer {
     /// About how far up a window the credits reach now, in logical pixels.
     fn credits_px(&self, viewport: ow_port_platform::Viewport) -> f32 {
         let credits = self.credits(viewport);
-        credits.map_or(0.0, |credits| credits_high_px(&credits, viewport))
+        credits.map_or(0.0, |credits| credits_high_px(&credits))
     }
 
     /// Whom the map is owed to, which every picture of it shows.
@@ -1624,12 +1624,17 @@ impl EarthViewer {
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
             self.built.as_ref().and_then(BuiltLayer::attribution),
         ]);
+        // Broken here, as what draws the words knows only how wide the window is.
+        let size_px = credit_text_px(viewport);
+        let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
+        let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
+        let lines = crate::play::broken_to(&credits.join(" | "), room_px, size_px);
         (!credits.is_empty()).then(|| PlacedWidget {
             anchor: Anchor::BottomLeft,
             offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
             widget: Widget::Text {
-                text: credits.join(" | "),
-                size_px: credit_text_px(viewport),
+                text: lines.join("\n"),
+                size_px,
                 color: [1.0, 1.0, 1.0, 0.85],
             },
         })
@@ -5644,8 +5649,9 @@ fn is_small_upright(viewport: ow_port_platform::Viewport) -> bool {
 
 /// How high the letters of the credits are in a window, in logical pixels.
 fn credit_text_px(viewport: ow_port_platform::Viewport) -> f32 {
-    let high_px = viewport.height_px as f32 / viewport.scale_factor.max(0.1);
-    if high_px < CREDIT_SMALL_BELOW_PX || is_small_upright(viewport) {
+    let [wide_px, high_px] = [viewport.width_px, viewport.height_px]
+        .map(|side| side as f32 / viewport.scale_factor.max(0.1));
+    if high_px < CREDIT_SMALL_BELOW_PX || wide_px < SMALL_UPRIGHT_PX[0] {
         CREDIT_SMALL_TEXT_PX
     } else {
         CREDIT_TEXT_PX
@@ -5653,14 +5659,11 @@ fn credit_text_px(viewport: ow_port_platform::Viewport) -> f32 {
 }
 
 /// About how far up a window the credits reach, in logical pixels.
-fn credits_high_px(credits: &PlacedWidget, viewport: ow_port_platform::Viewport) -> f32 {
+fn credits_high_px(credits: &PlacedWidget) -> f32 {
     let Widget::Text { text, size_px, .. } = &credits.widget else {
         return 0.0;
     };
-    let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
-    let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
-    let lines = (crate::play::text_width_px(text, *size_px) / room_px).ceil();
-    CREDIT_MARGIN_PX + lines * size_px * CREDIT_LINE_SHARE
+    CREDIT_MARGIN_PX + text.lines().count() as f32 * size_px * CREDIT_LINE_SHARE
 }
 
 /// The credits that are not empty, without one that an earlier one already holds: the ground
