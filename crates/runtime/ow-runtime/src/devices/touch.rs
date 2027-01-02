@@ -397,6 +397,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         {
             place(thumb.len(), letter, key);
         }
+    } else if moment.fights {
+        place(OFFERED, "Guard", Key::X);
     }
     buttons
 }

@@ -756,5 +756,8 @@ core crate, and any exception to the engineering standards.
 | [1893](1893-detail-is-tried-again-on-a-steady-screen.md) | Detail is tried again on a screen that waits for its next picture |
 | [1894](1894-what-was-sent-is-gone-through-once.md) | What a client was sent is gone through once |
 | [1895](1895-what-is-on-walls-is-made-in-three-steps.md) | What is on a tile's walls is made in three steps |
+| [1900](1900-letters-of-another-script-have-a-key.md) | Letters of another script have a key on the board |
+| [1901](1901-a-fight-brings-up-the-button-to-guard.md) | A fight brings up the button to guard |
+| [1902](1902-a-phone-held-upright-has-room-for-its-words.md) | A phone held upright has room for its words |
 | [1910](1910-who-sits-beside-fares-like-who-drives.md) | Who sits beside fares like who drives |
 | [1950](1950-what-is-drawn-in-beds-is-planted-by-the-plot.md) | What is drawn in beds is planted by the plot |
