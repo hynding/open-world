@@ -509,7 +509,9 @@ impl PlayServer {
             let look = on_the_street(id, size);
             let shown = Self::person_transform(at, heading_rad);
             let (entity, _) = spawn_replicated(world, shown, look.clone());
-            guises::put_on(world, entity, guises::guise_of(&identity(id)));
+            // Nobody does star jumps with a bag on their back or in a long dress.
+            let guise = guises::guise_of(&identity(id)).for_a_run();
+            guises::put_on(world, entity, guise);
             Partaker {
                 entity,
                 look,
