@@ -76,6 +76,9 @@ const ROUNDS_FOR_S: f64 = 75.0;
 const STOPPED_BELOW_M_S: f64 = 1.5;
 const TURNS_OFF_RAD_S: f64 = 2.5;
 const TURNS_BACK_RAD_S: f64 = 0.8;
+/// Over how long it judges how fast it gets on, in seconds. It goes by the places it was at: who
+/// runs in the corner of a doorway has a speed and stays where they are.
+const GETS_ON_OVER_S: f64 = 0.25;
 
 /// How an attempt at an ending of a mission went.
 #[derive(Debug, Clone, PartialEq)]
@@ -161,6 +164,9 @@ pub(super) struct MissionPilot {
     at: usize,
     walker: Autopilot,
     round: WayRound,
+    /// Where it was in the frame before, and how fast it gets on, in metres per second.
+    was_at: Option<Geodetic>,
+    gets_on_m_s: f64,
     /// How long the open talk has been listened to, in frames.
     heard: u32,
     /// How long it has stood at what it is to take a picture of, or in the middle of a
@@ -198,6 +204,8 @@ impl MissionPilot {
             route,
             at: 0,
             round: WayRound::default(),
+            was_at: None,
+            gets_on_m_s: 0.0,
             heard: 0,
             stood: 0,
         }
@@ -314,6 +322,12 @@ impl MissionPilot {
         others: (&[Geodetic], &[Geodetic]),
         input: &mut PlayerInput,
     ) {
+        let went_m = self.was_at.replace(at).map_or(0.0, |was| {
+            let (east, north) = towards(was, (at.latitude_deg(), at.longitude_deg()));
+            east.hypot(north)
+        });
+        let share = 1.0 / RATE_HZ / GETS_ON_OVER_S;
+        self.gets_on_m_s += (went_m * RATE_HZ - self.gets_on_m_s) * share;
         if let Some(step) = state.step {
             self.follow(step);
         }
@@ -550,8 +564,7 @@ impl MissionPilot {
         self.walker.decide(&told, (at, facing_rad), others, input);
         let walks = !stands && matches!(status.activity, PlayerActivity::OnFoot);
         if let Some(away_m) = away.filter(|_| walks) {
-            let speed_m_s = f64::from(status.speed_m_s);
-            let aside = self.round.aside(goal, away_m, speed_m_s, 1.0 / RATE_HZ);
+            let aside = (self.round).aside(goal, away_m, self.gets_on_m_s, 1.0 / RATE_HZ);
             if let Some(aside_rad) = aside {
                 input.heading_rad = wrap_angle(f64::from(input.heading_rad) + aside_rad) as f32;
                 (input.forward, input.right) = (1.0, 0.0);
