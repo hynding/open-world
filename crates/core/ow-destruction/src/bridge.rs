@@ -21,7 +21,7 @@ rule_struct! {
         /// 1 lets parts of bridges fall; 0 has them stand whatever happens.
         enabled: 1.0,
         /// The ground speed at which half the parts fall in an earthquake, in metres per second.
-        quake_half_m_s: 4.2,
+        quake_half_m_s: 3.0,
         /// The pressure of a blast that brings a part down, in kilopascals.
         blast_kpa: 250.0,
         /// A part lower than this over what is under it holds, in metres.
