@@ -1924,6 +1924,8 @@ impl PlayServer {
             unit.mending = false;
             let from = from.get(index).copied().unwrap_or(Vec3::ZERO);
             struck(&mut unit.blows, from, share);
+            let which = super::car_fires::Which::Ours(index, unit.net_id);
+            self.car_fires.struck(which, from, share, unit.health);
             let parts = unit.fixings.struck(from, share, &self.gear.parts);
             if !parts.is_empty()
                 && let Ok(state) = context.ports.physics.body_state(unit.body)

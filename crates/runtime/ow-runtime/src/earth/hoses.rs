@@ -22,6 +22,11 @@ const DROPS: usize = 260;
 const LASTS_S: f64 = 1.0;
 /// How fast the water comes out, forward and up, in metres per second.
 const LEAVES_M_S: (f32, f32) = (9.4, 8.6);
+/// The same for a hose held at a burning car, how long a drop is in the air then, in
+/// seconds, and how near that car is at most, in metres.
+const AT_A_CAR_M_S: (f32, f32) = (11.5, 2.9);
+const AT_A_CAR_LASTS_S: f64 = 0.66;
+const CAR_WITHIN_M: f64 = 11.0;
 /// How fast it falls, in metres per second squared.
 const GRAVITY_M_S2: f32 = 9.81;
 /// How much of its speed goes astray, and how large a drop is when it leaves and at
@@ -96,13 +101,13 @@ struct Jet {
 
 impl Jet {
     /// Out of a hose held at `hand`, in metres from the feet of whoever holds it, who
-    /// faces -Z.
-    fn of_hose(hand: Vec3) -> Self {
+    /// faces -Z: up into a tree, or at a car if what burns is low.
+    fn of_hose(hand: Vec3, is_low: bool) -> Self {
         Self {
             from: hand + Vec3::new(0.0, 0.0, -NOZZLE_M),
-            leaves_m_s: LEAVES_M_S,
+            leaves_m_s: if is_low { AT_A_CAR_M_S } else { LEAVES_M_S },
             strays: STRAYS,
-            lasts_s: LASTS_S,
+            lasts_s: if is_low { AT_A_CAR_LASTS_S } else { LASTS_S },
             drops: DROPS,
             drop_m: DROP_M,
             is_turning: false,
@@ -210,6 +215,20 @@ impl Jet {
     }
 }
 
+/// Whether a car burns beside a place in Earth-centred metres.
+fn burns_low(snapshot: &Snapshot, at: DVec3) -> bool {
+    snapshot.entities.iter().any(|entity| {
+        let is_car = matches!(
+            entity.appearance,
+            Appearance::Figure {
+                kind: StandIn::CarFire,
+                ..
+            }
+        );
+        is_car && entity.transform.translation.distance(at) < CAR_WITHIN_M
+    })
+}
+
 impl HoseLayer {
     fn material(&mut self, render: &mut dyn RenderPort) -> Option<MaterialHandle> {
         once(
@@ -247,7 +266,10 @@ impl HoseLayer {
                     kind: StandIn::Hosing,
                     size,
                     ..
-                } => Jet::of_hose(hand_of(StandIn::Hosing, size.y)),
+                } => {
+                    let is_low = burns_low(snapshot, entity.transform.translation);
+                    Jet::of_hose(hand_of(StandIn::Hosing, size.y), is_low)
+                }
                 Appearance::Figure {
                     kind: StandIn::BrokenHydrant,
                     size,
@@ -303,8 +325,11 @@ mod tests {
 
     #[test]
     fn water_goes_up_and_comes_down_well_ahead() {
-        let mesh =
-            Jet::of_hose(Vec3::new(0.2, 1.0, -0.4)).mesh(Vec3::new(20.0, 2.0, 5.0), 3.7, 1.0);
+        let mesh = Jet::of_hose(Vec3::new(0.2, 1.0, -0.4), false).mesh(
+            Vec3::new(20.0, 2.0, 5.0),
+            3.7,
+            1.0,
+        );
         let far = mesh.positions.iter().map(|at| -at[2]).fold(0.0, f32::max);
         let high = mesh.positions.iter().map(|at| at[1]).fold(0.0, f32::max);
         assert!((8.0..13.0).contains(&far), "{far} m far");

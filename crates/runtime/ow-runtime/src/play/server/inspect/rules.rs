@@ -130,6 +130,8 @@ impl PlayServer {
             slings.rules,
             water_mains.rules,
             gas.rules,
+            car_fires.rules,
+            cordons.rules,
             holes.rules,
             castles.rules,
             detectors.rules,

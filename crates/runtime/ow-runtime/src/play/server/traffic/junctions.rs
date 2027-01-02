@@ -83,6 +83,8 @@ const UP_IS_OUT_BY: f64 = 0.004;
 const SWING_M: f64 = 7.0;
 /// A change of direction greater than this is a corner, in radians.
 const CORNER_FROM_RAD: f64 = 0.5;
+/// One greater than this leads back.
+const LEADS_BACK_RAD: f64 = 2.6;
 /// A way from one lane to the next goes straight on if neither its line nor
 /// either lane is off the others by more than this, in radians.
 pub(super) const GOES_ON_RAD: f64 = 0.35;
@@ -618,6 +620,11 @@ impl Turn {
     /// Whether the car is so far along it that nobody who crosses it has to wait any more.
     fn is_past_the_middle(&self) -> bool {
         self.at_m > self.length_m * OUT_OF_THE_WAY_SHARE
+    }
+
+    /// Whether it leads back the way the car came.
+    pub(super) fn leads_back(&self) -> bool {
+        self.turned_rad > LEADS_BACK_RAD
     }
 
     pub(super) fn is_corner(&self) -> bool {

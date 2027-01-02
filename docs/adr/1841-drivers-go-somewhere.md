@@ -17,7 +17,8 @@ main roads carried no more than side streets, and when a street was shut nobody 
   time. They do not keep a route, so nothing has to be planned again when something changes.
 - One place is worked out in a tick at the most, and all of them again every 20 s. Standing cars
   count as time, so a jam is gone round by those who have another way.
-- A street that is shut (`Traffic::is_shut`) is no way at all. Whoever stands in one turns round
+- A street that is shut (`Traffic::is_shut`), as by the tape of a crew, is no way at all. Whoever
+  stands in one turns round
   after 6 to 16 s, where there is a lane back and nobody comes along it.
 - Every driver guesses the time a little wrongly (`journeys.guesses_within_s`), or all would take
   the same street.

@@ -9,6 +9,7 @@
 //! vanish out of the players' way, so the same streets are busy wherever
 //! the players go without the whole city being driven.
 
+mod alight;
 mod astray;
 mod bays;
 mod block;
@@ -16,6 +17,7 @@ mod breakdowns;
 mod buses;
 mod cabs;
 mod collection;
+mod cordoned;
 mod director;
 mod emergency;
 mod galas;
@@ -902,6 +904,8 @@ pub(super) struct Traffic {
     /// metres at sea level, and how far from it, in metres.
     shut: BTreeSet<(TileId, usize)>,
     shut_by: Vec<(DVec3, f64)>,
+    /// What crews have closed off, each under its number.
+    cordons: BTreeMap<u64, cordoned::Cordoned>,
     /// What the seeds of a tile are mixed with, for who drives there.
     salt: u64,
     /// How fast everybody goes for the grip there is in this world, as a share of usual.
@@ -1465,6 +1469,7 @@ impl Traffic {
             closed: Vec::new(),
             shut: BTreeSet::new(),
             shut_by: Vec::new(),
+            cordons: BTreeMap::new(),
             salt: 0,
             since_filled: FILL_EVERY_TICKS,
             since_parked: 0,
@@ -1991,8 +1996,12 @@ impl Traffic {
     /// chosen by the car's own number so that it is the same every run.
     /// At a dead end the car turns round onto the same road's other lane.
     ///
-    /// Nobody drives into a street that is shut, unless there is no other way at all.
+    /// Nobody but a crew drives into a street that is shut, unless there is no other way at
+    /// all.
     fn next_lane(&self, car: &TrafficCar) -> Option<(TileId, usize)> {
+        if car.errand.is_some() {
+            return self.next_lane_but(car, &BTreeSet::new());
+        }
         self.next_lane_but(car, &self.shut).or_else(|| {
             (!self.shut.is_empty()).then(|| self.next_lane_but(car, &BTreeSet::new()))?
         })
@@ -2768,6 +2777,16 @@ impl Traffic {
                     let reach = heading.map_or(reach, |_| kept_clear_of_m(reach, car.half_m.0));
                     to_round(*at, reach, its_size_m.1);
                 }
+            }
+            // Tape that a crew has put up, which everybody waits before.
+            if let Some(stops_m) = self.tape_ahead_m(car) {
+                nearer(
+                    Ahead {
+                        gap_m: stops_m - half_length,
+                        speed_m_s: 0.0,
+                    },
+                    false,
+                );
             }
             // The junction at the end of the lane, and the corner there.
             let left_m = lane.left_m(car.driver.along_m) - early_m;
@@ -3934,6 +3953,8 @@ impl PlayServer {
                 let up = frame.up;
                 let towards = Vec3::new(-toward.dot(along.cross(up)) as f32, 0.0, ahead as f32);
                 super::damage::struck(&mut car.blows, towards, share);
+                let which = super::car_fires::Which::Traffic(car.id);
+                self.car_fires.struck(which, towards, share, car.health);
                 if car.fixings.is_none() {
                     car.fixings = fixings_of(context.world, car.entity, car.id);
                 }

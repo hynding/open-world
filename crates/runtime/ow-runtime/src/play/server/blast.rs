@@ -229,6 +229,8 @@ impl PlayServer {
             unit.health = (unit.health - share).max(0.0);
             let from = state.transform.rotation.inverse() * (middle - at).as_vec3();
             struck(&mut unit.blows, from, share);
+            let which = super::car_fires::Which::Ours(index, unit.net_id);
+            self.car_fires.struck(which, from, share, unit.health);
             let parts = unit.fixings.struck(from, share, &self.gear.parts);
             if !parts.is_empty() {
                 shed.push(Shed {

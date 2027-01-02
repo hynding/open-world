@@ -6,6 +6,7 @@
 //! on and comes down like one.
 
 use crate::car_park::{BAY_M, Bay, Laid, clear_of, dot, each_area, left_of, point_at};
+use crate::car_ramps::clear_piles;
 use crate::mesh::{BuiltMesh, Piles, Site, linear, piles_under};
 use crate::paint::Plan;
 use crate::tile::{Building, BuiltTile, GeoPoint, PavedKind, Purpose, Roof};
@@ -63,7 +64,9 @@ pub(crate) fn is_sun_roof(building: &Building) -> bool {
 pub(crate) fn piles_of(building: &Building, corners: &[Plan]) -> Option<Piles> {
     let deep_m = f64::from(building.roof_height_m);
     if !is_sun_roof(building) {
-        return piles_under(corners, deep_m);
+        let mut piles = piles_under(corners, deep_m)?;
+        clear_piles(&mut piles.at, corners);
+        return Some(piles);
     }
     let [a, b, c, d] = *corners else { return None };
     // The longer way of the two.

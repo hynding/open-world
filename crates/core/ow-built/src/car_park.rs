@@ -9,10 +9,11 @@
 use crate::approach::{PavedWay, WayKind};
 use crate::grounds::laid_on;
 use crate::lights::{Clear, within_of_stretch};
+use crate::mesh::{BuiltMesh, linear};
 use crate::paint::{Footing, PAINT_FROM_LEVEL, Plan};
 use crate::parking::ParkingPlace;
 use crate::sun_roof::piles_of;
-use crate::tile::{BuiltTile, GeoPoint, PavedArea, PavedKind, RoadKind, Roof};
+use crate::tile::{Building, BuiltTile, GeoPoint, PavedArea, PavedKind, Road, RoadKind, Roof};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::polygon::signed_area_m2;
 use ow_math::{DVec3, SeededRng, hypot, shorter_2d};
@@ -35,6 +36,8 @@ const LINE_M: f64 = 0.1;
 /// How high over the ground the paving and the paint on it lie, in metres: under any road.
 const PAVING_OVER_M: f64 = 0.025;
 const PAINT_OVER_M: f64 = 0.07;
+/// How high over the floor of a garage that is off the ground the paint on it is, in metres.
+const DECK_PAINT_OVER_M: f64 = 0.015;
 /// The most a piece of paving is long and wide, in metres.
 const PIECE_M: (f64, f64) = (24.0, 12.0);
 /// How far each goes over the next, in metres, so that no ground shows between them.
@@ -115,6 +118,46 @@ pub(crate) struct Bay {
     pub(crate) inward: Plan,
     /// Whether the bay to its right, seen from the aisle, is there too.
     has_right: bool,
+}
+
+impl Bay {
+    /// The lines painted for it, each by its corners: one to its left, and one to its right
+    /// unless the next bay has that.
+    fn lines(&self) -> impl Iterator<Item = [Plan; 4]> + use<> {
+        let (at, inward) = (self.at, self.inward);
+        let line = move |aside_m: f64| {
+            [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)].map(|(aside, in_by)| {
+                let (aside, in_m) = (aside_m + aside * LINE_M, in_by * BAY_M.1);
+                (
+                    at.0 + inward.1 * aside + inward.0 * in_m,
+                    at.1 - inward.0 * aside + inward.1 * in_m,
+                )
+            })
+        };
+        let right = (!self.has_right).then(|| line(BAY_M.0 * 0.5));
+        std::iter::once(line(-BAY_M.0 * 0.5)).chain(right)
+    }
+}
+
+/// Paints the bays on the floors of garages that are off the ground.
+pub(crate) fn add_deck_bays(mesh: &mut BuiltMesh, tile: &BuiltTile) {
+    let mut clear: Option<Clear> = None;
+    each_area(tile, &mut |index, laid, frame| {
+        if laid.area.kind != PavedKind::CarDeck {
+            return;
+        }
+        let clear = clear.get_or_insert_with(|| clear_of(tile, frame));
+        let height_m = laid.plane().0 + DECK_PAINT_OVER_M;
+        let world = |at: Plan| {
+            let at = point_at(frame, at);
+            Geodetic::from_degrees(at.latitude_deg, at.longitude_deg, height_m).to_ecef()
+        };
+        for bay in laid.bays(first_number(index), &has_room_in(tile, laid, frame, clear)) {
+            for corners in bay.lines() {
+                mesh.quad(corners.map(world), linear(PAINT, 1.0));
+            }
+        }
+    });
 }
 
 /// A paved area on the plan of its tile.
@@ -566,7 +609,9 @@ pub(crate) fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &
         (at.x, -at.z)
     };
     let mut lanes: Vec<(Plan, Plan)> = Vec::new();
-    for road in tile.roads.iter().filter(|r| r.kind == RoadKind::Service) {
+    // The ramps of a garage do not say how the aisles of its floors run.
+    let on_the_ground = |road: &&Road| road.kind == RoadKind::Service && road.bridges.is_empty();
+    for road in tile.roads.iter().filter(on_the_ground) {
         lanes.extend(road.points.windows(2).filter_map(|pair| match pair {
             [a, b] => Some((local(a.point), local(b.point))),
             _ => None,
@@ -582,7 +627,9 @@ pub(crate) fn each_area(tile: &BuiltTile, take: &mut dyn FnMut(u32, &Laid<'_>, &
             continue;
         }
         let is_car_park = area.kind.has_bays();
-        let lanes = if is_car_park { lanes.as_slice() } else { &[] };
+        // No lane of the map leads over a floor that is off the ground.
+        let has_lanes = is_car_park && area.kind != PavedKind::CarDeck;
+        let lanes = if has_lanes { lanes.as_slice() } else { &[] };
         if let Some(laid) = Laid::new(area, corners, lanes) {
             take(number, &laid, &frame);
         }
@@ -602,28 +649,37 @@ pub(crate) fn point_at(frame: &LocalFrame, at: Plan) -> GeoPoint {
 }
 
 /// Whether a bay of an area may be at a place: outdoors and clear of the roads and trees of its
-/// tile, or in a garage clear of the roads and of what the floors over it stand on.
+/// tile, or in a garage clear of the roads and of what the floors over it stand on. The lanes
+/// under a floor that is off the ground are not in its way.
 fn has_room_in<'a>(
     tile: &BuiltTile,
     laid: &Laid<'_>,
     frame: &LocalFrame,
     clear: &'a Clear,
 ) -> impl Fn(Plan) -> bool + use<'a> {
-    let piles = (laid.area.kind == PavedKind::Garage).then(|| piles_in(tile, laid, frame));
+    let kind = laid.area.kind;
+    let is_garage = matches!(kind, PavedKind::Garage | PavedKind::CarDeck);
+    let piles = is_garage.then(|| piles_in(tile, laid, frame));
     move |at| match &piles {
         None => clear.with_room(at, None, FROM_ROADS_M, FROM_TREES_M),
         Some(piles) => {
             let is_near = |pile: &Plan| shorter_2d(pile.0 - at.0, pile.1 - at.1, FROM_PILES_M);
-            clear.is_off_roads(at, None, FROM_ROADS_M) && !piles.iter().any(is_near)
+            (kind == PavedKind::CarDeck || clear.is_off_roads(at, None, FROM_ROADS_M))
+                && !piles.iter().any(is_near)
         }
     }
 }
 
-/// The middles of the piles that stand on an area.
+/// The middles of the piles that stand on an area, or go through it into the ground.
 fn piles_in(tile: &BuiltTile, laid: &Laid<'_>, frame: &LocalFrame) -> Vec<Plan> {
     let mut found = Vec::new();
-    let decks = tile.buildings.iter().filter(|b| b.roof == Roof::Deck);
-    for deck in decks {
+    let (floor_m, _) = laid.plane();
+    let is_over = |deck: &&Building| {
+        // On the ground, which may lie aslant, all of them are.
+        deck.roof == Roof::Deck
+            && (laid.area.kind != PavedKind::CarDeck || f64::from(deck.base_m) > floor_m)
+    };
+    for deck in tile.buildings.iter().filter(is_over) {
         let corners = deck.footprint.iter().map(|corner| {
             let at = Geodetic::from_degrees(corner.latitude_deg, corner.longitude_deg, 0.0);
             let at = frame.to_local(at.to_ecef());
@@ -660,6 +716,7 @@ pub(crate) fn bays_to_park_in(tile: &BuiltTile, clear: &Clear) -> Vec<ParkingPla
                 base_m: (height_m + dot(rise, bay.at)) as f32,
                 heading_rad: faces.0.atan2(faces.1),
                 climb: dot(rise, faces),
+                on_floor: laid.area.kind == PavedKind::CarDeck,
             });
         }
     });
@@ -741,7 +798,8 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
     let mut paved = Vec::new();
     let mut clear: Option<Clear> = None;
     each_area(tile, &mut |index, laid, frame| {
-        if laid.area.kind.is_afloat() {
+        // What floats, and the floors of garages off the ground, lie along no ground.
+        if laid.area.kind.is_afloat() || laid.area.kind == PavedKind::CarDeck {
             return;
         }
         let kind = if laid.area.kind.is_of_an_airfield() {
@@ -823,26 +881,8 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
             return;
         }
         for bay in laid.bays(first_number(index), &has_room_in(tile, laid, frame, clear)) {
-            let right = (bay.inward.1, -bay.inward.0);
-            let mut line = |aside_m: f64| {
-                let corner = |aside: f64, inward: f64| {
-                    let (aside, inward) = (aside_m + aside * LINE_M, inward * BAY_M.1);
-                    (
-                        bay.at.0 + right.0 * aside + bay.inward.0 * inward,
-                        bay.at.1 + right.1 * aside + bay.inward.1 * inward,
-                    )
-                };
-                let corners = [
-                    corner(-0.5, -0.5),
-                    corner(0.5, -0.5),
-                    corner(0.5, 0.5),
-                    corner(-0.5, 0.5),
-                ];
+            for corners in bay.lines() {
                 lay(corners, PAINT, PAINT_OVER_M);
-            };
-            line(-BAY_M.0 * 0.5);
-            if !bay.has_right {
-                line(BAY_M.0 * 0.5);
             }
         }
     });
@@ -885,7 +925,7 @@ pub(crate) mod tests {
         )
     }
 
-    fn places(tile: &BuiltTile) -> Vec<ParkingPlace> {
+    pub(crate) fn places(tile: &BuiltTile) -> Vec<ParkingPlace> {
         let frame = LocalFrame::at(tile.id.bounds().center());
         let clear = Clear::new(tile, &|point: GeoPoint| {
             let at = Geodetic::from_degrees(point.latitude_deg, point.longitude_deg, 0.0);

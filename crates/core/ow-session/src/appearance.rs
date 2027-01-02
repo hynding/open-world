@@ -493,6 +493,15 @@ pub enum StandIn {
     HeavyHelicopterRunning,
     /// A part that has come off a heavy helicopter, given as one of a car is.
     HeavyHelicopterPart,
+    /// A car that burns, seen where its engine is: the height is that of the flames, and there
+    /// is only smoke while that is less than a metre. The origin is on the ground.
+    CarFire,
+    /// Fuel that has run out on the road, as wide as it is long.
+    FuelPool,
+    /// Tape with stripes between two posts, along X, that closes a place off. The size is its
+    /// length, the height of the posts and how wide their feet are; the origin is on the
+    /// ground under its middle.
+    Tape,
     /// Somebody who directs traffic, with their arms out to both sides.
     Directing,
     /// A balloon that lifts what it hangs on, as wide, high and deep as its size. The origin is
@@ -508,7 +517,7 @@ pub enum StandIn {
 
 impl StandIn {
     /// Every figure, in the order of their codes on the wire.
-    pub const ALL: [Self; 171] = [
+    pub const ALL: [Self; 174] = [
         Self::Person,
         Self::Car,
         Self::Plane,
@@ -676,6 +685,9 @@ impl StandIn {
         Self::HeavyHelicopter,
         Self::HeavyHelicopterRunning,
         Self::HeavyHelicopterPart,
+        Self::CarFire,
+        Self::FuelPool,
+        Self::Tape,
         Self::Directing,
         Self::LiftBalloon,
         Self::GasThruster,

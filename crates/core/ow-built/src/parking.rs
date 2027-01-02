@@ -63,6 +63,8 @@ pub struct ParkingPlace {
     /// How steeply the road climbs that way, in metres up for each metre
     /// along.
     pub climb: f64,
+    /// Whether it is on a floor of a garage off the ground, whose height `base_m` is.
+    pub on_floor: bool,
 }
 
 /// What a tile holds that nobody may park against: its roads, trees,
@@ -369,6 +371,7 @@ fn places_along(
                         base_m: road.surface_m(stretch, along_m / this_m, -out_m * side) as f32,
                         heading_rad,
                         climb: (to_m - from_m) / this_m * side,
+                        on_floor: false,
                     };
                     found(place, next_m);
                 }

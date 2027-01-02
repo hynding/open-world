@@ -6,6 +6,7 @@
 
 use crate::bike_lane::{GREEN, GREEN_M, bicycle, bicycles_at, bike_lane_m};
 use crate::bridge::add_drawn_bridges;
+use crate::car_park::add_deck_bays;
 use crate::corners::{Corners, add_corners, corners};
 use crate::holes::{add_holes, potholes_of};
 use crate::lights::within_of_stretch;
@@ -1003,6 +1004,7 @@ pub fn streets_mesh(tile: &BuiltTile, marks: &[RoadMark]) -> BuiltMesh {
     add_drawn_bridges(&mut mesh, tile);
     add_paint(&mut mesh, tile, marks);
     add_boards(&mut mesh, tile);
+    add_deck_bays(&mut mesh, tile);
     if !mesh.uvs.is_empty() {
         mesh.uvs.resize(mesh.positions.len(), [0.0; 2]);
     }

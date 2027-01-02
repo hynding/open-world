@@ -1,4 +1,4 @@
-//! Streets that an experiment shuts to vehicles.
+//! Streets that are shut to vehicles, by an experiment or a crew at work.
 
 use super::Ride;
 use super::{Traffic, TrafficCar};
@@ -50,12 +50,14 @@ impl Traffic {
     pub(super) fn find_shut_lanes(&mut self) {
         self.ways_changed();
         self.shut.clear();
-        if self.shut_by.is_empty() {
+        let shut_by: Vec<(DVec3, f64)> =
+            (self.shut_by.iter().copied().chain(self.cordoned_places())).collect();
+        if shut_by.is_empty() {
             return;
         }
         for (tile, lanes) in &self.lanes {
             for (number, lane) in lanes.iter().enumerate() {
-                let is_shut = self.shut_by.iter().any(|(at, within_m)| {
+                let is_shut = shut_by.iter().any(|(at, within_m)| {
                     let local = lane.frame.to_local(*at);
                     from_line_m(&lane.line, (local.x, -local.z)) <= *within_m
                 });

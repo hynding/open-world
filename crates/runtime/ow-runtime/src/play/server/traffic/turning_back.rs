@@ -77,12 +77,11 @@ impl Traffic {
         let car = self.cars.get(index)?;
         let list = self.lanes.get(&car.tile)?;
         let lane = list.get(car.lane)?;
-        // Only from beside the middle of the road, and into the outermost lane beyond it.
+        // Into the outermost lane beyond the middle of the road.
         let (number, back) = list.iter().enumerate().find(|(_, other)| {
             other.road == lane.road
                 && other.forward != lane.forward
                 && other.index + 1 == other.of
-                && lane.index == 0
                 && lane.ring.is_none()
         })?;
         let (place, heading_rad) = back.place(car.driver.along_m, car.place.height_m)?;

@@ -683,6 +683,12 @@ core crate, and any exception to the engineering standards.
 | [1623](1623-what-a-player-has-done-is-kept-with-their-settings.md) | What a player has done is kept with their settings |
 | [1630](1630-the-longest-frames-are-kept-with-what-took-them.md) | The longest frames are kept with what took them |
 | [1631](1631-a-step-of-a-job-takes-a-page-a-few-milliseconds.md) | A step of a job takes a page a few milliseconds |
+| [1720](1720-experiments-are-described-in-a-text-file.md) | An experiment on the town is a text file, and its results are tables |
+| [1721](1721-what-an-experiment-changes-in-the-town.md) | What an experiment changes in the town is a rule or a happening |
+| [1820](1820-ramps-join-the-floors-of-a-garage.md) | Ramps join the floors of a garage |
+| [1821](1821-swimmers-are-drawn-and-not-sent.md) | Swimmers and surfers are worked out by each viewer |
+| [1822](1822-cars-burn-by-a-case-each.md) | Cars that lose fuel and burn |
+| [1823](1823-crews-close-a-place-off.md) | Crews close a place off with tape |
 | [1640](1640-machines-are-worked-on-the-server-and-their-loads-stay-bodies.md) | Machines are worked on the server, and their loads stay bodies |
 | [1641](1641-a-digger-digs-the-holes-of-a-spade.md) | A digger digs the holes of a spade, and does not reshape the ground |
 | [1642](1642-the-arm-of-a-tower-crane-is-no-building.md) | The arm of a tower crane is no building |
@@ -705,7 +711,5 @@ core crate, and any exception to the engineering standards.
 | [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
-| [1720](1720-experiments-are-described-in-a-text-file.md) | An experiment on the town is a text file, and its results are tables |
-| [1721](1721-what-an-experiment-changes-in-the-town.md) | What an experiment changes in the town is a rule or a happening |
 | [1840](1840-who-crosses-a-junction-together.md) | Cars whose ways do not cross go through a junction together |
 | [1841](1841-drivers-go-somewhere.md) | Drivers go somewhere, by the way that takes the least time |

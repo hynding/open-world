@@ -138,6 +138,9 @@ impl PlayServer {
                 }
             }
         }
+        let cars = self.cars_alight().into_iter();
+        let cars = cars.filter(|(_, at)| near(*at)).take(FIRES_MOST);
+        sights.extend(cars.map(|(id, at)| sight(FIRE ^ u64::from(id) << 8, at, FROM_FIRE_M)));
         sights.extend(fires);
         sights
     }

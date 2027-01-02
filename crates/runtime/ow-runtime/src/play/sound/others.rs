@@ -1129,6 +1129,13 @@ fn vehicle(
             "gas",
             Sounding::here(Recipe::HullWash).pitched(ROARS).louder(4.0),
         ),
+        // Flames roar more the higher they stand.
+        StandIn::CarFire if size.y > 1.0 => hold(
+            "gas",
+            Sounding::here(Recipe::HullWash)
+                .pitched(ROARS)
+                .louder(size.y.min(4.0) - 1.0),
+        ),
         StandIn::Hosing => hold("hose", Sounding::here(Recipe::HullWash).pitched(HISS)),
         StandIn::Ambulance | StandIn::AmbulanceHurrying | StandIn::AmbulanceThere
             if runs || kind != StandIn::Ambulance =>
