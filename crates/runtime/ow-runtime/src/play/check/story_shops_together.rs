@@ -5,17 +5,19 @@
 //! Bo goes along with Ada once he gives the mission up. In a shop both reach for the same thing
 //! and nobody takes it twice; Ada hands hers on, and Bo pays for both. What is not paid for when the world
 //! is kept is back on its shelf in the next one. Both are in the water when a boat burns down.
+//! Who comes in by the invitation of a friend in a parked helicopter starts beside it.
 
 use super::lasting::game;
 use super::missions::on_the_coast;
 use super::sharing::{ADA, BO, Two, befriend};
-use super::together::table_on;
+use super::together::{Table, table_on};
 use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, expect, lock};
 use crate::play::{BurnCar, CarFireWatch, GoodsWatch, Lasting, MissionState, MissionWatch};
+use crate::{SECRETS_KEPT, Secrets};
 use ow_destruction::ObjectKind;
 use ow_geo::Geodetic;
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity::{Boating, Passenger, Swimming};
+use ow_session::PlayerActivity::{Boating, Helicopter, OnFoot, Passenger, Swimming};
 use ow_session::{KeptCraft, KeptDone, RideKind, SaveGame};
 use ow_vehicles::Parts;
 
@@ -62,6 +64,10 @@ const FIRST_THING: u8 = 3;
 const BOAT_NORTH_M: f64 = -240.0;
 /// How long it burns until it has gone down at the longest, in seconds.
 const SINKS_WITHIN_S: f64 = 40.0;
+/// How far from the middle of a helicopter Ada stands when she gets in, in metres.
+const HELICOPTER_OFF_M: f64 = 2.0;
+/// How near a friend who sits in one somebody starts, at the nearest and the farthest, in metres.
+const BESIDE_M: (f64, f64) = (5.0, 30.0);
 
 /// What the check of a story, a shop and a boat with two friends measured.
 #[derive(Debug, Clone, PartialEq)]
@@ -367,6 +373,20 @@ fn gone_from(kept: &SaveGame) -> usize {
         .sum()
 }
 
+/// A whole craft with a full tank, as a saved game has it.
+fn kept(kind: RideKind, at: Geodetic) -> KeptCraft {
+    KeptCraft {
+        kind,
+        latitude_rad: at.latitude_rad,
+        longitude_rad: at.longitude_rad,
+        height_m: None,
+        heading_rad: 0.0,
+        fuel: 1.0,
+        health: 1.0,
+        parts: Parts::WHOLE,
+    }
+}
+
 /// Ada steers a boat with Bo aboard, and it burns under them until it has gone down.
 fn in_a_burning_boat(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
     let coast = Coast::new()?;
@@ -378,16 +398,7 @@ fn in_a_burning_boat(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
         latitude_rad: start.latitude_rad,
         longitude_rad: start.longitude_rad,
         health: 1.0,
-        crafts: vec![KeptCraft {
-            kind: RideKind::Boat,
-            latitude_rad: craft.latitude_rad,
-            longitude_rad: craft.longitude_rad,
-            height_m: None,
-            heading_rad: 0.0,
-            fuel: 1.0,
-            health: 1.0,
-            parts: Parts::WHOLE,
-        }],
+        crafts: vec![kept(RideKind::Boat, craft)],
         ..SaveGame::default()
     };
     let mut table = table_on(&coast, physics, |config| {
@@ -442,6 +453,60 @@ fn in_a_burning_boat(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
     Ok(two.table.frames)
 }
 
+/// Ada sits in a helicopter that stands on the ground when Bo comes in by her invitation: he
+/// starts beside it, and it stays whole with her in it.
+fn in_a_parked_helicopter(physics: Box<dyn PhysicsPort>) -> Result<u32, String> {
+    let coast = Coast::new()?;
+    let (craft, start) = (coast.place(0.0, 0.0), coast.place(0.0, -HELICOPTER_OFF_M));
+    let save = SaveGame {
+        latitude_rad: start.latitude_rad,
+        longitude_rad: start.longitude_rad,
+        health: 1.0,
+        crafts: vec![kept(RideKind::Helicopter, craft)],
+        ..SaveGame::default()
+    };
+    let mut table = table_on(&coast, physics, |config| {
+        config.start = start;
+        config.load = Some(save);
+        set_rules(config, &[("ecology.plants", 0.0), ("traffic.density", 0.0)]);
+    })?;
+    let secrets = (1..=SECRETS_KEPT as u128).map(|number| number << 64 | number);
+    let world = table.server.world_mut();
+    world.insert_resource(Secrets(secrets.collect()));
+    table.sit_as("Ada", 31);
+    table.until("Ada standing in the world", 30.0, |table| {
+        table.seats[ADA].activity() == Some(OnFoot)
+    })?;
+    table.run(1.0);
+    let mut two = Two { table };
+    two.press(ADA);
+    two.doing("Ada taking the controls", ADA, 3.0, Helicopter)?;
+    let invitation = |table: &Table| table.seats[ADA].client.session().group.invitation.clone();
+    (two.table).until("Ada having an invitation", 10.0, |table| {
+        !invitation(table).is_empty()
+    })?;
+    let hers = invitation(&two.table);
+    two.table.sit_as("Bo", 32);
+    two.table.seats[BO].client.set_invitation(&hers);
+    two.doing("Bo standing in the world", BO, 30.0, OnFoot)?;
+    two.run(3.0);
+    let (ada, bo) = (two.at(ADA), two.at(BO));
+    let apart_m = (ada.0 - bo.0).hypot(ada.1 - bo.1);
+    let now = two.status(ADA);
+    expect(
+        now.activity == Helicopter
+            && now.health >= 1.0
+            && (BESIDE_M.0..BESIDE_M.1).contains(&apart_m),
+        || {
+            format!(
+                "Bo came in {apart_m:.1} m from Ada, who is {:?} with a health of {}",
+                now.activity, now.health
+            )
+        },
+    )?;
+    Ok(two.table.frames)
+}
+
 /// Has two friends share a story, a shop and a burning boat on the adapter `physics` makes, and
 /// reports how it went or says what went wrong.
 pub fn check_story_shops_together(
@@ -451,10 +516,11 @@ pub fn check_story_shops_together(
     let left = is_left_with_her(physics())?;
     let (paid_cents, shopped) = goes_shopping(&physics)?;
     let sank = in_a_burning_boat(physics())?;
+    let sat = in_a_parked_helicopter(physics())?;
     Ok(StoryShopsTogetherReport {
         been_through,
         paid_cents,
-        frames: told + left + shopped + sank,
+        frames: told + left + shopped + sank + sat,
     })
 }
 
@@ -487,5 +553,10 @@ mod tests {
     #[test]
     fn nobody_stays_aboard_a_boat_that_goes_down() {
         in_a_burning_boat(null()).unwrap();
+    }
+
+    #[test]
+    fn whoever_comes_in_starts_beside_a_helicopter() {
+        in_a_parked_helicopter(null()).unwrap();
     }
 }
