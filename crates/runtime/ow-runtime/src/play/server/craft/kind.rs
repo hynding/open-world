@@ -204,7 +204,7 @@ impl Craft {
     }
 
     /// Whether it is one that lies on the water: a boat, or an aeroplane on floats.
-    pub(super) fn is_of_water(&self) -> bool {
+    pub(in crate::play::server) fn is_of_water(&self) -> bool {
         matches!(
             self,
             Self::Boat(_)

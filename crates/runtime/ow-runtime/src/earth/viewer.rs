@@ -2260,7 +2260,11 @@ impl EarthViewer {
 
         // The search: a name typed and entered, then the way to it, kept
         // up to date as the player moves.
-        let by = By::of(status.activity, f64::from(status.speed_m_s));
+        let by = By::with(
+            status.activity,
+            &followed.appearance,
+            f64::from(status.speed_m_s),
+        );
         let mut replan = false;
         let own = context.session.welcome.as_ref();
         let own = own.map_or("", |welcome| welcome.name.as_str());

@@ -196,6 +196,7 @@ impl PlayServer {
         if let Some(peer) = unit.rider {
             self.thrown_off_craft(peer, index);
         }
+        self.all_put_out(id);
     }
 }
 

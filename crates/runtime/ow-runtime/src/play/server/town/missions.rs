@@ -694,12 +694,7 @@ impl PlayServer {
             }));
         }
         for peer in parted {
-            if let Some(player) = self.players.get_mut(&peer) {
-                player.jobs.with = None;
-                if player.panel == Panel::Job {
-                    player.panel = Panel::Closed;
-                }
-            }
+            self.parts_from_lead(peer);
         }
         for (peer, lead) in joined {
             self.join_mission(peer, lead, seconds);
@@ -782,19 +777,55 @@ impl PlayServer {
             let words = format!("{name} leaves it to you.");
             player.said = Some((words, seconds + TOLD_FOR_S));
         }
+        self.cast_follows(index, lead, next);
         if let Some(offer) = self.missions.offers.get_mut(index) {
             offer.by = Some(next);
-            for role in &mut offer.cast {
-                if role.does == Does::Follows && role.leader.is_none_or(|it| it == lead) {
-                    role.leader = Some(next);
-                    if let Some(person) = self.town.somebody(role.id) {
-                        person.plays_a_part(Some(next));
-                    }
-                }
-            }
         }
         self.stage.pass_props(lead, next);
         true
+    }
+
+    /// Has whoever of a mission went along with one of those who are on it go along with
+    /// another, who takes it further, now and wherever it is gone back to.
+    fn cast_follows(&mut self, index: usize, left: PeerId, next: PeerId) {
+        let Some(offer) = self.missions.offers.get_mut(index) else {
+            return;
+        };
+        let by = offer.by;
+        let followed =
+            |role: &&mut Role| role.does == Does::Follows && role.leader.or(by) == Some(left);
+        for role in offer.cast.iter_mut().filter(followed) {
+            role.leader = Some(next);
+            if let Some(person) = self.town.somebody(role.id) {
+                person.plays_a_part(Some(next));
+            }
+        }
+        let on = self
+            .players
+            .get_mut(&next)
+            .and_then(|it| it.jobs.on.as_mut());
+        let kept = on.into_iter().flat_map(|on| &mut on.cast);
+        for role in kept.filter(followed) {
+            role.leader = Some(next);
+        }
+    }
+
+    /// Has a player be on the mission of a friend no more. Whoever of it went along with them
+    /// goes along with the friend, or nobody could ever bring them where they are to go.
+    fn parts_from_lead(&mut self, peer: PeerId) {
+        let Some(player) = self.players.get_mut(&peer) else {
+            return;
+        };
+        let Some(with) = player.jobs.with.take() else {
+            return;
+        };
+        if player.panel == Panel::Job {
+            player.panel = Panel::Closed;
+        }
+        let on = (self.players.get(&with.lead)).and_then(|it| it.jobs.begun());
+        if let Some(index) = on.map(|on| on.index) {
+            self.cast_follows(index, peer, with.lead);
+        }
     }
 
     /// Whether a player may be offered this of the missions.
@@ -1485,6 +1516,25 @@ impl PlayServer {
         }
     }
 
+    /// What came before a mission in its story, as it went for whoever took it on.
+    fn before_in_story(&self, lead: PeerId, index: usize) -> Past {
+        let mut before = Past::default();
+        let Some(offer) = self.missions.offers.get(index) else {
+            return before;
+        };
+        let (own, story) = (&offer.scenario.id, &offer.scenario.plot.story);
+        let Some(player) = self.players.get(&lead).filter(|_| !story.is_empty()) else {
+            return before;
+        };
+        for (id, went) in player.jobs.past.all().filter(|(id, _)| id != own) {
+            let mut offers = self.missions.offers.iter().map(|it| &it.scenario);
+            if offers.any(|it| it.id == id && it.plot.story == *story) {
+                before.went(id, went.clone());
+            }
+        }
+        before
+    }
+
     /// A mission is over.
     fn mission_ended(
         &mut self,
@@ -1505,6 +1555,7 @@ impl PlayServer {
         let is_known = self.missions.offers.get(index).is_some_and(|it| {
             it.giver.is_some() || !offered(&self.missions.offers, &it.scenario.id)
         });
+        let came_before = self.before_in_story(peer, index);
         if let Some(offer) = self.missions.offers.get_mut(index) {
             offer.watch.ended = Some(ending);
             let scenario = &offer.scenario;
@@ -1515,8 +1566,11 @@ impl PlayServer {
                         continue;
                     };
                     if let Some(went) = went.as_ref().filter(|_| is_known) {
-                        player.jobs.past.went(&scenario.id, went.clone());
-                        player.jobs.again.remove(&scenario.id);
+                        let jobs = &mut player.jobs;
+                        let is_asked = jobs.on.is_some() || jobs.again.remove(&scenario.id);
+                        jobs.past
+                            .went_with(&scenario.id, went.clone(), is_asked, &came_before);
+                        jobs.again.remove(&scenario.id);
                     }
                     let told = (scenario.title.clone(), ending.text.clone(), until_s);
                     player.jobs.ending = Some(told);
@@ -1582,9 +1636,9 @@ impl PlayServer {
         peer: PeerId,
         context: &mut ServerContext<'_>,
     ) {
+        self.parts_from_lead(peer);
         if let Some(player) = self.players.get_mut(&peer) {
             player.jobs.on = None;
-            player.jobs.with = None;
             if player.panel == Panel::Job {
                 player.panel = Panel::Closed;
             }

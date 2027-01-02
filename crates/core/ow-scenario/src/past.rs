@@ -68,6 +68,22 @@ impl Past {
         self.missions.insert(mission.to_owned(), went);
     }
 
+    /// Takes in how a mission went that somebody may have been on with a friend who took it on.
+    ///
+    /// Whoever asked for it, as the friend did, has it go as it did now. Anybody else keeps how
+    /// it went for them if they have been through it before, since what they chose counts for
+    /// them. `before` is what came earlier in the same story for the friend: somebody who came
+    /// to it half way takes over as much of that as they have not been through themselves.
+    pub fn went_with(&mut self, mission: &str, went: Went, is_asked: bool, before: &Self) {
+        if is_asked || self.of(mission).is_none() {
+            self.went(mission, went);
+        }
+        for (mission, went) in &before.missions {
+            let own = self.missions.entry(mission.clone());
+            own.or_insert_with(|| went.clone());
+        }
+    }
+
     /// How a mission went; `None` for one they have not been through.
     pub fn of(&self, mission: &str) -> Option<&Went> {
         self.missions.get(mission)
@@ -179,6 +195,27 @@ mod tests {
         for bad in ["", "/kept", "ring/", "a b", "a/b/c"] {
             assert!(fact(Some(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_friend_keeps_what_they_chose_and_takes_over_the_rest() {
+        let ended = |ending: &str| Went {
+            ending: ending.to_owned(),
+            ..Went::default()
+        };
+        let mut before = Past::default();
+        before.went("ring", ended("kept"));
+        before.went("rope", ended("cut"));
+        let mut own = Past::default();
+        own.went("ring", ended("returned"));
+        own.went("tail", ended("seen"));
+        own.went_with("tail", ended("lost"), false, &before);
+        assert!(own.holds("ring/returned") && own.holds("tail/seen"));
+        assert!(own.holds("rope/cut"), "they came to it half way");
+        own.went_with("tail", ended("lost"), true, &before);
+        assert!(own.holds("tail/lost"), "they asked to do it again");
+        own.went_with("new", ended("won"), false, &before);
+        assert!(own.holds("new/won"));
     }
 
     #[test]

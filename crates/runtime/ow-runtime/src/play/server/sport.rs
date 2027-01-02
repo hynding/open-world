@@ -317,6 +317,14 @@ struct Playing {
 }
 
 impl Playing {
+    /// The places that somebody who joins may take.
+    fn free(&self) -> impl Iterator<Item = usize> + '_ {
+        let taken = self.taken.iter().enumerate();
+        taken
+            .filter(|(seat, by)| by.is_none() && self.game.is_open(*seat))
+            .map(|(seat, _)| seat)
+    }
+
     /// The middle of where they play.
     fn middle(&self) -> DVec3 {
         match self.game {
@@ -732,10 +740,7 @@ impl PlayServer {
         }
         let index = self.sports.in_reach(player.place.to_ecef())?;
         let one = self.sports.playing.get(index)?;
-        one.taken
-            .iter()
-            .any(Option::is_none)
-            .then(|| format!("Press E to play {}", one.game.name()))
+        (one.free().next().is_some()).then(|| format!("Press E to play {}", one.game.name()))
     }
 
     /// The use key for someone in a game: they leave it. Returns whether they were in one.
@@ -774,9 +779,7 @@ impl PlayServer {
             let home = one.game.waits_at(*seat);
             (home.0 - at.0).hypot(home.1 - at.1)
         };
-        let free = (0..one.game.seats())
-            .filter(|seat| one.taken[*seat].is_none() && one.game.is_open(*seat));
-        let Some(seat) = free.min_by(|a, b| away(a).total_cmp(&away(b))) else {
+        let Some(seat) = one.free().min_by(|a, b| away(a).total_cmp(&away(b))) else {
             return false;
         };
         one.taken[seat] = Some(peer);
