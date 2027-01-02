@@ -27,7 +27,7 @@ use ow_port_net::PeerId;
 use ow_port_physics::{BodyId, Shape};
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
-use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, Throws};
+use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, Replicated, Throws};
 use ow_sound::NoiseKind;
 use ow_vehicles::{Held, has_flat_tyres, with_tyres_flat};
 use std::collections::BTreeMap;
@@ -976,8 +976,8 @@ impl PlayServer {
             Some((key, _)) => Some(Holed::Panel(key)),
             None => self
                 .drawn_as(body)
-                .and_then(|entity| context.world.get::<NetId>(entity).copied())
-                .map(|net_id| Holed::Vehicle(body, net_id)),
+                .and_then(|entity| context.world.get::<Replicated>(entity))
+                .map(|shown| Holed::Vehicle(body, shown.id)),
         };
         if let Some(of) = of {
             let into = flying.frame.direction_to_world(normal).as_vec3();
