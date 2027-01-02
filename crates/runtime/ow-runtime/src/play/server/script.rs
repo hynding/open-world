@@ -35,7 +35,7 @@ const MOST_KEPT: usize = 64;
 
 /// The functions a scenario's script may call, with what each takes and
 /// gives.
-pub const HOST_FUNCTIONS: [(&str, &str); 46] = [
+pub const HOST_FUNCTIONS: [(&str, &str); 47] = [
     ("log(text)", "writes a line to the server's log"),
     ("say(text)", "shows the player a line for a few seconds"),
     ("seconds()", "seconds of play since the session started"),
@@ -140,6 +140,10 @@ pub const HOST_FUNCTIONS: [(&str, &str); 46] = [
     (
         "light_gas()",
         "has gas that leaks catch fire; false if none does",
+    ),
+    (
+        "burn_car()",
+        "has a car near the players catch fire; false if the rules have none",
     ),
     ("power()", "whether the power is on where the player is"),
     (
@@ -557,6 +561,7 @@ impl ScriptHost for Host<'_> {
             "burst_main" => Bool(self.server.water_mains.ask(0.0)),
             "leak_gas" => Bool(self.server.gas.ask(0.0)),
             "light_gas" => Bool(self.server.gas.light()),
+            "burn_car" => Bool(self.server.car_fires.ask()),
             "power" => {
                 let place = self.player().map(|player| player.place);
                 Bool(place.map_or(self.server.power.is_on(), |at| self.server.has_power_at(at)))

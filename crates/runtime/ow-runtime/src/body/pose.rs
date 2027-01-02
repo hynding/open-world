@@ -191,6 +191,8 @@ const LIES_LEGS_RAD: f32 = -1.4;
 /// in metres: under way, and treading water with the face out. The water
 /// comes to 1.73 m.
 const LIES_UP_M: f32 = 1.62;
+/// The same of somebody who sits on a surfboard.
+const SITS_AFLOAT_M: f32 = 1.87;
 const TREADS_UP_M: f32 = HIPS_UP_M + 0.18;
 
 /// How long a stride of two steps is at a speed, in metres.
@@ -705,6 +707,38 @@ impl Pose {
         let (from, to) = LIES_FROM_M_S;
         let lies = ((speed_m_s.abs() - from) / (to - from)).clamp(0.0, 1.0);
         treads.toward(&crawls, lies)
+    }
+
+    /// Somebody up to the hips or the chest in the sea, with the arms held out of it.
+    pub(crate) fn wading() -> Self {
+        let mut pose = Self::standing();
+        for side in &mut pose.sides {
+            side.shoulder_rad = 0.5;
+            side.out_rad = 0.55;
+            side.elbow_rad = 0.9;
+        }
+        pose
+    }
+
+    /// Somebody who sits astride a surfboard with their legs in the water, whose surface is where
+    /// it is for a swimmer, and with their hands on their thighs.
+    pub(crate) fn astride() -> Self {
+        let side = Side {
+            hip_rad: 1.1,
+            knee_rad: 1.75,
+            spread_rad: 0.42,
+            foot_rad: -0.3,
+            shoulder_rad: 0.45,
+            out_rad: 0.2,
+            elbow_rad: 0.75,
+            in_rad: 0.1,
+        };
+        Self {
+            sides: [side, side],
+            leans_rad: 0.16,
+            hips_up_m: Some(SITS_AFLOAT_M),
+            ..Self::default()
+        }
     }
 
     /// Someone standing on a board who is `turns_rad` through a stroke with a paddle on their

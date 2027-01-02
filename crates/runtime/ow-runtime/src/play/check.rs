@@ -50,6 +50,8 @@ mod bus;
 mod buskers;
 mod cab;
 mod camp;
+mod car_fire;
+mod car_ramps;
 mod carousel;
 mod carpentry;
 mod cave;
@@ -288,6 +290,8 @@ pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
 pub use camp::{CampReport, check_camp};
+pub use car_fire::{CarFireReport, check_car_fire};
+pub use car_ramps::{CarRampsReport, check_car_ramps};
 pub use carousel::{CarouselReport, check_carousel};
 pub use carpentry::{CarpentryReport, check_carpentry};
 pub use cave::{CaveReport, check_caves};
@@ -553,6 +557,11 @@ const PIER_DECK_M: f32 = 7.0;
 const PIER_THICK_M: f32 = 1.0;
 /// Half the length of each side of the made-up deck, in metres.
 const DECK_HALF_M: f64 = 20.0;
+/// Half the made-up garage from west to east and from south to north, in metres.
+const GARAGE_HALF_M: (f64, f64) = (32.0, 20.0);
+/// How many floors it has over the ground, how far apart they are and how thick, in metres.
+const GARAGE_FLOORS: u32 = 2;
+const GARAGE_FLOOR_M: (f32, f32) = (3.1, 0.35);
 /// The height of the made-up cabin's walls, in metres.
 const CABIN_HEIGHT_M: f32 = 4.0;
 /// The middle of the made-up shop, in metres east of the start.
@@ -844,6 +853,8 @@ pub(super) struct Coast {
     /// A wide deck, like a pier's, with room below it and its middle this
     /// many metres north of the start.
     deck_north_m: Option<f64>,
+    /// A garage on several floors: how far east and north of the start its middle is, in metres.
+    garage_at_m: Option<(f64, f64)>,
     /// A tree one can sit in: how far east and north of the start it stands, in metres.
     spreading_tree_m: Option<(f64, f64)>,
     /// A tall palm: how far east and north of the start it stands, in metres.
@@ -978,6 +989,7 @@ impl Coast {
             hall_north_m: None,
             shop_kind: ShopKind::Grocery,
             deck_north_m: None,
+            garage_at_m: None,
             spreading_tree_m: None,
             palm_m: None,
             orange_tree_m: None,
@@ -1689,6 +1701,35 @@ impl Coast {
         }
     }
 
+    /// Builds a garage as the map's are: the paved ground below, and a slab for each floor.
+    fn build_garage(&self, tile: &mut BuiltTile, (east_m, north_m): (f64, f64)) {
+        let (half_wide_m, half_deep_m) = GARAGE_HALF_M;
+        let outline = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].map(|(east, north)| {
+            let to_north_m = north_m + north * half_deep_m;
+            let at = self.place(east_m + east * half_wide_m, to_north_m);
+            RoadPoint {
+                point: GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees()),
+                height_m: coast_height_m(to_north_m) as f32,
+            }
+        });
+        let ground_m = coast_height_m(north_m + half_deep_m) as f32;
+        let (floor_m, thick_m) = GARAGE_FLOOR_M;
+        for floor in 1..=GARAGE_FLOORS {
+            tile.buildings.push(Building {
+                footprint: outline.iter().map(|corner| corner.point).collect(),
+                base_m: ground_m + floor as f32 * floor_m - thick_m,
+                height_m: thick_m,
+                roof: Roof::Deck,
+                roof_height_m: floor_m - thick_m,
+                ..self.block(east_m, north_m)
+            });
+        }
+        tile.areas.push(ow_built::PavedArea {
+            kind: ow_built::PavedKind::Garage,
+            outline: outline.to_vec(),
+        });
+    }
+
     /// The made-up stair to a platform, one step to a piece, and the platform.
     fn station_stair(&self, foot_north_m: f64) -> Vec<Building> {
         let (deep_m, rise_m) = ow_built::ESCALATOR_STEP_M;
@@ -1911,6 +1952,12 @@ impl Coast {
                     species: TreeSpecies::Palm,
                     ..self.grove_tree(east_m, north_m)
                 });
+            }
+        }
+        if let Some((east_m, north_m)) = self.garage_at_m {
+            let at = self.place(east_m, north_m);
+            if id == TileId::containing(LEVEL, at.latitude_rad, at.longitude_rad) {
+                self.build_garage(&mut things, (east_m, north_m));
             }
         }
         if let Some(north_m) = self.deck_north_m {

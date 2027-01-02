@@ -728,3 +728,7 @@ core crate, and any exception to the engineering standards.
 | [1800](1800-what-lies-below-follows-from-a-geologic-map.md) | What lies below the ground follows from a geologic map and from how the ground lies |
 | [1801](1801-digging-meets-what-lies-below.md) | Digging meets what lies below |
 | [1802](1802-slides-and-roots-depend-on-soil-and-rock.md) | Landslides and roots depend on soil and rock |
+| [1820](1820-ramps-join-the-floors-of-a-garage.md) | Ramps join the floors of a garage |
+| [1821](1821-swimmers-are-drawn-and-not-sent.md) | Swimmers and surfers are worked out by each viewer |
+| [1822](1822-cars-burn-by-a-case-each.md) | Cars that lose fuel and burn |
+| [1823](1823-crews-close-a-place-off.md) | Crews close a place off with tape |

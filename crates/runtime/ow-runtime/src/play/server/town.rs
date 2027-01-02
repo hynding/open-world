@@ -159,7 +159,7 @@ use ow_agents::{LifeRules, TheftRules};
 use ow_bodies::StrikeRules;
 use ow_built::{BuiltTile, Place, RoadKind, Stage, door_of};
 use ow_character::Mode;
-use ow_destruction::Material;
+use ow_destruction::{Material, comes_to_circle_m};
 use ow_economy::{
     Customer, DeliveryRules, EconomyRules, FareRules, HallRules, HireRules, RebuildRules,
     RoundRules, Shop, ShopKind, SupplyRules, TenancyRules, TillRules, TradeError, TradeRules,
@@ -256,6 +256,8 @@ const BOARDS_ASIDE_M: f64 = 0.7;
 /// is walked under, in metres.
 const UNDERFOOT_M: f64 = 0.25;
 const OVERHEAD_M: f64 = 1.9;
+/// How near tape people on foot come, in metres.
+const TAPE_OFF_M: f64 = 1.5;
 const RUNS_ASIDE_TIMES: f64 = 2.5;
 /// The least path each runner in a race has, in metres.
 const LEAST_BETWEEN_RUNNERS_M: f64 = 2.0;
@@ -817,6 +819,8 @@ pub(super) struct Town {
     wet: Vec<Geodetic>,
     /// Places along the walls that players have built.
     boarded: Vec<Geodetic>,
+    /// What crews have closed off with tape, each with how far round it, in metres.
+    taped: Vec<(Geodetic, f64)>,
     /// Where the cars of the players stand, which nobody stops in.
     parked: Vec<Geodetic>,
     shops: Vec<ShopUnit>,
@@ -1208,6 +1212,7 @@ impl Town {
             eyes: Vec::new(),
             law_watch: LawWatch::default(),
             boarded: Vec::new(),
+            taped: Vec::new(),
             crossing_watch: CrossingWatch::default(),
             knocked: 0,
             fines_cents: 0,
@@ -2027,7 +2032,22 @@ impl Town {
                             && is_ahead(at, (local.x, -local.z))
                     })
                 });
-                if is_shut_off {
+                let is_taped = person
+                    .walker
+                    .place(&person.line)
+                    .is_some_and(|(at, faces)| {
+                        self.taped.iter().any(|(place, radius_m)| {
+                            let local = person.frame.to_local(place.to_ecef());
+                            let from = (at.0 - local.x, at.1 + local.z);
+                            let towards = faces.sin_cos();
+                            let ahead_m = comes_to_circle_m(from, towards, radius_m + TAPE_OFF_M);
+                            ahead_m.is_some_and(|ahead_m| ahead_m < TAPE_OFF_M)
+                        })
+                    });
+                if is_taped {
+                    watch.turned_at_tape += 1;
+                }
+                if is_shut_off || is_taped {
                     person.walker.turn_back();
                     watch.turned_at_boards += 1;
                 }
@@ -2646,6 +2666,7 @@ impl PlayServer {
             .chain(self.blasts.craters())
             .collect();
         self.town.boarded = self.boards();
+        self.town.taped = self.cordons.places().collect();
         let far = self.turns(context.clock.tick().0);
         self.town.walk(
             dt,
