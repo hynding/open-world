@@ -5,6 +5,7 @@
 //! theirs along -Y, and the body and the head stand on theirs. Parts are
 //! white where the material gives the colour, so that people share them.
 
+use super::adorned::{push_neckwear, push_wristwear};
 use super::coarse::Fineness;
 use super::dress::{
     Trunk, Worn, hanging, push_bag, push_shoulders, push_skirt, push_top, push_under,
@@ -22,7 +23,9 @@ use super::worn::Costume;
 use crate::primitives::push_box;
 use ow_math::{Quat, Vec3};
 use ow_port_render::{Finish, MeshData};
-use ow_session::{Bag, Beard, Bottom, Feature, Footwear, Frame, Glasses, Hair, Hat, Top};
+use ow_session::{
+    Bag, Beard, Bottom, Feature, Footwear, Frame, Glasses, Hair, Hat, Neckwear, Top, Wristwear,
+};
 use std::f32::consts::{PI, TAU};
 
 /// How tall the parts are made for, in metres.
@@ -108,6 +111,10 @@ pub(crate) enum Part {
     Beard(Beard),
     /// What is carried, on which trunk, and whether its straps go over a jacket.
     Bag(Bag, Trunk, bool),
+    /// What is round the neck, in the same way.
+    Neck(Neckwear, Trunk, bool),
+    /// What is round a wrist, and whether that is the left one.
+    Wrist(Wristwear, bool),
     Guitar,
     Phone,
     /// A phone in the left hand.
@@ -142,6 +149,8 @@ impl Part {
             Self::Hair(_) | Self::Beard(_) => Cloth::Hair,
             Self::Helmet | Self::Hat(_) => Cloth::Helmet,
             Self::Bag(..) => Cloth::Bag,
+            Self::Neck(Neckwear::Chain | Neckwear::Lanyard, ..) | Self::Wrist(..) => Cloth::Own,
+            Self::Neck(..) => Cloth::Neck,
             Self::Guitar
             | Self::Phone
             | Self::SmallPhone
@@ -167,6 +176,10 @@ impl Part {
                 Self::Eyes(_) => Some(Finish::Lacquer),
                 Self::Under(_) | Self::Worn(_) => Some(Finish::Cloth),
                 _ => None,
+            },
+            Cloth::Neck => match self {
+                Self::Neck(Neckwear::Headphones | Neckwear::Beads, ..) => None,
+                _ => Some(Finish::Cloth),
             },
             Cloth::Shoes | Cloth::Helmet | Cloth::Umbrella => None,
         }
@@ -213,11 +226,16 @@ impl Part {
         let limbs = [0, 1].into_iter().flat_map(move |side| {
             let hung =
                 |part: Self, joint: Joint| Self::worn_as(part, looks).map(move |p| (p, joint));
+            let wrist = looks.wrist(side).map(|worn| {
+                let part = Self::Wrist(worn, side == 0);
+                (part, Joint::Elbow(side))
+            });
             hung(Self::UpperArm, Joint::Shoulder(side))
                 .chain(hung(Self::Forearm(looks.hand(side)), Joint::Elbow(side)))
                 .chain(hung(Self::Thigh, Joint::Hip(side)))
                 .chain(hung(Self::Shin, Joint::Knee(side)))
                 .chain(hung(Self::Shoe(looks.footwear()), Joint::Ankle(side)))
+                .chain(wrist)
         });
         let has = |is: bool, part: Self, joint: Joint| is.then_some((part, joint));
         let (hat, glasses, beard, bag) = (looks.hat(), looks.glasses(), looks.beard(), looks.bag());
@@ -248,6 +266,10 @@ impl Part {
                 Self::Bag(bag, trunk, top == Top::Jacket),
                 Joint::Chest,
             ),
+            looks.neck().map(|worn| {
+                let part = Self::Neck(worn, trunk, top == Top::Jacket);
+                (part, Joint::Chest)
+            }),
             has(looks.has_guitar(), Self::Guitar, Joint::Chest),
             has(looks.has_phone(), Self::Phone, Joint::Chest),
             has(looks.reads(), Self::SmallPhone, Joint::Elbow(0)),
@@ -297,12 +319,13 @@ impl Part {
             | Self::Under(_)
             | Self::Hips(_)
             | Self::Skirt
+            | Self::Neck(..)
             | Self::Bag(..) => Vec3::new(of(WIDE), 1.0, of(DEEP)),
             Self::UpperArm | Self::BareArm | Self::LongArm => {
                 round(of(ARMS) * if is_curved { 0.84 } else { 1.0 })
             }
             Self::Sleeve => round(of(ARMS).sqrt() * if is_curved { 0.88 } else { 1.0 }),
-            Self::Forearm(_) | Self::Hand(_) => {
+            Self::Forearm(_) | Self::Hand(_) | Self::Wrist(..) => {
                 round(of(ARMS).sqrt() * if is_curved { 0.86 } else { 1.0 })
             }
             // Both halves of a leg are as wide where they meet.
@@ -355,6 +378,10 @@ impl Part {
             Self::Bag(bag, trunk, is_over_jacket) => {
                 push_bag(&mut mesh, bag, trunk, is_over_jacket)
             }
+            Self::Neck(worn, trunk, is_over_jacket) => {
+                push_neckwear(&mut mesh, worn, trunk, is_over_jacket)
+            }
+            Self::Wrist(worn, is_left) => push_wristwear(&mut mesh, worn, is_left),
             Self::Head(face) => push_head(&mut mesh, face),
             Self::Eyes(iris) => push_eyes(&mut mesh, iris.map(f32::from_bits)),
             Self::ShutLids => push_shut_lids(&mut mesh),
@@ -1127,6 +1154,38 @@ mod tests {
         }
     }
 
+    /// Everything there is to wear and carry, on both trunks.
+    fn every_kind() -> impl Iterator<Item = (Part, Joint)> {
+        let on_head = (Hair::ALL.iter().filter(|hair| **hair != Hair::Bald))
+            .map(|hair| Part::Hair(*hair))
+            .chain(Hat::ALL.iter().skip(1).map(|hat| Part::Hat(*hat)))
+            .chain(Glasses::ALL.iter().skip(1).map(|it| Part::Glasses(*it)))
+            .chain(Beard::ALL.iter().skip(1).map(|it| Part::Beard(*it)));
+        let on_trunk = [0, 1].into_iter().flat_map(|frame| {
+            let guise = *Looks::of(1).guise();
+            let trunk = Trunk::of(&guise.with(Feature::Frame, frame));
+            let bags = Bag::ALL.iter().skip(1);
+            let necks = Neckwear::ALL.iter().skip(1);
+            [false, true].into_iter().flat_map(move |over| {
+                let bags = bags.clone().map(move |it| Part::Bag(*it, trunk, over));
+                bags.chain(necks.clone().map(move |it| Part::Neck(*it, trunk, over)))
+            })
+        });
+        let on_wrists = Wristwear::ALL.iter().skip(1);
+        let on_wrists =
+            on_wrists.flat_map(|it| [true, false].map(|is_left| Part::Wrist(*it, is_left)));
+        let all = on_head.chain(on_trunk).chain(on_wrists);
+        all.map(|part| (part, Joint::Neck))
+    }
+
+    #[test]
+    fn nothing_worn_is_heavy_to_draw() {
+        for (part, _) in every_kind() {
+            let count = part.mesh().triangle_count();
+            assert!(count < 7_500, "{part:?} has {count} triangles");
+        }
+    }
+
     #[test]
     fn every_part_is_whole_and_faces_outwards() {
         for (part, _) in Part::all(
@@ -1161,6 +1220,7 @@ mod tests {
             shoe.map(|part| (part, Joint::Neck))
         }))
         .chain(Costume::ALL.map(|costume| (Part::Worn(costume), Joint::Chest)))
+        .chain(every_kind())
         {
             let mesh = part.mesh();
             mesh.validate().unwrap();

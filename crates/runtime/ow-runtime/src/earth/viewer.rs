@@ -1098,8 +1098,11 @@ impl EarthViewer {
             sea_level_m: 0.0,
             tide_before: RefCell::default(),
             wet: 0.0,
-            flora: FloraLayer::new(config.climate.clone())
-                .keeping_clear(config.beach_kept_clear.clone()),
+            flora: FloraLayer::new(config.climate.clone()).keeping_clear(
+                (config.beach_kept_clear.iter().copied())
+                    .chain(crate::landmarks::bare_within(&config.landmarks))
+                    .collect(),
+            ),
             drives: DriveLayer::default(),
             skirting: SkirtingLayer::default(),
             litter: LitterLayer::default(),
@@ -2316,7 +2319,11 @@ impl EarthViewer {
 
         // The search: a name typed and entered, then the way to it, kept
         // up to date as the player moves.
-        let by = By::of(status.activity, f64::from(status.speed_m_s));
+        let by = By::with(
+            status.activity,
+            &followed.appearance,
+            f64::from(status.speed_m_s),
+        );
         let mut replan = false;
         let own = context.session.welcome.as_ref();
         let own = own.map_or("", |welcome| welcome.name.as_str());
@@ -3881,7 +3888,9 @@ impl EarthViewer {
         let here = self.play.as_ref().and_then(|play| play.followed);
         let guide = self.play.as_ref().and_then(|play| play.guide.as_ref());
         let signs = self.built.iter().flat_map(BuiltLayer::signs);
-        let led_to = guide.map(|guide| guide.name.clone());
+        let led_to = guide
+            .map(|guide| guide.name.clone())
+            .filter(|name| !name.is_empty());
         self.welcome
             .todo(context, &self.config.newcomers, here, signs, led_to)
     }

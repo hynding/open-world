@@ -19,6 +19,7 @@ mod breaker_mesh;
 mod bridge_piece_mesh;
 mod bus_sign;
 mod car_carrier_mesh;
+mod car_loads;
 mod car_mesh;
 mod carried;
 mod challenges;
