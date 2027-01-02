@@ -149,6 +149,41 @@ struct Out {
     cable: Vec<Entity>,
 }
 
+/// A parked car as somebody who looks at it is told of it.
+pub(super) struct Stands<'a> {
+    pub(super) key: PlaceKey,
+    car: &'a Out,
+}
+
+impl Stands<'_> {
+    pub(super) fn entity(&self) -> Entity {
+        self.car.entity
+    }
+
+    pub(super) fn place(&self) -> Geodetic {
+        self.car.place
+    }
+
+    /// What it is, such as "a parked van".
+    pub(super) fn name(&self) -> String {
+        self.car.kind.name().replacen("this", "a parked", 1)
+    }
+
+    /// Why it stands there.
+    pub(super) fn why(&self) -> &'static str {
+        match self.car.left {
+            Some(left) if !self.car.cable.is_empty() && left < 1.0 => "it is being charged",
+            Some(_) => "somebody who drove here left it",
+            None => "somebody who lives or works near by left it at the kerb",
+        }
+    }
+
+    /// What is left in its tank or battery, as a share of a full one, if that is settled yet.
+    pub(super) fn left(&self) -> Option<f64> {
+        self.car.left
+    }
+}
+
 /// Takes the cable away that a car is charged by.
 fn unplug(car: &mut Out, world: &mut World) {
     for piece in car.cable.drain(..) {
@@ -356,6 +391,11 @@ impl Kerb {
     pub(super) fn being_charged(&self) -> impl Iterator<Item = DVec3> {
         let is_charging = |car: &&Out| !car.cable.is_empty() && car.left < Some(1.0);
         self.out.values().filter(is_charging).map(|car| car.at)
+    }
+
+    /// The cars that are parked here and out.
+    pub(super) fn parked(&self) -> impl Iterator<Item = Stands<'_>> {
+        self.out.iter().map(|(key, car)| Stands { key: *key, car })
     }
 
     /// How many cars are being charged here.

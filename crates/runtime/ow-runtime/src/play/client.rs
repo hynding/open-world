@@ -90,6 +90,9 @@ const CLOSE_NO_MORE_M: f64 = 2.8;
 /// The longest name that can be typed into the search, in characters.
 const MAX_SEARCH_CHARS: usize = 40;
 
+/// How many lines typed for the console can be had again.
+const LINES_KEPT: usize = 30;
+
 /// What each key that types something types.
 const LETTERS: [(Key, char); 42] = [
     (Key::A, 'a'),
@@ -316,12 +319,18 @@ pub struct PlayControls {
     push_presses: u32,
     phone_presses: u32,
     strike_presses: u32,
+    /// How many pictures were taken with the phone, and the lens of the last, in radians.
+    pictures: (u32, f64),
     /// How far the dial of a radio has been turned and not yet taken.
     dial: i32,
     /// What is being typed, while something is.
     typing: Option<String>,
     /// What it is for.
     spells: Spelling,
+    /// The lines typed for the console so far, and how many of them back from the last the one
+    /// is that was asked for again.
+    lines: Vec<String>,
+    lines_back: usize,
     /// Whether the player plays in Arabic, and whether what they say is typed in its letters.
     knows_arabic: bool,
     in_arabic: bool,
@@ -395,9 +404,12 @@ impl PlayControls {
             push_presses: 0,
             phone_presses: 0,
             strike_presses: 0,
+            pictures: (0, 0.0),
             dial: 0,
             typing: None,
             spells: Spelling::Finding,
+            lines: Vec::new(),
+            lines_back: 0,
             knows_arabic: false,
             in_arabic: false,
             shifted: false,
@@ -440,6 +452,11 @@ impl PlayControls {
         self.typed_for(Spelling::Writing)
     }
 
+    /// The line being typed for the console, while one is.
+    pub fn commanding(&self) -> Option<&str> {
+        self.typed_for(Spelling::Commanding)
+    }
+
     fn typed_for(&self, spelling: Spelling) -> Option<&str> {
         self.typing.as_deref().filter(|_| self.spells == spelling)
     }
@@ -459,6 +476,7 @@ impl PlayControls {
         self.typing = Some(String::new());
         self.spells = spelling;
         self.shifted = false;
+        self.lines_back = 0;
     }
 
     /// Has what the player says be typed in Arabic letters, by where the keys are on an Arabic
@@ -527,16 +545,43 @@ impl PlayControls {
         let Some(text) = &mut self.typing else {
             return;
         };
+        let commands = self.spells == Spelling::Commanding;
         match key {
+            Key::ArrowUp | Key::ArrowDown if commands => {
+                let back = if key == Key::ArrowUp {
+                    (self.lines_back + 1).min(self.lines.len())
+                } else {
+                    self.lines_back.saturating_sub(1)
+                };
+                self.lines_back = back;
+                let line = self.lines.len().checked_sub(back);
+                let line = line.and_then(|at| self.lines.get(at));
+                *text = line.cloned().unwrap_or_default();
+            }
+            Key::Tab if commands => *text = ow_inspect::finished(text),
+            // The key that opens it closes it.
+            Key::Backquote if commands => {
+                self.typing = None;
+                self.named = Some(String::new());
+            }
             Key::Enter => {
                 let text = self.typing.take();
+                if let Some(line) = text.as_ref().filter(|line| commands && !line.is_empty())
+                    && self.lines.last() != Some(line)
+                {
+                    if self.lines.len() >= LINES_KEPT {
+                        self.lines.remove(0);
+                    }
+                    self.lines.push(line.clone());
+                }
                 match self.spells {
                     Spelling::Finding => self.asked = text,
                     Spelling::Saying => self.said = text.filter(|text| !text.trim().is_empty()),
                     Spelling::Naming
                     | Spelling::Telling
                     | Spelling::Seeking
-                    | Spelling::Writing => self.named = text,
+                    | Spelling::Writing
+                    | Spelling::Commanding => self.named = text,
                 }
             }
             Key::Escape => {
@@ -553,7 +598,11 @@ impl PlayControls {
                     self.spells = Spelling::Finding;
                     *text = text.chars().take(MAX_SEARCH_CHARS).collect();
                 }
-                Spelling::Naming | Spelling::Telling | Spelling::Seeking | Spelling::Writing => {}
+                Spelling::Naming
+                | Spelling::Telling
+                | Spelling::Seeking
+                | Spelling::Writing
+                | Spelling::Commanding => {}
             },
             Key::Backspace => {
                 text.pop();
@@ -568,6 +617,7 @@ impl PlayControls {
                     Spelling::Naming => ow_scenario::MAX_TITLE_CHARS,
                     Spelling::Telling => ow_mods::LONGEST_LINE,
                     Spelling::Writing => ow_scenario::MAX_TALK_CHARS,
+                    Spelling::Commanding => ow_inspect::MOST_LINE_BYTES,
                 };
                 // The names of the map and of the player's own things are in Latin letters.
                 let arabic = (self.in_arabic && self.spells.is_in_own_language())
@@ -656,6 +706,12 @@ impl PlayControls {
     pub(crate) fn aim_at(&mut self, heading_rad: f64, pitch_rad: f64, away_m: f64) {
         (self.rig.heading_rad, self.rig.pitch_rad) = (heading_rad, pitch_rad);
         self.rig.distance_m = away_m;
+    }
+
+    /// Notes that a picture is taken with the phone, of what the player looks at. `lens_rad` is
+    /// how much it shows from top to bottom, in radians.
+    pub(crate) fn takes_picture(&mut self, lens_rad: f64) {
+        self.pictures = (self.pictures.0.wrapping_add(1), lens_rad);
     }
 
     /// Has the camera sit so, whatever the player chose.
@@ -841,6 +897,8 @@ impl PlayControls {
             push_presses: self.push_presses,
             phone_presses: self.phone_presses,
             strike_presses: self.strike_presses,
+            picture_presses: self.pictures.0,
+            lens_rad: self.pictures.1 as f32,
             guard: self.held.guard || self.held.pointer_guard,
             // Filled in as it is sent, by what knows it.
             seen_tick: 0,

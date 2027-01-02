@@ -22,7 +22,7 @@ use crate::models::{
     shelf_goods, shiphouse, shop_doors, shop_food, shop_walls, shore_finds, sidewalk, signals,
     signs_rules, signs_warn, signs_ways, site_kit, skate_park, small_goods, smallcraft,
     special_shops, sport_islands, stable_things, stage_things, statues_beasts, statues_people,
-    strand, street, street_lives, street_posts, street_pots, street_seats, street_set,
+    strand, street, street_lives, street_posts, street_pots, street_seats, street_set, substation,
     sweets_and_drinks, table_tops, tools, trade, trade_carts, trail_things, training_rooms,
     utility_rooms, walls_and_gates, wear, wild_ground, wild_homes, wilds, winter_holidays,
     workshop, workshop_kit, worktop, world_feasts, world_food, yard, yard_islands, young_trees,
@@ -3322,6 +3322,14 @@ props! {
     HummingbirdFeeder "hummingbird-feeder" (0.492, 1.81, 0.2) wild_homes::hummingbird_feeder;
     /// Mud nests of swallows under a beam.
     SwallowNests "swallow-nests" (1.8, 2.55, 0.901) wild_homes::swallow_nests;
+    /// A large transformer with its coolers.
+    SubstationTransformer "substation-transformer" (2.6, 2.83, 2.0) substation::substation_transformer;
+    /// A steel frame that power lines come down to.
+    SubstationGantry "substation-gantry" (4.7, 6.2, 0.7) substation::substation_gantry;
+    /// A row of cabinets with switches.
+    SwitchCabinets "switch-cabinets" (2.5, 1.96, 0.9) substation::switch_cabinets;
+    /// A small brick house with water pumps.
+    PumpHouse "pump-house" (3.2, 2.71, 2.69) substation::pump_house;
     // The eighth library.
     /// A mirrored wall of bottles behind a bar.
     BackBar "back-bar" (2.5, 2.3, 0.402) bar_shelves::back_bar;

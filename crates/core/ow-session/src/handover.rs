@@ -171,11 +171,17 @@ pub enum RideKind {
     Jet,
     /// A heavy helicopter.
     HeavyHelicopter,
+    /// A forklift.
+    Forklift,
+    /// A pallet truck.
+    PalletTruck,
+    /// A small digger.
+    Digger,
 }
 
 impl RideKind {
     /// Every kind, in the order of their numbers on the wire.
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 21] = [
         Self::Motorcycle,
         Self::Bicycle,
         Self::Boat,
@@ -194,6 +200,9 @@ impl RideKind {
         Self::Kayak,
         Self::Jet,
         Self::HeavyHelicopter,
+        Self::Forklift,
+        Self::PalletTruck,
+        Self::Digger,
     ];
 
     /// The number that stands for this kind in a handover. Never zero.
@@ -217,6 +226,9 @@ impl RideKind {
             Self::Kayak => 16,
             Self::Jet => 17,
             Self::HeavyHelicopter => 18,
+            Self::Forklift => 19,
+            Self::PalletTruck => 20,
+            Self::Digger => 21,
         }
     }
 
@@ -236,6 +248,9 @@ impl RideKind {
                 | Self::Horse
                 | Self::DockBicycle
                 | Self::DirtBike
+                | Self::Forklift
+                | Self::PalletTruck
+                | Self::Digger
         )
     }
 

@@ -59,6 +59,7 @@ const ALWAYS: &[Doing] = &[
     ("Place names", &[Key::L], Use::Press),
     ("Pin in the map", &[Key::K], Use::Press),
     ("Mark for friends", &[Key::J], Use::Press),
+    ("Look at and change things", &[Key::Backquote], Use::Press),
 ];
 
 fn ways(activity: PlayerActivity) -> Ways {
@@ -210,6 +211,18 @@ fn ways(activity: PlayerActivity) -> Ways {
                 ("Turn", SIDES, Use::Hold),
                 ("Water bucket down and in", &[Key::F], Use::Press),
                 ("Lift what is below or let it go", &[Key::G], Use::Press),
+                GET_OUT,
+            ],
+        ),
+        PlayerActivity::Operating => (
+            "Working a machine",
+            &[
+                ("Drive, or reach with a crane", AHEAD, Use::Hold),
+                ("Steer, or turn a crane", SIDES, Use::Hold),
+                ("Lift", UP, Use::Hold),
+                ("Lower", DOWN, Use::Hold),
+                ("Hook up or let go", &[Key::G], Use::Press),
+                ("Dig or empty the bucket", &[Key::F], Use::Press),
                 GET_OUT,
             ],
         ),

@@ -126,6 +126,11 @@ pub(super) fn mixed(course: u32) -> u32 {
 }
 
 impl Stage {
+    /// Whether something only marks a place to go to.
+    pub(super) fn is_marker(&self, entity: Entity) -> bool {
+        self.markers.iter().any(|marker| marker.entity == entity)
+    }
+
     pub(super) fn new(props: &[Prop]) -> Self {
         Self {
             props: props.iter().map(|prop| Placed::new(*prop, None)).collect(),
@@ -664,6 +669,7 @@ impl PlayServer {
                 ScenarioEvent::StepDone(_)
                 | ScenarioEvent::Does(_)
                 | ScenarioEvent::Ended(_)
+                | ScenarioEvent::By(_)
                 | ScenarioEvent::Left => continue,
                 ScenarioEvent::Finished(None) => format!("a player finished \"{title}\""),
                 ScenarioEvent::Finished(Some(outcome)) => format!(

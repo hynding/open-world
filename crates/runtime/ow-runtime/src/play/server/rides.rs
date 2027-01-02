@@ -266,7 +266,7 @@ impl PlayServer {
             return;
         }
         let rules = self.rides.rules;
-        let powered = self.power.is_on();
+        let grid = self.grid();
         let share = riders_share(self.hour(context.clock.simulated_seconds()));
         for index in 0..self.rides.wheels.len() {
             let kept = self.cars_of_players(index);
@@ -280,6 +280,7 @@ impl PlayServer {
             let Some(running) = self.rides.wheels.get_mut(index) else {
                 continue;
             };
+            let powered = grid.is_on_at(running.placed.foot);
             let stopped = running.wheel.step(dt, &rules, powered);
             running
                 .wheel

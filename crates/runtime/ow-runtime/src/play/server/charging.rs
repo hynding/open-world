@@ -133,7 +133,7 @@ impl PlayServer {
 
     /// Whether an electric car stands where the cable of a post reaches it.
     pub(super) fn can_charge(&self, unit: &CarUnit) -> bool {
-        self.power.is_on()
+        self.has_power_at(unit.place)
             && unit.car.speed_m_s.abs() < STANDS_BELOW_M_S
             && self
                 .nearest_charger(unit.place)
@@ -197,13 +197,13 @@ impl PlayServer {
     /// seconds. They pay for it themselves.
     pub(super) fn step_kerb_charging(&mut self, dt: f64, context: &mut ServerContext<'_>) {
         let rules = self.garage.electric;
-        let is_on = self.power.is_on();
+        let grid = self.grid();
         let left: Vec<_> = self.kerb.to_charge().collect();
         for (key, place, car, share, has_cable) in left {
             let post = self.nearest_charger(place);
             let post = post.filter(|(_, away_m)| *away_m <= rules.cable_reach_m);
             let share_now = match post {
-                Some(_) if is_on => (share + rules.charged(dt)).min(1.0),
+                Some(_) if grid.is_on_at(place) => (share + rules.charged(dt)).min(1.0),
                 _ => share,
             };
             let cable = match post {

@@ -22,6 +22,13 @@ pub(in crate::play::server) struct Upright {
     pub(in crate::play::server) is_palm: bool,
 }
 
+impl Upright {
+    /// Its tile and its number there.
+    pub(in crate::play::server) fn key(&self) -> StandingKey {
+        self.key
+    }
+}
+
 impl Damage {
     /// The map's trees that stand within so many metres of some places, and are at least so
     /// many metres high.

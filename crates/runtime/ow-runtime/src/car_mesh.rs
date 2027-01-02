@@ -3,6 +3,7 @@
 
 use crate::apart::Marks;
 use crate::bike_mesh::tube;
+use crate::car_carrier_mesh::push_car_carrier;
 use crate::golf_cart_mesh::push_golf_cart;
 use crate::primitives::{push_box, push_wheel, shade};
 use crate::tow_truck_mesh::push_tow_truck;
@@ -111,6 +112,7 @@ impl Body for CarKind {
             | Self::Van
             | Self::BoxTruck
             | Self::TowTruck
+            | Self::CarCarrier
             | Self::GolfCart
             | Self::Trailer => &[
                 (0.0, 0.84, 0.40),
@@ -214,6 +216,7 @@ impl Body for CarKind {
             | Self::Van
             | Self::BoxTruck
             | Self::TowTruck
+            | Self::CarCarrier
             | Self::GolfCart
             | Self::Trailer => Cabin {
                 foot: (0.27, 0.87),
@@ -399,6 +402,7 @@ pub(crate) fn push_car(
         CarKind::Van => return push_van(mesh, (size, floor), color, marks),
         CarKind::BoxTruck => return push_box_truck(mesh, (size, floor), color, marks),
         CarKind::TowTruck => return push_tow_truck(mesh, (size, floor), color, marks),
+        CarKind::CarCarrier => return push_car_carrier(mesh, (size, floor), color, marks),
         CarKind::GolfCart => return push_golf_cart(mesh, size, floor, color),
         CarKind::Trailer => return push_trailer(mesh, size, floor, color),
         _ => {}
@@ -1239,11 +1243,8 @@ mod tests {
     fn a_car_stays_within_its_size_but_for_its_mirrors() {
         for kind in CarKind::ALL {
             let size = kind.size_m(Vec3::new(1.8, 1.45, 4.4));
-            let reach = if kind.is_large() || kind == CarKind::TowTruck {
-                0.26
-            } else {
-                0.16
-            };
+            let works = matches!(kind, CarKind::TowTruck | CarKind::CarCarrier);
+            let reach = if kind.is_large() || works { 0.26 } else { 0.16 };
             let mut mesh = MeshData::default();
             let mut marks = Marks::new(Parts::WHOLE);
             push_car(
@@ -1267,12 +1268,9 @@ mod tests {
                 _ => 0.0,
             };
             assert!(most(2) < size.z * 0.5 + 0.12 + beyond, "{}", most(2));
-            // A tow truck carries a boom, a winch and a fork, and there are few of them.
-            let allowed = if kind == CarKind::TowTruck {
-                1_100
-            } else {
-                900
-            };
+            // A tow truck carries a boom, a winch and a fork, a car carrier its bed, and there
+            // are few of them.
+            let allowed = if works { 1_100 } else { 900 };
             assert!(
                 mesh.triangle_count() < allowed,
                 "{kind:?} {}",

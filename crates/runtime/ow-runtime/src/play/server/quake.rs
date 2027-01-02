@@ -315,7 +315,8 @@ impl PlayServer {
         if peak_m_s >= self.gas.rules.quake_m_s {
             self.gas.ask(now + quake.seconds * MAINS_GO_AT);
         }
-        self.masts.shaken(peak_m_s, &self.signal_rules);
+        self.supplies.shaken(peak_m_s, &self.signal_rules);
+        self.quake_supply(peak_m_s, context);
         let tsunami = self.surges.tsunami_rules;
         if !is_after && quake.magnitude >= tsunami.after_magnitude {
             self.surges

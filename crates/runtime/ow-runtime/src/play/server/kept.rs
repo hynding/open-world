@@ -43,6 +43,7 @@ pub(super) fn kind_of(craft: &Craft) -> Option<RideKind> {
         // It is in its rider's bag.
         Craft::Skateboard(_) | Craft::Skates(_) => return None,
         Craft::Horse { .. } => RideKind::Horse,
+        Craft::Machine(worked) => return super::handover::ridden_machine(worked.machine.kind),
         Craft::Sub(_) => RideKind::Submersible,
     })
 }
@@ -68,6 +69,9 @@ fn put_out_as(kind: RideKind) -> Option<usize> {
         | RideKind::HeavyHelicopter
         | RideKind::Scooter
         | RideKind::DockBicycle
+        | RideKind::Forklift
+        | RideKind::PalletTruck
+        | RideKind::Digger
         | RideKind::Horse => None,
     }
 }
@@ -76,6 +80,10 @@ impl PlayServer {
     /// One of these vehicles as a save has it, or nothing for a wreck.
     pub(super) fn kept_craft(&self, unit: &CraftUnit) -> Option<KeptCraft> {
         let kind = kind_of(&unit.craft)?;
+        if self.is_of_the_map(unit.net_id) {
+            // It stands where the map has it again.
+            return None;
+        }
         let aloft = matches!(
             unit.craft,
             Craft::Plane {

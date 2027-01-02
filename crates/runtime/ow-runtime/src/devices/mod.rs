@@ -68,6 +68,8 @@ pub enum Spelling {
     Seeking,
     /// What somebody says, or a player is told, in something the player makes.
     Writing,
+    /// A line for the console.
+    Commanding,
 }
 
 impl Spelling {
@@ -116,6 +118,8 @@ pub(crate) struct Moment<'a> {
     pub(crate) races: bool,
     /// Whether they are laying a challenge out.
     pub(crate) making: bool,
+    /// Whether the player is told of what they look at, and may hold on to it.
+    pub(crate) inspecting: bool,
     /// Whether they are building a place, at a camera of its own.
     pub(crate) building: bool,
     /// Whether somebody can step into the world or out of it.
@@ -156,6 +160,8 @@ pub(crate) struct Aside {
     pub(crate) dressing: bool,
     /// The player is laying a challenge out.
     pub(crate) making: bool,
+    /// Whether the player is told of what they look at, and may hold on to it.
+    pub(crate) inspecting: bool,
     /// The player is building a place, at a camera of its own. The world goes on meanwhile.
     pub(crate) building: bool,
     /// Whether somebody can step into the world or out of it.
@@ -164,6 +170,12 @@ pub(crate) struct Aside {
     pub(crate) unseen: Vec<NetId>,
     /// A list of the client's own, empty when none is open.
     pub(crate) list: Vec<String>,
+    /// The world goes on while that list is open.
+    pub(crate) goes_on: bool,
+    /// A world of the player's own stands still, and how many times as fast as it should it
+    /// goes otherwise, if they asked for that.
+    pub(crate) stands: bool,
+    pub(crate) times: Option<f64>,
     /// Keys are to come as they are, whatever they mean to the player: they
     /// spell something, or one is being chosen.
     pub(crate) raw_keys: bool,
@@ -200,7 +212,8 @@ impl Aside {
 
     /// Whether a world of the player's own waits for them.
     pub(crate) fn has_it_wait(&self) -> bool {
-        (self.picturing && !self.in_hand) || !self.list.is_empty() || self.film.is_some()
+        let lists = !self.list.is_empty() && !self.goes_on;
+        (self.picturing && !self.in_hand) || lists || self.film.is_some()
     }
 }
 
@@ -225,6 +238,7 @@ impl<'a> Moment<'a> {
                 watching: aside.watching && aside.list.is_empty(),
                 races: false,
                 making: false,
+                inspecting: false,
                 building: aside.building && aside.list.is_empty(),
                 door: DoorStands::Shut,
                 spelling: aside.spelling,
@@ -242,6 +256,7 @@ impl<'a> Moment<'a> {
             watching: false,
             races: status.is_some_and(|status| status.attempt.is_some()),
             making: aside.making,
+            inspecting: aside.inspecting,
             building: false,
             door: aside.door,
             spelling: aside.spelling,
@@ -350,7 +365,9 @@ impl Way {
             | PlayerActivity::DrivingTrain
             | PlayerActivity::Windsurfing => Self::Wheels,
             PlayerActivity::Flying => Self::Plane,
-            PlayerActivity::Helicopter | PlayerActivity::Submerged => Self::Hover,
+            PlayerActivity::Helicopter | PlayerActivity::Submerged | PlayerActivity::Operating => {
+                Self::Hover
+            }
             PlayerActivity::OnBus
             | PlayerActivity::Passenger
             | PlayerActivity::OnLift
@@ -1175,6 +1192,51 @@ mod tests {
         let (keys, steering) = read(&mut devices, &plane, &back);
         assert_eq!(keys, vec![key(Key::Space, true)]);
         assert_eq!(steering.forward, 0.0);
+    }
+
+    #[test]
+    fn a_gamepad_and_a_screen_work_every_control_of_a_machine() {
+        let working = status(PlayerActivity::Operating, "Press F to dig", &[]);
+        let mut devices = Devices::default();
+        let pushed = [
+            axis(GamepadAxis::LeftStickY, 1.0),
+            axis(GamepadAxis::LeftStickX, 1.0),
+            axis(GamepadAxis::LeftTrigger, 1.0),
+            button(GamepadButton::RightShoulder, true),
+            button(GamepadButton::North, true),
+            button(GamepadButton::West, true),
+        ];
+        let (keys, steering) = read(&mut devices, &working, &pushed);
+        assert!(
+            steering.forward > 0.5 && steering.right > 0.5,
+            "{steering:?}"
+        );
+        for wanted in [Key::C, Key::G, Key::F, Key::E] {
+            assert!(keys.contains(&key(wanted, true)), "{wanted:?} in {keys:?}");
+        }
+        let raised = [
+            axis(GamepadAxis::LeftTrigger, 0.0),
+            axis(GamepadAxis::RightTrigger, 1.0),
+        ];
+        let (keys, _) = read(&mut devices, &working, &raised);
+        assert!(keys.contains(&key(Key::Space, true)), "{keys:?}");
+
+        let mut devices = Devices::new(true);
+        let pushed = [
+            touch(1, TouchPhase::Started, 120.0, 560.0),
+            touch(1, TouchPhase::Moved, 150.0, 480.0),
+        ];
+        let (_, steering) = read(&mut devices, &working, &pushed);
+        assert!(
+            steering.forward > 0.5 && steering.right > 0.1,
+            "{steering:?}"
+        );
+        let aside = Aside::default();
+        let moment = Moment::of(Some(&working), Viewport::default(), &aside);
+        let names = [Key::Space, Key::C, Key::G, Key::F, Key::E].map(|key| {
+            touch::name_of(key, &moment).unwrap_or_else(|| panic!("{key:?} has no button"))
+        });
+        assert_eq!(names, ["Up", "Down", "Hook", "Dig", "Out"]);
     }
 
     #[test]

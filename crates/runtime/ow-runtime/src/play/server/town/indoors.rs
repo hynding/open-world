@@ -604,7 +604,11 @@ impl PlayServer {
         if let Some((waits, lets_out)) = ride
             && is_there(officer.place, waits, 1.0)
         {
-            rooms.rides_s += if self.power.is_on() { dt } else { 0.0 };
+            rooms.rides_s += if self.has_power_at(officer.place) {
+                dt
+            } else {
+                0.0
+            };
             if rooms.rides_s > RIDES_S {
                 rooms.stop();
                 officer.place = lets_out;

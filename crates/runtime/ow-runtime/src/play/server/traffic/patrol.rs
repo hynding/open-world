@@ -55,7 +55,7 @@ impl Traffic {
                 {
                     continue;
                 }
-                let stop = lane.stop.map(|stop: Stop| stop.run(self.dark));
+                let stop = lane.stop.map(|stop: Stop| stop.run(&self.dark));
                 let is_red = |seconds: f64| {
                     stop.and_then(|stop| stop.lamp(&self.rules, seconds))
                         .map(|lamp| lamp == Lamp::Red)

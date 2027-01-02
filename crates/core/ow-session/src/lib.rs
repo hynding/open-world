@@ -17,9 +17,11 @@ mod craft;
 mod errand;
 mod fit;
 mod group;
+mod growing;
 mod guise;
 mod handover;
 mod home;
+mod inspect;
 mod keepsake;
 mod lasting;
 mod laws;
@@ -40,6 +42,7 @@ mod safe_places;
 mod save;
 mod snapshot;
 mod structure;
+mod supply;
 mod taken;
 mod trade;
 mod view;
@@ -63,6 +66,9 @@ pub use group::{
     GROUP_ASK_MAGIC, GROUP_MAGIC, GroupAsk, GroupMark, GroupMember, GroupNews, GroupPlace,
     INVITATION_LETTERS, MAX_GROUP, clean_invitation, invitation_of,
 };
+pub use growing::{
+    GROWING_FORMAT_VERSION, GROWING_MAGIC, Growing, KeptBed, KeptGarden, MAX_KEPT_BEDS,
+};
 pub use guise::{
     Age, Bag, Beard, Bottom, Feature, Footwear, Frame, GUISE_ASK_MAGIC, Glasses, Guise, GuiseAsk,
     Hair, Hat, Print, Top,
@@ -72,6 +78,7 @@ pub use handover::{
     HandoverError, MOVE_TO_MAGIC, MoveTo, Neighbour, RideKind, ServerArea, Unheard,
 };
 pub use home::KeptHome;
+pub use inspect::{INSPECT_FORMAT_VERSION, INSPECT_MAGIC, Inspection, MOST_SAID_LINES, Shown};
 pub use keepsake::{
     read_horizon, read_look, read_weather, write_horizon, write_look, write_weather,
 };
@@ -110,6 +117,7 @@ pub use safe_places::{SAFE_WITHIN_M, SafePlace, SafePlaceError, SafePlaces};
 pub use save::{MAX_OTHER_CARS, SAVE_FORMAT_VERSION, SaveError, SaveGame, SavedCar};
 pub use snapshot::{ReplicatedEntity, SNAPSHOT_FORMAT_VERSION, Snapshot};
 pub use structure::KeptStructure;
+pub use supply::{KeptFault, MAX_QUARTERS_OUT, SUPPLY_FORMAT_VERSION, SUPPLY_MAGIC, SupplyNews};
 pub use taken::{KeptTaken, MAX_KEPT_TAKEN, TakenFrom, TakenPlace};
 pub use trade::{KeptOrder, KeptRound, KeptShop, KeptWork};
 pub use view::{

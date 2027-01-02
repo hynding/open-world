@@ -13,6 +13,7 @@
 mod distance;
 mod ellipsoid;
 mod frame;
+mod quarter;
 mod surveyed;
 mod tile;
 mod transverse_mercator;
@@ -22,6 +23,7 @@ pub use distance::{
 };
 pub use ellipsoid::{Geodetic, WGS84_A_M, WGS84_B_M, WGS84_E2, WGS84_F};
 pub use frame::LocalFrame;
+pub use quarter::Quarter;
 pub use surveyed::Survey;
 pub use tile::{GeoRect, TileId};
 pub use transverse_mercator::{TransverseMercator, UtmZone};

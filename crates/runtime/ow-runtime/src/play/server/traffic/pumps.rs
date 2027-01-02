@@ -190,6 +190,20 @@ pub(super) struct Visit {
     waited_s: f64,
 }
 
+impl Visit {
+    /// What its driver does at the station, for whoever looks at it closely.
+    pub(super) fn told(&self) -> String {
+        match self.stage {
+            Stage::Comes => "is on the way to a gas station".to_owned(),
+            Stage::In(_) => "drives up to a pump".to_owned(),
+            Stage::Stands(for_s, of_s) => {
+                format!("stands at a pump, {for_s:.0} of {of_s:.0} s")
+            }
+            Stage::Out(_) => "drives off from a pump".to_owned(),
+        }
+    }
+}
+
 /// Where a place is in the metres of a frame, east and north.
 pub(super) fn plan(frame: &LocalFrame, at: DVec3) -> (f64, f64) {
     let local = frame.to_local(at);
@@ -668,7 +682,11 @@ impl Traffic {
             let slows_in_m = (car.driver.speed_m_s.powi(2) - goes_m_s.powi(2)).max(0.0)
                 / (2.0 * braking_m_s2)
                 + DECIDES_BEFORE_M;
-            let found = self.pumps.list.iter().find_map(|station| {
+            // Nothing comes out of the pumps without power.
+            let grid = &self.dark.grid;
+            let lit = self.pumps.list.iter();
+            let mut lit = lit.filter(|it| grid.is_on_at(Geodetic::from_ecef(it.frame.origin)));
+            let found = lit.find_map(|station| {
                 let next = car
                     .next
                     .into_iter()

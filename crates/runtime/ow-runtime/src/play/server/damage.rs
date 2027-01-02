@@ -12,8 +12,10 @@
 
 mod by_hand;
 mod by_shot;
+mod inspected;
 pub(super) mod windfall;
 pub(super) use by_shot::{Glass, PaneKey};
+pub(super) use inspected::{foot_of, frame_of, meets_post, tells_of_post};
 
 use super::PlayServer;
 use super::bench::{Bench, BenchWay, by_bench};
@@ -25,9 +27,9 @@ use crate::play::ground::BuiltWork;
 use crate::play::near_tiles::NearTiles;
 use crate::{ServerContext, spawn_replicated};
 use ow_built::{
-    BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, POST_RADIUS_M,
-    Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind, dock_things,
-    is_on_roof_of, panels, perch_in, pier_piles, timber_poles, trunk_of,
+    BarrierKind, BuiltTile, Fitting, FittingKind, FittingPart, GeoPoint, Nearby, OutdoorKind,
+    POST_RADIUS_M, Panel, Perch, Pile, RAIL_DEEP_M, StreetLight, TABLE_SEAT_OUT_M, Tree, TreeKind,
+    dock_things, is_on_roof_of, panels, perch_in, pier_piles, timber_poles, trunk_of,
 };
 use ow_destruction::{
     Condition, DamageBook, Debris, DebrisStage, DestructionRules, FireRules, Material, ObjectKey,
@@ -367,7 +369,7 @@ impl Top {
     }
 
     /// The word for the whole thing in a log line.
-    fn words(self) -> &'static str {
+    pub(super) fn words(self) -> &'static str {
         match self {
             Top::Crown(..) => "tree",
             Top::Lamp(_) => "street light",
@@ -960,6 +962,37 @@ impl Damage {
         })
     }
 
+    /// The things of the map near the players that somebody works on or a machine could lift,
+    /// each with what it is, its foot in Earth-centred metres and the compass direction it
+    /// faces, in radians. What floats on a dock is not among them.
+    pub(super) fn outdoors(
+        &self,
+    ) -> impl Iterator<Item = (StandingKey, OutdoorKind, DVec3, f64)> + '_ {
+        self.trunks
+            .iter()
+            .filter_map(|(key, trunk)| match trunk.top {
+                Top::Fitting(FittingKind::Outdoor(kind), heading_rad) if trunk.afloat.is_none() => {
+                    Some((*key, kind, trunk.foot_ecef, heading_rad))
+                }
+                _ => None,
+            })
+    }
+
+    /// Takes a thing of the map from where it stands, as if it had been broken, and gives what
+    /// it was; see [`Self::outdoors`].
+    pub(super) fn take_away(
+        &mut self,
+        key: StandingKey,
+        physics: &mut dyn PhysicsPort,
+    ) -> Option<(OutdoorKind, DVec3, f64)> {
+        let (_, kind, foot, heading_rad) = self.outdoors().find(|(of, ..)| *of == key)?;
+        let mut condition = self.book.condition(key.0, key.1);
+        condition.hit(1.0);
+        self.book.set(key.0, key.1, condition);
+        self.drop_trunk(key, physics)?;
+        Some((kind, foot, heading_rad))
+    }
+
     /// The benches that stand near the players.
     pub(super) fn benches(&self) -> impl Iterator<Item = Bench> + '_ {
         as_benches(|kind| self.of_kind(kind))
@@ -1068,7 +1101,7 @@ impl Damage {
         &mut self,
         push: &dyn Fn(DVec3) -> (f64, Vec3),
         context: &mut ServerContext<'_>,
-    ) -> (u32, bool) {
+    ) -> u32 {
         let reached: Vec<(StandingKey, f64, Vec3)> = self
             .trunks
             .iter()
@@ -1078,7 +1111,6 @@ impl Damage {
                 (share >= BLOWN_LEAST).then_some((*key, share, velocity))
             })
             .collect();
-        let poles_down = self.poles_down;
         let mut down = 0;
         for (key, share, velocity) in reached {
             let mut condition: Condition = self.book.condition(key.0, key.1);
@@ -1089,11 +1121,11 @@ impl Damage {
                 down += 1;
             }
         }
-        (down, self.poles_down > poles_down)
+        down
     }
 
     /// Brings down something that stands in a tile, whether or not anybody is near.
-    pub(super) fn bring_down(
+    pub(super) fn bring_down_wherever(
         &mut self,
         tile: TileId,
         object: ObjectKey,
@@ -1689,6 +1721,7 @@ impl PlayServer {
             let mut places: Vec<Geodetic> =
                 self.players.values().map(|player| player.place).collect();
             places.extend(self.car_spots());
+            places.extend(self.crane_places());
             let wild = self
                 .thicket
                 .standing()
@@ -1725,7 +1758,6 @@ impl PlayServer {
         }
 
         // Blows from the cars.
-        let poles_down = self.damage.poles_down;
         self.damage.car_velocity.resize(self.cars.len(), Vec3::ZERO);
         // Each car's loss of speed this tick and the speed it had, in
         // metres per second.
@@ -1890,10 +1922,6 @@ impl PlayServer {
             }
         }
 
-        if self.damage.poles_down > poles_down {
-            // The lines it carried are cut.
-            let _ = self.power.ask(self.power.rules.pole_cut_s);
-        }
         self.strike_landmarks(&moving, &mut crashes, &mut from, context);
         self.step_walls(dt, &moving, context);
         self.strike_panels(dt, &moving, context);

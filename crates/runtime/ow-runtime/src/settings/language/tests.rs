@@ -1139,3 +1139,59 @@ fn a_pilot_is_told_what_to_do_in_every_book() {
         }
     }
 }
+
+#[test]
+fn what_grows_is_told() {
+    for language in [Language::Spanish, Language::Arabic] {
+        for line in [
+            "Press E to pick a peach",
+            "Press E to pick the tomatoes",
+            "You have no room for some olives.",
+            "Your tomatoes: half grown, the soil is moist. R waters it",
+            "Your corn: just sown, the soil is dry",
+            "Watering can. R waters what you grow",
+            "Bean seeds. R digs a bed and sows it",
+            "Young fig tree. R plants it",
+            "Young fig tree: in your hand. On open earth, R plants it.",
+            "Bean seeds: in your hand. On open earth, R digs a bed and sows it.",
+            "You sow it. Keep the soil moist.",
+            "You plant it. It grows over the years.",
+            "Nothing grows here: it takes open earth.",
+        ] {
+            let said = language.line(line);
+            let left = [
+                "soil", "pick", "Your", "waters", "grow", "earth", "sown", "tree",
+            ];
+            assert!(!left.iter().any(|word| said.contains(word)), "{said}");
+        }
+    }
+}
+
+#[test]
+fn machines_are_told_of() {
+    for (text, said) in [
+        (
+            "Press E to drive the forklift",
+            "Pulsa E para conducir la carretilla elevadora",
+        ),
+        ("Press E to work the crane", "Pulsa E para manejar la grúa"),
+        (
+            "Press 1 to winch the car onto the bed, E to get out",
+            "Pulsa 1 para subir el auto a la plataforma, E para bajar",
+        ),
+        (
+            "C sets it down, Space lifts it higher",
+            "C lo baja, Espacio lo sube más",
+        ),
+        (
+            "The bucket is in the air. C lowers the arm.",
+            "La cuchara está en el aire. C baja el brazo.",
+        ),
+        (
+            "Bring the hook down to something. Press E to step away",
+            "Baja el gancho hasta algo. Pulsa E para apartarte",
+        ),
+    ] {
+        assert_eq!(spanish(text), said);
+    }
+}

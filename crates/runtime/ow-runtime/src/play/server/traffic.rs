@@ -16,9 +16,11 @@ mod breakdowns;
 mod buses;
 mod cabs;
 mod collection;
+mod director;
 mod emergency;
 mod galas;
 mod ice_cream;
+mod inspected;
 mod junctions;
 mod lines;
 mod near;
@@ -53,8 +55,10 @@ pub(super) use breakdowns::{Breakdowns, TowedCar};
 use buses::{BUS_LOOKS_M, BUS_WEIGHS, BusRun};
 pub(super) use buses::{BusSeat, Cab, Carrier, OpenBus, PATH_WITHIN_M};
 pub(crate) use collection::round_of_tile;
+use director::Directed;
 pub(super) use emergency::{BESIDE_ROAD_M, Responder, Service};
 use emergency::{Errand, PULLS_OVER_M, PULLS_OVER_M_S};
+pub(super) use inspected::speed_text;
 pub(crate) use junctions::road_marks;
 pub(super) use junctions::{Dark, Stop, stops_of};
 use junctions::{
@@ -79,8 +83,8 @@ use ow_traffic::{
     weather_speed_factor,
 };
 use ow_vehicles::{
-    BOX_TRUCK_PAINTS, Build, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS, TOW_TRUCK_PAINTS,
-    VAN_PAINTS,
+    BOX_TRUCK_PAINTS, Build, CAR_CARRIER_PAINTS, CarKind, FuelRules, Held, Parts, SPORTS_PAINTS,
+    TOW_TRUCK_PAINTS, VAN_PAINTS,
 };
 use parking::Parks;
 use passing::{PULLS_IN_AFTER_M, SAME_THING_M, Seen, Slow};
@@ -399,6 +403,9 @@ const PERSON_REACH_M: f64 = 0.4;
 /// How far from the side of a car somebody's middle is, at least, for them to be
 /// beside it and not in its way, in metres.
 const SIDE_FROM_M: f64 = 0.2;
+/// How fast a driver bends the way across a junction aside from whoever directs the traffic
+/// there, in metres per second.
+const GIVES_ROOM_M_S: f64 = 2.5;
 /// How near its side something may be for a car not to move that way, in metres.
 const BESIDE_M: f64 = 0.2;
 /// For how long ahead at its speed a car does not move in line with what it would then run
@@ -419,12 +426,15 @@ const COLORS: [[f32; 4]; 8] = [
     [0.62, 0.55, 0.4, 1.0],
 ];
 
-/// Of so many cars, how many are sports cars, delivery vans and box trucks.
+/// Of so many cars, how many are sports cars, delivery vans, and
+/// trucks of each kind.
 const KIND_LOTS: u64 = 60;
 const SPORTS_LOTS: u64 = 4;
 const VAN_LOTS: u64 = 5;
 const BOX_TRUCK_LOTS: u64 = 2;
 const TOW_TRUCK_LOTS: u64 = 1;
+const CAR_CARRIER_LOTS: u64 = 1;
+const TRUCK_LOTS: u64 = BOX_TRUCK_LOTS + TOW_TRUCK_LOTS;
 
 /// How much more red and more blue there is in the paint of some cars.
 const TINTS: [[f32; 2]; 5] = [
@@ -832,6 +842,8 @@ pub(super) struct Traffic {
     lights: BTreeMap<TileId, Vec<Light>>,
     /// Whether the lights are out for want of power.
     dark: Dark,
+    /// Where somebody on foot directs the traffic.
+    directed: Vec<Directed>,
     /// Whose turn it is to drive on in this tick.
     turns: Turns,
     settled: BTreeSet<TileId>,
@@ -920,8 +932,10 @@ pub(super) fn car_paint(id: u64) -> [f32; 4] {
         &VAN_PAINTS
     } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS {
         &BOX_TRUCK_PAINTS
-    } else if lot < SPORTS_LOTS + VAN_LOTS + BOX_TRUCK_LOTS + TOW_TRUCK_LOTS {
+    } else if lot < SPORTS_LOTS + VAN_LOTS + TRUCK_LOTS {
         &TOW_TRUCK_PAINTS
+    } else if lot < SPORTS_LOTS + VAN_LOTS + TRUCK_LOTS + CAR_CARRIER_LOTS {
+        &CAR_CARRIER_PAINTS
     } else {
         return plain_paint(id);
     };
@@ -1387,6 +1401,7 @@ impl Traffic {
             cars: Vec::new(),
             lights: BTreeMap::new(),
             dark: Dark::default(),
+            directed: Vec::new(),
             turns: Turns::default(),
             settled: BTreeSet::new(),
             pace: 1.0,
@@ -1404,7 +1419,7 @@ impl Traffic {
 
     /// The rules traffic keeps, and whether its lights are out.
     pub(super) fn lights_rules(&self) -> (TrafficRules, Dark) {
-        (self.rules, self.dark)
+        (self.rules, self.dark.clone())
     }
 
     /// The bodies of its cars, for those near enough to have one.
@@ -1660,6 +1675,17 @@ impl Traffic {
         }
     }
 
+    /// Takes one car out of the world. Returns whether it was there.
+    fn take_out(&mut self, id: u64, world: &mut World, physics: &mut dyn PhysicsPort) -> bool {
+        let Some(at) = self.cars.iter().position(|car| car.id == id) else {
+            return false;
+        };
+        let mut car = self.cars.remove(at);
+        Self::remove(&mut car, world, physics);
+        self.frees_place_of(&car);
+        true
+    }
+
     /// Notes the lanes of tiles that have arrived and takes away the cars
     /// of tiles that have gone. Returns whether anything changed.
     fn settle(
@@ -1720,6 +1746,7 @@ impl Traffic {
         self.fills_since_roads = self.fills_since_roads.saturating_add(1);
         let has_every_road = self.fills_since_roads > ICE_CREAM_AFTER_FILLS;
         let more_for_schools = (self.more_for_schools(), self.more_for_galas());
+        let directed_at = self.directed_at();
         let lanes = &mut self.lanes;
         let collecting = &self.collecting;
         let sweeping = &self.sweeping;
@@ -1732,7 +1759,9 @@ impl Traffic {
                 .and_then(|list| list.get_mut(car.home.1))
                 .map(|lane| {
                     let off_below = lane.slots.get(car.home.2).map(|slot| slot.off_below);
-                    let is_out = off_below.is_some_and(|it| lane.is_out(it, share, more));
+                    let is_out = off_below.is_some_and(|it| {
+                        lane.is_out(it, lane.share_near(&directed_at, share), more)
+                    });
                     (is_out, lane.slots.get_mut(car.home.2))
                 });
             let wanted = slot.as_ref().is_some_and(|(is_out, slot)| {
@@ -1790,6 +1819,7 @@ impl Traffic {
         let room = f64::from(shapes.car.size.z) * 2.0;
         for (tile, list) in lanes.iter_mut() {
             for (number, lane) in list.iter_mut().enumerate() {
+                let near_share = lane.share_near(&directed_at, share);
                 let in_lane_m = match lane.class {
                     RoadClass::Motorway => lane.class.speed_m_s() * APPEAR_HEADWAY_S,
                     _ => room,
@@ -1824,7 +1854,7 @@ impl Traffic {
                             sweeping.contains(tile) && sweepers.iter().all(is_far)
                         }
                         Ride::IceCreamTruck => next_truck == Some((*tile, number, place)),
-                        _ => lane.is_out(slot.off_below, share, more),
+                        _ => lane.is_out(slot.off_below, near_share, more),
                     };
                     if slot.out
                         || !is_wanted
@@ -1999,6 +2029,16 @@ impl Traffic {
         if to_school.is_some() {
             return to_school;
         }
+        // Somebody is there to let them through.
+        if car.ride == Ride::Car {
+            let ways = onward.iter().flat_map(|(tile, numbers, _)| {
+                let tile = *tile;
+                numbers.iter().map(move |number| (tile, *number))
+            });
+            if let Some(key) = self.to_directed(ways) {
+                return Some(key);
+            }
+        }
         // Whoever is low on fuel turns to where there is some.
         if outermost && car.ride == Ride::Car && self.refuel.is_low(car.energy) {
             let ways = onward.iter().flat_map(|(tile, numbers, _)| {
@@ -2129,6 +2169,7 @@ impl Traffic {
             }
         }
         let on_lane = |lane: (TileId, usize)| on_lane.get(&lane).into_iter().flatten().copied();
+        let backing = self.ways_in();
         let players: Vec<(DVec3, f64)> = in_the_way
             .iter()
             .filter(|thing| thing.driven)
@@ -2164,7 +2205,8 @@ impl Traffic {
             }
         }
         let merging = self.merging();
-        let mut junctions = Junctions::of(&self.cars, &self.lanes, self.dark);
+        let mut junctions = Junctions::of(&self.cars, &self.lanes, &self.dark);
+        junctions.directed.clone_from(&self.directed);
         let (mut at_line, mut let_go) = (0_usize, 0_u32);
         let mut finished: Vec<usize> = Vec::new();
         let mut towed: Vec<usize> = Vec::new();
@@ -2330,6 +2372,8 @@ impl Traffic {
             // The nearest thing ahead, and whether it is standing: not
             // a car that will drive on by itself.
             let mut ahead: Option<(Ahead, bool)> = None;
+            // Whoever directs the traffic on its way across, and how far off it is to pass them.
+            let mut director: Option<(DVec3, f64)> = None;
             let mut nearer = |found: Ahead, standing: bool| {
                 if ahead.is_none_or(|(known, _)| found.gap_m < known.gap_m) {
                     ahead = Some((found, standing));
@@ -2494,6 +2538,19 @@ impl Traffic {
                     to_round(placed.at, its_reach, placed.half_m.1);
                 }
             }
+            // Before the way of one that backs into its bay a driver waits, or it would wait
+            // for them.
+            for way in backing.iter().filter(|way| way.car != index) {
+                if let Some(gap_m) = way.gap_m(&from_car, half_m) {
+                    nearer(
+                        Ahead {
+                            gap_m,
+                            speed_m_s: 0.0,
+                        },
+                        false,
+                    );
+                }
+            }
             // At speed a driver looks along the lane and into the next one,
             // further than the road is straight.
             if lane.class == RoadClass::Motorway && turn.is_none() {
@@ -2568,6 +2625,22 @@ impl Traffic {
                 beside_it.note(from_car(*at), half_m, its_half_m, looks_m);
                 if is_someone && turn.is_none() && car.goes_past(from_car(*at).1) {
                     continue;
+                }
+                // Whoever directs the traffic stands close beside the cars that go through.
+                if is_someone && self.is_director(*at) {
+                    let clear_m = half_m.0 + PERSON_REACH_M;
+                    let (ahead_m, aside_m) = from_car(*at);
+                    let clears = match turn {
+                        Some(turn) => turn.ahead_within_m(*at, clear_m).is_none(),
+                        // Past the end of the lane the way bends aside from them.
+                        None => {
+                            aside_m.abs() > clear_m || ahead_m > lane.left_m(car.driver.along_m)
+                        }
+                    };
+                    if clears {
+                        continue;
+                    }
+                    director = Some((*at, clear_m + BESIDE_M));
                 }
                 if is_someone && is_at_its_side(from_car(*at), half_m) {
                     // Nothing is run into there by driving on.
@@ -2664,7 +2737,7 @@ impl Traffic {
                             && room_m < own_length_m + ROOM_BEYOND_M
                     })
                 });
-            let told = match (lane.stop.map(|stop| stop.run(self.dark)), turn) {
+            let told = match (lane.stop.map(|stop| stop.run(&self.dark)), turn) {
                 (Some(_), None) if hurries => Order::Go,
                 (Some(_), None) if bus_stop.is_some() => Order::Go,
                 (Some(stop), None) => {
@@ -2957,7 +3030,7 @@ impl Traffic {
                     let_go += 1;
                     self.watch.right_on_red += u32::from(
                         lane.stop
-                            .is_some_and(|stop| stop.run(self.dark).has_lights()),
+                            .is_some_and(|stop| stop.run(&self.dark).has_lights()),
                     );
                 }
             }
@@ -2976,6 +3049,9 @@ impl Traffic {
             };
             if let Some(mut turn) = car.turn {
                 // Across a junction or round a corner.
+                if let Some((at, clear_m)) = director {
+                    turn.gives_room(at, clear_m, GIVES_ROOM_M_S * dt);
+                }
                 car.held_s = if held { car.held_s + dt } else { 0.0 };
                 if turn.goes_on() {
                     car.go_round(&standing, keeps_m, dt, &mut self.watch);
@@ -3070,6 +3146,7 @@ impl Traffic {
         // Cars at the end of their lanes carry on along another, or go.
         self.watch.towed += towed.len() as u32;
         let mut leaving: Vec<usize> = towed;
+        let mut through: Vec<Option<u64>> = Vec::new();
         for index in finished {
             let next = self.cars.get(index).and_then(|car| {
                 car.next
@@ -3121,6 +3198,7 @@ impl Traffic {
                 .map(|to| Turn::between(junction, (car.place, car.heading_rad), to, aside_m))
                 .map(|turn| if on_or_off { turn.of_a_ring() } else { turn });
             self.watch.crossed += u32::from(junction.is_some());
+            through.push(junction);
             // Where the car is already has in it how far out of its lane
             // it was.
             (car.aside_m, car.lean_rad, car.rounding) = (aside_m, 0.0, stays_out_m.is_some());
@@ -3139,6 +3217,9 @@ impl Traffic {
             car.driver.forward = lane.forward;
             let moved_m = Self::show(car, lane, ground, world, physics);
             self.watch.largest_step_m = self.watch.largest_step_m.max(moved_m);
+        }
+        for junction in through {
+            self.note_through(junction);
         }
         leaving.sort_unstable();
         for index in leaving.into_iter().rev() {
@@ -3272,7 +3353,7 @@ impl PlayServer {
     /// Keeps the traffic in step with the tiles and the hour, and drives
     /// it for `dt` seconds.
     pub(super) fn step_traffic(&mut self, dt: f64, context: &mut ServerContext<'_>) {
-        self.traffic.dark.everywhere = !self.power.is_on();
+        self.traffic.dark.grid = self.grid();
         self.step_collisions(dt, context);
         self.step_fallen_riders(dt, context);
         let seconds = context.clock.simulated_seconds();

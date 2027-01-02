@@ -894,6 +894,7 @@ impl PlayServer {
         let Some((key, which)) = found else {
             return false;
         };
+        let has_water = (self.players.get(&peer)).is_some_and(|it| self.has_water_at(it.place));
         let Some(house) = self.fixtures.houses.get_mut(&key) else {
             return false;
         };
@@ -920,6 +921,13 @@ impl PlayServer {
                 };
                 if let Some((water, _)) = tap.runs.take() {
                     context.world.despawn(water);
+                    return true;
+                }
+                if !has_water {
+                    if let Some(player) = self.players.get_mut(&peer) {
+                        let dry = "Nothing comes out: there is no water.";
+                        player.said = Some((dry.to_owned(), seconds + 5.0));
+                    }
                     return true;
                 }
                 let is_shower = tap.part.kind == TapKind::Shower;

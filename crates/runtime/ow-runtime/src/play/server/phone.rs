@@ -275,7 +275,7 @@ impl PlayServer {
             || self.ground.cave_floor_m(at).is_some()
             || (self.ground.has_tunnel(at.latitude_rad, at.longitude_rad)
                 && roof_m().is_some_and(|roof_m| roof_m - at.height_m > UNDER_ROOF_M));
-        self.masts.has_signal(rules) && (rules.can_fail < 0.5 || !is_deep)
+        self.has_masts_at(at) && (rules.can_fail < 0.5 || !is_deep)
     }
 
     /// The lines of a phone.
@@ -294,7 +294,10 @@ impl PlayServer {
             heading.push_str(", no signal");
         }
         let said = match (said, page) {
-            ("", Page::Home) => self.warning_lines(player, now).into_iter().next(),
+            ("", Page::Home) => {
+                let outages = self.supply_lines(player).into_iter();
+                outages.chain(self.warning_lines(player, now)).next()
+            }
             _ => None,
         }
         .unwrap_or_else(|| said.to_owned());
@@ -506,15 +509,7 @@ impl PlayServer {
 
     /// One tick of the phones: messages are kept, and cabs come and go.
     pub(super) fn step_phones(&mut self, dt: f64, context: &mut ServerContext<'_>) {
-        self.masts.step(dt, self.power.is_on());
         let seconds = context.clock.simulated_seconds();
-        // The masts are one for all: a gust counts by the share of the players it blows round.
-        let gusts = self.players.values().map(|player| player.below.gust_m_s);
-        let gust_m_s = gusts.sum::<f64>() / self.players.len().max(1) as f64;
-        self.masts.blown(gust_m_s, &self.signal_rules);
-        if ow_assembly::Masts::fails_at(seconds, self.config.weather_seed, &self.signal_rules) {
-            self.masts.failed();
-        }
         let clock = clock_text(self.hour(seconds));
         let peers: Vec<PeerId> = self.players.keys().copied().collect();
         if let Some(members) = context.world.resource::<crate::Members>() {

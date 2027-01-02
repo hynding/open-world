@@ -392,6 +392,10 @@ impl Simulation {
         let pace = self.client.as_ref().map_or(1.0, Client::pace);
         let ticks = self.fixed_step.update(elapsed_seconds * pace);
         let waits = self.client.as_ref().is_some_and(Client::is_waiting);
+        let ticks = match &mut self.client {
+            Some(client) if !waits => client.let_pass(ticks),
+            _ => ticks,
+        };
         if let Some(server) = self.server.as_mut().filter(|_| !waits) {
             for _ in 0..ticks {
                 server.tick();
@@ -453,6 +457,58 @@ mod tests {
                 ..SaveGame::default()
             });
         }
+    }
+
+    /// A player who has their world stand still, and go on for three ticks in the fifth frame.
+    #[derive(Default)]
+    struct Holds {
+        frames: u32,
+        with_list: bool,
+    }
+
+    impl ClientModule for Holds {
+        fn name(&self) -> &str {
+            "holds"
+        }
+        fn frame(&mut self, context: &mut ClientContext<'_>) {
+            self.frames += 1;
+            context.have_world_go(!self.with_list, None);
+            if self.with_list {
+                context.show_list(&["One".to_owned()]);
+                context.go_on();
+            } else if self.frames == 5 {
+                context.have_it_step(3);
+            }
+        }
+    }
+
+    /// How many ticks a world of one's own went on for in twenty frames.
+    fn ticks_of(holds: Holds, is_alone: bool) -> u64 {
+        let (server, client) = (ServerPorts::null(), ClientPorts::null());
+        let mut simulation = if is_alone {
+            Simulation::single_player(server, client, 60.0)
+        } else {
+            Simulation::hosting(server, client, 60.0, |own| own)
+        };
+        let client = simulation.client_mut().unwrap();
+        client.add_module(Box::new(holds));
+        for _ in 0..20 {
+            simulation.advance(1.01 / 60.0);
+        }
+        simulation.server().unwrap().clock().tick().0
+    }
+
+    #[test]
+    fn a_world_of_ones_own_stands_still_and_steps() {
+        // The first frame is over before anybody can have it stand still.
+        assert_eq!(ticks_of(Holds::default(), true), 4);
+        // One that others may be in goes on, and so does one with a list that lets it.
+        assert_eq!(ticks_of(Holds::default(), false), 20);
+        let lists = Holds {
+            with_list: true,
+            ..Holds::default()
+        };
+        assert_eq!(ticks_of(lists, true), 20);
     }
 
     /// A player who asks for a save on the third frame.

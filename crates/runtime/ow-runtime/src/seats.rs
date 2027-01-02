@@ -8,9 +8,18 @@ use crate::kayak_mesh::{HOLLOW_UP, SEAT_BACK};
 use crate::wind_board_mesh::sailor_on_board;
 use ow_math::{Quat, Transform, Vec3};
 use ow_session::StandIn;
-use ow_vehicles::CarKind;
+use ow_vehicles::{CarKind, JOINTS, MachineKind};
 use std::f32::consts::FRAC_PI_2;
 
+/// The hips of whoever drives a forklift, over the ground and behind its middle, in metres.
+const FORKLIFT_SEAT_UP_M: f32 = 1.04;
+const FORKLIFT_SEAT_BACK_M: f32 = 0.3;
+/// The same of whoever drives a digger, to the right, up and back.
+const DIGGER_SEAT_M: Vec3 = Vec3::new(-0.12, 1.07, 0.1);
+/// How far behind the middle of each of these somebody stands who works it, in metres.
+const PALLET_TRUCK_STANDS_BACK_M: f32 = 0.85;
+const QUAY_CRANE_STANDS_BACK_M: f32 = 1.3;
+const TOWER_CRANE_STANDS_BACK_M: f32 = 1.7;
 /// How high the hips of someone who sits are over their feet, in metres.
 const HIPS_UP_M: f32 = 0.46;
 /// How far from a seat someone still counts as sitting on it, in metres.
@@ -150,6 +159,32 @@ pub(crate) fn seat(
         rotation: Quat::from_rotation_y(turned_rad),
         scale: Vec3::ONE,
     })
+}
+
+/// Where whoever works a machine is on it, the feet of one who stands, and whether they sit.
+/// At a crane they stand on the ground by its foot.
+pub(crate) fn machine_seat(kind: MachineKind, joints: &[f64; JOINTS]) -> (Transform, bool) {
+    let (feet, turned, sits) = match kind {
+        MachineKind::Forklift => {
+            let hips = Vec3::new(0.0, FORKLIFT_SEAT_UP_M, FORKLIFT_SEAT_BACK_M);
+            (hips - Vec3::Y * HIPS_UP_M, 0.0, true)
+        }
+        MachineKind::Digger => {
+            // They turn with the cab.
+            let turned = -joints[0] as f32;
+            let hips = Quat::from_rotation_y(turned) * DIGGER_SEAT_M;
+            (hips - Vec3::Y * HIPS_UP_M, turned, true)
+        }
+        MachineKind::PalletTruck => (Vec3::Z * PALLET_TRUCK_STANDS_BACK_M, 0.0, false),
+        MachineKind::QuayCrane => (Vec3::Z * QUAY_CRANE_STANDS_BACK_M, 0.0, false),
+        MachineKind::TowerCrane => (Vec3::Z * TOWER_CRANE_STANDS_BACK_M, 0.0, false),
+    };
+    let at = Transform {
+        translation: feet.as_dvec3(),
+        rotation: Quat::from_rotation_y(turned),
+        scale: Vec3::ONE,
+    };
+    (at, sits)
 }
 
 /// Where someone is who has the place `on` something at `at`.

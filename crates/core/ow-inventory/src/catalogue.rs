@@ -136,6 +136,75 @@ pub enum Effect {
     Treat,
     /// Calls one's pets from far off, and is kept.
     Whistle,
+    /// Seeds or seedlings for a bed, used up when they are sown.
+    Sow(Crop),
+    /// A young tree, used up when it is planted.
+    Plant(YoungTree),
+    /// Waters what somebody grows while it is in the hand, and is kept.
+    Water,
+}
+
+macro_rules! worded {
+    ($(#[$doc:meta])* $name:ident { $($(#[$each:meta])* $variant:ident = $word:literal),+ $(,)? }) => {
+        $(#[$doc])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum $name { $($(#[$each])* $variant),+ }
+
+        impl $name {
+            /// Every one of them.
+            pub const ALL: &[Self] = &[$(Self::$variant),+];
+
+            /// The word for it in item definitions and in saves.
+            pub fn word(self) -> &'static str {
+                match self { $(Self::$variant => $word),+ }
+            }
+
+            /// The one with a word.
+            pub fn from_word(word: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|it| it.word() == word)
+            }
+        }
+    };
+}
+
+worded! {
+    /// What somebody grows in a bed.
+    Crop {
+        /// Tomatoes, picked several times.
+        Tomatoes = "tomatoes",
+        /// Lettuce, soon ready.
+        Lettuce = "lettuce",
+        /// Beans on poles, picked several times.
+        Beans = "beans",
+        /// Corn.
+        Corn = "corn",
+        /// Pumpkins.
+        Pumpkins = "pumpkins",
+        /// Sunflowers, for their flowers.
+        Sunflowers = "sunflowers",
+    }
+}
+
+worded! {
+    /// A tree that is sold or found young, or as a seed.
+    YoungTree {
+        /// Bears oranges.
+        Orange = "orange",
+        /// Bears lemons.
+        Lemon = "lemon",
+        /// Bears avocados.
+        Avocado = "avocado",
+        /// Bears figs.
+        Fig = "fig",
+        /// Bears peaches.
+        Peach = "peach",
+        /// Bears pomegranates.
+        Pomegranate = "pomegranate",
+        /// Bears olives.
+        Olive = "olive",
+        /// Comes out of an acorn.
+        Oak = "oak",
+    }
 }
 
 /// An animal somebody can take home.
@@ -204,6 +273,8 @@ impl Effect {
                 | Self::Tune(_)
                 | Self::Pet(_)
                 | Self::Treat
+                | Self::Sow(_)
+                | Self::Plant(_)
         )
     }
 }
@@ -442,6 +513,226 @@ mass 0.2
 price 0.75
 effect eat 0.04 6
 look round 0.075 0.075 0.075 0.9 0.32 0.03
+
+item lemon
+name Lemon
+mass 0.12
+price 0.60
+effect eat 0.02 4
+look round 0.06 0.06 0.08 0.9 0.67 0.03
+
+item avocado
+name Avocado
+mass 0.2
+price 1.50
+effect eat 0.06 8
+look round 0.07 0.07 0.1 0.03 0.05 0.015
+
+item fig
+name Fig
+mass 0.05
+price 0.80
+effect eat 0.03 5
+look round 0.045 0.05 0.045 0.06 0.02 0.065
+
+item peach
+name Peach
+mass 0.15
+price 1.00
+effect eat 0.04 6
+look round 0.07 0.07 0.07 0.84 0.25 0.08
+
+item pomegranate
+name Pomegranate
+mass 0.3
+price 2.00
+effect eat 0.06 8
+look round 0.09 0.09 0.09 0.45 0.025 0.027
+
+item olives
+name Handful of olives
+mass 0.05
+price 0.90
+effect eat 0.02 4
+look round 0.05 0.03 0.05 0.03 0.02 0.04
+
+item acorn
+name Acorn
+mass 0.01
+price 0.10
+effect plant oak
+look round 0.02 0.02 0.03 0.23 0.12 0.035
+held
+
+item tomatoes
+name Tomatoes
+mass 0.4
+price 2.50
+effect eat 0.06 8
+look tomatoes 0.191 0.07 0.116 0.7 0.05 0.03
+
+item lettuce
+name Head of lettuce
+mass 0.3
+price 2.20
+effect eat 0.04 6
+look lettuce 0.158 0.122 0.158 0.2 0.45 0.08
+
+item green-beans
+name Green beans
+mass 0.3
+price 2.40
+effect eat 0.05 7
+look box 0.06 0.04 0.14 0.09 0.28 0.05
+
+item ear-of-corn
+name Ear of corn
+mass 0.3
+price 1.20
+effect eat 0.05 8
+look corn 0.1 0.047 0.2 0.85 0.55 0.08
+
+item pumpkin
+name Pumpkin
+mass 4
+price 7.00
+effect eat 0.12 12
+look pumpkin 0.265 0.242 0.269 0.78 0.22 0.02
+held
+
+item sunflower
+name Sunflower
+mass 0.1
+price 2.00
+effect none
+look cut-flower 0.16 0.5 0.16 0.9 0.5 0.02
+held
+
+item tomato-seedlings
+name Tomato seedlings
+mass 0.5
+price 4.50
+effect sow tomatoes
+look seedlings 0.4 0.26 0.14 0.1 0.3 0.06
+held
+sold-by hardware general
+
+item lettuce-seedlings
+name Lettuce seedlings
+mass 0.5
+price 4.50
+effect sow lettuce
+look seedlings 0.4 0.26 0.14 0.1 0.3 0.06
+held
+sold-by hardware general
+
+item bean-seeds
+name Bean seeds
+mass 0.05
+price 2.50
+effect sow beans
+look box 0.09 0.13 0.01 0.8 0.75 0.55
+held
+sold-by hardware general
+
+item corn-seeds
+name Corn seeds
+mass 0.05
+price 2.50
+effect sow corn
+look box 0.09 0.13 0.01 0.8 0.75 0.55
+held
+sold-by hardware general
+
+item pumpkin-seeds
+name Pumpkin seeds
+mass 0.05
+price 2.50
+effect sow pumpkins
+look box 0.09 0.13 0.01 0.8 0.75 0.55
+held
+sold-by hardware general
+
+item sunflower-seeds
+name Sunflower seeds
+mass 0.05
+price 2.50
+effect sow sunflowers
+look box 0.09 0.13 0.01 0.8 0.75 0.55
+held
+sold-by hardware general
+
+item young-orange-tree
+name Young orange tree
+mass 6
+price 38.00
+effect plant orange
+look staked-sapling 0.42 1.15 0.42 0.1 0.25 0.05
+held
+sold-by hardware
+
+item young-lemon-tree
+name Young lemon tree
+mass 6
+price 36.00
+effect plant lemon
+look staked-sapling 0.42 1.15 0.42 0.1 0.25 0.05
+held
+sold-by hardware
+
+item young-avocado-tree
+name Young avocado tree
+mass 6
+price 48.00
+effect plant avocado
+look staked-sapling 0.42 1.15 0.42 0.1 0.25 0.05
+held
+sold-by hardware
+
+item young-fig-tree
+name Young fig tree
+mass 6
+price 32.00
+effect plant fig
+look staked-sapling 0.42 1.15 0.42 0.1 0.25 0.05
+held
+sold-by hardware
+
+item young-peach-tree
+name Young peach tree
+mass 6
+price 34.00
+effect plant peach
+look staked-sapling 0.42 1.15 0.42 0.1 0.25 0.05
+held
+sold-by hardware
+
+item young-pomegranate-tree
+name Young pomegranate tree
+mass 6
+price 36.00
+effect plant pomegranate
+look staked-sapling 0.42 1.15 0.42 0.1 0.25 0.05
+held
+sold-by hardware
+
+item young-olive-tree
+name Young olive tree
+mass 6
+price 55.00
+effect plant olive
+look staked-sapling 0.42 1.15 0.42 0.1 0.25 0.05
+held
+sold-by hardware
+
+item watering-can
+name Watering can
+mass 1
+price 18.00
+effect water
+look watering-can 0.21 0.328 0.507 0.12 0.32 0.2
+held
+sold-by hardware general yard-sale
 
 item sesame-balls
 name Sesame balls
@@ -1467,6 +1758,16 @@ fn effect(words: &str) -> Result<Effect, String> {
         }
         "treat" => Effect::Treat,
         "whistle" => Effect::Whistle,
+        "water" => Effect::Water,
+        "sow" => {
+            let word = words.next().ok_or("what is sown is missing")?;
+            Effect::Sow(Crop::from_word(word).ok_or_else(|| format!("unknown crop {word:?}"))?)
+        }
+        "plant" => {
+            let word = words.next().ok_or("the tree is missing")?;
+            let tree = YoungTree::from_word(word);
+            Effect::Plant(tree.ok_or_else(|| format!("unknown young tree {word:?}"))?)
+        }
         other => return Err(format!("unknown effect {other:?}")),
     };
     if words.next().is_some() {
@@ -1490,8 +1791,9 @@ impl Catalogue {
     /// ...`. Effects are `none`, `eat HEALTH STAMINA_SECONDS`, `air
     /// SECONDS`, `fuel SHARE`, `gear parachute|wingsuit|jetpack|grapple|rod`,
     /// `light METRES`, `cut`, `spikes`, `dig`, `tent`, `skateboard`, `skates`, `mend SHARE`, `paint RED
-    /// GREEN BLUE`, `petrol LITRES`, `tune engine|brakes|tyres`, `pet dog|cat|rabbit|parrot`, `treat`
-    /// and `whistle`.
+    /// GREEN BLUE`, `petrol LITRES`, `tune engine|brakes|tyres`, `pet dog|cat|rabbit|parrot`, `treat`,
+    /// `whistle`, `water`, `sow tomatoes|lettuce|beans|corn|pumpkins|sunflowers` and `plant
+    /// orange|lemon|avocado|fig|peach|pomegranate|olive|oak`.
     ///
     /// `pack COUNT` says how many are sold together. What can be held, worn, thrown or fired says so with more lines:
     /// `look box|round|spade|detector WIDTH HEIGHT LENGTH RED GREEN BLUE`, `held`, `worn
@@ -1672,7 +1974,7 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 107);
+        assert_eq!(catalogue.len(), 134);
         for gear in GearKind::ALL {
             assert!(
                 catalogue
@@ -1771,7 +2073,7 @@ mod tests {
             Catalogue::parse("item water\nname Spring water\nmass 0.5\nprice 3\n\nitem kite\nname Kite\nmass 0.4\nprice 25\nsold-by sport")
                 .unwrap();
         catalogue.extend(more);
-        assert_eq!(catalogue.len(), 108);
+        assert_eq!(catalogue.len(), 135);
         assert_eq!(catalogue.get("water").unwrap().name, "Spring water");
         assert!(catalogue.get("kite").is_some());
     }
