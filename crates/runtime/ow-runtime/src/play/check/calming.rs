@@ -252,7 +252,6 @@ mod tests {
     #[test]
     fn people_are_calmed_and_held_back_and_an_arrow_goes_through_a_fence() {
         let report = check_calming(|| Box::new(NullPhysics::new())).unwrap();
-        println!("{report:?}");
         assert!(report.gave_up_cents > 0, "{report:?}");
         assert_eq!(report.went_through, None, "the null adapter has no walls");
     }

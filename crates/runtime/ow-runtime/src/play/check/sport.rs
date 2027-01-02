@@ -271,7 +271,6 @@ mod tests {
     #[test]
     fn a_player_plays_tennis_hoops_soccer_and_baseball() {
         let report = check_sport(|| Box::new(NullPhysics::new())).unwrap();
-        println!("{report:?}");
         assert!(report.struck.0 > report.struck.1, "{report:?}");
     }
 }

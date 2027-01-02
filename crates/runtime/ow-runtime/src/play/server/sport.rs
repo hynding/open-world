@@ -165,7 +165,7 @@ enum Match {
     Hoops(Basketball),
     Soccer(Soccer),
     Baseball(Baseball),
-    Football(Football),
+    Football(Box<Football>),
     Catch(Catch),
 }
 
@@ -1278,7 +1278,7 @@ impl PlayServer {
         } else if court.kind == PavedKind::Football {
             let game = Football::new(self.sports.football, court.scale, seed);
             (
-                Match::Football(game),
+                Match::Football(Box::new(game)),
                 GRIDIRON_BALL_M,
                 (Prop::GridironBall, GRIDIRON_BALL_COLOR),
             )

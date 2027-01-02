@@ -202,6 +202,6 @@ mod tests {
     #[test]
     fn a_fire_crew_fetches_people_by_ladder_on_the_null_engine() {
         let report = check_ladder_rescue(|| Box::new(NullPhysics::new())).unwrap();
-        println!("{report:?}");
+        assert!(report.roof_s > 0.0 && report.window_s > 0.0, "{report:?}");
     }
 }

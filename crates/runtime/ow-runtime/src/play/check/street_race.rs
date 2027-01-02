@@ -182,7 +182,6 @@ mod tests {
     #[test]
     fn a_street_is_closed_for_a_race_and_a_player_runs_it() {
         let report = check_street_race(|| Box::new(NullPhysics::new())).unwrap();
-        println!("{report:?}");
         assert!(report.watching >= 5, "{report:?}");
     }
 }

@@ -769,10 +769,10 @@ impl Football {
         let side = squad_of(by);
         let here = self.players[by].at;
         let mut to = (ahead(side), 0.0);
-        for other in (1 - side) * SQUAD..(2 - side) * SQUAD {
-            let (from, far_m) = way(self.players[other].at, here);
+        for other in self.players.iter().skip((1 - side) * SQUAD).take(SQUAD) {
+            let (from, far_m) = way(other.at, here);
             // Those behind are left behind.
-            let is_before = (self.players[other].at.0 - here.0) * ahead(side) > -1.0;
+            let is_before = (other.at.0 - here.0) * ahead(side) > -1.0;
             if far_m < 7.0 && is_before {
                 let counts = DODGES * (1.0 - far_m / 7.0);
                 to.0 += from.0 * counts * 0.6;
@@ -1117,11 +1117,6 @@ mod tests {
                 assert!(went < 1.9, "the ball leapt {went} m");
             }
         }
-        println!(
-            "{tries} tries, {thrown} thrown, {caught} caught, {lost} lost, {scored} scored, \
-             {won} won, {:.1} m a try",
-            gained_m / f64::from(tries)
-        );
         assert!(tries > 250, "{tries}");
         assert!(
             caught * 2 > thrown && caught < tries,
