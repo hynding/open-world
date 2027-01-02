@@ -697,6 +697,18 @@ impl ClientContext<'_> {
             .name_of(key, activity, self.viewport, self.settings)
     }
 
+    /// What the player calls the controls that do what some keys usually do. `None` where those
+    /// are the keys themselves.
+    pub(crate) fn names_that_differ<const N: usize>(
+        &self,
+        keys: [Key; N],
+    ) -> Option<[Option<String>; N]> {
+        let names = keys.map(|key| self.name_of(key));
+        let as_usual = (names.iter().zip(keys))
+            .all(|(name, key)| name.as_ref().is_some_and(|name| name == key.words()));
+        (!as_usual).then_some(names)
+    }
+
     /// Says for this frame how far up the screen words reach that no button may lie over, in
     /// logical pixels.
     pub(crate) fn leave_room_below(&mut self, below_px: f32) {

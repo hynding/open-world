@@ -631,6 +631,11 @@ fn a_driver_turns_the_dial_and_hears_what_everyone_else_does() {
     tuned.sort_by_key(|(_, station)| *station);
     let stations: Vec<_> = tuned.iter().map(|(_, station)| *station).collect();
     assert_eq!(stations, ow_sound::Station::ALL);
+    // It is told by what turns it on the device in use.
+    let named = [None, Some("Radio".to_owned())];
+    listener.sound.call_dial_keys(Some(named));
+    let shown = listener.sound.captions();
+    assert!(shown[0].ends_with("(Radio turns the dial)"), "{shown:?}");
     // It goes on with nothing shown, and stops when they get out.
     listener.sound.turn_dial(1);
     listener.run(6.0);

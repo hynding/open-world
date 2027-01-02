@@ -476,7 +476,9 @@ pub use volley::{VolleyReport, check_volley};
 pub use walls::{WallsReport, check_walls};
 pub use warmth::{WarmthReport, check_warmth};
 pub use water_main::{WaterMainReport, check_water_main};
-pub use waterspouts::{WaterspoutReport, check_waterspouts};
+pub use waterspouts::{
+    SpoutFlightReport, WaterspoutReport, check_waterspout_helicopter, check_waterspouts,
+};
 pub use waves::{WavesReport, check_waves};
 pub use wheel::{WheelReport, check_wheel};
 pub use whirls::{WhirlReport, check_whirls};

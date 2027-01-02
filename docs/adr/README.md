@@ -705,3 +705,5 @@ core crate, and any exception to the engineering standards.
 | [1700](1700-a-launcher-hangs-balloons-and-thrusters-on-things.md) | A launcher hangs balloons and thrusters on things |
 | [1701](1701-a-waterspout-is-told-once-and-worked-out-by-everybody.md) | A waterspout is told once and worked out by everybody |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
+| [1810](1810-a-waterspout-throws-a-helicopter-about.md) | A waterspout throws a helicopter about |
+| [1811](1811-what-stands-for-good-asks-for-little-ground.md) | What stands for good asks for little ground |

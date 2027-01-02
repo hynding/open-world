@@ -1455,6 +1455,7 @@ tyres screeching = chirrido de llantas
 whistle = silbato
 wood splintering = madera que se astilla
 Radio: {} ({} and {} turn the dial) = Radio: {} ({} y {} mueven el dial)
+Radio: {} ({} turns the dial) = Radio: {} ({} mueve el dial)
 
 ## Tasks
 Free play = Juego libre
@@ -2544,7 +2545,9 @@ A line is {} = Un cabo mide {}
 ## Balloons and thrusters
 R hooks a line where you look = R engancha un cabo donde miras
 Q with C: balloons and thrusters = Q con C: globos y propulsores
+{}: {} balloon out = {}: {} globo puesto
 {}: {} balloons out = {}: {} globos puestos
+{}: {} thruster out = {}: {} propulsor puesto
 {}: {} thrusters out = {}: {} propulsores puestos
 R hangs one = R cuelga uno
 C with Q for more = C con Q para más

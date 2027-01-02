@@ -154,6 +154,11 @@ impl Craft {
         }
     }
 
+    /// Whether it stands where it is for good: a crane on its foot.
+    pub(in crate::play::server) fn is_rooted(&self) -> bool {
+        self.machine().is_some_and(|it| it.machine.kind.is_crane())
+    }
+
     /// The same to change it.
     pub(in crate::play::server) fn machine_mut(&mut self) -> Option<&mut Worked> {
         match self {
