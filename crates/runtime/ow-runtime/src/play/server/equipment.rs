@@ -374,6 +374,12 @@ impl Equipment {
         }
     }
 
+    /// What of shops flies or lies about that nobody has paid for.
+    pub(super) fn owed(&self) -> impl Iterator<Item = &Owed> {
+        let flying = self.flying.iter().filter_map(|it| it.owed.as_ref());
+        flying.chain(self.lying.iter().flat_map(|it| &it.owed))
+    }
+
     /// Where something is that was thrown or lies about, by what it is drawn as, and whether it
     /// lies.
     pub(super) fn thrown_at(&self, entity: Entity) -> Option<(Geodetic, bool)> {

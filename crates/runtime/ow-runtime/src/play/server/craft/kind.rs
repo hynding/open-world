@@ -123,6 +123,20 @@ pub(in crate::play::server) enum Craft {
 }
 
 impl Craft {
+    /// Whether it is an aircraft that stands on the ground.
+    pub(in crate::play::server) fn is_on_ground(&self) -> bool {
+        matches!(
+            self,
+            Self::Plane {
+                on_ground: true,
+                ..
+            } | Self::Helicopter {
+                on_ground: true,
+                ..
+            }
+        )
+    }
+
     /// What it is as a scenario puts it out, if one can.
     pub(in crate::play::server) fn prop_kind(&self) -> Option<PropKind> {
         Some(match self {
@@ -204,7 +218,7 @@ impl Craft {
     }
 
     /// Whether it is one that lies on the water: a boat, or an aeroplane on floats.
-    pub(super) fn is_of_water(&self) -> bool {
+    pub(in crate::play::server) fn is_of_water(&self) -> bool {
         matches!(
             self,
             Self::Boat(_)
