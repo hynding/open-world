@@ -133,8 +133,12 @@ pub fn check_sail(physics: Box<dyn PhysicsPort>) -> Result<SailReport, String> {
     session.set(|input| input.forward = 0.0);
     session.until("lying still", 30.0, |m| m.speed_m_s < 2.0)?;
     session.set(|input| input.use_presses += 1);
-    session.until("going over the side", 5.0, |m| m.activity == Swimming)?;
+    // Whoever gets off may come to stand on the deck first, and steps over the side from there.
     session.run("letting go of the tiller", 0.2)?;
+    session.set(|input| input.right = 1.0);
+    session.until("going over the side", 5.0, |m| m.activity == Swimming)?;
+    session.set(|input| input.right = 0.0);
+    session.run("swimming beside it", 0.2)?;
     expect(session.riders() == 0, || {
         "somebody is still drawn at the tiller".to_owned()
     })?;
