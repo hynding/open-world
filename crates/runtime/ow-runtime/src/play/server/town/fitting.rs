@@ -14,6 +14,7 @@ use ow_inventory::{WornAt, money_text};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Feature, Guise};
+use ow_sound::NoiseKind;
 
 /// Where somebody tries something.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -73,6 +74,14 @@ const PAYS: usize = 7;
 const BACK: usize = 8;
 
 impl FittedAt {
+    /// What is heard as something else is tried there.
+    fn tries(self) -> NoiseKind {
+        match self {
+            Self::Salon(_) => NoiseKind::Scissors,
+            Self::Shop(_) => NoiseKind::TriesOn,
+        }
+    }
+
     fn rows(self) -> &'static [(Feature, &'static str)] {
         match self {
             Self::Salon(_) => &AT_A_SALON,
@@ -209,6 +218,8 @@ impl PlayServer {
             fitting.tried = fitting.tried.with(*feature, next);
             player.guise = Some(fitting.tried);
             let _ = context.world.insert(player.entity, fitting.tried);
+            let (tries, here) = (at.tries(), player.place.to_ecef());
+            self.noise.make(tries, here, 0.0);
             return;
         }
         if line != PAYS {
@@ -246,6 +257,12 @@ impl PlayServer {
             FittedAt::Salon(_) => "Much better! See you in a few weeks.",
             FittedAt::Shop(_) => "It suits you. Keep it on, if you like.",
         };
+        if matches!(at, FittedAt::Salon(_))
+            && let Some(player) = self.players.get(&peer)
+        {
+            let here = player.place.to_ecef();
+            self.noise.make(NoiseKind::HairDryer, here, 0.0);
+        }
         self.back_at_counter(peer, at);
         if let Some(player) = self.players.get_mut(&peer)
             && let Panel::Hall { said, .. } | Panel::Shop { said, .. } = &mut player.panel

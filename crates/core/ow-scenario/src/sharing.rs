@@ -222,6 +222,12 @@ impl Scenario {
                 longitude_deg,
                 within_m,
                 ..
+            }
+            | Goal::Escort {
+                latitude_deg,
+                longitude_deg,
+                within_m,
+                ..
             } => is_near((latitude_deg, longitude_deg)) && PLACE_M.contains(&within_m),
             Goal::Wait(seconds)
             | Goal::Sprint(seconds)

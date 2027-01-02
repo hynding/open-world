@@ -65,6 +65,10 @@ const HISS: f32 = 1.6;
 /// The same for gas that leaks, and for gas that burns.
 const GAS_HISS: f32 = 2.4;
 const ROARS: f32 = 0.7;
+/// Water that rises less than this wells up and is no jet, in metres.
+const WELLS_BELOW_M: f32 = 0.6;
+/// A rat that runs faster than this squeaks, in metres per second.
+const RAT_RUNS_M_S: f64 = 0.6;
 /// The speeds, in turns a minute, between which a car's low sound gives way
 /// to its high one.
 const GIVES_WAY_RPM: (f32, f32) = (1_800.0, 3_400.0);
@@ -1133,6 +1137,10 @@ fn vehicle(
         // What is under it has boiled over.
         StandIn::OpenHood => hold("steam", Sounding::here(Recipe::Steam)),
         StandIn::SnakeRattling => hold("rattle", Sounding::here(Recipe::Rattle)),
+        // What comes up through a cover hardly rises over it.
+        StandIn::BrokenHydrant if size.y < WELLS_BELOW_M => {
+            hold("hydrant", Sounding::here(Recipe::WellsUp));
+        }
         StandIn::BrokenHydrant => hold(
             "hydrant",
             Sounding::here(Recipe::HullWash).pitched(HISS).louder(6.0),
@@ -1320,6 +1328,9 @@ fn calls_of(
         StandIn::Dolphin => calls(Recipe::DolphinBlow, 12.0, 0.6),
         // It is heard breathing only while its back is out of the water.
         StandIn::Whale if whale_is_up(mover.at, size) => calls(Recipe::WhaleBlow, 7.0, 0.2),
+        StandIn::Rat if mover.velocity.length() > RAT_RUNS_M_S => {
+            calls(Recipe::RatSqueaks, 2.5, 0.5)
+        }
         StandIn::SeaLion => calls(Recipe::SeaLionBark, 14.0, 0.5),
         _ => None,
     }

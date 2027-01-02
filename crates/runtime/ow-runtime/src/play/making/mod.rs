@@ -926,6 +926,12 @@ impl Workshop {
         self.page = Some(Page::Mission);
     }
 
+    /// Has the server take the player to the start of a scenario that the world has for them.
+    pub(crate) fn take_to(&mut self, scenario: &str) -> Vec<Deed> {
+        self.trying = None;
+        self.begin(ChallengeAsk::Begin(scenario.to_owned()))
+    }
+
     /// Has the server take the player to the start of a challenge.
     fn begin(&mut self, ask: ChallengeAsk) -> Vec<Deed> {
         self.page = None;

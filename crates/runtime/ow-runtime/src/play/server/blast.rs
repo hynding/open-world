@@ -179,6 +179,7 @@ impl PlayServer {
         self.blast_things(middle, energy_j, context);
         self.blast_windows(middle, energy_j, context);
         self.blast_walls(middle, energy_j, context);
+        self.blast_bridges(middle, energy_j, context);
         self.blast_posts(middle, energy_j, context);
         self.blast_people(over, energy_j, context.ports.physics.as_ref());
         let ran = self
@@ -229,6 +230,8 @@ impl PlayServer {
             unit.health = (unit.health - share).max(0.0);
             let from = state.transform.rotation.inverse() * (middle - at).as_vec3();
             struck(&mut unit.blows, from, share);
+            let which = super::car_fires::Which::Ours(index, unit.net_id);
+            self.car_fires.struck(which, from, share, unit.health);
             let parts = unit.fixings.struck(from, share, &self.gear.parts);
             if !parts.is_empty() {
                 shed.push(Shed {

@@ -22,6 +22,7 @@ impl PlayServer {
         let up = self.places.up();
         let mut changes = changes_of(self.config.mods.iter().chain(up));
         changes.lets = self.shop_lets();
+        changes.down = self.bridges.parts();
         self.ground.change(changes);
     }
 

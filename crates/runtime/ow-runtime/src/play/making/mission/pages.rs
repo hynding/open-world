@@ -105,6 +105,7 @@ fn goal_kinds(draft: &MissionDraft, target: Target) -> Vec<Offer> {
     if !is_scene && !is_task {
         kinds.push(with("Be seen by somebody", About::Seen));
         kinds.push(object("Something is broken", ObjectFor::Broken(target)));
+        kinds.push(with("It is too much for somebody", About::TooMuch));
     }
     if !draft.teams().is_empty() {
         kinds.push(goal("Score for a team", Goal::Score(POINTS)));
@@ -117,6 +118,7 @@ fn goal_kinds(draft: &MissionDraft, target: Target) -> Vec<Offer> {
         goal("Get into a vehicle", Goal::Enter),
         goal("Get out of a vehicle", Goal::Exit),
         with("Bring somebody to where you are", About::Bring),
+        with("Bring somebody safely to where you are", About::Guard),
         with("Stay near somebody", About::Near),
         with("Get away from somebody", About::Away),
         with("Push somebody over", About::Push),
@@ -155,6 +157,10 @@ fn deeds(target: Target, person: usize) -> Vec<Offer> {
         go(
             "Goes to break something",
             Sheet::WhatObject(ObjectFor::Raid(target, person), 0),
+        ),
+        go(
+            "Goes after somebody",
+            Sheet::Who(Asks::Menace(target, person), 0),
         ),
         does("Dances", Effect::Pose(person, Pose::Dances)),
         does("Stands still", Effect::Pose(person, Pose::Stands)),
@@ -784,7 +790,7 @@ impl Desk {
         }
         if matches!(
             goal,
-            Goal::Reach { .. } | Goal::Arrive { .. } | Goal::Direct { .. }
+            Goal::Reach { .. } | Goal::Arrive { .. } | Goal::Escort { .. } | Goal::Direct { .. }
         ) {
             let here = Act::Here(Placed::Goal(part));
             offers.push(act("Where you are now", here));

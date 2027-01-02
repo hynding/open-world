@@ -47,6 +47,16 @@ const PROFILE: [Place; 10] = [
     (-0.3, 0.1, 0.0, 0.75, 0.5),
     (-0.5, 0.0, 0.0, 1.0, 1.9),
 ];
+/// Where the feet of a wave that has not broken are, at the front and at the back, and how far out
+/// they go for each height of the wave they are under the sea. They fall nearly straight, for
+/// where a foot comes to the floor its water ends in a line, which is to lie under the wave.
+const FEET: [f32; 2] = [-0.18, 0.3];
+const FEET_LEAN: f32 = 0.03;
+/// What is under the sea is seen through its clear water, where a wall of blue would look like a
+/// sheet that ends on the floor. So it turns to the colour of the floor, wet sand as linear red,
+/// green, blue and alpha, and has done so this many heights of the wave under the sea.
+const FLOOR: [f32; 4] = [0.27, 0.21, 0.135, 1.0];
+const FLOOR_BY: f32 = 0.9;
 /// How far under the sea all of a ridge goes at its two ends, in heights of the wave.
 const ENDS_UNDER: f32 = 1.2;
 
@@ -85,7 +95,8 @@ pub(crate) fn breaker_glow_mesh(water: [f32; 4], light: [f32; 3]) -> MeshData {
     let [r, g, b] = light;
     for (color, position) in mesh.colors.iter_mut().zip(&mut mesh.positions) {
         let white = (color[0] / FOAM[0]).clamp(0.0, 1.0);
-        *color = [r, g, b, white * white];
+        let is_over = position[1] >= -0.5;
+        *color = [r, g, b, if is_over { white * white } else { 0.0 }];
         // Just over the water it lies on.
         position[1] += GLOW_OVER;
     }
@@ -102,6 +113,7 @@ pub(crate) fn breaker_mesh(water: [f32; 4]) -> MeshData {
     let broken = (water[0] / WHITE_WATER_RED).clamp(0.0, 1.0);
     let foaming = CAPPED + (1.0 - CAPPED) * broken;
     let mut last = 0.0;
+    let mut under_sea = Vec::new();
     for step in 0..=LENGTHS {
         let along = step as f32 / LENGTHS as f32;
         let end = (along.min(1.0 - along) / RISES).min(1.0);
@@ -111,6 +123,17 @@ pub(crate) fn breaker_mesh(water: [f32; 4]) -> MeshData {
         let high = rises * (1.0 - UNEVEN * last);
         let foams = 0.55 + 0.9 * last;
         for &(out, up, thin, foam, under) in &profile {
+            let foot = if out < 0.0 {
+                FEET[0] - FEET_LEAN * under
+            } else {
+                FEET[1] + FEET_LEAN * under
+            };
+            // Broken water spreads over the sea before it.
+            let out = if under > 0.0 {
+                foot + (out - foot) * broken
+            } else {
+                out
+            };
             // The front runs ahead where the wave is highest.
             let z = out * (0.55 + 0.45 * rises) + if up == 0.0 { 0.0 } else { 0.05 * (last - 0.5) };
             // Nothing is white at its foot until it has broken.
@@ -120,13 +143,15 @@ pub(crate) fn breaker_mesh(water: [f32; 4]) -> MeshData {
             let lump = up * (1.0 - 0.25 * broken * (1.0 - patch));
             // Broken water runs over the sea in front of it.
             let under = (under * (1.0 - broken)).max(ENDS_UNDER * (1.0 - rises));
-            mesh.positions
-                .push([along - 0.5, lump * high - under - 0.5, z]);
+            let up_from_sea = lump * high - under;
+            let like_the_floor = (-up_from_sea / FLOOR_BY).clamp(0.0, 1.0) * (1.0 - broken);
+            under_sea.push(like_the_floor);
+            mesh.positions.push([along - 0.5, up_from_sea - 0.5, z]);
             // White water is foam with the sea between.
             let own = mix(water, BETWEEN, broken * rng.next_f64() as f32);
             let color = mix(own, THIN, thin * rises * (1.0 - broken));
-            mesh.colors
-                .push(mix(color, FOAM, (foam * foams * foaming * patch).min(1.0)));
+            let color = mix(color, FOAM, (foam * foams * foaming * patch).min(1.0));
+            mesh.colors.push(mix(color, FLOOR, like_the_floor));
         }
     }
     for step in 0..LENGTHS {
@@ -146,7 +171,13 @@ pub(crate) fn breaker_mesh(water: [f32; 4]) -> MeshData {
     }
     mesh.normals = normals
         .into_iter()
-        .map(|normal| normal.normalize_or(Vec3::Y).to_array())
+        .zip(under_sea)
+        .map(|(normal, like_the_floor)| {
+            // The light lies on it as on the floor.
+            let normal = normal.normalize_or(Vec3::Y);
+            let normal = normal + (Vec3::Y - normal) * like_the_floor;
+            normal.normalize_or(Vec3::Y).to_array()
+        })
         .collect();
     mesh
 }
@@ -163,6 +194,10 @@ mod tests {
             let [along, up, out] = *at;
             assert!([along, out].iter().all(|way| (-0.53..=0.53).contains(way)));
             assert!((-2.5..=0.53).contains(&up), "{at:?}");
+        }
+        // What is under the sea lies under the wave, and not ahead of it.
+        for [_, up, out] in &mesh.positions {
+            assert!(*up > -1.0 || (-0.27..0.4).contains(out), "{up} {out}");
         }
         // Neither foot is an edge that lies on the water.
         for row in mesh.positions.chunks(finer().len()) {

@@ -39,14 +39,17 @@ pub mod sound;
 mod voice;
 
 pub use client::{CameraRoom, PlayControls};
-pub(crate) use client::{digit, key_of, typed, typed_with_shift};
+pub(crate) use client::{digit, key_of, typed, typed_in_arabic, typed_with_shift};
 pub use course::{CarMark, CraftMark, MARK_EVERY_TICKS, Mark, PlayerMark, Seated};
 pub(crate) use ground::solid_errand;
 pub use ground::{GroundPorts, GroundTiles, MakeTiles};
 #[cfg(test)]
 pub(crate) use hud::panel_line_middle_px;
+pub(crate) use hud::{
+    BAR_WIDE_PX, MAP_ENDS_PX, MAP_UPRIGHT_PX, TOP_LINES_PX, broken_to, panel_line_at_px,
+    prompt_lines, text_width_px,
+};
 pub use hud::{Hud, MapShape, MapSign, Minimap};
-pub(crate) use hud::{MAP_ENDS_PX, TOP_LINES_PX, panel_line_at_px, prompt_lines, text_width_px};
 pub(crate) use level::horizon;
 pub use replay::{Begin, DIGEST_EVERY_TICKS, Digest, Maker, Recording, ReplayOutcome, TickInputs};
 pub(crate) use ring::{Ring, is_wheel, on_ring, reach_px, toward};
@@ -55,17 +58,18 @@ pub(crate) use server::town::inside as inside_footprint;
 pub(crate) use server::whats_on_told;
 pub use server::{
     AdriftWatch, AskingWatch, BayWatch, BellKind, BellWatch, BenchWatch, Blackout, BlastWatch,
-    BreakdownWatch, BrigadeWatch, BucketWatch, BurstMain, COURT_KEPT_CLEAR_M, CabStop, CampWatch,
-    CarpentryWatch, ChargingWatch, ChessWatch, CollapseWatch, CompanyWatch, ConflictWatch,
-    CraftWatch, CrossingWatch, DailyWatch, DamageWatch, DeliveryWatch, DetectorWatch, DigWatch,
-    DivingWatch, DrainWatch, EquipmentWatch, FailSupply, FarRescueWatch, FareWatch, FishingWatch,
+    BlockSewer, BreakBridge, BreakdownWatch, BridgeWatch, BrigadeWatch, BucketWatch, BurnCar,
+    BurstMain, COURT_KEPT_CLEAR_M, CabStop, CampWatch, CarFireWatch, CarpentryWatch, ChargingWatch,
+    ChessWatch, CollapseWatch, CompanyWatch, ConflictWatch, CordonWatch, CraftWatch, CrossingWatch,
+    DailyWatch, DamageWatch, DeliveryWatch, DetectorWatch, DigWatch, DivingWatch, DrainWatch,
+    EquipmentWatch, ExerciseWatch, FailSupply, FarRescueWatch, FareWatch, FishingWatch,
     FixtureWatch, FlatsWatch, Flood, FlowerWatch, GardenWatch, GasWatch, GetIntoTrouble, GetStuck,
     GoOff, GolfWatch, GroupWatch, GrowingWatch, HAPPENINGS, HOST_FUNCTIONS, HallWatch, HaulWatch,
     HauloutWatch, HitchWatch, HorseWatch, HouseWatch, HurtWatch, HydrantWatch, Ignite, KerbWatch,
     LandmarkWatch, LapWatch, Lasting, LawWatch, LeakGas, LiftWatch, LookFrom, MOD_CALLED,
-    MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendingWatch, MeterWatch, MissionState, MissionWatch,
-    ModLookedOver, ModWatch, NightWatch, NoiseWatch, OF_SCENARIOS, OccasionWatch, OpenFlats,
-    OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch, PlaceWatch, PlacedChessTable,
+    MOD_FUNCTIONS, MachineWatch, MedicsWatch, MendBridges, MendingWatch, MeterWatch, MissionState,
+    MissionWatch, ModLookedOver, ModWatch, NightWatch, NoiseWatch, OF_SCENARIOS, OccasionWatch,
+    OpenFlats, OrchardWatch, PetSeen, PetWatch, PetsWatch, PierWatch, PlaceWatch, PlacedChessTable,
     PlacedCourt, PlacedRings, PlacedTelescope, PlayConfig, PlayServer, PlaygroundWatch, PowerWatch,
     QuakeWatch, QuarrelWatch, RailwayWatch, RefreshWatch, RefuelWatch, Refuge, RescueStations,
     RescueWatch, RiderWatch, RingsWatch, RoundWatch, RunWatch, SandcastleWatch, ScooterWatch, Seek,
@@ -83,6 +87,7 @@ pub(crate) use server::{
 };
 pub(crate) use server::{InTalk, OWN_WORDS, SaidInTalk, WHEEL_HEADING};
 pub use server::{LifterWatch, RaiseSpout, SpoutWatch};
+pub(crate) use server::{lies_open, rider_on};
 pub(crate) use sound::LONGEST_MOD_SOUND_S;
 pub use sound::{Hearing, Volumes, WorldSound};
 pub use voice::{VoiceChat, VoiceMode};

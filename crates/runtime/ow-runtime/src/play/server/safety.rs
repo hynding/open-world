@@ -60,6 +60,10 @@ impl PlayServer {
             let middle = Geodetic::from_degrees(place.latitude_deg, place.longitude_deg, 0.0);
             (middle, place.within_m, place.name.clone())
         }));
+        let practising = (self.players.values()).filter_map(|player| player.practice.as_deref());
+        self.safety
+            .places
+            .extend(practising.map(super::practice::Practice::area));
         self.safety.is_everywhere = self.lobby_rules.safe_everywhere >= 0.5;
         self.safety.before.clear();
         if self.safety.is_nowhere() && self.safety.within.is_empty() {
@@ -67,11 +71,16 @@ impl PlayServer {
         }
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         for (peer, player) in &mut self.players {
-            if self.safety.covers(player.place) {
+            let practises = player
+                .practice
+                .as_deref()
+                .map(super::practice::Practice::title);
+            if practises.is_some() || self.safety.covers(player.place) {
                 let as_is = (player.character.health, player.fighter.injuries);
                 self.safety.before.insert(*peer, as_is);
             }
-            let now = self.safety.place_at(player.place);
+            // Whoever practises is safe as far as they may go.
+            let now = practises.or_else(|| self.safety.place_at(player.place));
             let was = self.safety.within.get(peer).map(String::as_str);
             if now == was || !player.world_known {
                 continue;
@@ -94,6 +103,12 @@ impl PlayServer {
         self.safety
             .within
             .retain(|peer, _| players.contains_key(peer));
+    }
+
+    /// Has a player who is given another health and other limbs keep those, also where nobody
+    /// can be harmed.
+    pub(super) fn is_as_given(&mut self, peer: ow_port_net::PeerId) {
+        self.safety.before.remove(&peer);
     }
 
     /// Gives those who are where nobody can be harmed what they have lost in this tick.

@@ -15,7 +15,7 @@ use super::worn::Costume;
 use ow_built::Escalator;
 use ow_math::{DVec3, Transform, Vec3};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
+    Finish, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, RenderError,
     RenderPort, TextureHandle,
 };
 use ow_session::{Guise, NetId, StandIn};
@@ -96,6 +96,25 @@ const RESTED_AFTER_S: f32 = 20.0;
 const PUFFS_FROM_M_S: f32 = 2.4;
 /// How often a mouth opens in talk, per second.
 const SAYS_PER_S: f64 = 3.1;
+
+/// What a part of somebody is of.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Stuff {
+    /// Its colour, linear.
+    pub(crate) color: [f32; 4],
+    /// What is seen of it from close by.
+    pub(crate) finish: Option<Finish>,
+}
+
+impl Stuff {
+    /// Something of a colour with nothing to be seen on it.
+    pub(crate) fn plain(color: [f32; 4]) -> Self {
+        Self {
+            color,
+            finish: None,
+        }
+    }
+}
 
 /// Someone to draw.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -394,13 +413,13 @@ impl People {
         Ok(())
     }
 
-    /// Draws someone. `material` gives the material of a colour.
+    /// Draws someone. `material` gives the material of what something is of.
     pub(crate) fn show(
         &mut self,
         id: NetId,
         body: Body,
         render: &mut dyn RenderPort,
-        mut material: impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
+        mut material: impl FnMut(Stuff, &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<(), RenderError> {
         if let Some(figure) = body.guise.and_then(|guise| guise.figure())
             && !self.are_ghosts
@@ -553,7 +572,7 @@ impl People {
         (looks, fineness): (Looks, Fineness),
         pose: &Pose,
         render: &mut dyn RenderPort,
-        material: &mut impl FnMut([f32; 4], &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
+        material: &mut impl FnMut(Stuff, &mut dyn RenderPort) -> Result<MaterialHandle, RenderError>,
     ) -> Result<Vec<InstanceHandle>, RenderError> {
         let mut parts = Vec::new();
         let as_character = !self.are_ghosts && self.characters.of(body.guise).is_some();
@@ -568,7 +587,14 @@ impl People {
                 }
             };
             let cloth: Cloth = part.cloth();
-            let material = material(looks.color(cloth, body.shirt), render)?;
+            let stuff = Stuff {
+                color: looks.color(cloth, body.shirt),
+                finish: fineness
+                    .shows_finish()
+                    .then(|| looks.finish(part))
+                    .flatten(),
+            };
+            let material = material(stuff, render)?;
             parts.push(render.spawn_instance(InstanceDesc {
                 casts_shadows: !self.are_ghosts,
                 ..InstanceDesc::new(mesh, material, place)
@@ -767,7 +793,7 @@ fn standing(
         StandIn::Riding => body.mount.map_or(Pose::of(StandIn::Riding), |mount| {
             Pose::on(mount, turns_rad)
         }),
-        kind => Pose::of(kind),
+        kind => Pose::exercising(kind, turns_rad).unwrap_or_else(|| Pose::of(kind)),
     }
 }
 
@@ -989,6 +1015,9 @@ impl Drawn {
         if body.kind == StandIn::Struggling {
             self.turns_rad = (self.turns_rad + WAVES_PER_S * TAU * dt).rem_euclid(TAU);
         }
+        if let Some(turns_per_s) = super::exercise::turns_per_s(body.kind) {
+            self.turns_rad = (self.turns_rad + turns_per_s * TAU * dt).rem_euclid(TAU);
+        }
         if body.kind == StandIn::Dancing {
             self.turns_rad = (self.turns_rad + SWAYS_PER_S * TAU * dt).rem_euclid(TAU);
         }
@@ -1091,8 +1120,8 @@ mod tests {
             let body = someone(-1.4 * seconds.min(1.0));
             assert!(people.is_near(id, body.at.translation, None));
             people
-                .show(id, body, &mut render, |color, render| {
-                    render.create_material(MaterialDesc::colored(color))
+                .show(id, body, &mut render, |stuff, render| {
+                    render.create_material(MaterialDesc::colored(stuff.color))
                 })
                 .unwrap();
             turned.push(people.drawn[&id].pose);
@@ -1129,8 +1158,8 @@ mod tests {
                     other.at.rotation = turned;
                 }
                 for (id, body) in [(NetId(5), someone(0.0)), (NetId(6), other)] {
-                    let material = |color, render: &mut dyn RenderPort| {
-                        render.create_material(MaterialDesc::colored(color))
+                    let material = |stuff: Stuff, render: &mut dyn RenderPort| {
+                        render.create_material(MaterialDesc::colored(stuff.color))
                     };
                     people.show(id, body, &mut render, material).unwrap();
                 }
@@ -1171,8 +1200,8 @@ mod tests {
                     ..someone(0.0)
                 };
                 people
-                    .show(id, body, &mut render, |color, render| {
-                        render.create_material(MaterialDesc::colored(color))
+                    .show(id, body, &mut render, |stuff, render| {
+                        render.create_material(MaterialDesc::colored(stuff.color))
                     })
                     .unwrap();
             }
@@ -1181,6 +1210,23 @@ mod tests {
         assert!(ride(vec![(escalator, goes)], 0.0).abs() < 1e-3);
         assert!(ride(vec![(escalator, goes)], 1.4) > 1.0);
         assert!(ride(Vec::new(), 0.0) > 0.3);
+    }
+
+    #[test]
+    fn a_bag_is_as_wide_as_the_trunk_it_is_on() {
+        let mut bags = 0;
+        for looks in (1..400).map(Looks::of) {
+            let stretched = |is: fn(&Part) -> bool| {
+                let part = Part::all(looks).map(|(part, _)| part).find(is);
+                part.map(|part| part.stretch(looks))
+            };
+            let bag = stretched(|part| matches!(part, Part::Bag(..)));
+            if bag.is_some() {
+                bags += 1;
+                assert_eq!(bag, stretched(|part| matches!(part, Part::Chest(_))));
+            }
+        }
+        assert!(bags > 20, "{bags}");
     }
 
     #[test]
@@ -1199,8 +1245,8 @@ mod tests {
                     ..someone(0.0)
                 };
                 people
-                    .show(id, body, &mut render, |color, render| {
-                        render.create_material(MaterialDesc::colored(color))
+                    .show(id, body, &mut render, |stuff, render| {
+                        render.create_material(MaterialDesc::colored(stuff.color))
                     })
                     .unwrap();
                 arms.push(people.drawn[&id].pose.sides[1].shoulder_rad);
@@ -1232,8 +1278,8 @@ mod tests {
         for z in [0.0, 0.0, -30.0, -30.0] {
             people.look(Some(DVec3::ZERO), 1.0 / 60.0);
             people
-                .show(id, someone(z), &mut render, |color, render| {
-                    render.create_material(MaterialDesc::colored(color))
+                .show(id, someone(z), &mut render, |stuff, render| {
+                    render.create_material(MaterialDesc::colored(stuff.color))
                 })
                 .unwrap();
             assert_eq!(people.drawn[&id].speed_m_s, 0.0);
@@ -1255,8 +1301,8 @@ mod tests {
                 ..someone(0.0)
             };
             people
-                .show(id, body, render, |color, render| {
-                    render.create_material(MaterialDesc::colored(color))
+                .show(id, body, render, |stuff, render| {
+                    render.create_material(MaterialDesc::colored(stuff.color))
                 })
                 .unwrap();
             render.stats().instances

@@ -294,7 +294,8 @@ impl PlayServer {
                     (_, false) => ". Press Q to fill them",
                     (_, true) => ". Press Q to let the gas out",
                 };
-                format!("{name}: {balloons} balloons out. R hangs one{up}. C with Q for more")
+                let out = count_words(balloons, "balloon", "balloons");
+                format!("{name}: {out} out. R hangs one{up}. C with Q for more")
             }
             Head::Thruster => {
                 let fire = match (thrusters, self.lifters.is_lit(peer)) {
@@ -302,7 +303,8 @@ impl PlayServer {
                     (_, false) => ". Press Q to fire them",
                     (_, true) => ". Press Q to stop them",
                 };
-                format!("{name}: {thrusters} thrusters out. R hangs one{fire}. C with Q for more")
+                let out = count_words(thrusters, "thruster", "thrusters");
+                format!("{name}: {out} out. R hangs one{fire}. C with Q for more")
             }
         })
     }

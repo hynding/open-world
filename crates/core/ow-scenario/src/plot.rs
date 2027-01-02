@@ -66,6 +66,19 @@
 //! way red-wins leads red
 //! way blue-wins leads blue
 //! ```
+//!
+//! Somebody can be under the players' protection on their way somewhere. Those who are sent
+//! after them with `do menace` frighten them from close by until they are knocked down or held,
+//! and a crash frightens whoever rides along. With no heart left they go no farther:
+//!
+//! ```text
+//! answer Come along. I will see you there.
+//! do follow rosa
+//! do menace vin rosa
+//! step escort rosa 34.0089 -118.4977 6 | Bring Rosa to the pier safely.
+//! then there
+//! way turned-back disheartened rosa
+//! ```
 
 use crate::{Goal, Scenario, Step};
 use ow_weather::WeatherKind;
@@ -362,6 +375,8 @@ pub enum Effect {
     Raid(usize, usize),
     /// An object is broken from now on.
     Break(usize),
+    /// A member of the cast goes for another of them and frightens them if nobody stops them.
+    Menace(usize, usize),
 }
 
 /// What an answer asks for before it can be given.
@@ -699,7 +714,7 @@ impl Scenario {
                 || !step.effects.is_empty()
                 || step.next.is_some()
                 || step.stage.is_some()
-                || !step.tasks.is_empty()
+                || !step.tasks.is_empty() && self.practice.is_none()
         };
         if !self.is_mission() {
             let plot = &self.plot;
@@ -713,6 +728,9 @@ impl Scenario {
                 && plot.whens.is_empty()
                 && plot.taken_up.is_none()
                 && !self.steps.iter().any(has_plot);
+            if is_plain && self.practice.is_some() {
+                return self.goals_problem();
+            }
             return (!is_plain).then(|| "a mission needs at least one `end` line".to_owned());
         }
         if self.timing.is_timed() {

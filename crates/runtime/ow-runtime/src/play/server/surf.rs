@@ -81,7 +81,7 @@ pub(super) fn thick_m(face_m: f64) -> f32 {
 
 /// How far ahead of its crest and how far over the sea's level a wave with a
 /// face of `face_m` metres carries whoever rides it, in metres.
-pub(super) fn rider_on(face_m: f64) -> (f64, f64) {
+pub(crate) fn rider_on(face_m: f64) -> (f64, f64) {
     (
         f64::from(thick_m(face_m)) * RIDER_AHEAD_SHARE,
         face_m * RIDER_UP_SHARE + BOARD_OVER_M,

@@ -416,7 +416,12 @@ pub(super) fn dig_to_the_end(
             break;
         }
     }
-    let holes = site.two.table.server.world().resource::<DigWatch>();
+    let world = site.two.table.server.world();
+    were_heard(world, &[NoiseKind::BucketBites])?;
+    if told.contains("scrapes") {
+        were_heard(world, &[NoiseKind::BucketScrapes])?;
+    }
+    let holes = world.resource::<DigWatch>();
     let deep_m = holes.and_then(|watch| Some(watch.below.first()?.1));
     Ok((deep_m.ok_or("the digger digs no hole")?, told))
 }
@@ -504,6 +509,8 @@ fn site_near(coast: &Coast, (east_m, north_m): (f64, f64)) -> Option<(Building, 
             purpose: ow_built::Purpose::Other,
             style: ow_built::Style::Plain,
             ground_m: Vec::new(),
+            courts: Vec::new(),
+            stilts: None,
         };
         let on = |east: f64| RoadPoint {
             point: point(east_m + east, north_m + STREET_OFF_M),

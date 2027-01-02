@@ -4,6 +4,7 @@
 //! shade is a dark strip that ends in nothing, on the wall and on the ground before it. What is
 //! at the foot lies along the ground as it is drawn, which the tile does not know.
 
+use crate::court::{Ring, rings_of};
 use crate::facade::Front;
 use crate::mesh::{BuiltMesh, ROAD_LIFT_M, Site, local_corners, variation};
 use crate::paint::Plan;
@@ -33,6 +34,8 @@ const PIECE_M: f64 = 2.5;
 /// A building whose ground is farther under it than this, in metres, stands on something else,
 /// such as a pier, that is level with it.
 const HANGS_M: f64 = 0.6;
+/// The wall of a house on stilts ends over ground that is further under it, in metres.
+const STILTS_FROM_M: f64 = 0.15;
 /// Buildings lower than this have none, in metres: they are slabs.
 const LOWEST_M: f64 = 1.5;
 
@@ -57,8 +60,11 @@ struct Laid<'a> {
     site: Site,
     height_m: f64,
     area_m2: f64,
-    /// Its outline, counter-clockwise seen from above.
-    corners: Vec<Plan>,
+    /// How many corners it has.
+    count: usize,
+    /// The lines its walls stand on: the outline, counter-clockwise seen from above, and that
+    /// of each court.
+    rings: Vec<Ring>,
     /// Whether that is the other way round than the tile has it.
     is_turned: bool,
 }
@@ -84,14 +90,15 @@ impl<'a> Laid<'a> {
             site,
             height_m,
             area_m2: area_m2.abs(),
-            corners,
+            count: corners.len(),
+            rings: rings_of(building, &corners),
             is_turned,
         })
     }
 
     /// The wall of the outline that is wall `edge` of the tile's.
     fn wall(&self, edge: usize) -> usize {
-        let count = self.corners.len();
+        let count = self.count;
         if self.is_turned {
             (2 * count).saturating_sub(2 + edge) % count
         } else {
@@ -125,7 +132,10 @@ pub fn foot_shade_mesh(
             .map(|place| laid.wall(usize::from(place.edge)))
             .collect();
         let is_open = lost_walls(index as u32) != 0;
-        add_foot(&mut mesh, &laid, is_open, &shops, ground);
+        for ring in &laid.rings {
+            let shops = ring.sides_with(&shops);
+            add_foot(&mut mesh, &laid, (&ring.corners, is_open, &shops), ground);
+        }
     }
     mesh
 }
@@ -133,25 +143,27 @@ pub fn foot_shade_mesh(
 fn add_foot(
     mesh: &mut BuiltMesh,
     laid: &Laid<'_>,
-    is_open: bool,
-    shops: &[usize],
+    (corners, is_open, shops): (&[Plan], bool, &[usize]),
     ground: &dyn Fn(f64, f64) -> Option<f64>,
 ) {
     let (site, up) = (&laid.site, laid.up());
-    let count = laid.corners.len();
+    let count = corners.len();
     let base_m = f64::from(laid.building.base_m);
-    let outlines = [BEFORE_M, OUT_M[0], OUT_M[1]].map(|out_m| widened(&laid.corners, out_m));
+    let outlines = [BEFORE_M, OUT_M[0], OUT_M[1]].map(|out_m| widened(corners, out_m));
     // A place on one of the outlines and how high the ground is there, over the base.
     let place = |outline: &[Plan], wall: usize, share: f64| -> Option<(Plan, f64)> {
         let (a, b) = (outline.get(wall)?, outline.get((wall + 1) % count)?);
         let at = (a.0 + (b.0 - a.0) * share, a.1 + (b.1 - a.1) * share);
         let place = Geodetic::from_ecef(site.world(at.0, at.1, 0.0));
         let over_m = ground(place.latitude_rad, place.longitude_rad)? - base_m;
+        // Under a house on stilts the wall ends over the ground, and there is none.
+        if laid.building.stilts.is_some() && over_m < -STILTS_FROM_M {
+            return None;
+        }
         Some((at, if over_m < -HANGS_M { 0.0 } else { over_m }))
     };
     for wall in 0..count {
-        let (Some(a), Some(b)) = (laid.corners.get(wall), laid.corners.get((wall + 1) % count))
-        else {
+        let (Some(a), Some(b)) = (corners.get(wall), corners.get((wall + 1) % count)) else {
             continue;
         };
         let pieces = (hypot(b.0 - a.0, b.1 - a.1) / PIECE_M).ceil().max(1.0);
@@ -223,20 +235,22 @@ fn add_under_cornice(mesh: &mut BuiltMesh, laid: &Laid<'_>) {
     let (out_m, tall_m) = cornice_m(front);
     let top_m = height_m - tall_m;
     let down_m = (out_m * DOWN_FOR_OUT).min(top_m / 2.0);
-    let rungs: Vec<Rung> = widened(&laid.corners, BEFORE_M)
-        .into_iter()
-        .map(|(east, north)| {
-            let at = |down_m: f64, takes| (laid.site.world(east, north, top_m - down_m), takes);
-            [
-                at(down_m, 0.0),
-                at(down_m / 2.0, UNDER_CORNICE / 2.0),
-                at(0.0, UNDER_CORNICE),
-            ]
-        })
-        .collect();
-    let next = rungs.iter().cycle().skip(1);
-    for (from, to) in rungs.iter().zip(next) {
-        add_band(mesh, laid.up(), from, to);
+    for ring in &laid.rings {
+        let rungs: Vec<Rung> = widened(&ring.corners, BEFORE_M)
+            .into_iter()
+            .map(|(east, north)| {
+                let at = |down_m: f64, takes| (laid.site.world(east, north, top_m - down_m), takes);
+                [
+                    at(down_m, 0.0),
+                    at(down_m / 2.0, UNDER_CORNICE / 2.0),
+                    at(0.0, UNDER_CORNICE),
+                ]
+            })
+            .collect();
+        let next = rungs.iter().cycle().skip(1);
+        for (from, to) in rungs.iter().zip(next) {
+            add_band(mesh, laid.up(), from, to);
+        }
     }
 }
 

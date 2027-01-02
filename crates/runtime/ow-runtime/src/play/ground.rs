@@ -11,17 +11,18 @@ use super::near_tiles::NearTiles;
 use super::road_marks;
 use super::server::{Afloat, Post, mail_on_foot, posts_afloat, posts_beside, posts_of};
 use crate::again::Again;
-use crate::earth::{put_cleared, read_cleared, street_things};
+use crate::earth::{put_cleared, read_cleared, street_things, wares_of};
 use crate::errands;
 use crate::opening::{Opening, mixed};
 use crate::steps::{self, Step};
 use ow_built::{
     BuiltTile, Changes, Fitting, FittingKind, Forecourt, GeoPoint, Grove, HallDoor, HouseDoor,
     KerbBins, Lift, MailStop, Manhole, Nearby, ParkingRoom, Pothole, Roof, ShopWindow, SiteCrane,
-    StreetLight, StreetRoom, barriers_mesh, begin_sites, bridges_mesh, deck_height_m, docks_solid,
-    door_steps, drains_between, flat_doors, forecourts, front_paths_of_houses, halls, has_docks,
-    house_doors, is_fallen, kerb_bins_in, lay_supplies, lifts, manholes, potholes, reach_of,
-    settle, shop_windows, solid_as, standing_cranes, street_lights_in,
+    StreetLight, StreetRoom, add_solid_islands, barriers_mesh, begin_sites, bridges_mesh,
+    deck_height_m, docks_solid, door_steps, drains_between, flat_doors, forecourts,
+    front_paths_of_houses, halls, has_docks, house_doors, is_fallen, kerb_bins_in, lay_car_ramps,
+    lay_supplies, lifts, manholes, potholes, reach_of, settle, shop_windows, solid_as,
+    standing_cranes, step_height_m, street_lights_in,
 };
 use ow_geo::{Geodetic, TileId};
 use ow_math::{DVec3, Transform};
@@ -43,6 +44,9 @@ const TIDE_STEP_M: f64 = 0.03;
 const BASE_STATE: &str = "base";
 /// How many ticks a tile is kept after the last player needed it.
 const KEEP_TICKS: u64 = 600;
+/// How far what stands in one place for good reaches from its foot, in metres: the arm of the
+/// largest crane, and what swings from it.
+const ROOTED_REACHES_M: f64 = 60.0;
 /// How many problems one layer may write to the log.
 const MAX_LOGGED: u32 = 6;
 /// How often an index that cannot be read is asked for before the world does
@@ -249,6 +253,7 @@ impl Collidable for BuiltTile {
     fn decode(bytes: &[u8]) -> Result<Self, String> {
         let mut tile = BuiltTile::decode(bytes).map_err(|error| error.to_string())?;
         begin_sites(&mut tile);
+        lay_car_ramps(&mut tile);
         let _ = lay_supplies(&mut tile);
         Ok(tile)
     }
@@ -288,6 +293,13 @@ fn solid_with(tile: &BuiltTile, open: &[Opened]) -> Option<Solid> {
         tile,
         &|index| of(index).map_or(0, |opened| opened.record),
         &|index| of(index).map_or(&[], |opened| opened.panes.as_slice()),
+    );
+    // Nobody runs through a table of jeans.
+    add_solid_islands(
+        &mut mesh,
+        tile,
+        &|index| of(index).map_or(0, |opened| opened.record),
+        &|place| wares_of(place.kind),
     );
     // Each is measured from the same middle of the tile.
     for more in [bridges_mesh(tile), barriers_mesh(tile)] {
@@ -484,6 +496,21 @@ pub enum MakeTiles {
     AsTheyCome,
 }
 
+/// Whether the tile so many rows north and columns east of `tile` begins within so many metres of
+/// a place in `tile`.
+fn reaches(at: Geodetic, tile: &TileId, (north, east): (i32, i32), within_m: f64) -> bool {
+    let bounds = tile.bounds();
+    let off_rad = |steps: i32, here: f64, (least, most): (f64, f64)| match steps {
+        0 => 0.0,
+        ..0 => here - least,
+        _ => most - here,
+    };
+    let up_rad = off_rad(north, at.latitude_rad, (bounds.south_rad, bounds.north_rad));
+    let along_rad = off_rad(east, at.longitude_rad, (bounds.west_rad, bounds.east_rad));
+    let along_rad = along_rad * at.latitude_rad.cos();
+    up_rad.hypot(along_rad) * EARTH_RADIUS_M < within_m
+}
+
 enum Slot<T: Collidable> {
     Requested,
     /// The source has no such tile or it could not be read. It is asked for
@@ -623,13 +650,22 @@ impl<T: Collidable> Layer<T> {
 
     /// Marks the tiles around a place as needed now and asks for the ones
     /// not held.
-    fn need(&mut self, at: Geodetic, tick: u64, geodata: &mut dyn GeodataPort) {
+    fn need(
+        &mut self,
+        at: Geodetic,
+        within_m: Option<f64>,
+        tick: u64,
+        geodata: &mut dyn GeodataPort,
+    ) {
         let Some(center) = self.finest(at.latitude_rad, at.longitude_rad) else {
             return;
         };
         let size = TileId::size_rad(center.level);
         for row in -1..=1 {
             for column in -1..=1 {
+                if within_m.is_some_and(|m| !reaches(at, &center, (row, column), m)) {
+                    continue;
+                }
                 let latitude = at.latitude_rad + f64::from(row) * size;
                 let longitude = at.longitude_rad + f64::from(column) * size;
                 let Some(id) = self.finest(latitude, longitude) else {
@@ -939,6 +975,8 @@ pub struct GroundTiles {
     boats_gone: BTreeMap<TileId, Vec<u32>>,
     /// Where the tide has the sea, in metres above the ellipsoid.
     sea_m: f64,
+    /// Where something stands for good that needs the ground under it.
+    standing: Vec<Geodetic>,
     openings: Openings,
     tick: u64,
 }
@@ -1045,8 +1083,15 @@ impl GroundTiles {
             boats_gone: BTreeMap::new(),
             sea_m: 0.0,
             openings: Openings::default(),
+            standing: Vec::new(),
             tick: 0,
         }
+    }
+
+    /// Has the ground be there from now on under what stands at these places for good, and as
+    /// far round each as it reaches. It asks for less than somebody who goes about does.
+    pub fn stand_at(&mut self, places: Vec<Geodetic>) {
+        self.standing = places;
     }
 
     /// Leaves these blocks out of the tiles still to come.
@@ -1462,8 +1507,14 @@ impl GroundTiles {
         self.built
             .load_index(ports.geodata, &indexes, ports.telemetry, step_s);
         for place in places {
-            self.terrain.need(*place, self.tick, ports.geodata);
-            self.built.need(*place, self.tick, ports.geodata);
+            self.terrain.need(*place, None, self.tick, ports.geodata);
+            self.built.need(*place, None, self.tick, ports.geodata);
+        }
+        for place in &self.standing {
+            let within_m = Some(ROOTED_REACHES_M);
+            self.terrain
+                .need(*place, within_m, self.tick, ports.geodata);
+            self.built.need(*place, within_m, self.tick, ports.geodata);
         }
         self.terrain.try_again(step_s, ports.geodata);
         self.built.try_again(step_s, ports.geodata);
@@ -1636,6 +1687,9 @@ impl GroundTiles {
                 looked.push(tile.id);
                 if let Some(deck_m) = deck_height_m(tile, at, below_m) {
                     highest_m = highest_m.max(deck_m);
+                }
+                if let Some(step_m) = step_height_m(tile, at, below_m) {
+                    highest_m = highest_m.max(step_m);
                 }
             }
         }
@@ -2034,6 +2088,42 @@ mod tests {
     }
 
     #[test]
+    fn what_stands_for_good_asks_for_no_more_than_it_reaches() {
+        let coast = Coast::with_town().unwrap();
+        let mut geodata = coast.geodata();
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        let place = coast.place(0.0, 0.0);
+        pass(&mut ground, &mut geodata, place, 0.5);
+        let tile = ground.built.finest(place.latitude_rad, place.longitude_rad);
+        let bounds = tile.unwrap().bounds();
+        let middle = Geodetic::new(
+            (bounds.south_rad + bounds.north_rad) * 0.5,
+            (bounds.west_rad + bounds.east_rad) * 0.5,
+            0.0,
+        );
+        // By the east side, its neighbour there is within reach as well.
+        let aside_rad = ROOTED_REACHES_M * 0.5 / EARTH_RADIUS_M / middle.latitude_rad.cos();
+        let by_the_side = Geodetic::new(middle.latitude_rad, bounds.east_rad - aside_rad, 0.0);
+        let mut asked = |places: &[Geodetic], standing: &[Geodetic]| {
+            let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+            ground.stand_at(standing.to_vec());
+            for _ in 0..30 {
+                let ports = GroundPorts {
+                    geodata: &mut geodata,
+                    physics: &mut NullPhysics::new(),
+                    task: &mut InlineTasks::new(),
+                    telemetry: &mut NullTelemetry::new(),
+                };
+                ground.update(places, MakeTiles::AtOnce, STEP_S, ports);
+            }
+            ground.built.tiles.len()
+        };
+        assert!(asked(&[middle], &[]) > 2);
+        assert_eq!(asked(&[], &[middle]), 1);
+        assert_eq!(asked(&[], &[by_the_side]), 2);
+    }
+
+    #[test]
     fn a_tile_nobody_wants_by_the_time_it_is_made_does_not_come() {
         let coast = Coast::with_town().unwrap();
         let mut geodata = coast.geodata();
@@ -2194,6 +2284,7 @@ mod tests {
                 facing_rad: 1.0,
             }],
             lets: None,
+            ..Changes::default()
         };
         ground.change(changes.clone());
         assert!(!ground.has_every_change());

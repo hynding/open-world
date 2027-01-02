@@ -243,6 +243,21 @@ impl Style {
         Self::ALL.get(usize::from(code)).copied()
     }
 
+    /// The share of its houses that stand on stilts where a hill is steep enough.
+    pub(crate) fn on_stilts(self) -> f64 {
+        match self {
+            Self::MidCentury | Self::Contemporary => 0.75,
+            Self::Ranch => 0.5,
+            Self::Plain | Self::Craftsman => 0.4,
+            Self::Spanish | Self::Cottage | Self::Traditional | Self::Deco => 0.2,
+        }
+    }
+
+    /// Whether what holds up a house in it is of steel and not of wood.
+    pub(crate) fn is_modern(self) -> bool {
+        matches!(self, Self::MidCentury | Self::Contemporary)
+    }
+
     /// How often the front of a house in it has a garden of which sort.
     pub(crate) fn garden(self) -> Garden {
         let (hedge, shrubs, flowers, dry, climber) = match self {

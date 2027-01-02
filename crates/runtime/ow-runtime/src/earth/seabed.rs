@@ -11,6 +11,7 @@ use ow_geo::{Geodetic, LocalFrame, MEAN_RADIUS_M};
 use ow_math::{DVec3, SeededRng, Vec3};
 use ow_port_render::{MaterialDesc, MaterialHandle, MeshData, RenderPort};
 use std::f64::consts::TAU;
+use std::ops::Range;
 
 /// How far from the eye they are drawn, in metres, and how high over the sea the eye may be.
 const SEEN_WITHIN_M: f64 = 26.0;
@@ -91,24 +92,43 @@ pub(crate) struct SeabedLife {
     count: usize,
 }
 
-/// The homes in the squares round `eye` where the sea, which stands at `level_m`, is so deep.
+/// How much narrower a degree of longitude is than one of latitude for the squares round a
+/// latitude: by whole tenths of a degree, so that the squares are the same for everyone near.
+pub(super) fn narrow_at(latitude_rad: f64) -> f64 {
+    let band = (latitude_rad.to_degrees() * 10.0).round() / 10.0;
+    band.to_radians().cos().max(0.01)
+}
+
+/// Where such creatures or plants are at home round the eye, on the floor of a sea that stands at
+/// `level_m`, where it is as deep as they like.
 pub(super) fn homes(
     eye: Geodetic,
+    squares: Squares,
+    sea: (f64, (f64, f64)),
+    ground_m: GroundM<'_>,
+) -> Vec<Home> {
+    let narrow = narrow_at(eye.latitude_rad);
+    let square = |radians: f64| (radians * MEAN_RADIUS_M / squares.side_m).floor() as i64;
+    let (middle_row, middle_column) =
+        (square(eye.latitude_rad), square(eye.longitude_rad * narrow));
+    let reach = (squares.within_m / squares.side_m).ceil() as i64;
+    let about = |middle: i64| middle - reach..middle + reach + 1;
+    let among = (about(middle_row), about(middle_column));
+    homes_among(among, narrow, squares, sea, ground_m)
+}
+
+/// The same in some rows and columns of the squares.
+pub(super) fn homes_among(
+    (rows, columns): (Range<i64>, Range<i64>),
+    narrow: f64,
     squares: Squares,
     (level_m, depth_m): (f64, (f64, f64)),
     ground_m: GroundM<'_>,
 ) -> Vec<Home> {
     let square_m = squares.side_m;
-    // The same squares for everyone near: the grid narrows by whole tenths of a degree.
-    let band = (eye.latitude_rad.to_degrees() * 10.0).round() / 10.0;
-    let narrow = band.to_radians().cos().max(0.01);
-    let square = |radians: f64| (radians * MEAN_RADIUS_M / square_m).floor() as i64;
-    let (middle_row, middle_column) =
-        (square(eye.latitude_rad), square(eye.longitude_rad * narrow));
-    let reach = (squares.within_m / square_m).ceil() as i64;
     let mut found = Vec::new();
-    for row in middle_row - reach..=middle_row + reach {
-        for column in middle_column - reach..=middle_column + reach {
+    for row in rows {
+        for column in columns.clone() {
             let mut rng = square_rng(row, column, squares.salt);
             if rng.next_f64() >= squares.share {
                 continue;

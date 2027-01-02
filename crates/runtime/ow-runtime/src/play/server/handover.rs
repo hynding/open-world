@@ -591,6 +591,9 @@ impl PlayServer {
                 &self.town.catalogue,
             );
             inventory.capacity_kg = self.starting_inventory().capacity_kg;
+            for (item, count) in &handover.stolen {
+                inventory.mark_stolen(item, *count);
+            }
             inventory.take_up(
                 handover.in_use.iter().map(String::as_str),
                 &self.town.catalogue,
@@ -675,7 +678,7 @@ impl PlayServer {
         let waiting: Vec<(PeerId, HandedCar)> = self
             .arriving
             .iter()
-            .map(|(peer, car)| (*peer, *car))
+            .map(|(peer, car)| (*peer, car.clone()))
             .collect();
         for (peer, car) in waiting {
             let Some(at) = self
@@ -700,6 +703,7 @@ impl PlayServer {
             self.arriving.remove(&peer);
             self.paint_car(index, car.look.now_rgb, context);
             self.fit_car(index, car.fit);
+            self.fill_boot(index, &car.boot);
             let mut going = Vec3::ZERO;
             if let Some(unit) = self.cars.get_mut(index) {
                 unit.car.speed_m_s = car.speed_m_s;
@@ -842,6 +846,7 @@ impl PlayServer {
             let driver = self.driver_of(player);
             let rides_with = driver.and_then(|driver| tokens.get(&driver).copied());
             if player.air.is_some()
+                || player.practice.is_some()
                 || player.surf.is_some()
                 || player.is_carried() && rides_with.is_none()
                 || area.outside_m(latitude_rad, longitude_rad) < HANDOVER_PAST_M
@@ -874,6 +879,7 @@ impl PlayServer {
                     .clamp(0.0, 1.0) as f32,
                 money_cents: player.inventory.money_cents,
                 belongings: Self::own_belongings(player),
+                stolen: player.inventory.all_stolen(),
                 in_use: player.inventory.in_use().map(str::to_owned).collect(),
                 errand: player.errand.as_ref().map(|errand| errand.kept(seconds)),
                 regard: kept_regard(&player.regard),
@@ -893,6 +899,7 @@ impl PlayServer {
                         health: unit.health.clamp(0.0, 1.0) as f32,
                         look: unit.look,
                         fit: unit.fit(),
+                        boot: super::boots::kept_boot(&unit.boot),
                     }),
                 ride,
                 group: context
@@ -1389,6 +1396,7 @@ mod tests {
                 health: 1.0,
                 money_cents: 0,
                 belongings: Vec::new(),
+                stolen: Vec::new(),
                 in_use: Vec::new(),
                 errand: None,
                 regard: Vec::new(),

@@ -160,9 +160,10 @@ fn thumb(activity: PlayerActivity) -> &'static [(&'static str, Key)] {
         PlayerActivity::OnSlide => &[],
         PlayerActivity::OnSeesaw => &[("Kick off", Key::W), ("Off", Key::E)],
         PlayerActivity::InTree => &[("Down", Key::E), ("Jump", Key::Space)],
-        PlayerActivity::InDrain => &[("Use", Key::E)],
+        PlayerActivity::InDrain | PlayerActivity::InSewer => &[("Use", Key::E)],
         PlayerActivity::OnBars => &[("Let go", Key::E)],
         PlayerActivity::OnBoard => &[("Bounce", Key::Space), ("Off", Key::E)],
+        PlayerActivity::Exercising => &[("Stop", Key::E)],
         PlayerActivity::OnDome => &[("Down", Key::E)],
         PlayerActivity::Sleeping => &[("Get up", Key::E)],
         PlayerActivity::Surfing => &[("Jump", Key::Space), ("Off", Key::C)],
@@ -396,6 +397,8 @@ fn buttons(moment: &Moment<'_>) -> Vec<Button> {
         {
             place(thumb.len(), letter, key);
         }
+    } else if moment.fights {
+        place(OFFERED, "Guard", Key::X);
     }
     buttons
 }

@@ -674,6 +674,7 @@ fn the_first_hour_is_in_every_book() {
             let at = Whereabouts {
                 plays,
                 todo: Todo {
+                    practice: None,
                     steps,
                     outings: vec!["Free play: 210 m".to_owned(); 9],
                 },
@@ -1234,4 +1235,47 @@ fn machines_are_told_of() {
     ] {
         assert_eq!(spanish(text), said);
     }
+}
+
+#[test]
+fn what_is_said_of_boots_people_and_practice_is_in_every_book() {
+    for line in [
+        "How do you go on?",
+        "There is no safe place near here.",
+        "1 Wake in a hospital, well again, for a bill",
+        "2 Come round near here, still sore, for nothing",
+        "3 Go on as somebody else near here",
+        "0 Wait for help",
+        "You leave behind all that is yours: money, things, homes and friends.",
+        "2 No, go back",
+        "You come round near by.",
+        "9 Put something into the boot of this car",
+        "9 Take something out of the boot",
+        "The boot holds 2.5 of 80 kg.",
+        "In the boot now: Cup of coffee",
+        "You take this out: Cup of coffee",
+        "There is no room for it in the boot.",
+        "1 People I know",
+        "1 Ada Park, a friend",
+        "Ada Park: I am about 40 m north of you.",
+        "Ada Park: I am not near you now. See you around!",
+        "Ada Park does not want to talk to you.",
+        "That is as far as you can practise. You are back at the start.",
+        "3 Practise driving, flying and tools, where nothing counts",
+        "3 Leave the practice area, with all that is yours",
+    ] {
+        for language in [Language::Spanish, Language::Arabic] {
+            assert_ne!(language.line(line), line, "{language:?}");
+        }
+    }
+    assert_eq!(
+        spanish(
+            "An officer stopped you for pushing people. They look through your bag and your car and take back: Cup of coffee. Penalty: $300.00."
+        ),
+        "Un agente te ha detenido por empujar a la gente. Registran tu bolsa y tu auto y recuperan: Taza de café. Sanción: $300.00.",
+    );
+    assert_eq!(
+        spanish("Ada Park: I am about 40 m north of you."),
+        "Ada Park: Estoy a unos 40 m al norte de ti.",
+    );
 }

@@ -50,7 +50,7 @@ pub(in crate::play::server) fn top_of(guise: &Guise) -> [f32; 4] {
 }
 
 /// Gives somebody the looks that are theirs.
-pub(super) fn put_on(world: &mut World, entity: Entity, guise: Guise) {
+pub(in crate::play::server) fn put_on(world: &mut World, entity: Entity, guise: Guise) {
     // An entity that has gone needs none.
     let _ = world.insert(entity, guise);
 }

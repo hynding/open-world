@@ -28,6 +28,7 @@ use crate::earth::docks::DockLayer;
 use crate::earth::drive_help::{DriveHelp, LOOKS_M, Now, Signal, somebody_comes};
 use crate::earth::drives::DriveLayer;
 use crate::earth::dust::DustLayer;
+use crate::earth::eelgrass::{EelgrassBed, EelgrassLayer};
 use crate::earth::escalators::EscalatorLayer;
 use crate::earth::explore::Sight;
 use crate::earth::flags::{Air, FlagLayer, SHOWN_WITHIN_M as FLAGS_WITHIN_M};
@@ -86,6 +87,7 @@ use crate::earth::studio::{Ask, Studio};
 use crate::earth::surprises::SurpriseLayer;
 use crate::earth::survey::{self, Survey, Surveyed};
 use crate::earth::swash::SwashLayer;
+use crate::earth::swimmers::{Swimmers, Water};
 use crate::earth::terrain::MEAN_TIDE_M;
 use crate::earth::terrain::{SEA_BREEZE_M_S, SEA_BREEZE_TOWARD_RAD};
 use crate::earth::tide_pools::TidePoolLife;
@@ -155,6 +157,10 @@ const BESIDE_MAST_RAD: f64 = 1.9;
 /// Where the engine of a car steams, in shares of its height above its balance point and
 /// of its length ahead of it.
 const BONNET: (f32, f32) = (0.3, 0.33);
+/// How many times as high as its radius a burning car's flames stand, and how high over the
+/// road they begin, in metres.
+const CAR_FLAMES: f32 = 3.0;
+const ENGINE_UP_M: f64 = 0.8;
 /// How far off what somebody has put down hums, in metres.
 const MACHINES_HEARD_M: f64 = 20.0;
 /// How far off fountains are seen and heard, in metres.
@@ -299,6 +305,9 @@ const CREDIT_TEXT_PX: f32 = 11.0;
 /// The same in a window lower than this, both in logical pixels.
 const CREDIT_SMALL_TEXT_PX: f32 = 9.0;
 const CREDIT_SMALL_BELOW_PX: f32 = 360.0;
+/// A window narrower than the first and lower than the second is a small phone's held upright,
+/// in logical pixels.
+const SMALL_UPRIGHT_PX: [f32; 2] = [480.0, 700.0];
 /// How far apart its lines are, as a share of its height.
 const CREDIT_LINE_SHARE: f32 = 1.2;
 /// The gap between the credit line and the screen's corner, in logical
@@ -319,6 +328,8 @@ pub struct EarthViewerConfig {
     /// What the weather is like there, and where the land ends. When playing, the server must
     /// be given the same.
     pub climate: Climate,
+    /// Where eelgrass grows on the floor of the sea.
+    pub eelgrass: Vec<EelgrassBed>,
     /// World seconds that pass per real second: 1 is real time and 0 holds
     /// the moment still.
     pub time_rate: f64,
@@ -382,6 +393,7 @@ impl EarthViewerConfig {
             start,
             start_time,
             climate: Climate::sample(),
+            eelgrass: Vec::new(),
             time_rate: 1.0,
             tier: None,
             adaptive_detail: true,
@@ -437,6 +449,8 @@ pub struct EarthViewer {
     friends: FriendLayer,
     /// Receiving the player, if they have just come.
     welcome: Welcome,
+    /// Whether the player asked to be taken to the place to practise in, and is not yet.
+    wants_practice: bool,
     /// What the player does, until it is put with what they have done before.
     tally: Tally,
     /// Whether the menu was open in the frame before.
@@ -515,8 +529,10 @@ pub struct EarthViewer {
     kelp: KelpLayer,
     rips: RipLayer,
     seabed: SeabedLife,
+    eelgrass: EelgrassLayer,
     bay: BayLife,
     bathers: Bathers,
+    swimmers: Swimmers,
     kites: KiteLayer,
     sparks: SparkLayer,
     rainbow: Rainbow,
@@ -992,6 +1008,7 @@ impl EarthViewer {
             menu: None,
             hints: Hints::default(),
             welcome: Welcome::default(),
+            wants_practice: false,
             tally: Tally::default(),
             reads_menu: false,
             credits_aside: false,
@@ -1046,6 +1063,7 @@ impl EarthViewer {
             kelp: KelpLayer::default(),
             rips: RipLayer::default(),
             seabed: SeabedLife::default(),
+            eelgrass: EelgrassLayer::new(config.eelgrass.clone()),
             bay: BayLife::default(),
             sparks: SparkLayer::default(),
             rainbow: Rainbow::default(),
@@ -1061,6 +1079,7 @@ impl EarthViewer {
             cross: (Cross::default(), None),
             eyes_shut: 0.0,
             bathers: Bathers::keeping_clear(config.beach_kept_clear.clone()),
+            swimmers: Swimmers::default(),
             kites: KiteLayer::default(),
             flags: FlagLayer::default(),
             escalators: EscalatorLayer::default(),
@@ -1445,7 +1464,8 @@ impl EarthViewer {
             self.hidden.borrow_mut().next_frame();
             let labels = built.labels();
             placed.extend(place_labels(
-                labels.filter(|label| sees(floats_at(label), Some(label.kind))),
+                labels,
+                &|label| sees(floats_at(label), Some(label.kind)),
                 view,
                 viewport,
                 (reach, covered.clone()),
@@ -1609,7 +1629,7 @@ impl EarthViewer {
     /// About how far up a window the credits reach now, in logical pixels.
     fn credits_px(&self, viewport: ow_port_platform::Viewport) -> f32 {
         let credits = self.credits(viewport);
-        credits.map_or(0.0, |credits| credits_high_px(&credits, viewport))
+        credits.map_or(0.0, |credits| credits_high_px(&credits))
     }
 
     /// Whom the map is owed to, which every picture of it shows.
@@ -1621,12 +1641,17 @@ impl EarthViewer {
             self.terrain.as_ref().and_then(TerrainLayer::attribution),
             self.built.as_ref().and_then(BuiltLayer::attribution),
         ]);
+        // Broken here, as what draws the words knows only how wide the window is.
+        let size_px = credit_text_px(viewport);
+        let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
+        let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
+        let lines = crate::play::broken_to(&credits.join(" | "), room_px, size_px);
         (!credits.is_empty()).then(|| PlacedWidget {
             anchor: Anchor::BottomLeft,
             offset_px: [CREDIT_MARGIN_PX, -CREDIT_MARGIN_PX],
             widget: Widget::Text {
-                text: credits.join(" | "),
-                size_px: credit_text_px(viewport),
+                text: lines.join("\n"),
+                size_px,
                 color: [1.0, 1.0, 1.0, 0.85],
             },
         })
@@ -1874,7 +1899,7 @@ impl EarthViewer {
         }
         let terrain = self.terrain.as_ref();
         let drains = &self.drains;
-        let is_below = status.activity == PlayerActivity::InDrain;
+        let is_below = status.activity.is_under_street();
         // To whoever is in a tunnel its roadway is the ground, and not the hill above.
         let ground_m = |latitude_rad: f64, longitude_rad: f64| {
             let near_m = place.height_m;
@@ -2528,7 +2553,8 @@ impl EarthViewer {
             .chain(self.landmarks.trains().map(Ride::Train))
             .collect();
         let crabs_off = self.crawlers.take_fled();
-        let small_calls = self.small.take_calls();
+        let mut small_calls = self.small.take_calls();
+        small_calls.extend(self.swimmers.take_calls());
         play.sound.turn_dial(play.controls.take_dial());
         let has_mods = !context.session.mods.mods.is_empty() && film.is_none();
         let scene = SoundScene {
@@ -3520,7 +3546,8 @@ impl EarthViewer {
                     asked @ (Pressed::StepIn(_)
                     | Pressed::ShowRound(_)
                     | Pressed::LeaveOut
-                    | Pressed::Outing(_)) => {
+                    | Pressed::Outing(_)
+                    | Pressed::Practise(_)) => {
                         self.menu = None;
                         self.receive(context, asked);
                         break;
@@ -3535,6 +3562,7 @@ impl EarthViewer {
             }
         } else if !busy && self.welcome.is_due(context, &self.config.newcomers) {
             let mut at = whereabouts(context, self.play.is_some());
+            at.todo.practice = self.config.newcomers.practice_stands(context);
             at.saved = self.saved_words(context);
             if let Some((_, words)) = at.saved.first_mut() {
                 *words = go_on_line(words);
@@ -3555,8 +3583,9 @@ impl EarthViewer {
                 context.take_keys_as_they_are();
             }
         }
-        if let Some(spelling) = self.play.as_ref().and_then(|play| play.controls.spelling()) {
-            context.spell(spelling);
+        let controls = self.play.as_ref().map(|play| &play.controls);
+        if let Some((controls, spelling)) = controls.and_then(|it| Some((it, it.spelling()?))) {
+            context.spell(spelling, controls.alphabet());
         }
         was_open
     }
@@ -3575,6 +3604,15 @@ impl EarthViewer {
             Pressed::ShowRound(true) => self.welcome.begin(context),
             Pressed::ShowRound(false) => context.settings.first_steps.stop(),
             Pressed::LeaveOut => self.welcome.leave_out(context),
+            Pressed::Practise(true) => {
+                // The server takes them there once they are in the world.
+                self.wants_practice = true;
+                if self.play.is_none() {
+                    context.settings.first_steps.stop();
+                    self.step_in(context);
+                }
+            }
+            Pressed::Practise(false) => self.maker.leave(context),
             Pressed::Outing(place) => {
                 if let (Some(play), Some(outing)) = (&mut self.play, self.welcome.offered(place)) {
                     play.lead_to(outing.words, outing.at);
@@ -3754,6 +3792,12 @@ impl EarthViewer {
         let runs_busy = busy || self.maker.is_up() || self.maker.is_making();
         if let Some(words) = self.runs.step(context, runs_busy, can_begin_again) {
             self.tell(words);
+        }
+        if self.wants_practice && context.status.is_some() {
+            self.wants_practice = false;
+            if let Some(place) = &self.config.newcomers.practice {
+                self.maker.take_to(place, context);
+            }
         }
         match self.runs.take_asked() {
             Some(RunsAsk::Again) => self.maker.begin_again(context),
@@ -4287,6 +4331,9 @@ impl ClientModule for EarthViewer {
             self.map_changes = None;
         }
         self.flora.set_tier(self.tier);
+        if self.tier == QualityTier::Low {
+            context.draw_plainly();
+        }
         self.lawn.set_tier(self.tier);
         if self.config.map {
             self.set_map(true);
@@ -4623,10 +4670,7 @@ impl ClientModule for EarthViewer {
                 }
             }
             let session = context.session;
-            let _ = built.show_grove(
-                context.ports.render.as_mut(),
-                (&session.grove, session.grove_count),
-            );
+            let _ = built.show_grove((&session.grove, session.grove_count));
             context.ports.timed("client.built", |ports| {
                 built.update(ports, &mut self.inbox, &view, error_scale);
             });
@@ -4673,7 +4717,13 @@ impl ClientModule for EarthViewer {
         // for; the scene is still shown.
         let span = context.ports.telemetry.begin_span("client.interface");
         if let Some(play) = &mut self.play {
-            play.hud.fit(context.settings.text_scale(context.viewport));
+            let most_px = if is_small_upright(context.viewport) {
+                crate::play::MAP_UPRIGHT_PX
+            } else {
+                u32::MAX
+            };
+            let text_scale = context.settings.text_scale(context.viewport);
+            play.hud.fit(text_scale, most_px);
             play.hud.set_easy_colors(context.settings.easy_colors);
             play.hud.set_past(self.studio.is_showing());
             play.controls
@@ -4810,8 +4860,17 @@ impl ClientModule for EarthViewer {
                 || context
                     .status
                     .is_some_and(|status| !status.panel.is_empty());
-            self.credits_aside =
-                list_open && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
+            // So does the board of letters, which they would show through.
+            let is_spelling =
+                (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
+            self.credits_aside = (list_open || is_spelling)
+                && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
+            if let Some(play) = &mut self.play
+                && (context.status).is_some_and(|told| told.activity == PlayerActivity::Driving)
+            {
+                let names = context.names_that_differ([Key::Comma, Key::Period]);
+                play.sound.call_dial_keys(names);
+            }
             let (mut widgets, mut own) = self.interface(
                 &view,
                 context.viewport,
@@ -4848,24 +4907,35 @@ impl ClientModule for EarthViewer {
                     .as_ref()
                     .or(context.status)
                     .map_or(0, |status| status.panel.len());
+                if !context.on_screen.is_empty() {
+                    Hud::fit_phone(&mut own, wide_px, list_lines > 0);
+                }
                 play.hud.fit_task(&mut own, wide_px, text_scale, list_lines);
             }
             Hud::fit_lines(&mut own, (wide_px, high_px));
             Hud::clear_bars(&mut own, wide_px, text_scale);
-            let is_spelling =
-                (self.play.as_ref()).is_some_and(|play| play.controls.spelling().is_some());
             if is_spelling && !context.on_screen.is_empty() {
-                Hud::leave_to_board(&mut own);
+                let board_px = taken_by(context.on_screen, None)
+                    .iter()
+                    .map(|[_, top, ..]| *top)
+                    .fold(high_px, f32::min);
+                Hud::leave_to_board(&mut own, board_px);
             }
             if context.on_screen.is_empty() {
                 Hud::break_lines(&mut own, (wide_px, high_px));
+                Hud::clear_task(&mut own, wide_px);
             } else {
+                // First what is at the sides, which what is in the middle keeps clear of.
                 let mirrored = context.settings.touch.left_handed.then_some(wide_px);
                 let buttons = taken_by(context.on_screen, mirrored);
+                if !is_spelling {
+                    Hud::clear_left(&mut own, &buttons, list_open);
+                }
+                Hud::clear_task(&mut own, wide_px);
+                Hud::clear_top_buttons(&mut own, &buttons, wide_px);
                 Hud::clear_buttons(&mut own, &buttons, (wide_px, high_px), text_scale);
             }
             Hud::clear_talk(&mut own, wide_px);
-            Hud::clear_task(&mut own, wide_px);
             // On a touch screen it goes by the hand, for the buttons are in the way.
             let turned_round = if context.on_screen.is_empty() {
                 context.settings.language.is_from_the_right()
@@ -5033,6 +5103,10 @@ impl ClientModule for EarthViewer {
             telemetry.gauge("sea.rip_signs", signs as f64);
             let now = (sea.seconds, self.sea_level_m);
             self.seabed.update(context.ports, eye, now, &ground_m);
+            let stream = laws.stream.runs(&tide);
+            let level_m = self.sea_level_m;
+            self.eelgrass
+                .update(context.ports, eye, level_m, stream, &ground_m);
             let season = self.flora.day_of_year();
             let divers = bay::divers(context.snapshot, eye);
             self.bay
@@ -5073,6 +5147,19 @@ impl ClientModule for EarthViewer {
                 };
                 self.bathers.make_room(context.snapshot);
                 self.bathers.update(context.ports, eye, day, built, &fine_m);
+                let water = Water {
+                    sea: &sea,
+                    level_m: self.sea_level_m,
+                    surf: &context.session.sea.surf,
+                };
+                self.swimmers.update(
+                    context.ports,
+                    context.snapshot,
+                    eye,
+                    (day, water),
+                    built,
+                    &fine_m,
+                );
                 self.kites.update(
                     context.ports,
                     eye,
@@ -5083,10 +5170,15 @@ impl ClientModule for EarthViewer {
             }
             let telemetry = &mut context.ports.telemetry;
             telemetry.gauge("beach.groups", self.bathers.count() as f64);
+            let (swimmers, surfers) = self.swimmers.count();
+            telemetry.gauge("sea.swimmers", (swimmers - surfers) as f64);
+            telemetry.gauge("sea.surfers", surfers as f64);
+            telemetry.gauge("sea.surfers_riding", self.swimmers.riding() as f64);
             telemetry.gauge("beach.kites", self.kites.count() as f64);
             telemetry.gauge("sea.kelp", self.kelp.count() as f64);
             telemetry.gauge("sea.wrack", self.wrack.count() as f64);
             telemetry.gauge("sea.swash", self.swash.count() as f64);
+            telemetry.gauge("sea.eelgrass", self.eelgrass.count() as f64);
             telemetry.gauge("sea.floor", self.seabed.count() as f64);
             telemetry.gauge("sea.crawlers", self.crawlers.count() as f64);
             telemetry.gauge("sea.on_rocks", self.tide_pools.count() as f64);
@@ -5144,6 +5236,18 @@ impl ClientModule for EarthViewer {
                 burns: match kind {
                     StandIn::GasLeak => Burns::Unlit,
                     StandIn::GasFlame => Burns::Gas,
+                    StandIn::CarFire => {
+                        // Over the engine, and out of the cabin behind it once it has grown.
+                        let radius_m = size.y / CAR_FLAMES;
+                        let back = Vec3::new(0.0, 0.0, radius_m * 0.8);
+                        let up = LocalFrame::at_ecef(crown).up * ENGINE_UP_M;
+                        crown += up + entity.transform.rotation.rotate(back).as_dvec3();
+                        return Some(Fire {
+                            burns: Burns::Car,
+                            crown,
+                            radius_m,
+                        });
+                    }
                     _ => return None,
                 },
                 crown,
@@ -5224,7 +5328,8 @@ impl ClientModule for EarthViewer {
             }
             let burning = fires.iter().filter_map(|fire| {
                 let reach_m = f64::from(fire.radius_m);
-                matches!(fire.burns, Burns::Tree | Burns::Gas).then_some((fire.crown, reach_m))
+                matches!(fire.burns, Burns::Tree | Burns::Gas | Burns::Car)
+                    .then_some((fire.crown, reach_m))
             });
             self.marks.burn(burning, eye, &ground_m);
             let shore = self
@@ -5421,6 +5526,7 @@ impl ClientModule for EarthViewer {
             context.ports.telemetry.gauge("built.falling", falling);
             built.stock_near(context.ports, &mut self.inbox, eye);
             built.models_near(context.ports, &mut self.inbox, eye);
+            built.plant_again(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);
             self.escalators
                 .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));
@@ -5607,10 +5713,18 @@ fn taken_by(widgets: &[PlacedWidget], mirrored: Option<f32>) -> Vec<[f32; 4]> {
         .collect()
 }
 
+/// Whether a window is a small phone's held upright, where everything takes many lines.
+fn is_small_upright(viewport: ow_port_platform::Viewport) -> bool {
+    let [wide_px, high_px] = [viewport.width_px, viewport.height_px]
+        .map(|side| side as f32 / viewport.scale_factor.max(0.1));
+    wide_px < SMALL_UPRIGHT_PX[0] && high_px < SMALL_UPRIGHT_PX[1]
+}
+
 /// How high the letters of the credits are in a window, in logical pixels.
 fn credit_text_px(viewport: ow_port_platform::Viewport) -> f32 {
-    let high_px = viewport.height_px as f32 / viewport.scale_factor.max(0.1);
-    if high_px < CREDIT_SMALL_BELOW_PX {
+    let [wide_px, high_px] = [viewport.width_px, viewport.height_px]
+        .map(|side| side as f32 / viewport.scale_factor.max(0.1));
+    if high_px < CREDIT_SMALL_BELOW_PX || wide_px < SMALL_UPRIGHT_PX[0] {
         CREDIT_SMALL_TEXT_PX
     } else {
         CREDIT_TEXT_PX
@@ -5618,14 +5732,11 @@ fn credit_text_px(viewport: ow_port_platform::Viewport) -> f32 {
 }
 
 /// About how far up a window the credits reach, in logical pixels.
-fn credits_high_px(credits: &PlacedWidget, viewport: ow_port_platform::Viewport) -> f32 {
+fn credits_high_px(credits: &PlacedWidget) -> f32 {
     let Widget::Text { text, size_px, .. } = &credits.widget else {
         return 0.0;
     };
-    let wide_px = viewport.width_px as f32 / viewport.scale_factor.max(0.1);
-    let room_px = (wide_px - 2.0 * CREDIT_MARGIN_PX).max(1.0);
-    let lines = (crate::play::text_width_px(text, *size_px) / room_px).ceil();
-    CREDIT_MARGIN_PX + lines * size_px * CREDIT_LINE_SHARE
+    CREDIT_MARGIN_PX + text.lines().count() as f32 * size_px * CREDIT_LINE_SHARE
 }
 
 /// The credits that are not empty, without one that an earlier one already holds: the ground

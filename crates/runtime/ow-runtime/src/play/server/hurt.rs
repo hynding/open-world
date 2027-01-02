@@ -10,6 +10,8 @@
 //! world say so: then whoever nobody has helped in time, or who gives up, goes on as somebody
 //! else who was near, or their life is over and all that is left is to begin another.
 
+pub(super) mod ways_on;
+
 use super::PlayServer;
 use super::medics::Patient;
 use super::town::apart;
@@ -174,10 +176,12 @@ impl PlayServer {
                 self.lies_down(peer, context);
                 continue;
             };
+            let before_s = hurt.since_s;
             hurt.since_s += dt;
+            let now_s = hurt.since_s;
             // A crew that is on its way is given as long again.
             let comes = self.far.comes_for(peer);
-            let is_over = hurt.since_s >= if comes { waits_s * 2.0 } else { waits_s };
+            let is_over = now_s >= if comes { waits_s * 2.0 } else { waits_s };
             let is_inside =
                 player.driving.is_some() || player.along.is_some() || player.fetched.is_some();
             if player.character.mode == Mode::OnFoot && !is_inside {
@@ -187,6 +191,8 @@ impl PlayServer {
             }
             if is_over {
                 self.gives_up(peer, context);
+            } else {
+                self.asks_way_on(peer, (before_s, now_s));
             }
         }
         context.world.insert_resource(self.hurt_watch);

@@ -2,7 +2,7 @@
 //! worn there. All of it stands on the neck, for somebody 1.8 m tall, in metres.
 
 use super::form::{Place, Ring, eased, push_form, push_form_of, shade, smooth};
-use super::mesh::{WHITE, push_blob, push_blob_of, push_tube};
+use super::mesh::{WHITE, push_blob, push_blob_of};
 use crate::primitives::push_box;
 use ow_math::Vec3;
 use ow_port_render::MeshData;
@@ -54,6 +54,24 @@ const FACE: [Ring; 13] = [
     (0.073, -0.035, 0.034, 0.043),
     (0.064, -0.041, 0.016, 0.02),
 ];
+/// The neck in the same way. It widens into the shoulders, no farther than a shirt hides.
+const NECK: [Ring; 7] = [
+    (0.13, 0.0, 0.05, 0.055),
+    (0.08, 0.003, 0.0505, 0.054),
+    (0.035, 0.007, 0.0525, 0.055),
+    (0.005, 0.01, 0.058, 0.0575),
+    (-0.016, 0.012, 0.066, 0.0605),
+    (-0.032, 0.013, 0.074, 0.06),
+    (-0.046, 0.013, 0.078, 0.055),
+];
+/// How many corners its rings have, and how many rings from each to the next.
+const NECK_FINE: (usize, usize) = (28, 3);
+/// From which height to which the cords of a neck come together, how far they stand out, how deep
+/// the hollow between them is, and how far a throat stands out, in metres.
+const CORDS_M: (f32, f32) = (0.08, -0.03);
+const CORD_M: f32 = 0.0045;
+const HOLLOW_M: f32 = 0.007;
+const APPLE_M: f32 = 0.0045;
 /// Where the middle of the mouth is, from the neck.
 pub(super) const MOUTH: Vec3 = Vec3::new(0.0, 0.1135, -0.0925);
 /// How many corners the rings of a head have, and how many rings from each to the next.
@@ -313,6 +331,30 @@ fn features(right_m: f32, up_m: f32, own: &Features) -> (f32, f32, f32) {
     (out_m, (upper + lower).min(1.0), bright)
 }
 
+/// The neck from within the skull down into the shoulders, `thick` times as thick as most, and the cords from behind the ears to the hollow of the throat.
+fn push_neck(mesh: &mut MeshData, thick: f32, frame: Frame) {
+    let rings =
+        NECK.map(|(up_m, back_m, wide_m, deep_m)| (up_m, back_m, wide_m * thick, deep_m * thick));
+    let apple_m = if frame == Frame::Broad { APPLE_M } else { 0.0 };
+    let turned = |corner: usize| corner as f32 / NECK_FINE.0 as f32 * PI * 2.0;
+    push_form_of(mesh, NECK_FINE, &rings, turned, |at, place| {
+        let front = eased(-place.behind * 3.0);
+        // The cords come together towards the throat as they go down.
+        let down = eased((CORDS_M.0 - place.up_m) / (CORDS_M.0 - CORDS_M.1));
+        let beside = place.right.abs() - (0.82 - 0.66 * down);
+        let cord = (-(beside / 0.13).powi(2)).exp() * front * eased((0.1 - place.up_m) / 0.03);
+        let between = (-(place.right / 0.16).powi(2)).exp() * front;
+        let hollow = between * eased((-0.005 - place.up_m) / 0.025);
+        let apple = between * (-((place.up_m - 0.035) / 0.011).powi(2)).exp();
+        let out_m = CORD_M * cord + apple_m * apple - HOLLOW_M * hollow;
+        // It is in the shade of the chin.
+        let shade = 1.0 - 0.16 * front * eased((place.up_m - 0.015) / 0.05);
+        let bright = 0.96 * shade * (1.0 + 0.05 * cord - 0.14 * hollow);
+        let way = Vec3::new(place.right, 0.0, place.behind);
+        (at + way * out_m, [bright, bright, bright, 1.0])
+    });
+}
+
 /// The skull with its nose, mouth and chin, the lids of the eyes, the brows, the ears and the
 /// neck.
 pub(super) fn push_head(mesh: &mut MeshData, face: Face) {
@@ -322,15 +364,7 @@ pub(super) fn push_head(mesh: &mut MeshData, face: Face) {
     } else {
         1.0
     };
-    push_tube(
-        mesh,
-        &[
-            (0.13, 0.0, 0.05 * thick, 0.055 * thick),
-            (0.03, 0.008, 0.053 * thick, 0.056 * thick),
-            (-0.03, 0.012, 0.07 * thick, 0.066),
-        ],
-        [0.9, 0.9, 0.9, 1.0],
-    );
+    push_neck(mesh, thick, face.frame);
     let rings = FACE.map(|(up_m, back_m, wide_m, deep_m)| {
         let share = eased((0.15 - up_m) / 0.045);
         let wide = 1.0 + (own.jaw - 1.0) * share;

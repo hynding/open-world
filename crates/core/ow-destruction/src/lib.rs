@@ -28,6 +28,8 @@
 //!
 //! [`StructureRules`] and [`overborne`] say when a building without some of its walls falls.
 //!
+//! [`BridgeRules`] say when a part of a bridge falls, and how it comes to lie.
+//!
 //! [`FellingRules`] say how a tree comes down to an axe.
 //!
 //! [`MendingRules`] say when a town has mended what was broken.
@@ -36,9 +38,12 @@
 //! own.
 
 mod blast;
+mod bridge;
 mod brigade;
 mod buried;
+mod car_fire;
 mod condition;
+mod cordon;
 mod debris;
 mod dig;
 mod felling;
@@ -57,13 +62,16 @@ mod structure;
 mod windfall;
 
 pub use blast::{BlastRules, blast_kpa};
+pub use bridge::{BridgeRules, FallsAs, fallen_m};
 pub use brigade::BrigadeRules;
 pub use buried::{Buried, BuriedRules, buried_near};
+pub use car_fire::{Blaze, CarFireRules};
 pub use condition::{
     Condition, DAMAGE_FORMAT_VERSION, DAMAGE_MAGIC, DamageBook, DamageError, FALLEN, FRONT_DOOR,
     LAMP_GLASS, MOST_DOOR_STEPS, MOST_FLAT, MOST_GARAGE_UP, MOST_LESS_DEEP, MOST_OPEN_FLATS,
     ObjectKey, ObjectKind, SHOP_GLASS, TileDamage,
 };
+pub use cordon::{CordonRules, comes_to_circle_m, tape_round};
 pub use debris::{Debris, DebrisStage};
 pub use dig::{DigRules, heap_size_m, hole_across_m, hole_deep_m, hole_holds_l, hole_share_at};
 pub use felling::FellingRules;

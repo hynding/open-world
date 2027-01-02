@@ -108,7 +108,48 @@ impl<'a> Solid<'a> {
             .collect();
         mesh.indices.truncate(first);
         mesh.indices.extend(kept);
+        drop_unused(mesh, (vertex, first));
     }
+}
+
+/// Takes the vertices from number `vertex` on that no triangle has any more out of a mesh, where
+/// only the triangles from the corner `first` of its list on have any of those.
+fn drop_unused(mesh: &mut BuiltMesh, (vertex, first): (usize, usize)) {
+    let mut number = vec![None; mesh.positions.len().saturating_sub(vertex)];
+    let corners = mesh.indices.get_mut(first..).unwrap_or_default();
+    for index in &*corners {
+        let place = (*index as usize).checked_sub(vertex);
+        if let Some(number) = place.and_then(|place| number.get_mut(place)) {
+            *number = Some(0);
+        }
+    }
+    for (next, number) in (vertex as u32..).zip(number.iter_mut().flatten()) {
+        *number = next;
+    }
+    for index in corners {
+        let place = (*index as usize).checked_sub(vertex);
+        if let Some(Some(number)) = place.and_then(|place| number.get(place)) {
+            *index = *number;
+        }
+    }
+    keep_used(&mut mesh.positions, vertex, &number);
+    keep_used(&mut mesh.normals, vertex, &number);
+    keep_used(&mut mesh.colors, vertex, &number);
+    // What has no picture on it may not have got its texture coordinates yet.
+    keep_used(&mut mesh.uvs, vertex, &number);
+}
+
+/// Keeps what is before `vertex` in a list, and after it what has got a number.
+fn keep_used<T>(list: &mut Vec<T>, vertex: usize, number: &[Option<u32>]) {
+    let mut place = 0;
+    list.retain(|_| {
+        let is_used = match usize::checked_sub(place, vertex) {
+            Some(after) => number.get(after).is_none_or(Option::is_some),
+            None => true,
+        };
+        place += 1;
+        is_used
+    });
 }
 
 /// Whether a place is within an outline or nearer to it than so many metres.
@@ -182,6 +223,23 @@ mod tests {
             assert!(inside(&alone) > 20);
             assert_eq!(inside(&beside), 0);
             assert!(beside.triangle_count() * 3 > alone.triangle_count());
+            // Nothing is left of what was cut away, and what stayed looks as it did.
+            let count = beside.positions.len();
+            assert!(count < alone.positions.len());
+            assert_eq!([beside.normals.len(), beside.uvs.len()], [count; 2]);
+            assert_eq!(beside.colors.len(), count);
+            assert!((0..count as u32).all(|index| beside.indices.contains(&index)));
+            let corners = |mesh: &BuiltMesh| -> Vec<String> {
+                let of_one = |index: &u32| {
+                    let index = *index as usize;
+                    let (uv, color) = (mesh.uvs[index], mesh.colors[index]);
+                    let (at, normal) = (mesh.positions[index], mesh.normals[index]);
+                    format!("{at:?} {normal:?} {uv:?} {color:?}")
+                };
+                mesh.indices.iter().map(of_one).collect()
+            };
+            let alone: std::collections::BTreeSet<String> = corners(&alone).into_iter().collect();
+            assert!(corners(&beside).iter().all(|corner| alone.contains(corner)));
         }
     }
 }

@@ -1,9 +1,11 @@
 //! The headless check of car washes and of the dirt they take off.
 //!
-//! One of two players gets into a dirty car, drives it between the legs of a car wash, stops
-//! under it and pays. Both see the dirt go. Driven off over open ground it gets dirty again, and
+//! One of two friends gets into a dirty car, drives it between the legs of a car wash, stops
+//! under it and pays. Both see the dirt go, and the one who sits in it beside them is told too. Driven off over open ground it gets dirty again, and
 //! the save of that world has the car as dirty as it was.
 
+use super::sharing::befriend;
+use super::sound::were_heard;
 use super::together::{Table, press, table_on, walks};
 use super::{Coast, expect, lock};
 use crate::play::WashWatch;
@@ -11,6 +13,7 @@ use ow_port_physics::PhysicsPort;
 use ow_session::{
     Appearance, CarFit, CarLook, PlayerActivity, PlayerStatus, SaveGame, SavedCar, StandIn,
 };
+use ow_sound::NoiseKind;
 use ow_vehicles::dirt_of_paint;
 use ow_weather::WeatherKind;
 
@@ -85,14 +88,15 @@ fn two_on(physics: Box<dyn PhysicsPort>, save: SaveGame) -> Result<Table, String
             let _ = config.rules.set(rule, value);
         }
     })?;
-    table.sit();
-    table.sit();
+    table.sit_as("Ada", 31);
+    table.sit_as("Bo", 32);
     table.until("two players seeing each other", 30.0, |table| {
         table.everyone_sees(1)
     })?;
     table.until("both seeing the car", 20.0, |table| {
         (0..2).all(|seat| seen_dirt(table, seat).is_some())
     })?;
+    befriend(&mut table)?;
     Ok(table)
 }
 
@@ -141,6 +145,7 @@ pub fn check_car_wash(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Wash
                 dirt: DIRT,
                 ..CarFit::default()
             },
+            boot: Vec::new(),
         }),
         ..SaveGame::default()
     };
@@ -160,6 +165,11 @@ pub fn check_car_wash(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Wash
     table.until("getting in", 4.0, |table| {
         table.seats[0].activity() == Some(PlayerActivity::Driving)
     })?;
+    walks(&mut table, 1, (CAR_M.0 + BESIDE_M, CAR_M.1))?;
+    press(&mut table, 1);
+    table.until("a friend getting in beside them", 4.0, |table| {
+        table.seats[1].activity() == Some(PlayerActivity::Passenger)
+    })?;
     drives_north(&mut table, ARCH_M.1, 3.0)?;
     let at = table.seats[0].own(&table.frame).unwrap_or_default();
     expect((at.1 - ARCH_M.1).abs() < NEAR_M, || {
@@ -178,9 +188,14 @@ pub fn check_car_wash(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Wash
     let took_s = table.until("the car being clean", 20.0, |table| {
         watch(table).washed == 1
     })?;
+    were_heard(table.server.world(), &[NoiseKind::Washes])?;
     let cost_cents = before.money_cents - status(&table).money_cents;
     table.until("both seeing it clean", SEEN_IN_S, |table| {
         (0..2).all(|seat| seen_dirt(table, seat) == Some(0.0))
+    })?;
+    let told = table.seats[1].client.status().cloned().unwrap_or_default();
+    expect(told.prompt.contains("clean"), || {
+        format!("the friend in the car is told {:?}", told.prompt)
     })?;
     expect(
         cost_cents == watch(&table).paid_cents && cost_cents > 0,

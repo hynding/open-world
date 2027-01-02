@@ -1,6 +1,8 @@
 //! The client half: it receives snapshots and presents them.
 
-use crate::devices::{Aside, Device, Devices, InHand, Moment, Rumbler, Shown, Spelling, Steering};
+use crate::devices::{
+    Alphabet, Aside, Brawl, Device, Devices, InHand, Moment, Rumbler, Shown, Spelling, Steering,
+};
 use crate::health::{self, Health};
 use crate::narrator::{Narrator, Told};
 use crate::play::lead::{CarLead, CraftLead, CraftNews, Going, OwnLead, Seen, Wheels, run_dry};
@@ -21,8 +23,8 @@ use ow_port_telemetry::Severity;
 use ow_port_ui::PlacedWidget;
 use ow_rules::RuleSet;
 use ow_session::{
-    Appearance, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Growing, Guise, GuiseAsk,
-    Hello, Inspection, LineReport, MessageKind, ModShown, Modded, MoveTo, NetId,
+    Appearance, BridgesDown, ChallengeNews, Chat, ClientView, GroupAsk, GroupNews, Growing, Guise,
+    GuiseAsk, Hello, Inspection, LineReport, MessageKind, ModShown, Modded, MoveTo, NetId,
     PLAY_FORMAT_VERSION, PlayerActivity, PlayerInput, PlayerStatus, PutUp, REPORTS_EVERY_S,
     Refusal, ReplicatedEntity, Roster, ShopLets, Snapshot, Speech, StandIn, SupplyNews, Update,
     Wanted, Welcome, WorldLaws, message_kind,
@@ -41,6 +43,8 @@ const TILT_REFUSED: &str = "This device does not say how it is tilted, so tiltin
 const STATUSES_KEPT: usize = 8;
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
+/// How near the eye is to the middle of what the player is in when they look out of it, in metres.
+const WITHIN_VEHICLE_M: f64 = 1.3;
 /// The most sounds of mods that are begun in one frame.
 const MOST_MOD_SOUNDS: usize = 16;
 
@@ -152,6 +156,8 @@ pub struct ModsHere {
     pub up_count: u64,
     /// Who has the shops of the town today; `None` where they are as the map has them.
     pub lets: Option<Arc<Lets>>,
+    /// The parts of bridges that are down.
+    pub bridges_down: Vec<ow_built::BridgePart>,
 }
 
 /// A place that a player put up, as the server told of it.
@@ -210,6 +216,7 @@ impl ModsHere {
                 .map(|it| &it.map),
         );
         changes.lets.clone_from(&self.lets);
+        changes.down.clone_from(&self.bridges_down);
         changes
     }
 
@@ -217,6 +224,14 @@ impl ModsHere {
     fn let_shops(&mut self, told: ShopLets) {
         self.up_count += 1;
         self.lets = told.lets.map(Arc::new);
+    }
+
+    /// Takes in which parts of bridges are down from now on.
+    fn let_fall(&mut self, told: BridgesDown) {
+        if self.bridges_down != told.down {
+            self.up_count += 1;
+            self.bridges_down = told.down;
+        }
     }
 
     fn replace(&mut self, mods: Vec<ModShown>) {
@@ -697,6 +712,18 @@ impl ClientContext<'_> {
             .name_of(key, activity, self.viewport, self.settings)
     }
 
+    /// What the player calls the controls that do what some keys usually do. `None` where those
+    /// are the keys themselves.
+    pub(crate) fn names_that_differ<const N: usize>(
+        &self,
+        keys: [Key; N],
+    ) -> Option<[Option<String>; N]> {
+        let names = keys.map(|key| self.name_of(key));
+        let as_usual = (names.iter().zip(keys))
+            .all(|(name, key)| name.as_ref().is_some_and(|name| name == key.words()));
+        (!as_usual).then_some(names)
+    }
+
     /// Says for this frame how far up the screen words reach that no button may lie over, in
     /// logical pixels.
     pub(crate) fn leave_room_below(&mut self, below_px: f32) {
@@ -733,10 +760,16 @@ impl ClientContext<'_> {
 
     /// Says for this frame that the player is spelling something out, which asks
     /// for the keys as they are too. Whoever has no keyboard gets letters to choose
-    /// from on the screen.
-    pub fn spell(&mut self, spelling: Spelling) {
+    /// from on the screen, those of `alphabet`.
+    pub fn spell(&mut self, spelling: Spelling, alphabet: Alphabet) {
         self.aside.raw_keys = true;
         self.aside.spelling = Some(spelling);
+        self.aside.alphabet = alphabet;
+    }
+
+    /// Has people and vehicles be drawn of their colours alone from now on, as on slow machines.
+    pub(crate) fn draw_plainly(&mut self) {
+        self.aside.plainly = true;
     }
 
     /// Says for this frame which escalators are drawn, and how each carries whoever
@@ -887,6 +920,15 @@ impl ClientContext<'_> {
         if let Some(origin) = self.origin.update(camera.transform.translation) {
             self.ports.render.set_origin(origin);
         }
+        let own = self.status.as_ref().and_then(|status| status.follow);
+        let of_own = own.and_then(|own| {
+            let entities = &self.snapshot.entities;
+            let number = entities.binary_search_by_key(&own, |entity| entity.id);
+            entities.get(number.ok()?)
+        });
+        let eye = camera.transform.translation;
+        self.aside.within =
+            of_own.is_some_and(|own| own.transform.translation.distance(eye) < WITHIN_VEHICLE_M);
         self.ports.render.set_camera(camera);
     }
 
@@ -996,6 +1038,8 @@ pub struct Client {
     server_chosen: Option<usize>,
     door: Door,
     aside: Aside,
+    /// Whether the player is in a fight.
+    brawl: Brawl,
     can_wait: bool,
     /// For how many ticks a world that stands still goes on.
     steps: u32,
@@ -1069,6 +1113,7 @@ impl Client {
             server_chosen: None,
             door: Door::default(),
             aside: Aside::default(),
+            brawl: Brawl::default(),
             can_wait: false,
             steps: 0,
             laws_asked: None,
@@ -1481,6 +1526,9 @@ impl Client {
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Lets) => ShopLets::decode(&bytes)
                     .map(|told| self.session.mods.let_shops(told))
+                    .map_err(|error| error.to_string()),
+                Some(MessageKind::Bridges) => BridgesDown::decode(&bytes)
+                    .map(|told| self.session.mods.let_fall(told))
                     .map_err(|error| error.to_string()),
                 Some(MessageKind::Supply) => SupplyNews::decode(&bytes)
                     .map(|told| self.session.supply = told)
@@ -2175,6 +2223,10 @@ impl Client {
                     .find(|entity| entity.id == own)
             })
             .map(|entity| entity.transform.translation);
+        if self.aside.plainly {
+            self.presenter.draw_plainly();
+        }
+        self.presenter.look_from_within(self.aside.within);
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
         let moves_s = if self.aside.dressing {
@@ -2226,6 +2278,7 @@ impl Client {
         let viewport = self.ports.platform.viewport();
         let mut aside = std::mem::take(&mut self.aside);
         aside.door = self.door.stands;
+        aside.fights = self.brawl.follow(self.status.as_ref(), real_seconds);
         // Asked for while the scene was presented, for the modules of this frame.
         self.aside.characters_wanted = std::mem::take(&mut aside.characters_wanted);
         for words in std::mem::take(&mut aside.tells) {
@@ -2246,6 +2299,7 @@ impl Client {
                 input.push(InputEvent::Key { key, pressed });
             }
         }
+        self.brawl.strikes(&input, self.status.as_ref());
         // It is read whatever is used, so that nothing old is felt on the first press
         // of a gamepad.
         let rumbles = self

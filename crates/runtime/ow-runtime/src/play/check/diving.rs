@@ -5,6 +5,7 @@
 //! board taken, sees the first on it, and has their turn once they are off.
 
 use super::playground::goes_to;
+use super::sound::heard_in;
 use super::strike::resource;
 use super::together::{Table, press, table_on, walks};
 use super::{Coast, Moment, Session, expect, lock};
@@ -13,6 +14,7 @@ use ow_geo::LocalFrame;
 use ow_port_physics::PhysicsPort;
 use ow_session::PlayerActivity::{OnBoard, OnFoot, Swimming};
 use ow_session::StandIn;
+use ow_sound::NoiseKind;
 
 /// How far north of the start the pool begins, and how large it is from west to east and from
 /// south to north, in metres.
@@ -164,6 +166,7 @@ fn dives(physics: Box<dyn PhysicsPort>) -> Result<DivingReport, String> {
     expect(after.dives == 1 && after.flat == 0, || {
         format!("no clean dive: {after:?}")
     })?;
+    heard_in(&session, &[NoiseKind::BoardSprings])?;
     let swims = session.run("coming up", 2.0)?;
     expect(swims.activity == Swimming, || {
         format!("not in the water: {swims:?}")

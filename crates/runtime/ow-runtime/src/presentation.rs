@@ -2,8 +2,9 @@
 
 use crate::beasts::{self, BeastPart, Motion};
 use crate::bike_mesh::{MOTORCYCLE_FROM_M, SCOOTER_BELOW_M, SKATEBOARD_BELOW_M, SKATES_BELOW_M};
-use crate::body::{Body, Fineness, Looks, Mount, People};
+use crate::body::{Body, Fineness, Looks, Mount, People, Stuff};
 use crate::breaker_mesh::breaker_mesh;
+use crate::car_mesh::{self, DRIVER_M, driver_in, is_rubber};
 use crate::carried::{placed_on, torch_light};
 use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
 use crate::helicopter_mesh::{hub, rotor_mesh};
@@ -21,15 +22,15 @@ use ow_built::Escalator;
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle,
-    RenderError, RenderPort,
+    Finish, InstanceDesc, InstanceHandle, LightHandle, MaterialDesc, MaterialHandle, MeshData,
+    MeshHandle, RenderError, RenderPort,
 };
 use ow_props::{Broken, MachinePart, Prop, Solid};
 use ow_session::{
     Appearance, CarriedAt, Dents, NetId, PrimitiveShape, ReplicatedEntity, Rigged, Snapshot,
     StandIn,
 };
-use ow_vehicles::boom_rad;
+use ow_vehicles::{CarKind, boom_rad};
 use std::collections::{BTreeMap, HashMap};
 
 /// The number of divisions around a primitive sphere.
@@ -57,6 +58,30 @@ const HEAVY_ROTOR_TURN_RAD: f64 = 0.44;
 const STEADIES_S: f64 = 0.25;
 const FASTEST_HORSE_M_S: f32 = 20.0;
 
+/// From how far off the windows of a car are dark, in metres, and how much nearer it comes
+/// before it can be looked into again.
+const LOOKED_INTO_M: f64 = 45.0;
+const LOOKED_INTO_BEFORE: f64 = 0.9;
+/// How far a car goes before somebody is seen in it, in metres, and how long they stay there
+/// once it stands, in seconds.
+const GOES_M: f64 = 0.6;
+const SITS_ON_S: f64 = 90.0;
+/// How many people there are to be seen at the wheel, what they wear, and how high the top of
+/// the head of somebody who sits is over their feet, as a share of how tall they are.
+const DRIVERS: u64 = 12;
+const DRIVER_SHIRTS: [[f32; 4]; 6] = [
+    [0.55, 0.56, 0.58, 1.0],
+    [0.09, 0.13, 0.24, 1.0],
+    [0.32, 0.07, 0.06, 1.0],
+    [0.12, 0.24, 0.17, 1.0],
+    [0.5, 0.4, 0.24, 1.0],
+    [0.07, 0.07, 0.08, 1.0],
+];
+const SITS_TALL: f32 = 0.8;
+/// What the windows of a car that can be looked into are made of: their tint, and as the last
+/// how much of what is behind them they hide where they are looked through straight.
+const PANES_MATERIAL: [f32; 4] = [1.0, 1.0, 1.0, 0.42];
+
 struct Drawn {
     instance: InstanceHandle,
     /// What its mesh is of.
@@ -80,6 +105,9 @@ struct Drawn {
     joints: Option<machine_mesh::Drawn>,
     /// Where the renderer was last told it is.
     transform: Transform,
+    /// Where it was when it had last gone some way, and for how long it has stood since, in
+    /// seconds, if it went at all.
+    went: (DVec3, Option<f64>),
 }
 
 /// What a mesh is of: a unit solid stretched to size, or a figure built at
@@ -128,6 +156,12 @@ enum Shape {
     Leg(LegPart, [u32; 4]),
     /// A part of another animal, by the bits of its colour.
     Beast(BeastPart, [u32; 4]),
+    /// The windows of a car that can be looked into, by what tells its figure.
+    Panes {
+        kind: StandIn,
+        key: [u32; 8],
+        dents: Dents,
+    },
 }
 
 impl Shape {
@@ -216,7 +250,39 @@ fn is_polished(kind: StandIn) -> bool {
     )
 }
 
+/// Whether something of a kind and a size is a car that can be looked into from close by.
+fn can_be_looked_into(kind: StandIn, size: Vec3) -> bool {
+    matches!(
+        kind,
+        StandIn::Car | StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere
+    ) && car_mesh::has_cabin(CarKind::of_size(size))
+}
+
+/// Has tyres, seals and bumpers have no coat over them, as a [`Finish::Lacquer`] reads it.
+fn leave_unpainted(mesh: &mut MeshData) {
+    for color in &mut mesh.colors {
+        if is_rubber(*color) {
+            color[3] = 0.0;
+        }
+    }
+}
+
 impl Drawn {
+    /// Sees whether it goes or stands, `since_s` seconds later.
+    fn goes_on(&mut self, to: &Transform, since_s: f64) {
+        let (at, stood_s) = &mut self.went;
+        if at.distance(to.translation) > GOES_M {
+            (*at, *stood_s) = (to.translation, Some(0.0));
+        } else if let Some(stood_s) = stood_s {
+            *stood_s += since_s;
+        }
+    }
+
+    /// Whether somebody is seen to drive it, if it is a car: it went not long ago.
+    fn is_driven(&self) -> bool {
+        self.went.1.is_some_and(|stood_s| stood_s < SITS_ON_S)
+    }
+
     /// Has it step on to where it is `since_s` seconds later, if it goes on legs.
     fn strides_on(&mut self, to: &Transform, since_s: f64, eye: Option<DVec3>) {
         if let Appearance::Figure {
@@ -260,7 +326,7 @@ pub struct Presenter {
     /// How many people in one piece are drawn with each mesh of one. Those that nobody is drawn
     /// with go.
     worn: HashMap<Shape, usize>,
-    materials: HashMap<[u32; 4], MaterialHandle>,
+    materials: HashMap<MaterialKey, MaterialHandle>,
     /// Where the wind comes from, in radians clockwise from north.
     wind_from_rad: f64,
     /// The people near enough to be drawn limb by limb.
@@ -272,6 +338,10 @@ pub struct Presenter {
     eye: Option<DVec3>,
     /// Whether all it draws is pale and can be seen through.
     is_ghostly: bool,
+    /// Whether nothing shows what it is of from close by, which takes time to draw.
+    is_plain: bool,
+    /// Whether the scene is looked at from within what the player is in.
+    is_within: bool,
 }
 
 /// Who has an umbrella up.
@@ -319,6 +389,16 @@ impl Presenter {
             is_ghostly: true,
             ..Self::default()
         }
+    }
+
+    /// Has everything be drawn of its colour alone: cloth, skin and paint look alike.
+    pub(crate) fn draw_plainly(&mut self) {
+        self.is_plain = true;
+    }
+
+    /// Says whether the scene is looked at from within what the player is in.
+    pub(crate) fn look_from_within(&mut self, is_within: bool) {
+        self.is_within = is_within;
     }
 
     /// Says where the wind comes from, in radians clockwise from north, for
@@ -409,7 +489,42 @@ impl Presenter {
             ) => {
                 let looks = looks.unwrap_or(Looks::of(0));
                 let of = (looks, fineness);
-                figure_mesh_of(kind, *size, *color, *ground_drop, of, dents)
+                let mut mesh = figure_mesh_of(kind, *size, *color, *ground_drop, of, dents);
+                if fineness == Fineness::Whole && can_be_looked_into(kind, *size) {
+                    // They are drawn apart.
+                    car_mesh::take_panes(&mut mesh);
+                }
+                if self.is_ghostly {
+                    // Its alpha is how much of it is seen, and says nothing of a coat.
+                    for color in &mut mesh.colors {
+                        color[3] = 1.0;
+                    }
+                } else if is_polished(kind) && !is_rubber(*color) {
+                    leave_unpainted(&mut mesh);
+                }
+                mesh
+            }
+            (
+                Shape::Figure {
+                    kind,
+                    key,
+                    looks,
+                    fineness,
+                    ..
+                },
+                _,
+            ) => {
+                let [w, h, l, red, green, blue, opaque, drop] = key.map(f32::from_bits);
+                let (size, color) = (Vec3::new(w, h, l), [red, green, blue, opaque]);
+                let of = (looks.unwrap_or(Looks::of(0)), fineness);
+                figure_mesh_of(kind, size, color, drop, of, Dents::NONE)
+            }
+            (Shape::Panes { kind, key, dents }, _) => {
+                let [w, h, l, red, green, blue, opaque, drop] = key.map(f32::from_bits);
+                let (size, color) = (Vec3::new(w, h, l), [red, green, blue, opaque]);
+                let of = (Looks::of(0), Fineness::Middle);
+                let mut mesh = figure_mesh_of(kind, size, color, drop, of, dents);
+                car_mesh::take_panes(&mut mesh)
             }
             (Shape::Breaker(steps), _) => {
                 let [r, g, b] = steps.map(|step| f32::from(step) / WATER_STEPS);
@@ -451,8 +566,7 @@ impl Presenter {
             (
                 Shape::Solid(
                     PrimitiveShape::Cuboid | PrimitiveShape::Prop(_) | PrimitiveShape::Broken(_),
-                )
-                | Shape::Figure { .. },
+                ),
                 _,
             ) => cuboid_mesh(),
         };
@@ -466,7 +580,13 @@ impl Presenter {
         color: [f32; 4],
         render: &mut dyn RenderPort,
     ) -> Result<MaterialHandle, RenderError> {
-        material_of(&mut self.materials, self.is_ghostly, color, render)
+        let is_plain = self.is_ghostly || self.is_plain;
+        material_of(
+            &mut self.materials,
+            (self.is_ghostly, is_plain),
+            Stuff::plain(color),
+            render,
+        )
     }
 
     /// An instance of a mesh.
@@ -546,7 +666,11 @@ impl Presenter {
                         kind: *kind,
                         key,
                         looks: looks.map(|looks| looks.under_umbrella(umbrella)),
-                        fineness: looks.map_or(Fineness::Whole, |_| fineness),
+                        fineness: if looks.is_some() || can_be_looked_into(*kind, *size) {
+                            fineness
+                        } else {
+                            Fineness::Whole
+                        },
                         // What moves is drawn apart.
                         dents: if rigging_mesh::is_rigged(*kind) {
                             rigging_mesh::without(*kind, *dents)
@@ -636,7 +760,12 @@ impl Presenter {
     /// The parts of a figure that move by themselves, and where on it each is by now: a
     /// rotor by the tick, a sail by the wind, and the legs of an animal by how far it has
     /// gone.
-    fn parts_of(&self, drawn: &Drawn, placed: &Transform, tick: u64) -> Vec<(Shape, Transform)> {
+    fn parts_of(
+        &self,
+        (id, drawn): (NetId, &Drawn),
+        placed: &Transform,
+        tick: u64,
+    ) -> Vec<(Shape, Transform)> {
         if let (Appearance::Machine { kind, color, .. }, Some(joints)) =
             (&drawn.appearance, drawn.joints)
         {
@@ -656,6 +785,20 @@ impl Presenter {
         else {
             return Vec::new();
         };
+        if let Shape::Figure {
+            kind,
+            key,
+            looks: None,
+            fineness: Fineness::Whole,
+            dents,
+        } = drawn.shape
+            && can_be_looked_into(kind, *size)
+        {
+            let panes = Shape::Panes { kind, key, dents };
+            return std::iter::once((panes, Transform::IDENTITY))
+                .chain(self.driver_of(id, drawn))
+                .collect();
+        }
         let turned = |at: Vec3, angle: f64| {
             Transform::from_translation(at.as_dvec3())
                 .with_rotation(Quat::from_rotation_y(angle as f32))
@@ -719,6 +862,52 @@ impl Presenter {
         part.into_iter().collect()
     }
 
+    /// How fine a car is drawn: whole if it can be looked into.
+    fn fineness_of_car(&self, at: DVec3, was: Option<Fineness>) -> Fineness {
+        let is_far = was.is_some_and(|was| was != Fineness::Whole);
+        let to_m = LOOKED_INTO_M * if is_far { LOOKED_INTO_BEFORE } else { 1.0 };
+        let is_near = self.eye.is_some_and(|eye| eye.distance(at) < to_m);
+        if is_near && !self.is_plain && !self.is_ghostly {
+            Fineness::Whole
+        } else {
+            Fineness::Middle
+        }
+    }
+
+    /// Whoever is seen to drive a car, and where in it they sit: the player, or one of a few
+    /// people who go with the car. Nobody is drawn round the eye itself.
+    fn driver_of(&self, id: NetId, drawn: &Drawn) -> Option<(Shape, Transform)> {
+        let Appearance::Figure {
+            size, ground_drop, ..
+        } = &drawn.appearance
+        else {
+            return None;
+        };
+        if !drawn.is_driven() && self.umbrellas.own != Some(id) {
+            return None;
+        }
+        let number = id.0 % DRIVERS;
+        let shirt = DRIVER_SHIRTS
+            .get((number % DRIVER_SHIRTS.len() as u64) as usize)
+            .copied()
+            .unwrap_or(FIGURE_MATERIAL);
+        let tall = Vec3::new(DRIVER_M * 0.3, DRIVER_M, DRIVER_M * 0.2);
+        let seat = driver_in(*size, -*ground_drop, SITS_TALL * DRIVER_M)?;
+        if self.is_within && self.umbrellas.own == Some(id) {
+            return None;
+        }
+        let [red, green, blue, opaque] = shirt;
+        let key = [tall.x, tall.y, tall.z, red, green, blue, opaque, 0.0].map(f32::to_bits);
+        let driver = Shape::Figure {
+            kind: StandIn::Riding,
+            key,
+            looks: Some(Looks::of(number)),
+            fineness: Fineness::Middle,
+            dents: Dents::NONE,
+        };
+        Some((driver, seat))
+    }
+
     /// How far the boom of something with a sail is out to starboard, in radians.
     fn boom_of(&self, placed: &Transform) -> f64 {
         let here = LocalFrame::at(Geodetic::from_ecef(placed.translation));
@@ -738,7 +927,8 @@ impl Presenter {
         let Some(drawn) = self.drawn.get(&id) else {
             return Ok(());
         };
-        let parts = self.parts_of(drawn, placed, tick);
+        let parts = self.parts_of((id, drawn), placed, tick);
+        let (many, had) = (parts.len(), drawn.parts.len());
         for (number, (shape, part_on)) in parts.into_iter().enumerate() {
             let transform = Transform {
                 scale: part_on.scale,
@@ -760,15 +950,43 @@ impl Presenter {
                 }
                 None => {
                     let mesh = self.mesh(shape, &Appearance::Hidden, render)?;
-                    let material = self.material(FIGURE_MATERIAL, render)?;
-                    let part = render.spawn_instance(self.instance(mesh, material, transform))?;
+                    let is_pane = matches!(shape, Shape::Panes { .. });
+                    let material = if is_pane {
+                        self.panes_material(render)?
+                    } else {
+                        self.material(FIGURE_MATERIAL, render)?
+                    };
+                    let mut desc = self.instance(mesh, material, transform);
+                    desc.casts_shadows &= !is_pane;
+                    let part = render.spawn_instance(desc)?;
                     if let Some(drawn) = self.drawn.get_mut(&id) {
                         drawn.parts.push((part, transform));
                     }
                 }
             }
         }
+        // Whoever got out of a car is not in it any more.
+        if many < had
+            && let Some(drawn) = self.drawn.get_mut(&id)
+        {
+            for (part, _) in drawn.parts.split_off(many) {
+                render.despawn_instance(part)?;
+            }
+        }
         Ok(())
+    }
+
+    /// The material of windows that are seen through.
+    fn panes_material(
+        &mut self,
+        render: &mut dyn RenderPort,
+    ) -> Result<MaterialHandle, RenderError> {
+        let how = (self.is_ghostly, self.is_ghostly || self.is_plain);
+        let glass = Stuff {
+            color: PANES_MATERIAL,
+            finish: Some(Finish::Glass),
+        };
+        material_of(&mut self.materials, how, glass, render)
     }
 
     /// Draws someone near limb by limb, and says whether it did.
@@ -819,6 +1037,15 @@ impl Presenter {
                     | StandIn::GoingDown
                     | StandIn::Struggling
                     | StandIn::Floating
+                    | StandIn::YogaReaching
+                    | StandIn::YogaTree
+                    | StandIn::YogaWarrior
+                    | StandIn::YogaDownDog
+                    | StandIn::YogaSeated
+                    | StandIn::StarJumping
+                    | StandIn::Squatting
+                    | StandIn::PushingUp
+                    | StandIn::SideBending
                     | StandIn::Kneeling
                     | StandIn::Hosing
                     | StandIn::Swimming),
@@ -852,9 +1079,10 @@ impl Presenter {
         if self.drawn.contains_key(&id) {
             self.remove(id, render)?;
         }
-        let (materials, is_ghostly) = (&mut self.materials, self.is_ghostly);
-        self.people.show(id, body, render, |color, render| {
-            material_of(materials, is_ghostly, color, render)
+        let materials = &mut self.materials;
+        let how = (self.is_ghostly, self.is_ghostly || self.is_plain);
+        self.people.show(id, body, render, |stuff, render| {
+            material_of(materials, how, stuff, render)
         })?;
         Ok(true)
     }
@@ -939,7 +1167,13 @@ impl Presenter {
                 .drawn
                 .get(&entity.id)
                 .map(|drawn| drawn.shape.fineness());
-            let fineness = self.people.fineness(entity.transform.translation, was);
+            let at = entity.transform.translation;
+            let fineness = match &entity.appearance {
+                Appearance::Figure { kind, size, .. } if can_be_looked_into(*kind, *size) => {
+                    self.fineness_of_car(at, was)
+                }
+                _ => self.people.fineness(at, was),
+            };
             let look = Self::look(entity, umbrella, fineness, snapshot);
             let Some((shape, size, color)) = look else {
                 self.remove(entity.id, render)?;
@@ -958,6 +1192,7 @@ impl Presenter {
                 // Most things stand still. A renderer told to move one, even
                 // to where it is, works out its place on screen afresh.
                 let was = Self::posed(drawn, &drawn.transform);
+                drawn.goes_on(&transform, self.since_s);
                 drawn.strides_on(&transform, self.since_s, self.eye);
                 drawn.transform = transform;
                 if let (Some(out), Some(rigged)) = (drawn.out, rigged_of(&entity.appearance)) {
@@ -982,6 +1217,11 @@ impl Presenter {
                     |was| was.moved(rigged, self.since_s as f32),
                 )
             });
+            // And whoever drove it drives on.
+            let went = self
+                .drawn
+                .get(&entity.id)
+                .map_or((transform.translation, None), |drawn| drawn.went);
             self.remove(entity.id, render)?;
             let mesh = self.mesh(shape, &entity.appearance, render)?;
             let material = self.material(color, render)?;
@@ -1004,6 +1244,7 @@ impl Presenter {
                     out,
                     joints: machine_of(entity).map(|(_, told)| machine_mesh::Drawn::at(told)),
                     transform,
+                    went,
                 },
             );
             self.shine(entity.id, &transform, render)?;
@@ -1078,18 +1319,43 @@ fn mount_of(entity: &ReplicatedEntity, kind: StandIn, mounts: &[Mounted]) -> Opt
         })
 }
 
-/// The material of a colour, made when it is first asked for.
+/// What tells one material from another: the bits of its colour, and its finish.
+type MaterialKey = ([u32; 4], Option<Finish>);
+
+/// How rough skin, cloth and hair are, 0 for a mirror to 1.
+const SKIN_ROUGHNESS: f32 = 0.52;
+const CLOTH_ROUGHNESS: f32 = 0.9;
+const HAIR_ROUGHNESS: f32 = 0.42;
+
+/// The material of what something is of, made when it is first asked for: of a ghost, or with
+/// nothing but its colour.
 fn material_of(
-    materials: &mut HashMap<[u32; 4], MaterialHandle>,
-    is_ghostly: bool,
-    color: [f32; 4],
+    materials: &mut HashMap<MaterialKey, MaterialHandle>,
+    (is_ghostly, is_plain): (bool, bool),
+    Stuff { color, finish }: Stuff,
     render: &mut dyn RenderPort,
 ) -> Result<MaterialHandle, RenderError> {
-    let key = color.map(f32::to_bits);
+    let finish = match color {
+        POLISHED_MATERIAL => Some(Finish::Lacquer),
+        _ => finish,
+    };
+    let finish = finish.filter(|_| !is_plain);
+    let key = (color.map(f32::to_bits), finish);
     if let Some(handle) = materials.get(&key) {
         return Ok(*handle);
     }
     let mut desc = MaterialDesc::colored(color);
+    desc.finish = finish;
+    desc.roughness = match finish {
+        Some(Finish::Skin) => SKIN_ROUGHNESS,
+        Some(Finish::Cloth | Finish::Denim) => CLOTH_ROUGHNESS,
+        Some(Finish::Hair) => HAIR_ROUGHNESS,
+        Some(Finish::Lacquer | Finish::Glass) => POLISHED_ROUGHNESS,
+        None => desc.roughness,
+    };
+    if color == PANES_MATERIAL {
+        desc.alpha_blend = true;
+    }
     if color == POLISHED_MATERIAL {
         desc.roughness = POLISHED_ROUGHNESS;
     }
@@ -1457,6 +1723,60 @@ mod tests {
         assert_eq!(ups(2.0, 3.0, Some(DVec3::ZERO)), (0, 1));
         assert_eq!(ups(0.2, 3.0, Some(DVec3::ZERO)), (0, 1), "a lull");
         assert_eq!(ups(0.0, 3.0, Some(DVec3::ZERO)), (0, 0));
+    }
+
+    #[test]
+    fn a_car_near_by_has_clear_windows_and_somebody_in_it_once_it_goes() {
+        let (mut render, mut presenter) = (NullRender::new(), Presenter::new());
+        let saloon = Appearance::Figure {
+            kind: StandIn::Car,
+            size: Vec3::new(1.8, 1.45, 4.4),
+            color: [0.5, 0.1, 0.1, 1.0],
+            ground_drop: 0.52,
+            dents: Dents::NONE,
+        };
+        let mut show = |x: f64, eye: f64, own: Option<NetId>, within: bool, seconds: f64| {
+            presenter.rain_on(0.0, own);
+            presenter.look_from_within(within);
+            presenter.look_from(Some(DVec3::new(eye, 0.0, 0.0)), seconds);
+            let snapshot = Snapshot {
+                tick: 1,
+                entities: vec![entity(1, x, saloon.clone())],
+            };
+            presenter.sync(&snapshot, &mut render).unwrap();
+            let clear = render
+                .instances()
+                .filter(|(_, drawn)| !drawn.casts_shadows)
+                .count();
+            (render.stats().instances, clear)
+        };
+        assert_eq!(show(0.0, 200.0, None, false, 0.1), (1, 0), "from afar");
+        assert_eq!(show(0.0, 20.0, None, false, 0.1), (2, 1), "it is parked");
+        assert_eq!(show(2.0, 20.0, None, false, 0.1), (3, 1), "it is driven");
+        assert_eq!(show(2.0, 20.0, None, false, 2.0 * SITS_ON_S), (2, 1));
+        let own = Some(NetId(1));
+        assert_eq!(show(2.0, 2.0, own, false, 0.1), (3, 1), "the player drives");
+        assert_eq!(
+            show(2.0, 2.0, own, true, 0.1),
+            (2, 1),
+            "and looks out of it"
+        );
+        assert_eq!(show(2.0, 200.0, None, false, 0.1), (1, 0));
+    }
+
+    #[test]
+    fn nothing_shows_what_it_is_of_where_everything_is_drawn_plainly() {
+        let mut render = NullRender::new();
+        let mut materials = HashMap::new();
+        let skin = Stuff {
+            color: [0.4, 0.3, 0.2, 1.0],
+            finish: Some(Finish::Skin),
+        };
+        for is_plain in [false, true] {
+            material_of(&mut materials, (false, is_plain), skin, &mut render).unwrap();
+        }
+        let finishes: Vec<_> = materials.keys().map(|(_, finish)| *finish).collect();
+        assert!(finishes.contains(&None) && finishes.contains(&Some(Finish::Skin)));
     }
 
     #[test]

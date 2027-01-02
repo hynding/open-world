@@ -1,6 +1,7 @@
 //! Solar panels on the roofs of houses: a frame of dark panels in rows, a hand's breadth over
 //! the slope that looks most to the south. Which houses have them follows from the house.
 
+use crate::court::rings_of;
 use crate::mesh::{BuiltMesh, Site, linear};
 use crate::paint::Plan;
 use crate::roof::{Slope, Wings};
@@ -45,7 +46,7 @@ pub(crate) fn add_panels(
     {
         return;
     }
-    let Some(wings) = Wings::of(corners) else {
+    let Some(wings) = Wings::of(&rings_of(building, corners)) else {
         return;
     };
     let slopes = wings.slopes(
@@ -202,6 +203,7 @@ impl Laid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::court::Ring;
 
     /// A house 14 m by 9 m, its long side turned so far from east, in radians.
     fn corners(turn: f64) -> Vec<Plan> {
@@ -215,7 +217,7 @@ mod tests {
     fn panels_lie_on_the_slope_that_looks_south_and_within_it() {
         for turn in [0.0, 0.6, 1.3, 2.9, -2.0] {
             for is_hipped in [false, true] {
-                let wings = Wings::of(&corners(turn)).unwrap();
+                let wings = Wings::of(&[Ring::plain(&corners(turn))]).unwrap();
                 let slopes = wings.slopes((3.0, 1.8), is_hipped);
                 assert_eq!(slopes.len(), 2);
                 // The two look away from each other, and out from the ridge.
@@ -249,7 +251,7 @@ mod tests {
             (6.0, 15.0),
             (0.0, 15.0),
         ];
-        let wings = Wings::of(&crossed).unwrap();
+        let wings = Wings::of(&[Ring::plain(&crossed)]).unwrap();
         let mut found = 0;
         for slope in wings.slopes((3.0, 1.6), false) {
             let Some(laid) = Laid::on(&slope, &wings, 9) else {

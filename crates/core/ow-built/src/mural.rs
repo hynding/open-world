@@ -14,6 +14,7 @@ use crate::style::Style;
 use crate::tile::{Building, BuiltTile, Purpose, Roof};
 use ow_math::polygon::{holds_point, signed_area_m2};
 use ow_math::{SeededRng, hypot};
+use std::cell::OnceCell;
 use std::f64::consts::{FRAC_PI_2, PI, TAU};
 
 /// The least and the most a wall is long and high that has one, in metres.
@@ -56,8 +57,75 @@ pub(crate) struct Mural {
     long_m: f64,
 }
 
-/// The mural on a building of a tile, if it has one.
-pub(crate) fn mural_on(tile: &BuiltTile, index: usize) -> Option<Mural> {
+/// What the walls of a tile's buildings look out on, for finding which of them have a mural. It
+/// is worked out once, and only when a building could have one.
+pub(crate) struct Murals<'a> {
+    tile: &'a BuiltTile,
+    streets: OnceCell<Option<Streets>>,
+    outlines: OnceCell<Vec<Outline>>,
+}
+
+/// The corners of a building on the plan of a tile's [`Streets`], and the corners least and most
+/// east and north of what holds them, in metres.
+struct Outline {
+    corners: Vec<Plan>,
+    least: Plan,
+    most: Plan,
+}
+
+/// How far out of what holds a building a place is before it is passed over, in metres. Any
+/// length well over how finely a place is rounded does.
+const CLEAR_OF_M: f64 = 1.0;
+
+impl Outline {
+    fn of(streets: &Streets, building: &Building) -> Self {
+        let places = building.footprint.iter();
+        let corners: Vec<Plan> = places.map(|corner| streets.plan(*corner)).collect();
+        let (mut least, mut most) = ((f64::MAX, f64::MAX), (f64::MIN, f64::MIN));
+        for at in &corners {
+            least = (least.0.min(at.0), least.1.min(at.1));
+            most = (most.0.max(at.0), most.1.max(at.1));
+        }
+        Self {
+            corners,
+            least,
+            most,
+        }
+    }
+
+    fn holds(&self, at: Plan) -> bool {
+        let is_by =
+            |at: f64, least: f64, most: f64| (least - CLEAR_OF_M..=most + CLEAR_OF_M).contains(&at);
+        is_by(at.0, self.least.0, self.most.0)
+            && is_by(at.1, self.least.1, self.most.1)
+            && holds_point(&self.corners, at)
+    }
+}
+
+impl<'a> Murals<'a> {
+    pub(crate) fn of(tile: &'a BuiltTile) -> Self {
+        Self {
+            tile,
+            streets: OnceCell::new(),
+            outlines: OnceCell::new(),
+        }
+    }
+
+    /// Whether no building of the tile stands at a place.
+    fn is_open(&self, streets: &Streets, at: Plan) -> bool {
+        let outlines = self.outlines.get_or_init(|| {
+            let buildings = self.tile.buildings.iter();
+            buildings
+                .map(|building| Outline::of(streets, building))
+                .collect()
+        });
+        !outlines.iter().any(|outline| outline.holds(at))
+    }
+}
+
+/// The mural of a building of a tile, if it has one.
+pub(crate) fn mural_on(murals: &Murals<'_>, index: usize) -> Option<Mural> {
+    let tile = murals.tile;
     let building = tile.buildings.get(index)?;
     let first = *building.footprint.first()?;
     let height_m = f64::from(building.height_m);
@@ -95,25 +163,18 @@ pub(crate) fn mural_on(tile: &BuiltTile, index: usize) -> Option<Mural> {
     if doors.is_empty() {
         return None;
     }
-    let streets = Streets::of(tile)?;
+    let streets = murals.streets.get_or_init(|| Streets::of(tile)).as_ref()?;
     let offset = streets.plan(first);
-    let is_open = |at: Plan| {
-        tile.buildings.iter().all(|other| {
-            let outline: Vec<Plan> = other
-                .footprint
-                .iter()
-                .map(|corner| streets.plan(*corner))
-                .collect();
-            !holds_point(&outline, at)
-        })
-    };
     let walls = corners.iter().zip(corners.iter().cycle().skip(1));
     walls
         .enumerate()
         .filter_map(|(wall, (from, to))| {
             let way = (to.0 - from.0, to.1 - from.1);
             let long_m = hypot(way.0, way.1);
-            if !(LONG_M.0..LONG_M.1).contains(&long_m) || doors.contains(&wall) {
+            if !(LONG_M.0..LONG_M.1).contains(&long_m)
+                || doors.contains(&wall)
+                || building.is_cut(wall)
+            {
                 return None;
             }
             let out = (way.1 / long_m, -way.0 / long_m);
@@ -134,7 +195,7 @@ pub(crate) fn mural_on(tile: &BuiltTile, index: usize) -> Option<Mural> {
                 OPEN_FOR_M.iter().all(|out_m| {
                     [0.1, 0.5, 0.9]
                         .iter()
-                        .all(|share| is_open(at(*share, *out_m)))
+                        .all(|share| murals.is_open(streets, at(*share, *out_m)))
                 })
             };
             (!is_front && is_seen && has_room()).then_some(Mural {
@@ -156,8 +217,9 @@ fn drawn(building: &Building) -> f64 {
 
 /// Adds the murals of a tile, but for where a wall is knocked in, which `lost_walls` says.
 pub(crate) fn add_murals(mesh: &mut BuiltMesh, tile: &BuiltTile, lost_walls: &dyn Fn(u32) -> u64) {
+    let murals = Murals::of(tile);
     for (index, building) in tile.buildings.iter().enumerate() {
-        let Some((mural, first)) = mural_on(tile, index).zip(building.footprint.first()) else {
+        let Some((mural, first)) = mural_on(&murals, index).zip(building.footprint.first()) else {
             continue;
         };
         let site = Site::at(*first, f64::from(building.base_m));
@@ -751,7 +813,7 @@ mod tests {
     #[test]
     fn one_is_on_the_side_of_a_shop_and_neither_on_its_front_nor_where_something_stands() {
         let tile = with_shop();
-        let mural = mural_on(&tile, 0).unwrap();
+        let mural = mural_on(&Murals::of(&tile), 0).unwrap();
         assert_ne!(mural.wall, usize::from(tile.places[0].edge));
         assert!((LONG_M.0..LONG_M.1).contains(&mural.long_m));
         let changes: [&dyn Fn(&mut BuiltTile); 4] = [
@@ -772,7 +834,7 @@ mod tests {
         for change in changes {
             let mut other = with_shop();
             change(&mut other);
-            let found = mural_on(&other, 0).map(|mural| mural.wall);
+            let found = mural_on(&Murals::of(&other), 0).map(|mural| mural.wall);
             assert_ne!(found, Some(mural.wall));
         }
     }
@@ -784,7 +846,7 @@ mod tests {
         add_murals(&mut mesh, &tile, &|_| 0);
         let whole = mesh.triangle_count();
         assert!(whole > 50, "{whole}");
-        let wall = mural_on(&tile, 0).unwrap();
+        let wall = mural_on(&Murals::of(&tile), 0).unwrap();
         let (from, to) = wall.ends;
         let out = ((to.1 - from.1) / wall.long_m, (from.0 - to.0) / wall.long_m);
         let first = tile.buildings[0].footprint[0];

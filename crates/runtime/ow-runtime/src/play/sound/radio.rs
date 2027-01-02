@@ -58,6 +58,8 @@ const BAR_WITHIN_M: f64 = 60.0;
 const DEAD_FROM: f32 = 0.995;
 /// How long the station is shown after it is tuned to, in seconds.
 const SHOWN_S: f64 = 5.0;
+/// What the keys that turn the dial are called unless the player's device calls them otherwise.
+const USUAL_KEYS: &str = ", and . turn the dial";
 /// How far ahead of what is played the radio is made, in seconds, and the
 /// most that is made in one frame.
 const AHEAD_S: f64 = 0.12;
@@ -271,6 +273,8 @@ pub(super) struct Radios {
     playing: Option<NetId>,
     /// Whether other music on the street gives way to what plays.
     has_the_street: bool,
+    /// What is said of what turns the dial, where that is not the usual keys.
+    turned_by: Option<String>,
 }
 
 impl Radios {
@@ -432,7 +436,23 @@ impl Radios {
         let shows = station.map_or("off".to_owned(), |station| {
             format!("{}, {}", station.name(), station.plays())
         });
-        Some(format!("Radio: {shows}   (, and . turn the dial)"))
+        let turns = match &self.turned_by {
+            Some(turned_by) => turned_by.as_str(),
+            None => USUAL_KEYS,
+        };
+        if turns.is_empty() {
+            return Some(format!("Radio: {shows}"));
+        }
+        Some(format!("Radio: {shows}   ({turns})"))
+    }
+
+    /// Calls what turns the dial down and up by the names it has on the player's device.
+    pub(super) fn call_keys(&mut self, names: Option<[Option<String>; 2]>) {
+        self.turned_by = names.map(|names| match names {
+            [Some(down), Some(up)] => format!("{down} and {up} turn the dial"),
+            [Some(one), None] | [None, Some(one)] => format!("{one} turns the dial"),
+            [None, None] => String::new(),
+        });
     }
 }
 

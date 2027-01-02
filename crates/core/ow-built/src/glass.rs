@@ -9,7 +9,7 @@ use crate::entrance::doors_in;
 use crate::facade::{Front, Piece, WallWindows, clear_pane_uv, is_shed, storey_floors_m};
 use crate::hall::hall_doorway;
 use crate::mesh::{BuiltMesh, Hole, Site, linear, local_corners, variation};
-use crate::mural::mural_on;
+use crate::mural::{Murals, mural_on};
 use crate::shopfront::{AWNING_M, SPLINTERS};
 use crate::tile::{Building, BuiltTile};
 use ow_math::DVec3;
@@ -43,6 +43,8 @@ pub(crate) struct Walls<'a> {
     /// How high the ground is at each corner, in metres above the foot of the walls, or nothing
     /// where no window is touched by it.
     ground_m: Vec<f64>,
+    /// The walls along the ways into its courts, and how high those go, in metres.
+    cuts: Vec<(usize, f64)>,
 }
 
 impl<'a> Walls<'a> {
@@ -73,7 +75,18 @@ impl<'a> Walls<'a> {
             floor_m: building.highest_ground_m(),
             is_shed: !trades && is_shed(building.purpose, over_m, area_m2),
             ground_m,
+            cuts: building
+                .cuts()
+                .into_iter()
+                .map(|wall| (wall, building.wall_top_m(wall)))
+                .collect(),
         }
+    }
+
+    /// How high a wall goes, in metres above its foot. That of a seam is none at all.
+    pub(crate) fn top_m(&self, index: usize) -> f64 {
+        let cut = self.cuts.iter().find(|(wall, _)| *wall == index);
+        cut.map_or(self.height_m, |(_, top_m)| *top_m)
     }
 
     /// The two ends of a wall and how long it is, in metres.
@@ -93,6 +106,10 @@ impl<'a> Walls<'a> {
         let (_, _, length_m) = self.ends(index);
         let height = (self.floor_m, self.height_m);
         let on = WallWindows::on(self.front, length_m, height, self.draw, index)?;
+        if self.cuts.iter().any(|(wall, _)| *wall == index) {
+            // Nobody looks out on the way into a court.
+            return near.then(|| on.shut());
+        }
         if self.is_shed {
             return near.then(|| on.shut());
         }
@@ -236,7 +253,7 @@ pub fn window_panes(tile: &BuiltTile, building: u32) -> Vec<WindowPane> {
     };
     let walls = Walls::of(of, &corners, reversed, trades);
     // A mural is painted over all there is on its wall.
-    let painted = mural_on(tile, building as usize).map(|mural| mural.wall);
+    let painted = mural_on(&Murals::of(tile), building as usize).map(|mural| mural.wall);
     walls
         .panes()
         .into_iter()

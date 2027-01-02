@@ -3,6 +3,7 @@
 
 use super::super::supply::Grid;
 use super::director::{Directed, MOST_DIRECTED, Told};
+use super::lefts::left_gap_s;
 use super::{IN_THE_WAY_M, Lane, STANDING_M_S, Traffic, TrafficCar, Way};
 use crate::play::GroundTiles;
 use crate::play::lamps::{Shows, lamp_color};
@@ -14,7 +15,7 @@ use ow_math::{DQuat, DVec3, Transform, Vec3, hypot};
 use ow_port_physics::{BodyDesc, BodyId, BodyKind, ColliderDesc, PhysicsPort, Shape};
 use ow_session::{Appearance, StandIn};
 use ow_traffic::{
-    Arm, Control, Lamp, RoadClass, SignalFaultRules, TrafficRules, controls, place_on,
+    Arm, Control, Lamp, Movement, RoadClass, SignalFaultRules, TrafficRules, controls, place_on,
 };
 use std::collections::BTreeMap;
 use std::f64::consts::{PI, TAU};
@@ -50,9 +51,19 @@ const MINDS_WITHIN_M: f64 = 80.0;
 /// How long something stands within a junction before the others go on round it as they can, in
 /// seconds: it may be they whom it waits for.
 const STUCK_FROM_S: f64 = 8.0;
+/// How much of its way through a junction a car has behind it when others no longer wait for it,
+/// as a share, and how fast it has to go for that, in metres per second.
+const OUT_OF_THE_WAY_SHARE: f64 = 0.6;
+const LEAVES_FROM_M_S: f64 = 2.0;
 /// How near the stop line a stopped driver's bumper is for them to count as
 /// first in line, in metres.
 const FIRST_WITHIN_M: f64 = 4.5;
+/// How long somebody has waited at a sign when those who crawl along the main road and turn left
+/// let them go first, in seconds, and how fast they go at most, in metres per second.
+const LETS_IN_AFTER_S: f64 = 30.0;
+const CRAWLS_M_S: f64 = 5.0;
+/// How alike two compass directions are of cars on the same road.
+const SAME_ROAD_COS: f64 = 0.9;
 /// How far from the stop line a driver turning left decides whether there
 /// is room to, in metres.
 const DECIDES_AT_M: f64 = 15.0;
@@ -78,6 +89,8 @@ const UP_IS_OUT_BY: f64 = 0.004;
 const SWING_M: f64 = 7.0;
 /// A change of direction greater than this is a corner, in radians.
 const CORNER_FROM_RAD: f64 = 0.5;
+/// One greater than this leads back.
+const LEADS_BACK_RAD: f64 = 2.6;
 /// A way from one lane to the next goes straight on if neither its line nor
 /// either lane is off the others by more than this, in radians.
 pub(super) const GOES_ON_RAD: f64 = 0.35;
@@ -118,6 +131,11 @@ pub(in crate::play::server) struct Stop {
 }
 
 impl Stop {
+    /// Whether its cars go first and do not stop.
+    pub(super) fn goes_first(&self) -> bool {
+        self.control == Control::Free
+    }
+
     /// The middle of the junction, in Earth-centred metres.
     pub(super) fn middle(&self) -> DVec3 {
         self.middle
@@ -674,6 +692,16 @@ impl Turn {
         self.length_m
     }
 
+    /// Whether the car is so far along it that nobody who crosses it has to wait any more.
+    fn is_past_the_middle(&self) -> bool {
+        self.at_m > self.length_m * OUT_OF_THE_WAY_SHARE
+    }
+
+    /// Whether it leads back the way the car came.
+    pub(super) fn leads_back(&self) -> bool {
+        self.turned_rad > LEADS_BACK_RAD
+    }
+
     pub(super) fn is_corner(&self) -> bool {
         self.turned_rad > CORNER_FROM_RAD
     }
@@ -745,8 +773,10 @@ struct Coming {
     control: Control,
     /// The compass direction it comes in, in radians.
     heading_rad: f64,
-    /// Whether it means to turn left.
-    left: bool,
+    /// How it goes through the junction, once its driver knows.
+    goes: Option<Movement>,
+    /// Whether there is no room for it beyond the junction, so that it lets others go.
+    has_no_room: bool,
     /// How far its front bumper is from the stop line, in metres.
     front_m: f64,
     speed_m_s: f64,
@@ -758,11 +788,32 @@ struct Coming {
 pub(super) struct Junctions {
     coming: BTreeMap<u64, Vec<Coming>>,
     /// The cars crossing, or let go to cross.
-    crossing: BTreeMap<u64, Vec<(u64, Control)>>,
+    crossing: BTreeMap<u64, Vec<Crossing>>,
     /// The cars on roundabouts, or on the way onto one.
     going_round: Vec<GoingRound>,
     /// Those where somebody on foot directs the traffic.
     pub(super) directed: Vec<Directed>,
+}
+
+/// A car that crosses a junction, or has been let go to.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Crossing {
+    id: u64,
+    control: Control,
+    pub(super) goes: Option<Movement>,
+    /// Whether it stands in the junction.
+    pub(super) stands: bool,
+    /// Whether it turns left and is past the place where it would wait.
+    turns_in: bool,
+}
+
+/// Whether two cars are in each other's way in a junction. One whose way is not known is in
+/// everybody's.
+fn in_each_others_way(one: Option<Movement>, other: Option<Movement>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => one.conflicts(&other),
+        _ => true,
+    }
 }
 
 /// A car on a roundabout.
@@ -774,6 +825,27 @@ struct GoingRound {
     speed_m_s: f64,
     /// Where it leaves the roundabout, in the same way, if it does so next.
     leaves: Option<DVec3>,
+}
+
+impl TrafficCar {
+    /// How it goes through the junction at the end of its lane, once its driver knows.
+    fn goes_by(&self, lanes: &BTreeMap<TileId, Vec<Lane>>) -> Option<Movement> {
+        let (tile, number) = self.next?;
+        let next = lanes.get(&tile)?.get(number)?;
+        let (_, to_rad) = next.place(next.entry_m(), 0.0)?;
+        Some(Movement {
+            from_rad: self.heading_rad,
+            to_rad,
+        })
+    }
+
+    /// Whether it turns left and has gone past the place where it waits for those who come.
+    fn turns_in(&self) -> bool {
+        self.turn
+            .zip(self.waits_at_m)
+            .is_some_and(|(turn, waits_at_m)| turn.at_m > waits_at_m + 0.5)
+            && (self.goes).is_some_and(|goes| is_left(goes.from_rad, goes.to_rad))
+    }
 }
 
 impl Junctions {
@@ -799,8 +871,18 @@ impl Junctions {
                 });
             }
             if car.turn.is_some() {
-                if let Some(stop) = car.came_by.filter(|_| car.stuck_s < STUCK_FROM_S) {
-                    found.let_go(&stop.run(dark), car.id);
+                let is_out = car.turn.is_some_and(|turn| turn.is_past_the_middle())
+                    && car.driver.speed_m_s > LEAVES_FROM_M_S;
+                let stop = car.came_by;
+                if let Some(stop) = stop.filter(|_| !is_out && car.stuck_s < STUCK_FROM_S) {
+                    let crossing = Crossing {
+                        id: car.id,
+                        control: stop.run(dark).control,
+                        goes: car.goes,
+                        stands: car.driver.speed_m_s < STANDING_M_S,
+                        turns_in: car.turns_in(),
+                    };
+                    found.crosses(stop.junction, crossing);
                 }
                 continue;
             }
@@ -817,20 +899,16 @@ impl Junctions {
                     // It cannot get in. Nobody waits for it, or nobody would ever go.
                     continue;
                 }
-                found.let_go(&stop, car.id);
+                found.let_go(&stop, car.id, car.goes_by(lanes));
             }
             let left_m = lane.left_m(car.driver.along_m);
             if left_m < MINDS_WITHIN_M && car.wreck_s.is_none() && !car.at_stop() {
-                let left = car
-                    .next
-                    .and_then(|(tile, number)| lanes.get(&tile)?.get(number))
-                    .and_then(|next| next.place(next.entry_m(), 0.0))
-                    .is_some_and(|(_, onward)| is_left(car.heading_rad, onward));
                 found.coming.entry(stop.junction).or_default().push(Coming {
                     id: car.id,
                     control: stop.control,
                     heading_rad: car.heading_rad,
-                    left,
+                    goes: car.goes_by(lanes),
+                    has_no_room: car.has_no_room,
                     front_m: left_m - car.half_m.1,
                     speed_m_s: car.driver.speed_m_s,
                     waited_s: car.waited_s,
@@ -840,19 +918,50 @@ impl Junctions {
         found
     }
 
-    /// Whether anyone but the car `id` is crossing a junction.
-    fn is_taken(&self, junction: u64, id: u64) -> bool {
-        self.crossing
-            .get(&junction)
-            .is_some_and(|cars| cars.iter().any(|(other, _)| *other != id))
+    /// Whether anyone is crossing a junction in the way of the car `id`, which `goes` so.
+    fn is_taken(&self, junction: u64, id: u64, goes: Option<Movement>) -> bool {
+        let crossing = self.crossing.get(&junction).into_iter().flatten();
+        crossing
+            .filter(|other| other.id != id)
+            .any(|other| in_each_others_way(goes, other.goes))
     }
 
     /// Notes that a car has been let go, so that nobody else is.
-    pub(super) fn let_go(&mut self, stop: &Stop, id: u64) {
-        self.crossing
-            .entry(stop.junction)
-            .or_default()
-            .push((id, stop.control));
+    pub(super) fn let_go(&mut self, stop: &Stop, id: u64, goes: Option<Movement>) {
+        self.crosses(
+            stop.junction,
+            Crossing {
+                id,
+                control: stop.control,
+                goes,
+                stands: false,
+                turns_in: false,
+            },
+        );
+    }
+
+    /// Notes a car that crosses a junction.
+    fn crosses(&mut self, junction: u64, car: Crossing) {
+        self.crossing.entry(junction).or_default().push(car);
+    }
+
+    /// Those who cross a junction, or are let go to.
+    pub(super) fn crossing_of(&self, junction: u64) -> impl Iterator<Item = &Crossing> {
+        self.crossing.get(&junction).into_iter().flatten()
+    }
+
+    /// Whether somebody who came the other way still crosses where the car `id` turns left, which
+    /// `goes` so from `stop`.
+    pub(super) fn comes_across(&self, stop: &Stop, id: u64, goes: Movement) -> bool {
+        self.crossing_of(stop.junction).any(|other| {
+            other.id != id
+                && other.control == stop.control
+                && other.goes.is_some_and(|its| {
+                    (its.from_rad - goes.from_rad).cos() < 0.0
+                        && !is_left(its.from_rad, its.to_rad)
+                        && its.conflicts(&goes)
+                })
+        })
     }
 
     /// Whether someone from the road across is still crossing a junction
@@ -860,13 +969,19 @@ impl Junctions {
     fn is_not_clear(&self, stop: &Stop) -> bool {
         self.crossing
             .get(&stop.junction)
-            .is_some_and(|cars| cars.iter().any(|(_, control)| *control != stop.control))
+            .is_some_and(|cars| cars.iter().any(|other| other.control != stop.control))
     }
 
     /// Whether a car coming to `stop` in the direction `heading_rad` may
     /// turn left across those who come the other way. `ending` is whether
     /// the light is about to be red, when those who stand will stay.
-    fn may_turn_left(&self, stop: &Stop, heading_rad: f64, gap_s: f64, ending: bool) -> bool {
+    pub(super) fn may_turn_left(
+        &self,
+        stop: &Stop,
+        heading_rad: f64,
+        gap_s: f64,
+        ending: bool,
+    ) -> bool {
         !self
             .coming
             .get(&stop.junction)
@@ -876,14 +991,64 @@ impl Junctions {
             .any(|other| {
                 let standing = other.speed_m_s <= STANDING_M_S;
                 other.control == stop.control
+                    && !other.has_no_room
                     && (other.heading_rad - heading_rad).cos() < 0.0
-                    && !other.left
+                    && !other
+                        .goes
+                        .is_some_and(|goes| is_left(goes.from_rad, goes.to_rad))
                     && if standing {
                         !ending && other.front_m < DECIDES_AT_M
                     } else {
                         other.front_m < (other.speed_m_s * gap_s).max(DECIDES_AT_M)
                     }
             })
+    }
+
+    /// Whether somebody who has begun to turn left from the other way goes into the road that
+    /// `goes` leads to as well. Whoever turns right into it lets them get round first.
+    fn turns_in_before(&self, stop: &Stop, goes: Movement) -> bool {
+        self.crossing_of(stop.junction).any(|other| {
+            other.turns_in
+                && !other.stands
+                && other.goes.is_some_and(|its| {
+                    its.conflicts(&goes) && (its.to_rad - goes.to_rad).cos() > SAME_ROAD_COS
+                })
+        })
+    }
+
+    /// Whether the car `id`, which `goes` from the main road and crawls in a queue, lets somebody
+    /// go first who has waited long at a sign, and who has nobody else to wait for.
+    fn lets_in(&self, stop: &Stop, id: u64, goes: Movement) -> bool {
+        let coming = self.coming.get(&stop.junction).into_iter().flatten();
+        let has_waited = |other: &&Coming| {
+            other.control == Control::GiveWay
+                && other.waited_s > LETS_IN_AFTER_S
+                && !other.has_no_room
+                && in_each_others_way(Some(goes), other.goes)
+        };
+        let goes_by = |waits: &Coming| {
+            self.coming
+                .get(&stop.junction)
+                .into_iter()
+                .flatten()
+                .any(|other| {
+                    let crawls = other.speed_m_s < CRAWLS_M_S
+                        && (other.heading_rad - goes.from_rad).cos() > SAME_ROAD_COS;
+                    other.id != id
+                        && other.control == Control::Free
+                        && !crawls
+                        && other.speed_m_s > STANDING_M_S
+                        && other.front_m < other.speed_m_s * GAP_LEAST_S
+                        && in_each_others_way(waits.goes, other.goes)
+                })
+        };
+        let is_let_in = |other: &Crossing| {
+            other.control == Control::GiveWay
+                && !other.stands
+                && in_each_others_way(Some(goes), other.goes)
+        };
+        self.crossing_of(stop.junction).any(is_let_in)
+            || coming.filter(has_waited).any(|waits| !goes_by(waits))
     }
 
     /// Whether a player drives up to a junction who will be there within `gap_s` seconds.
@@ -899,10 +1064,17 @@ impl Junctions {
 
     /// Whether a car that has stopped at a red light may turn right: nobody is in the
     /// junction, and nobody comes along the road across.
-    fn may_turn_right(&self, stop: &Stop, id: u64, gap_s: f64, players: &[(DVec3, f64)]) -> bool {
+    fn may_turn_right(
+        &self,
+        stop: &Stop,
+        (id, goes): (u64, Option<Movement>),
+        gap_s: f64,
+        players: &[(DVec3, f64)],
+    ) -> bool {
         let coming = self.coming.get(&stop.junction).into_iter().flatten();
-        let mut across = coming.filter(|other| other.control != stop.control);
-        !self.is_taken(stop.junction, id)
+        let mut across = coming
+            .filter(|other| other.control != stop.control && in_each_others_way(goes, other.goes));
+        !self.is_taken(stop.junction, id, goes)
             && !Self::player_comes(stop, gap_s, players)
             && !across.any(|other| {
                 other.speed_m_s > STANDING_M_S
@@ -944,12 +1116,12 @@ impl Junctions {
     pub(super) fn may_go(
         &self,
         stop: &Stop,
-        id: u64,
+        (id, goes): (u64, Option<Movement>),
         waited_s: f64,
         gap_s: f64,
         players: &[(DVec3, f64)],
     ) -> bool {
-        if self.is_taken(stop.junction, id) {
+        if self.is_taken(stop.junction, id, goes) {
             return false;
         }
         let eager = (waited_s / EAGER_AFTER_S).clamp(0.0, 1.0);
@@ -964,7 +1136,7 @@ impl Junctions {
             .map(Vec::as_slice)
             .unwrap_or_default();
         !coming.iter().any(|other| {
-            if other.id == id {
+            if other.id == id || !in_each_others_way(goes, other.goes) {
                 return false;
             }
             match other.control {
@@ -974,7 +1146,9 @@ impl Junctions {
                 // Whoever came first, and of two who came at once the
                 // one with the lower number.
                 Control::AllStop => {
-                    other.waited_s > waited_s || (other.waited_s == waited_s && other.id < id)
+                    !other.has_no_room
+                        && (other.waited_s > waited_s
+                            || (other.waited_s == waited_s && other.id < id))
                 }
                 Control::GiveWay | Control::Lights(_) | Control::Round => false,
             }
@@ -994,18 +1168,19 @@ pub(super) enum Order {
 }
 
 /// What the driver of a car does whose bumper is `front_m` from a stop
-/// line, and who goes on that `way` from there.
+/// line, and who `goes` on from there so.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn order(
     car: &TrafficCar,
     stop: &Stop,
     front_m: f64,
-    way: Way,
+    goes: Movement,
     rules: &TrafficRules,
     seconds: f64,
     junctions: &Junctions,
     players: &[(DVec3, f64)],
 ) -> Order {
+    let way = Way::of(ow_math::wrap_angle(goes.to_rad - goes.from_rad));
     if rules.junctions <= 0.0 || car.let_go || front_m > MINDS_WITHIN_M {
         return Order::Go;
     }
@@ -1034,16 +1209,30 @@ pub(super) fn order(
         };
     }
     let left = way == Way::Left;
+    let who = (car.id, Some(goes));
     // The careful wait for more room than others.
     let gap_s = rules.gap_wanted_s * car.driver.manner.headway;
-    // Someone turning left lets those who come the other way go first.
+    // Someone turning left lets those who come the other way go first. The first of them waits
+    // for that out in the junction, the next one at the line.
     let blocked = |ending: bool| {
         left && front_m > 0.0
             && front_m < DECIDES_AT_M
-            && !junctions.may_turn_left(stop, car.heading_rad, gap_s, ending)
+            && (ending || junctions.left_waits(stop, car.heading_rad))
+            && !junctions.may_turn_left(stop, car.heading_rad, left_gap_s(gap_s), ending)
     };
+    let to_stop_m = car.driver.speed_m_s.powi(2) / (2.0 * rules.braking_m_s2.max(0.1));
+    let can_stop = front_m > to_stop_m * RING_COMMITS_SHARE && front_m > 0.0;
+    let lets_round = way == Way::Right
+        && can_stop
+        && front_m < DECIDES_AT_M
+        && junctions.turns_in_before(stop, goes);
+    let lets_in = left
+        && can_stop
+        && front_m < FIRST_WITHIN_M
+        && car.driver.speed_m_s < CRAWLS_M_S
+        && junctions.lets_in(stop, car.id, goes);
     match stop.control {
-        Control::Free if blocked(false) => Order::Stop,
+        Control::Free if blocked(false) || lets_round || lets_in => Order::Stop,
         Control::Free => Order::Go,
         Control::Lights(group) => {
             let lamp = rules.lamp(group, seconds, stop.offset_s(rules));
@@ -1060,10 +1249,10 @@ pub(super) fn order(
                 && rules.right_on_red > 0.5
                 && car.waited_s >= STOPS_FOR_RED_S
                 && is_first(car, front_m)
-                && junctions.may_turn_right(stop, car.id, gap_s, players);
+                && junctions.may_turn_right(stop, who, gap_s, players);
             if turns_on_red {
                 Order::LetGo
-            } else if stops || waits || (lamp == Lamp::Green && blocked(false)) {
+            } else if stops || waits || (lamp == Lamp::Green && (blocked(false) || lets_round)) {
                 Order::Stop
             } else {
                 Order::Go
@@ -1085,7 +1274,7 @@ pub(super) fn order(
             }
         }
         Control::GiveWay | Control::AllStop => {
-            if car.waited_s > 0.0 && junctions.may_go(stop, car.id, car.waited_s, gap_s, players) {
+            if car.waited_s > 0.0 && junctions.may_go(stop, who, car.waited_s, gap_s, players) {
                 Order::LetGo
             } else {
                 Order::Stop

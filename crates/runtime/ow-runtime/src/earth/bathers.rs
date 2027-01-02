@@ -17,6 +17,7 @@ use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M};
 use ow_math::{DQuat, DVec3, Quat, SeededRng, Transform, Vec3, hypot};
 use ow_port_render::{InstanceDesc, MaterialDesc, MaterialHandle, MeshData, RenderPort};
 use ow_session::{Appearance, Snapshot, StandIn};
+use std::cell::OnceCell;
 use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
@@ -150,6 +151,37 @@ impl BeachDay {
         FULLEST * there * ramp(self.air_c, WARM_C) * days * stay
     }
 }
+
+/// What sends swimmers and surfers out of the water: wind, in metres per second.
+const TOO_ROUGH_M_S: f64 = 11.0;
+/// Surfers come and go between these hours of the day by the sun.
+const SURFERS_COME: (f64, f64) = (6.0, 8.0);
+const SURFERS_LEAVE: (f64, f64) = (17.0, 18.8);
+
+impl BeachDay {
+    /// The share of those who ever swim who are in the sea, 0 to 1.
+    pub(crate) fn in_the_water(&self) -> f64 {
+        if self.wind_m_s > TOO_ROUGH_M_S {
+            return 0.0;
+        }
+        self.share() / FULLEST
+    }
+
+    /// The same of those who surf: they come early and in the cold, and mind a shower less
+    /// than lightning.
+    pub(crate) fn on_the_waves(&self) -> f64 {
+        let ramp =
+            |value: f64, (from, to): (f64, f64)| ((value - from) / (to - from)).clamp(0.0, 1.0);
+        if self.wind_m_s > TOO_ROUGH_M_S || self.rain_mm_h > SURFERS_MM_H {
+            return 0.0;
+        }
+        let there = ramp(self.hour, SURFERS_COME).min(1.0 - ramp(self.hour, SURFERS_LEAVE));
+        there * (1.0 - ramp(self.flood_m.abs(), DRIVEN_OFF_M))
+    }
+}
+
+/// Rain that sends surfers home, in millimetres an hour.
+const SURFERS_MM_H: f64 = 4.0;
 
 /// Whether the sea does what no tide does, so that people leave under one's eyes. `flood_m` is
 /// how far it stands over its tides, in metres.
@@ -627,23 +659,30 @@ impl Bathers {
             if !is_known {
                 continue;
             }
-            let mut covers = Covers::default();
-            // What stands on the sand, and how far it reaches, in metres.
-            let mut stand: Vec<(GeoPoint, f64)> = Vec::new();
-            let area = GeoRect {
-                west_rad: longitude,
-                south_rad: latitude,
-                east_rad: longitude,
-                north_rad: latitude,
-            }
-            .expanded(SQUARE_M / MEAN_RADIUS_M / narrow);
-            if let Some(built) = built {
-                built.built_in(&area, &mut |buildings, roads| {
-                    covers.add(&area, buildings, roads);
-                });
-                built.outdoor_things_in(&area, &mut |at, reach_m| stand.push((at, reach_m)));
-            }
+            // What is built there takes long to gather, and is asked about only on dry sand: an
+            // eye that flies over the town comes by a dozen other squares a frame.
+            let stands = OnceCell::new();
+            let standing = || {
+                // What stands on the sand, and how far it reaches, in metres.
+                let mut stand: Vec<(GeoPoint, f64)> = Vec::new();
+                let mut covers = Covers::default();
+                let area = GeoRect {
+                    west_rad: longitude,
+                    south_rad: latitude,
+                    east_rad: longitude,
+                    north_rad: latitude,
+                }
+                .expanded(SQUARE_M / MEAN_RADIUS_M / narrow);
+                if let Some(built) = built {
+                    built.built_in(&area, &mut |buildings, roads| {
+                        covers.add(&area, buildings, roads);
+                    });
+                    built.outdoor_things_in(&area, &mut |at, reach_m| stand.push((at, reach_m)));
+                }
+                (covers, stand)
+            };
             let is_clear = |at: Geodetic| {
+                let (covers, stand) = stands.get_or_init(standing);
                 let flat =
                     GeoPoint::new(at.longitude_rad.to_degrees(), at.latitude_rad.to_degrees());
                 let off_m = |other: &GeoPoint| {

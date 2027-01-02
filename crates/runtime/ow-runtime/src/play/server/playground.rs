@@ -131,6 +131,8 @@ pub(super) enum On {
     Drain(super::drains::Below),
     /// A diving board, or the air before it.
     Board(super::diving::BoardKey, super::diving::Diver),
+    /// Nothing: they exercise among others, on a mat of a lawn, for so many seconds by now.
+    Mat(super::exercise::Key, usize, f64),
 }
 
 impl AtPlay {
@@ -143,7 +145,8 @@ impl AtPlay {
             On::Bars(..) => PlayerActivity::OnBars,
             On::Dome(..) => PlayerActivity::OnDome,
             On::Branch(_) => PlayerActivity::InTree,
-            On::Drain(_) => PlayerActivity::InDrain,
+            On::Drain(below) => below.activity(),
+            On::Mat(..) => PlayerActivity::Exercising,
             On::Board(..) => PlayerActivity::OnBoard,
         }
     }
@@ -431,7 +434,7 @@ impl PlayServer {
                     On::Slide(on, _) | On::Bars(on, _) => on == key,
                     // There is room for many on a dome.
                     On::Dome(..) => false,
-                    On::Branch(_) | On::Drain(_) | On::Board(..) => false,
+                    On::Branch(_) | On::Drain(_) | On::Mat(..) | On::Board(..) => false,
                 })
             })
     }
@@ -543,7 +546,7 @@ impl PlayServer {
                 On::Dome(_, over) if over.is_on_top() => "Press E to climb down",
                 On::Dome(..) => "Hold forward to climb up. Press E to jump down",
                 On::Branch(_) => "Press E to climb down, or Space to jump off",
-                On::Drain(_) => "",
+                On::Drain(_) | On::Mat(..) => "",
                 On::Board(..) => return None,
             };
             return Some(words.to_owned());
@@ -554,7 +557,7 @@ impl PlayServer {
             Some(On::Seesaw(..)) => "Press E to sit down on the seesaw",
             Some(On::Bars(..)) => "Press E to take hold of the bars",
             Some(On::Dome(..)) => "Press E to climb the dome",
-            Some(On::Branch(_) | On::Drain(_) | On::Board(..)) => return None,
+            Some(On::Branch(_) | On::Drain(_) | On::Mat(..) | On::Board(..)) => return None,
             None => return self.slide_hint(player),
         };
         Some(words.to_owned())
@@ -583,7 +586,7 @@ impl PlayServer {
         };
         if let Some(play) = player.at_play {
             match play.on {
-                On::Slide(..) | On::Drain(_) | On::Board(..) => {}
+                On::Slide(..) | On::Drain(_) | On::Mat(..) | On::Board(..) => {}
                 On::Branch(seat) => self.climbs_down(peer, seat),
                 On::Dome(key, over) if over.is_on_top() => self.goes_over(peer, key, over.back()),
                 On::Swing(..) | On::Seesaw(..) | On::Bars(..) | On::Dome(..) => {
@@ -639,7 +642,7 @@ impl PlayServer {
             On::Slide(key, _) => (key, (SLIDE_END_M.0 + SLIDE_LEDGE_M + STANDS_AHEAD_M, 0.0)),
             On::Bars(key, along) => (key, (along.along_m, 0.0)),
             On::Dome(key, over) => (key, over.lands()),
-            On::Branch(_) | On::Drain(_) | On::Board(..) => return,
+            On::Branch(_) | On::Drain(_) | On::Mat(..) | On::Board(..) => return,
         };
         let Some(thing) = self.playgrounds.out.get(&key) else {
             return;
@@ -696,7 +699,7 @@ impl PlayServer {
             On::Seesaw(key, _) => (key, PI),
             On::Bars(key, along) => (key, along.turned_rad()),
             On::Dome(key, over) => (key, over.turned_rad()),
-            On::Branch(_) | On::Drain(_) | On::Board(..) => return,
+            On::Branch(_) | On::Drain(_) | On::Mat(..) | On::Board(..) => return,
         };
         let Some(thing) = self.playgrounds.out.get(&key) else {
             return;
@@ -707,7 +710,7 @@ impl PlayServer {
             On::Seesaw(_, end) => (thing.on_plank(end), StandIn::Riding),
             On::Bars(_, along) => (thing.on_bars(&along), StandIn::OnRings),
             On::Dome(_, over) => thing.on_dome(&over),
-            On::Branch(_) | On::Drain(_) | On::Board(..) => return,
+            On::Branch(_) | On::Drain(_) | On::Mat(..) | On::Board(..) => return,
         };
         player.place = Geodetic::from_ecef(play.shown.translation);
         player.character.facing_rad = thing.laid.heading_rad + turned_rad;
@@ -797,7 +800,7 @@ impl PlayServer {
             | On::Seesaw(key, _)
             | On::Bars(key, _)
             | On::Dome(key, _) => key,
-            On::Branch(_) | On::Drain(_) | On::Board(..) => return,
+            On::Branch(_) | On::Drain(_) | On::Mat(..) | On::Board(..) => return,
         };
         let there = play.shown.translation;
         if !self.playgrounds.out.contains_key(&key)
@@ -849,7 +852,7 @@ impl PlayServer {
                     );
                 }
             }
-            On::Branch(_) | On::Drain(_) | On::Board(..) => {}
+            On::Branch(_) | On::Drain(_) | On::Mat(..) | On::Board(..) => {}
         }
     }
 
