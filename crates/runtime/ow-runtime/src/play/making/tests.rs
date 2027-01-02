@@ -45,6 +45,11 @@ fn known(line: &str) {
         "You were so kind",
     ];
     let words = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
+    // What was typed may have its distance after it, which reads the same everywhere.
+    let words = match words.rsplit_once(": ") {
+        Some((typed, far)) if far.ends_with(" km") => typed,
+        _ => words,
+    };
     for language in [Language::Spanish, Language::Arabic] {
         let said = language.line(line);
         assert!(
