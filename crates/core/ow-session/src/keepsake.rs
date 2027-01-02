@@ -25,7 +25,10 @@ pub fn write_look(w: &mut ByteWriter, look: &Appearance, guise: Option<Guise>) {
 /// Reads what [`write_look`] wrote. A figure this build does not know is somebody on foot.
 pub fn read_look(r: &mut ByteReader<'_>) -> Result<(Appearance, Option<Guise>), WireError> {
     let name = r.string()?;
-    let known = StandIn::ALL.into_iter().find(|kind| name_of(*kind) == name);
+    let known = StandIn::ALL
+        .iter()
+        .copied()
+        .find(|kind| name_of(*kind) == name);
     let mut look = Appearance::read(r)?;
     if let Appearance::Figure { kind, .. } = &mut look {
         *kind = known.unwrap_or(StandIn::Person);

@@ -47,7 +47,7 @@ use ow_sound::{EarRules, NoiseKind, Recipe};
 const OWN_WITHIN_M: f64 = 2.5;
 
 /// What goes on longer than its sound is long: it is said anew before that ends.
-const GO_ON: [NoiseKind; 8] = [
+const GO_ON: &[NoiseKind] = &[
     NoiseKind::Saws,
     NoiseKind::Winch,
     NoiseKind::Pump,

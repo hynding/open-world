@@ -539,7 +539,8 @@ impl PlayServer {
         let days = self.world_time(seconds).unix_seconds / SECONDS_PER_DAY;
         let day_of_year = days.rem_euclid(YEAR_DAYS);
         let plenty: BTreeMap<Species, f64> = Species::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .map(|species| {
                 let there_are = self.plenty_of(species) * species.in_season(day_of_year);
                 (species, there_are)
@@ -748,7 +749,7 @@ impl PlayServer {
         let mut hit: Vec<(PeerId, Species)> = Vec::new();
         // Those that hunt and those they hunt, as they are now.
         let is_afoot = |species: Species| {
-            let others = Species::ALL.into_iter();
+            let others = Species::ALL.iter().copied();
             others
                 .clone()
                 .any(|other| species.hunts(other) || other.hunts(species))

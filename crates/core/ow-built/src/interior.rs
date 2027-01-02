@@ -507,7 +507,7 @@ const HOME_OFFICE_PRINTER_STAND: [Part; 1] = [part((0.0, 0.69), (0.0, 0.56), (0.
 const TOY_SHELF: [Part; 1] = [part((0.0, 1.22), (0.0, 0.33), (0.0, 0.99), PINE)];
 
 /// What only some homes have besides, below and upstairs.
-const RARER_BELOW: [Piece; 51] = [
+const RARER_BELOW: &[Piece] = &[
     boxed(
         Prop::Sideboard,
         (1.5, 0.44),
@@ -726,7 +726,7 @@ const RARER_BELOW: [Piece; 51] = [
         &[(Prop::HomeOfficePrinterStand, PINE)],
     ),
 ];
-const RARER_ABOVE: [Piece; 38] = [
+const RARER_ABOVE: &[Piece] = &[
     boxed(
         Prop::DressingTable,
         (1.0, 0.65),
@@ -1281,7 +1281,7 @@ mod tests {
 
     fn every_piece() -> impl Iterator<Item = &'static Piece> {
         let more = MORE_BELOW.iter().chain(&MORE_ABOVE);
-        let rarer = RARER_BELOW.iter().chain(&RARER_ABOVE);
+        let rarer = RARER_BELOW.iter().chain(RARER_ABOVE);
         PIECES.iter().chain(more).chain(rarer)
     }
 

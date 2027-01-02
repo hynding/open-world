@@ -571,7 +571,7 @@ impl Recipe {
     /// Every sound there is.
     pub fn all() -> impl Iterator<Item = Self> {
         use Recipe::*;
-        const PLAIN: [Recipe; 260] = [
+        const PLAIN: &[Recipe] = &[
             StepPaving,
             StepSand,
             StepGrass,
@@ -834,7 +834,8 @@ impl Recipe {
             Notice,
         ];
         PLAIN
-            .into_iter()
+            .iter()
+            .copied()
             .chain(Material::ALL.map(Struck))
             .chain(Material::ALL.map(Broken))
     }
@@ -1801,6 +1802,7 @@ impl Recipe {
 mod tests {
     use super::*;
     use crate::{Measured, RATE_HZ, read_wav};
+    use std::collections::HashSet;
 
     #[test]
     fn every_sound_measures_like_what_it_is() {
@@ -1906,6 +1908,7 @@ mod tests {
         for pair in order.windows(2) {
             assert!(pair[0].level_db() < pair[1].level_db(), "{pair:?}");
         }
-        assert_eq!(Recipe::all().count(), 254 + 28);
+        let once: HashSet<Recipe> = Recipe::all().collect();
+        assert_eq!(once.len(), Recipe::all().count(), "a recipe stands twice");
     }
 }

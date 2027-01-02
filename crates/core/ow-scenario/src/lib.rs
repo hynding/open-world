@@ -319,7 +319,7 @@ pub enum PropKind {
 
 impl PropKind {
     /// Every kind.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: &'static [Self] = &[
         Self::Car,
         Self::Motorcycle,
         Self::Bicycle,
@@ -370,7 +370,7 @@ impl PropKind {
 
     /// The kind a scenario file's word names.
     pub fn from_word(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.word() == word)
+        Self::ALL.iter().copied().find(|kind| kind.word() == word)
     }
 }
 

@@ -141,7 +141,7 @@ pub(crate) const CATS: [[f32; 4]; 6] = [
 
 impl Species {
     /// Every species.
-    pub const ALL: [Species; 22] = [
+    pub const ALL: &[Species] = &[
         Species::Gull,
         Species::Pelican,
         Species::Crow,
@@ -710,7 +710,8 @@ impl Species {
     /// The species that live in a habitat.
     pub fn living_in(habitat: Habitat) -> impl Iterator<Item = Species> {
         Self::ALL
-            .into_iter()
+            .iter()
+            .copied()
             .filter(move |species| species.habitat() == habitat)
     }
 }
@@ -752,7 +753,7 @@ mod tests {
             (None, Some(Species::MountainLion))
         );
         assert_eq!(Species::Deer.gives_way_to(0.1, &rules), None);
-        for species in Species::ALL {
+        for species in Species::ALL.iter().copied() {
             for drawn in [0.0, 0.99] {
                 if let Some(other) = species.gives_way_to(drawn, &rules) {
                     assert_eq!(species.habitat(), other.habitat());
@@ -798,7 +799,7 @@ mod tests {
         // They come and go over days and not from one to the next.
         for day in 0..366 {
             let (now, next) = (f64::from(day), f64::from(day + 1));
-            for species in Species::ALL {
+            for species in Species::ALL.iter().copied() {
                 let change = species.in_season(now) - species.in_season(next);
                 assert!(change.abs() < 0.1, "{species:?} on day {day}");
             }
@@ -807,7 +808,11 @@ mod tests {
 
     #[test]
     fn swimmers_have_room_under_them_and_show_when_they_come_up() {
-        for species in Species::ALL.into_iter().filter(|species| species.swims()) {
+        for species in Species::ALL
+            .iter()
+            .copied()
+            .filter(|species| species.swims())
+        {
             let (low, _) = species.height_band_m();
             let (_, up_m) = species.surfacing();
             let height_m = species.size_m().1;
@@ -821,7 +826,7 @@ mod tests {
         for habitat in [Habitat::Sea, Habitat::Shore, Habitat::Town, Habitat::Hills] {
             assert!(Species::living_in(habitat).count() >= 1, "{habitat:?}");
         }
-        for species in Species::ALL {
+        for species in Species::ALL.iter().copied() {
             let (low, high) = species.height_band_m();
             assert!(low < high);
             let (few, many) = species.group_size();
