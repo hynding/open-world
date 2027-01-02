@@ -364,8 +364,8 @@ mod tests {
         let words: Vec<&str> = near.iter().map(|(one, _)| one.words.as_str()).collect();
         let expected = [
             "The sea",
-            "Rides",
             "Horses",
+            "Rides",
             "Chess",
             "Shops",
             "Rings",

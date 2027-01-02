@@ -26,6 +26,9 @@ const TENDED_EVERY_TICKS: u64 = 30;
 /// A car or a craft with less of its strength than this is put out anew once nobody is in it,
 /// as a share.
 const WORN_OUT: f64 = 0.15;
+/// How far from its middle a place is safe also for those who do not practise, in metres. What
+/// flies reaches farther, over streets where others live.
+const SAFE_FOR_ALL_M: f64 = 300.0;
 /// How much less than what it offers a place reaches for vehicles, as a share: a car left at
 /// the very edge is out of reach on foot.
 const LEFT_BEYOND: f64 = 0.95;
@@ -59,9 +62,16 @@ pub(super) struct Practice {
 }
 
 impl Practice {
-    /// Where nobody can be harmed: the middle, how far it reaches in metres, and its name.
+    /// Where nobody can be harmed, those who only come by included: the middle, how far it
+    /// reaches in metres, and its name.
     pub(super) fn area(&self) -> (Geodetic, f64, String) {
-        (self.start.0, self.reach_m, self.title.clone())
+        let within_m = self.reach_m.min(SAFE_FOR_ALL_M);
+        (self.start.0, within_m, self.title.clone())
+    }
+
+    /// What it is called.
+    pub(super) fn title(&self) -> &str {
+        &self.title
     }
 
     /// Everything that is theirs as they leave with this in hand.

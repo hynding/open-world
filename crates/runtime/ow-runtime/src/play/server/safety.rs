@@ -71,11 +71,16 @@ impl PlayServer {
         }
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         for (peer, player) in &mut self.players {
-            if self.safety.covers(player.place) {
+            let practises = player
+                .practice
+                .as_deref()
+                .map(super::practice::Practice::title);
+            if practises.is_some() || self.safety.covers(player.place) {
                 let as_is = (player.character.health, player.fighter.injuries);
                 self.safety.before.insert(*peer, as_is);
             }
-            let now = self.safety.place_at(player.place);
+            // Whoever practises is safe as far as they may go.
+            let now = practises.or_else(|| self.safety.place_at(player.place));
             let was = self.safety.within.get(peer).map(String::as_str);
             if now == was || !player.world_known {
                 continue;

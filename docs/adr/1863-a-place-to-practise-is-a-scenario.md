@@ -14,7 +14,8 @@ A new player had nowhere to fly into the ground or try a tool without paying for
   New goals `ride VEHICLE METRES` and `try ITEM` serve it.
 - **All that is the player's is put aside** and given back as they leave: things, money, health, what
   the police and people think of them, and where they were. A save meanwhile holds that.
-- **Nobody is harmed within its reach**, and the police do not mind what is done there.
+- **Nobody who practises is harmed**, nor is anybody else within 300 metres of its middle, and the
+  police do not mind what those who practise do.
 - Its vehicles never run dry. Those that are wrecked or left far off are put out again.
 - A world has one, in `PlayConfig::practice`. Players cannot make or share others: whoever could, could
   lend themselves anything.

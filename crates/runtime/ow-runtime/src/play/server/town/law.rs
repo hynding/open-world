@@ -75,6 +75,9 @@ const FLEES_AGAIN_AFTER_S: f64 = 16.0;
 const TAKEN_IN_AFTER_S: f64 = 4.0;
 /// How far from a player in their hands an officer stands, in metres.
 const HOLDS_AT_M: f64 = 0.7;
+/// How far behind the one who pushes somebody may stand whom it is no offence to stop, in metres:
+/// beside them, in a scuffle.
+const BESIDE_M: f64 = 0.6;
 /// As many names of things an officer found are told; of more only how many they are.
 const NAMES_FOUND: usize = 3;
 /// How near to where they look an officer has to come, in metres, on foot and in a car.
@@ -457,7 +460,8 @@ impl Officer {
 impl Town {
     /// Whoever on their feet stands nearest in front of someone at `from`
     /// facing `heading_rad`, within reach of a push, as things stood at the
-    /// tick `seen`, or now when it is 0.
+    /// tick `seen`, or now when it is 0. Where somebody whom it is no offence to stop is among
+    /// them it is them, so that nobody knocks over the one they walk beside instead.
     pub(super) fn in_front(&self, from: Geodetic, heading_rad: f64, seen: u64) -> Option<usize> {
         let rules = self.conflict;
         let (ahead_east, ahead_north) = heading_rad.sin_cos();
@@ -475,10 +479,12 @@ impl Town {
                 let there = person.frame.to_local(stood.to_ecef());
                 let (east, north) = (there.x, -there.z);
                 let ahead = (east - pusher.x) * ahead_east + (north + pusher.z) * ahead_north;
-                (ahead > 0.0).then_some((index, over_m))
+                let is_spared = !self.is_thief(person.id);
+                let from_m = if is_spared { 0.0 } else { -BESIDE_M };
+                (ahead > from_m).then_some((index, is_spared, over_m))
             })
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(index, _)| index)
+            .min_by(|a, b| a.1.cmp(&b.1).then(a.2.total_cmp(&b.2)))
+            .map(|(index, ..)| index)
     }
 
     /// Pushes over whoever stands nearest in front of someone at
