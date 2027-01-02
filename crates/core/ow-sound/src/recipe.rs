@@ -616,6 +616,8 @@ pub enum Recipe {
     TriesOn,
     /// Jets and brushes on a car that is washed.
     Washes,
+    /// A few bars played on a piano.
+    PianoBars,
     /// A choice made.
     Tick,
     /// A list opening.
@@ -945,6 +947,7 @@ impl Recipe {
             HairDryer,
             TriesOn,
             Washes,
+            PianoBars,
             Tick,
             Open,
             Coins,
@@ -1390,6 +1393,7 @@ impl Recipe {
             HairDryer => 78.0,
             TriesOn => 58.0,
             Washes => 86.0,
+            PianoBars => 74.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -1850,6 +1854,7 @@ impl Recipe {
             HairDryer => like((3.8, 6.5), (2_500.0, 8_300.0), (0.3, 0.8)),
             TriesOn => like((1.2, 2.0), (1_700.0, 5_900.0), (0.4, 0.9)),
             Washes => like((1.0, 1.7), (1_900.0, 6_500.0), (0.5, 1.0)),
+            PianoBars => like((2.0, 4.0), (200.0, 1_200.0), (0.0, 0.3)),
             Clucks => like((5.0, 10.0), (450.0, 1_800.0), (0.0, 0.4)),
             Tick => like((0.01, 0.2), (900.0, 4_000.0), (0.0, 0.6)),
             Open => like((0.05, 0.4), (400.0, 2_500.0), (0.0, 0.3)),
@@ -1902,6 +1907,7 @@ impl Recipe {
             Screams => "screams from the ride",
             Cheer => "cheering",
             Whistle | WhistlePips => "whistle",
+            PianoBars => "a piano",
             Beep => "beep",
             Punch => "a blow",
             Broken(Material::Glass) => "glass breaking",

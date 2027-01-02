@@ -263,6 +263,13 @@ impl Condition {
         }
     }
 
+    /// Undoes [`Condition::lose_wall`] for a section of a wall, or of a stand of goods.
+    pub fn give_back(&mut self, section: u32) {
+        if section < FRONT_DOOR {
+            self.lost_walls &= !(1 << section);
+        }
+    }
+
     /// Has the front door of a building stand open, with this many steps up
     /// to it from where it was, at most [`MOST_DOOR_STEPS`], and the rooms
     /// behind it this many metres less deep than others, at most

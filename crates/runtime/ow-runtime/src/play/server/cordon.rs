@@ -114,8 +114,10 @@ impl PlayServer {
             Severity::Info,
             "play",
             &format!(
-                "a crew closes off {radius_m:.0} m round its work with {} lengths of tape",
-                to_come.len()
+                "a crew closes off {radius_m:.0} m round its work with {} lengths of tape, at {:.6}, {:.6}",
+                to_come.len(),
+                place.latitude_rad.to_degrees(),
+                place.longitude_rad.to_degrees()
             ),
         );
         self.cordons.now.push(Cordon {

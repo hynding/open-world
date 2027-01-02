@@ -608,6 +608,15 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn goods_are_taken_paid_for_stolen_and_broken() {
+            let report = check_goods(|| $engine).unwrap();
+            assert!(
+                report.paid_cents > 0 && report.hall.toppled > 0,
+                "{report:?}"
+            );
+        }
+
+        #[test]
         fn sand_is_dug_sooner_than_clay_and_rock_stops_a_spade() {
             let report = check_ground_below(|| $engine).unwrap();
             assert!(report.sand > report.clay, "{report:?}");

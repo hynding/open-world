@@ -53,6 +53,11 @@ impl PlayServer {
         self.skunks.smell_s.contains_key(&peer)
     }
 
+    /// A player washed: they smell of skunk no more. Returns whether they did.
+    pub(super) fn washes_off_skunk(&mut self, peer: PeerId) -> bool {
+        self.skunks.smell_s.remove(&peer).is_some()
+    }
+
     /// What a player who smells of skunk is told.
     pub(super) fn smell_prompt(&self, peer: PeerId) -> Option<String> {
         self.smells(peer)

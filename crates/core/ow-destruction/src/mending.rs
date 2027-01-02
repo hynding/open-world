@@ -15,6 +15,9 @@ rule_struct! {
         /// After how many days street lights, signs, benches, fences and poles stand again.
         /// Negative for never.
         street_days: 2.0,
+        /// After how many days what was knocked over or taken in shops and halls is there again.
+        /// Negative for never. A delivery fills a stand of a shop sooner.
+        room_days: 1.0,
         /// After how many days windows and holes in walls are made good. Negative for never.
         /// A building that lies in a heap is built again by the `structure` rules.
         building_days: 4.0,
@@ -35,6 +38,15 @@ impl MendingRules {
             ObjectKind::Building | ObjectKind::Window => self.building_days,
             ObjectKind::Tree => self.tree_days,
         };
+        self.seconds(days)
+    }
+
+    /// The same for what stands in the rooms of shops and halls.
+    pub fn in_rooms_lasts_s(&self) -> Option<f64> {
+        self.seconds(self.room_days)
+    }
+
+    fn seconds(&self, days: f64) -> Option<f64> {
         (self.enabled >= 0.5 && days >= 0.0).then_some(days * DAY_S)
     }
 }
@@ -60,5 +72,7 @@ mod tests {
             ..rules
         };
         assert_eq!(off.lasts_s(ObjectKind::Prop), None);
+        assert_eq!(off.in_rooms_lasts_s(), None);
+        assert_eq!(rules.in_rooms_lasts_s(), Some(DAY_S));
     }
 }

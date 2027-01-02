@@ -257,6 +257,8 @@ pub enum NoiseKind {
     TriesOn,
     /// A car is washed, said anew as long as it is.
     Washes,
+    /// Somebody played a few bars on a piano or the like.
+    PianoBars,
 }
 
 impl NoiseKind {
@@ -379,6 +381,7 @@ impl NoiseKind {
         (Self::HairDryer, Recipe::HairDryer),
         (Self::TriesOn, Recipe::TriesOn),
         (Self::Washes, Recipe::Washes),
+        (Self::PianoBars, Recipe::PianoBars),
     ];
 
     fn numbers(self) -> [u8; 3] {
