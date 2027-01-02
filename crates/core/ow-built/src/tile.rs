@@ -590,6 +590,8 @@ pub enum PavedKind {
     SoldiersCemetery,
     /// Grass between the two halves of a wide street, from kerb to kerb.
     Median,
+    /// Slabs in the courtyard of a building.
+    Courtyard,
 }
 
 impl PavedKind {
@@ -804,6 +806,7 @@ coded!(PavedKind {
     Dock = 25,
     Berth = 26, Track = 27, Cemetery = 28, SoldiersCemetery = 29,
     Median = 30,
+    Courtyard = 31,
 });
 
 /// Gives the kinds of something a word each, for people to read and write.

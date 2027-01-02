@@ -31,6 +31,10 @@ const RAILED_FROM_M: f64 = 0.5;
 /// How far from the line of another way a rail is, so that people get onto the steps there, in
 /// metres besides half the width of that.
 const GATE_M: f64 = 0.5;
+/// Where the first tread is so far over the ground, in metres, a lower one goes before it, as
+/// deep as this.
+const HIGH_FIRST_M: f64 = 0.2;
+const BEFORE_M: f64 = 0.34;
 /// How far over or under a road a place is that is not at it, in metres.
 const OVER_OR_UNDER_M: f64 = 2.5;
 /// The colours of the treads, of what is upright between them, of the walls and of the rails,
@@ -328,6 +332,74 @@ fn add_flight(mesh: &mut BuiltMesh, flight: &Flight, others: &[Beside]) {
                     riser_color,
                 );
             }
+        }
+    }
+    let ends = [
+        (flight.treads.first(), clear.first(), -1.0),
+        (flight.treads.last(), clear.last(), 1.0),
+    ];
+    for (tread, is_clear, ahead) in ends {
+        let Some(tread) = tread.filter(|_| is_clear == Some(&true)) else {
+            continue;
+        };
+        let along_m = if ahead < 0.0 {
+            tread.from_m
+        } else {
+            tread.to_m
+        };
+        let Some(end) = flight.laid.at(along_m) else {
+            continue;
+        };
+        let high_m = tread.top_m - end.height_m;
+        if high_m < HIGH_FIRST_M {
+            continue;
+        }
+        // To the left of one who goes up the line is across it, and ahead is a quarter back.
+        let way = (end.left.1 * ahead, -end.left.0 * ahead);
+        let place = |left_m: f64, out_m: f64, up_m: f64| {
+            site.world(
+                end.at.0 + end.left.0 * left_m + way.0 * out_m,
+                end.at.1 + end.left.1 * left_m + way.1 * out_m,
+                up_m,
+            )
+        };
+        let (top_m, foot_m) = (
+            end.height_m + high_m * 0.5,
+            end.height_m - OVER_GROUND_M * 4.0,
+        );
+        let half_m = half_m * ahead;
+        let mut face = |corners: [(f64, f64, f64); 4], color: [f32; 4]| {
+            mesh.quad(corners.map(|(left, out, up)| place(left, out, up)), color);
+        };
+        let (near, far) = (0.0, BEFORE_M);
+        face(
+            [
+                (half_m, near, top_m),
+                (-half_m, near, top_m),
+                (-half_m, far, top_m),
+                (half_m, far, top_m),
+            ],
+            tread_color,
+        );
+        face(
+            [
+                (-half_m, far, foot_m),
+                (half_m, far, foot_m),
+                (half_m, far, top_m),
+                (-half_m, far, top_m),
+            ],
+            riser_color,
+        );
+        for (left_m, from, to) in [(half_m, far, near), (-half_m, near, far)] {
+            face(
+                [
+                    (left_m, from, foot_m),
+                    (left_m, to, foot_m),
+                    (left_m, to, top_m),
+                    (left_m, from, top_m),
+                ],
+                riser_color,
+            );
         }
     }
     // The walls and the rails go on past whole runs of treads.

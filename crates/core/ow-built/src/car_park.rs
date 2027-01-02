@@ -83,6 +83,8 @@ const TAXI_YELLOW: [u8; 3] = [214, 170, 44];
 const PAINT: [u8; 3] = [206, 206, 200];
 const ASPHALTS: [[u8; 3]; 3] = [[92, 92, 95], [106, 106, 107], [120, 118, 115]];
 const CONCRETE: [u8; 3] = [170, 167, 158];
+/// The slabs of a courtyard.
+const SLABS: [u8; 3] = [172, 154, 134];
 
 /// How far apart aircraft stand on an apron, along a row and from row to row, in metres, how
 /// far round the middle of each has to be clear, and how far that is from any taxiway.
@@ -781,6 +783,7 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
             }
             PavedKind::Taxiway => (ASPHALTS[2], TAXIWAY_OVER_M.0),
             PavedKind::Runway | PavedKind::RunwayEnd => (ASPHALTS[1], RUNWAY_OVER_M.0),
+            PavedKind::Courtyard => (SLABS, PAVING_OVER_M),
             _ => (CONCRETE, PAVING_OVER_M),
         };
         for piece in laid.pieces() {
@@ -793,7 +796,8 @@ pub fn paved_areas(tile: &BuiltTile, of: WayKind) -> Vec<PavedWay> {
                 lay(mark, PAINT, RUNWAY_OVER_M.1);
             }
         }
-        if kind == WayKind::Airfield || laid.area.kind == PavedKind::Forecourt {
+        let is_bare = matches!(laid.area.kind, PavedKind::Forecourt | PavedKind::Courtyard);
+        if kind == WayKind::Airfield || is_bare {
             return;
         }
         let clear = clear.get_or_insert_with(|| clear_of(tile, frame));

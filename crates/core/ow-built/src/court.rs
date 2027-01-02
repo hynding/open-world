@@ -10,7 +10,7 @@
 
 use crate::mesh::{BuiltMesh, Site};
 use crate::paint::Plan;
-use crate::tile::Building;
+use crate::tile::{Building, GeoPoint};
 use ow_math::hypot;
 use ow_math::polygon::{holds_point, signed_area_m2, triangulate};
 use std::borrow::Cow;
@@ -156,9 +156,27 @@ impl Building {
 
     /// How high a wall goes, in metres above the base: one beside the way into a court only to
     /// where the building goes on over that.
-    pub(crate) fn wall_top_m(&self, wall: usize) -> f64 {
+    pub fn wall_top_m(&self, wall: usize) -> f64 {
         let court = self.court_at(wall);
         f64::from(court.map_or(self.height_m, |court| court.way_m.min(self.height_m)))
+    }
+
+    /// What of it goes over the ways into its courts: the four corners of each, round from
+    /// outside on the one side and back on the other, with how high it is over the base of the
+    /// building, in metres.
+    pub fn over_ways(&self) -> impl Iterator<Item = ([GeoPoint; 4], f32)> + '_ {
+        let open = self.courts.iter().filter(|court| court.way_m > 0.0);
+        open.filter_map(|court| {
+            let (into, out) = (usize::from(court.into), usize::from(court.out));
+            let at = |corner: usize| {
+                let count = self.footprint.len().max(1);
+                self.footprint.get(corner % count).copied()
+            };
+            Some((
+                [at(into)?, at(into + 1)?, at(out)?, at(out + 1)?],
+                court.way_m,
+            ))
+        })
     }
 
     /// Whether its courts name walls it has, each pair inside or outside every other.
