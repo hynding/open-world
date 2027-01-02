@@ -7729,6 +7729,31 @@ That is as far as you can practise. You are back at the start = هذا أقصى 
 With this tried: {} = بعد تجربة هذا: {}
 Practise driving, flying and tools, where nothing counts = تدرب على القيادة والطيران والأدوات، حيث لا شيء يُحسب
 Leave the practice area, with all that is yours = غادر ساحة التدريب، ومعك كل ما هو لك
+
+## Missions that follow from each other, and calls
+{} is calling. Press N to answer = {} يتصل بك. اضغط N للرد
+You missed a call from {} = فاتتك مكالمة من {}
+What came of the others = ما آلت إليه المهام الأخرى
+Hang up = أغلق الخط
+{}: ring {} = {}: اتصل بـ {}
+Comes after: {} = تأتي بعد: {}
+Another mission comes before this one = مهمة أخرى تسبق هذه
+Earlier missions = المهام السابقة
+An earlier mission went so = مهمة سابقة انتهت هكذا
+No earlier mission went so = لم تنته مهمة سابقة هكذا
+Which one, and how did it go? = أي مهمة، وكيف انتهت؟
+Who has the same name in both is the same person = من له الاسم نفسه في المهمتين هو الشخص نفسه
+There is none yet. Make the one that comes before first = لا توجد أي مهمة بعد. اصنع أولا المهمة التي تسبقها
+On the phone: yes = على الهاتف: نعم
+On the phone: no = على الهاتف: لا
+Writes to them = يكتب لهم
+{} writes: {} = {} يكتب: {}
+What do they write? = ماذا يكتب؟
+after this: {} = بعد هذا: {}
+without this before: {} = من دون هذا قبلها: {}
+The mission comes after too many others = المهمة تأتي بعد عدد كبير جدا من المهام
+A talk needs a line that is always said: add one first = يحتاج الحديث إلى جملة تقال دائما: أضف واحدة أولا
+
 ## The ninth library of things to build with
 In the middle of shops = في وسط المتاجر
 Clothes on islands = ملابس على منصات

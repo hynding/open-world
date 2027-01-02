@@ -92,7 +92,7 @@ impl Runner {
         let whens = self.scenario.plot.whens.iter().enumerate();
         let whens = whens.filter(|(index, _)| !self.come_about.contains(index));
         std::iter::once(step.goal)
-            .chain(step.ways.iter().map(|way| way.goal))
+            .chain((step.ways.iter().filter(|way| self.is_way(way))).map(|way| way.goal))
             .chain(
                 tasks
                     .filter(|(index, _)| self.is_open(*index))
@@ -454,7 +454,9 @@ impl Runner {
     /// Somebody of the cast who has begun to notice that they are followed.
     fn noticed_by(&self) -> Option<&str> {
         let step = self.scenario.steps.get(self.step)?;
-        let ways = step.ways.iter().map(|way| way.goal).zip(&self.ways);
+        let ways = step.ways.iter().zip(&self.ways);
+        let ways = ways.filter(|(way, _)| self.is_way(way));
+        let ways = ways.map(|(way, done)| (way.goal, done));
         let whens = self.scenario.plot.whens.iter().map(|when| when.goal);
         let mut wary = ways.chain(whens.zip(&self.whens));
         let member = wary.find_map(|(goal, far)| match goal {
@@ -479,7 +481,8 @@ impl Runner {
                 _ => None,
             })?;
         let is_told = |goal: Goal| goal == Goal::Ruined(lost);
-        let mut ways = step.ways.iter().map(|way| way.goal);
+        let ways = step.ways.iter().filter(|way| self.is_way(way));
+        let mut ways = ways.map(|way| way.goal);
         let mut whens = self.scenario.plot.whens.iter().map(|when| when.goal);
         if ways.any(is_told) || whens.any(is_told) {
             return None;

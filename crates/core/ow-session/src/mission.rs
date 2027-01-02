@@ -109,11 +109,22 @@ pub struct KeptMission {
     pub cast: Vec<KeptMember>,
 }
 
+/// A mission someone has been through.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct KeptDone {
+    /// The word the mission is known by.
+    pub id: String,
+    /// The word of how it ended.
+    pub ending: String,
+    /// What was noted by then, for later missions to ask about.
+    pub notes: Vec<String>,
+}
+
 /// What is kept of someone's missions.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct KeptMissions {
-    /// Each they have been through, and the word of how it ended.
-    pub done: Vec<(String, String)>,
+    /// Each they have been through.
+    pub done: Vec<KeptDone>,
     /// The one they are on.
     pub on: Option<KeptMission>,
 }
@@ -123,13 +134,34 @@ fn some_of<T>(list: &[T], most: usize) -> &[T] {
     &list[..list.len().min(most)]
 }
 
+fn write_words(to: &mut ByteWriter, words: &[String]) {
+    let words = some_of(words, MAX_LISTED);
+    to.varint(words.len() as u64);
+    for word in words {
+        to.string(word);
+    }
+}
+
+/// Words that were noted; `None` for more than there can be.
+fn read_words(from: &mut ByteReader<'_>) -> Result<Option<Vec<String>>, WireError> {
+    let Some(count) = listed(from, WORD_BYTES, MAX_LISTED)? else {
+        return Ok(None);
+    };
+    let mut words = Vec::with_capacity(count);
+    for _ in 0..count {
+        words.push(from.string()?.to_owned());
+    }
+    Ok(Some(words))
+}
+
 /// Writes someone's missions.
 pub(crate) fn write_missions(to: &mut ByteWriter, missions: &KeptMissions) {
     let done = some_of(&missions.done, MAX_DONE);
     to.varint(done.len() as u64);
-    for (id, ending) in done {
-        to.string(id);
-        to.string(ending);
+    for it in done {
+        to.string(&it.id);
+        to.string(&it.ending);
+        write_words(to, &it.notes);
     }
     to.u8(u8::from(missions.on.is_some()));
     let Some(on) = &missions.on else {
@@ -138,11 +170,7 @@ pub(crate) fn write_missions(to: &mut ByteWriter, missions: &KeptMissions) {
     to.string(&on.id);
     to.u32(on.course);
     to.varint(u64::from(on.step));
-    let marks = some_of(&on.marks, MAX_LISTED);
-    to.varint(marks.len() as u64);
-    for mark in marks {
-        to.string(mark);
-    }
+    write_words(to, &on.marks);
     let taken = some_of(&on.taken, MAX_LISTED);
     to.varint(taken.len() as u64);
     for thing in taken {
@@ -187,14 +215,27 @@ fn yes(from: &mut ByteReader<'_>) -> Result<Option<bool>, WireError> {
 }
 
 /// Reads someone's missions: `None` inside when the bytes read but say
-/// something that cannot be.
-pub(crate) fn read_missions(from: &mut ByteReader<'_>) -> Result<Option<KeptMissions>, WireError> {
+/// something that cannot be. Before notes were kept of those they have been through, they are
+/// written without any: `has_notes` is whether these are.
+pub(crate) fn read_missions(
+    from: &mut ByteReader<'_>,
+    has_notes: bool,
+) -> Result<Option<KeptMissions>, WireError> {
     let Some(count) = listed(from, DONE_BYTES, MAX_DONE)? else {
         return Ok(None);
     };
     let mut done = Vec::with_capacity(count);
     for _ in 0..count {
-        done.push((from.string()?.to_owned(), from.string()?.to_owned()));
+        let (id, ending) = (from.string()?.to_owned(), from.string()?.to_owned());
+        let notes = if has_notes {
+            let Some(notes) = read_words(from)? else {
+                return Ok(None);
+            };
+            notes
+        } else {
+            Vec::new()
+        };
+        done.push(KeptDone { id, ending, notes });
     }
     let Some(is_on) = yes(from)? else {
         return Ok(None);
@@ -207,13 +248,9 @@ pub(crate) fn read_missions(from: &mut ByteReader<'_>) -> Result<Option<KeptMiss
     let Ok(step) = u32::try_from(from.varint()?) else {
         return Ok(None);
     };
-    let Some(count) = listed(from, WORD_BYTES, MAX_LISTED)? else {
+    let Some(marks) = read_words(from)? else {
         return Ok(None);
     };
-    let mut marks = Vec::with_capacity(count);
-    for _ in 0..count {
-        marks.push(from.string()?.to_owned());
-    }
     let Some(count) = listed(from, THING_BYTES, MAX_LISTED)? else {
         return Ok(None);
     };
@@ -288,7 +325,11 @@ pub(crate) fn example() -> KeptMissions {
         heading_rad: 1.5,
     };
     KeptMissions {
-        done: vec![("ring".to_owned(), "returned".to_owned())],
+        done: vec![KeptDone {
+            id: "ring".to_owned(),
+            ending: "returned".to_owned(),
+            notes: vec!["kind".to_owned()],
+        }],
         on: Some(KeptMission {
             id: "audition".to_owned(),
             course: 77,
@@ -321,7 +362,7 @@ mod tests {
     fn through(missions: &KeptMissions) -> Option<KeptMissions> {
         let mut to = ByteWriter::new();
         write_missions(&mut to, missions);
-        read_missions(&mut ByteReader::new(&to.into_bytes())).unwrap()
+        read_missions(&mut ByteReader::new(&to.into_bytes()), true).unwrap()
     }
 
     #[test]
@@ -331,6 +372,19 @@ mod tests {
             through(&KeptMissions::default()),
             Some(KeptMissions::default())
         );
+    }
+
+    #[test]
+    fn missions_from_before_notes_were_kept_are_read() {
+        let mut to = ByteWriter::new();
+        to.varint(1);
+        to.string("ring");
+        to.string("returned");
+        to.u8(0);
+        let read = read_missions(&mut ByteReader::new(&to.into_bytes()), false).unwrap();
+        let done = read.unwrap().done;
+        assert_eq!((done.len(), done[0].ending.as_str()), (1, "returned"));
+        assert!(done[0].notes.is_empty());
     }
 
     #[test]

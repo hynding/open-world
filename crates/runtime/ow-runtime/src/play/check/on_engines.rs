@@ -169,6 +169,12 @@ macro_rules! play_checks {
         }
 
         #[test]
+        fn somebody_rings_up_about_what_came_of_an_earlier_mission() {
+            let report = check_calls(|| $engine).unwrap();
+            assert_ne!(report.endings[0], report.endings[1], "{report:?}");
+        }
+
+        #[test]
         fn a_player_sleeps_in_a_tent() {
             check_camp($engine).unwrap();
         }

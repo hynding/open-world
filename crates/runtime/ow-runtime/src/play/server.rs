@@ -1820,10 +1820,14 @@ impl PlayServer {
         let bus_lines = config.bus_lines.clone();
         // A mission is offered on the street, and nothing a session is about.
         let mut given_mission = None;
+        let mut given_id = None;
         let mut given_at_once = None;
+        let mut offers_missions = false;
         if !config.scenario.is_mission() && !config.scenario.steps.is_empty() {
             // Nobody calls out to a player who has something else to do.
             config.missions.clear();
+        } else {
+            offers_missions = true;
         }
         if config.scenario.practice.is_some() {
             // Whoever is first is taken there at once, and may ask for it again.
@@ -1833,8 +1837,11 @@ impl PlayServer {
         }
         if config.scenario.is_mission() {
             given_mission = Some(config.scenario.to_text());
-            // One given in a file stands for the one of its name that ships.
-            let given = std::mem::replace(&mut config.scenario, free_play());
+            // One given in a file stands for the one of its name that ships. What it comes after
+            // is taken to have been.
+            let mut given = std::mem::replace(&mut config.scenario, free_play());
+            given.suppose_what_it_follows(&ow_scenario::Past::default());
+            given_id = Some(given.id.clone());
             match config.missions.iter_mut().find(|it| it.id == given.id) {
                 _ if given.offered_by().is_none() && given.start.is_some() => {
                     given_at_once = Some(given);
@@ -2084,6 +2091,9 @@ impl PlayServer {
         let (mods, mut rules, mod_problems) =
             mods::ready(std::mem::take(&mut config.mods), config.arcade);
         config.mods = mods;
+        if offers_missions {
+            mods::lay_missions(&config.mods, &mut config.missions, given_id.as_deref());
+        }
         let of_mods = rules.clone();
         // Whoever runs the world has the last word, and a scenario is played
         // by its own rules.
@@ -2422,7 +2432,7 @@ impl PlayServer {
             households: town::Households::new(visit_rules),
             fixtures: town::Fixtures::default(),
             blocks: town::Blocks::default(),
-            missions: town::Missions::new(mission_rules, &config_at_start),
+            missions: town::Missions::new(mission_rules, &config_at_start, given_id.as_deref()),
             haul: haul::Haul::new(handling_rules),
             lines: lines::Lines::new(line_rules),
             felling: felling_rules,

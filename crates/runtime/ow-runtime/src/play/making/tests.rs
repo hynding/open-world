@@ -30,7 +30,7 @@ fn on_foot(north_m: f64) -> Here {
 
 /// Every line of the maker is in both books, but for what a player typed.
 fn known(line: &str) {
-    const TYPED: [&str; 10] = [
+    const TYPED: [&str; 11] = [
         "",
         "Ann",
         "Dash",
@@ -41,6 +41,7 @@ fn known(line: &str) {
         "Can you fetch my parcel?",
         "Will you fetch my parcel?",
         "kayak",
+        "You were so kind",
     ];
     let words = line.trim_start_matches(|c: char| c.is_ascii_digit() || c == ' ');
     for language in [Language::Spanish, Language::Arabic] {
@@ -400,6 +401,13 @@ impl Player {
         }
     }
 
+    /// Goes back to the sheet that a mission opens with.
+    fn show_first_sheet(&mut self) {
+        while !(self.lines().iter()).any(|line| line.contains("Keep it and stop")) {
+            self.back(1);
+        }
+    }
+
     /// Chooses a line after which something is typed, and types it.
     fn write(&mut self, choice: &str, text: &str) {
         let deeds = self.choose(choice);
@@ -641,4 +649,57 @@ fn a_mission_has_things_to_mend_to_photograph_and_to_do_side_by_side() {
     player.choose_all(&["People, things and", "Objects to mend", "the standby"]);
     player.choose("Take it out");
     assert_eq!(player.lines()[1], "A scene is about it: change that first");
+}
+
+#[test]
+fn a_mission_follows_from_another_and_begins_on_the_phone() {
+    let mut player = Player::new();
+    a_parcel_to_fetch(&mut player);
+    player.choose_all(&["Scenes: 2", "Scene 1", "Answers: 3", "1 "]);
+    player.choose_all(&[
+        "What happens then: 0",
+        "Something else happens",
+        "It is noted for later",
+    ]);
+    player.write("A new note", "friendly");
+    player.show_first_sheet();
+    player.choose("Keep it and stop");
+
+    player.workshop.open();
+    player.choose_all(&["Make a mission from here", "Scenes: 0", "Add a scene"]);
+    player.choose("Talk to somebody");
+    player.write("Put somebody new", "ann");
+    player.choose_all(&["What there is to do", "On the phone: no"]);
+    assert!(
+        (player.lines().iter()).any(|line| line.contains("On the phone: yes")),
+        "{:?}",
+        player.lines()
+    );
+    player.back(1);
+    player.choose("What is said");
+    player.write("Add a line", "you were so kind");
+    player.choose_all(&["2 You were so kind", "Only: in any case"]);
+    player.choose_all(&["Only if something else", "An earlier mission went so"]);
+    player.choose("friendly");
+    player.show_first_sheet();
+    player.choose_all(&["Name, start", "Comes after: nothing", "friendly"]);
+    assert!(
+        (player.lines().iter()).any(|line| line.contains("Comes after: My mission: friendly")),
+        "{:?}",
+        player.lines()
+    );
+    player.show_first_sheet();
+
+    let (scenario, _) = player.tries(true);
+    assert!(scenario.is_offered_by_phone());
+    let [first] = scenario.plot.after.as_slice() else {
+        panic!("{:?}", scenario.plot.after);
+    };
+    let [fact] = first.as_slice() else {
+        panic!("{first:?}");
+    };
+    let (first, _) = fact.split_once('/').unwrap();
+    assert!(!first.is_empty() && first == scenario.plot.story);
+    let says = &scenario.steps[0].talk.as_ref().unwrap().says;
+    assert_eq!(says[1].needs, [ow_scenario::Need::Done(fact.clone())]);
 }

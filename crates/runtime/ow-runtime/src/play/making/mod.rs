@@ -10,7 +10,7 @@ mod mission;
 mod shelf;
 
 use crate::play::digit;
-use mission::{Desk, Wants};
+use mission::{Desk, Wants, earlier_of};
 pub(crate) use mission::{Mark, MarkKind};
 use ow_port_platform::Key;
 use ow_port_storage::StoragePort;
@@ -885,6 +885,9 @@ impl Workshop {
             self.page = None;
             return Vec::new();
         };
+        let id = desk.draft.id();
+        let others = self.shelf.iter().flat_map(|shelf| &shelf.scenarios);
+        desk.earlier = earlier_of(others.filter(|it| it.id != id));
         let wants = desk.press(number, self.on_mission.is_some(), around.here.as_ref());
         let kept = self.keep_draft(store);
         if let (Err(problem), Some(desk)) = (kept, &mut self.desk) {

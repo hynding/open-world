@@ -4,7 +4,9 @@ mod escort;
 mod tasks;
 
 use crate::timing::minutes;
-use crate::{Effect, Goal, Leaves, Need, Next, Outcome, PropKind, Scenario, Subject, Talk};
+use crate::{
+    Effect, Goal, Leaves, Need, Next, Outcome, Past, PropKind, Scenario, Subject, Talk, Way, Went,
+};
 use ow_games::StuntKind;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -125,6 +127,19 @@ pub struct KnownMember {
     pub lost: bool,
     /// Whether they have the player or a friend who is on it as well in sight.
     pub sees: bool,
+}
+
+/// A talk as it is held: what is said and can be answered by somebody with their past.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spoken<'a> {
+    /// Which member of the cast speaks.
+    pub member: usize,
+    /// The whole of the talk.
+    pub talk: &'a Talk,
+    /// What is said, a line on the screen each.
+    pub says: Vec<&'a str>,
+    /// Which of the answers can be given, by their number in the talk.
+    pub answers: Vec<usize>,
 }
 
 /// What a mission has to know of its world.
@@ -281,6 +296,8 @@ pub struct Runner {
     /// What the mission has noted, and which of its things were picked up.
     marks: BTreeSet<String>,
     taken: BTreeSet<usize>,
+    /// What came of earlier missions.
+    past: Past,
     checkpoint: Checkpoint,
     /// How far each thing that comes about once is done, and which have come about.
     whens: Vec<f64>,
@@ -347,6 +364,7 @@ impl Runner {
     /// Starts a scenario at its first step, or a mission at the one it says it is taken up at.
     pub fn new(scenario: Scenario) -> Self {
         let taken_up = scenario.plot.taken_up;
+        let past = Past::supposing(&scenario.plot.supposing);
         let mut runner = Self {
             scenario,
             step: 0,
@@ -360,6 +378,7 @@ impl Runner {
             ways: Vec::new(),
             marks: BTreeSet::new(),
             taken: BTreeSet::new(),
+            past,
             checkpoint: Checkpoint::default(),
             ending: None,
             known: Known::default(),
@@ -424,6 +443,24 @@ impl Runner {
         }
         let checkpoint = Checkpoint { step, ..self.now() };
         self.go_on_from(checkpoint);
+    }
+
+    /// Tells the runner what the player has been through before, for the mission to ask about.
+    pub fn remember(&mut self, past: Past) {
+        self.past = past.with(Past::supposing(&self.scenario.plot.supposing));
+    }
+
+    /// What is to be remembered of the mission once it has ended: how, and what was noted.
+    pub fn went(&self) -> Option<Went> {
+        let ending = self.scenario.plot.endings.get(self.ending?)?;
+        let last = ending.effects.iter().filter_map(|effect| match effect {
+            Effect::Mark(word) => Some(word.clone()),
+            _ => None,
+        });
+        Some(Went {
+            ending: ending.id.clone(),
+            notes: self.marks.iter().cloned().chain(last).collect(),
+        })
     }
 
     /// What had been done before the stage the mission was taken up at, for its world to be as
@@ -513,38 +550,43 @@ impl Runner {
             Need::Item(item, count) => known.items.get(item).is_some_and(|has| has >= count),
             Need::Mark(word) => self.marks.contains(word),
             Need::NoMark(word) => !self.marks.contains(word),
+            Need::Done(fact) => self.past.holds(fact),
+            Need::NotDone(fact) => !self.past.holds(fact),
         }
     }
 
-    /// The talk the step in progress asks for: with which member of the cast,
-    /// what is said, and which of the answers can be given, by their number in
-    /// it.
-    pub fn talk(&self) -> Option<(usize, &Talk, Vec<usize>)> {
+    /// The talk the step in progress asks for.
+    pub fn talk(&self) -> Option<Spoken<'_>> {
         self.talk_with(&self.known)
     }
 
     /// The same for somebody who has what `known` says: friends on one mission can each
     /// pay for what they have the money for.
-    pub fn talk_with(&self, known: &Known) -> Option<(usize, &Talk, Vec<usize>)> {
+    pub fn talk_with(&self, known: &Known) -> Option<Spoken<'_>> {
         let step = self.scenario.steps.get(self.step)?;
         let Goal::Talk(member) = step.goal else {
             return None;
         };
         let talk = step.talk.as_ref()?;
-        let open = (talk.answers.iter().enumerate())
-            .filter(|(_, answer)| answer.needs.iter().all(|need| self.has(need, known)))
-            .map(|(index, _)| index)
-            .collect();
-        Some((member, talk, open))
+        let has = |needs: &[Need]| needs.iter().all(|need| self.has(need, known));
+        let said = talk.says.iter().filter(|line| has(&line.needs));
+        let open = (talk.answers.iter().enumerate()).filter(|(_, answer)| has(&answer.needs));
+        Some(Spoken {
+            member,
+            talk,
+            says: said.map(|line| line.text.as_str()).collect(),
+            answers: open.map(|(index, _)| index).collect(),
+        })
     }
 
     /// The player gives this answer, by its number in the talk. Nothing
     /// happens if it cannot be given.
     pub fn answer(&mut self, answer: usize) -> Vec<ScenarioEvent> {
-        let Some((_, talk, open)) = self.talk() else {
+        let Some(Spoken { talk, answers, .. }) = self.talk() else {
             return Vec::new();
         };
-        let Some(given) = talk.answers.get(answer).filter(|_| open.contains(&answer)) else {
+        let given = talk.answers.get(answer);
+        let Some(given) = given.filter(|_| answers.contains(&answer)) else {
             return Vec::new();
         };
         let (next, effects) = (given.next, given.effects.clone());
@@ -688,7 +730,11 @@ impl Runner {
             let object = plot.objects.get(object)?;
             Some((object.latitude_deg, object.longitude_deg, 0.0))
         };
+        let step = self.scenario.steps.get(self.step);
+        let talk = step.and_then(|step| step.talk.as_ref());
         match goal {
+            // Whoever rings up is nowhere to go to.
+            Goal::Talk(_) if talk.is_some_and(|talk| talk.by_phone) => None,
             Goal::Reach {
                 latitude_deg,
                 longitude_deg,
@@ -853,6 +899,7 @@ impl Runner {
         let done = self.ways.iter().copied().chain(std::iter::repeat(0.0));
         let waits = step.ways.iter().zip(done);
         waits
+            .filter(|(way, _)| self.is_way(way))
             .filter_map(|(way, done_s)| match way.goal {
                 Goal::Wait(s) => Some((s - done_s).max(0.0)),
                 _ => None,
@@ -1068,7 +1115,8 @@ impl Runner {
         // Every one goes on, even in the tick another is taken.
         let mut taken = None;
         for (way, progress) in step.ways.iter().zip(&mut ways) {
-            let is_done = self.is_done((way.goal, &way.function), progress, seen);
+            let is_done =
+                self.is_way(way) && self.is_done((way.goal, &way.function), progress, seen);
             if is_done && taken.is_none() {
                 taken = Some((way.next, way.effects.clone(), way.goal));
             }
@@ -1097,6 +1145,11 @@ impl Runner {
             .and_then(|reason| self.fail(&reason))
             .into_iter()
             .collect()
+    }
+
+    /// Whether another way on from a step is there after what was noted.
+    fn is_way(&self, way: &Way) -> bool {
+        way.needs.iter().all(|need| self.has(need, &self.known))
     }
 
     /// Whether a goal is reached, adding what was done this tick to how far

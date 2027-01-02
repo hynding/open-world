@@ -180,7 +180,7 @@ impl Town {
     ) -> impl Iterator<Item = (PeerId, Entity, Appearance)> {
         self.passengers.iter().map(|along| {
             let person = &along.person;
-            let look = on_the_street(person.id, self.person_size);
+            let look = on_the_street(person.identity.seed, self.person_size);
             (along.by, person.entity, look)
         })
     }
@@ -489,12 +489,24 @@ impl Town {
         facing_rad: f64,
         world: &mut World,
     ) -> Person {
+        self.someone_like(id, id, at, facing_rad, world)
+    }
+
+    /// The same, for somebody who is and looks like the one with the number `like`.
+    pub(super) fn someone_like(
+        &self,
+        id: u64,
+        like: u64,
+        at: Geodetic,
+        facing_rad: f64,
+        world: &mut World,
+    ) -> Person {
         let near = nearest_path(&self.stretches, at.to_ecef(), PATH_WITHIN_M);
         let path = near.and_then(|(tile, number, along_m, forward)| {
             let stretch = self.stretches.get(&tile)?.get(number)?;
             Some((tile, number, along_m, forward, stretch))
         });
-        let who = self.life.person(id, self.today);
+        let who = self.life.person(like, self.today);
         let mut walker = Walker {
             along_m: 0.0,
             forward: true,
@@ -527,7 +539,7 @@ impl Town {
         let (entity, _) = spawn_replicated(
             world,
             PlayServer::person_transform(at, facing_rad),
-            on_the_street(id, self.person_size),
+            on_the_street(like, self.person_size),
         );
         Person {
             owed_s: 0.0,
@@ -588,8 +600,9 @@ impl PlayServer {
         if self.town.is_thief(id) {
             return;
         }
+        let who = self.missions.own_of(id);
         if let Some(player) = self.players.get_mut(&peer) {
-            player.regard.note(id, deed, &self.town.regard);
+            player.regard.note(who, deed, &self.town.regard);
         }
         if deed == Deed::Harmed {
             self.witnessed(peer, id);
@@ -608,7 +621,9 @@ impl PlayServer {
 
     /// How someone takes a player.
     pub(super) fn stance(&self, player: &Player, id: u64) -> Stance {
-        player.regard.stance(id, &self.town.regard)
+        player
+            .regard
+            .stance(self.missions.own_of(id), &self.town.regard)
     }
 
     /// The line of a talk that asks someone along, if anyone may be.
@@ -1092,7 +1107,7 @@ impl PlayServer {
                 *transform = Self::person_transform(person.place, person.heading_rad);
             }
             if let Some(appearance) = context.world.get_mut::<Appearance>(person.entity) {
-                *appearance = on_the_street(person.id, self.town.person_size);
+                *appearance = on_the_street(person.identity.seed, self.town.person_size);
             }
             self.town.people.push(person);
         }

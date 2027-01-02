@@ -512,7 +512,7 @@ impl Handover {
         let stunts = read_stunts(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let homes = read_homes(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let company = read_company(&mut r)?.ok_or(HandoverError::OutOfRange)?;
-        let missions = read_missions(&mut r)?.ok_or(HandoverError::OutOfRange)?;
+        let missions = read_missions(&mut r, true)?.ok_or(HandoverError::OutOfRange)?;
         let work = read_work(&mut r)?.ok_or(HandoverError::OutOfRange)?;
         let rides_with = r.u64()?;
         let group = if r.bool()? {

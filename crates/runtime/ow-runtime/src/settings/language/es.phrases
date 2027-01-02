@@ -7729,6 +7729,31 @@ That is as far as you can practise. You are back at the start = Hasta aquí se p
 With this tried: {} = Tras probar esto: {}
 Practise driving, flying and tools, where nothing counts = Practicar al volante, en vuelo y con herramientas, sin que nada cuente
 Leave the practice area, with all that is yours = Salir de la zona de práctica, con todo lo tuyo
+
+## Missions that follow from each other, and calls
+{} is calling. Press N to answer = {} te llama. Pulsa N para contestar
+You missed a call from {} = Has perdido una llamada de {}
+What came of the others = Qué fue de los otros
+Hang up = Colgar
+{}: ring {} = {}: llama a {}
+Comes after: {} = Viene después de: {}
+Another mission comes before this one = Antes de esta va otra misión
+Earlier missions = Misiones anteriores
+An earlier mission went so = Una misión anterior salió así
+No earlier mission went so = Ninguna misión anterior salió así
+Which one, and how did it go? = ¿Cuál, y cómo salió?
+Who has the same name in both is the same person = Quien se llama igual en las dos es la misma persona
+There is none yet. Make the one that comes before first = Todavía no hay ninguna. Haz antes la que va primero
+On the phone: yes = Por teléfono: sí
+On the phone: no = Por teléfono: no
+Writes to them = Les escribe
+{} writes: {} = {} escribe: {}
+What do they write? = ¿Qué escribe?
+after this: {} = después de esto: {}
+without this before: {} = sin esto antes: {}
+The mission comes after too many others = La misión viene después de demasiadas otras
+A talk needs a line that is always said: add one first = Una charla necesita una línea que siempre se diga: añade una primero
+
 ## The ninth library of things to build with
 In the middle of shops = En medio de las tiendas
 Clothes on islands = Ropa en islas
