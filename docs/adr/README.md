@@ -703,3 +703,5 @@ core crate, and any exception to the engineering standards.
 | [1691](1691-a-quarter-loses-what-is-broken-in-it.md) | A quarter loses what is broken in it until somebody mends it |
 | [1692](1692-faults-are-kept-with-the-world.md) | Faults of a quarter are kept with the world |
 | [1730](1730-what-is-shouted-never-promises-a-key.md) | What is shouted never promises what a key does not do |
+| [1880](1880-a-material-says-what-it-is-of.md) | A material says what it is of |
+| [1881](1881-cars-near-by-can-be-looked-into.md) | Cars near by can be looked into |

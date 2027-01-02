@@ -186,6 +186,10 @@ pub(crate) struct Aside {
     /// The escalators drawn, and how each carries whoever stands on it, in metres per
     /// second.
     pub(crate) carrying: Vec<(Escalator, DVec3)>,
+    /// Whether people and vehicles are drawn of their colours alone.
+    pub(crate) plainly: bool,
+    /// Whether the scene was last looked at from within what the player is in.
+    pub(crate) within: bool,
     /// How much higher than it is each thing is drawn that stands on a street, in metres.
     pub(crate) raised_m: BTreeMap<NetId, f32>,
     /// Keys to be pressed for the player in the next frame, as what they usually mean.

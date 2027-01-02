@@ -4242,6 +4242,9 @@ impl ClientModule for EarthViewer {
             self.map_changes = None;
         }
         self.flora.set_tier(self.tier);
+        if self.tier == QualityTier::Low {
+            context.draw_plainly();
+        }
         self.lawn.set_tier(self.tier);
         if self.config.map {
             self.set_map(true);

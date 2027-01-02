@@ -41,6 +41,8 @@ const TILT_REFUSED: &str = "This device does not say how it is tilted, so tiltin
 const STATUSES_KEPT: usize = 8;
 /// How many lines of talk a client keeps.
 const CHAT_KEPT: usize = 50;
+/// How near the eye is to the middle of what the player is in when they look out of it, in metres.
+const WITHIN_VEHICLE_M: f64 = 1.3;
 /// The most sounds of mods that are begun in one frame.
 const MOST_MOD_SOUNDS: usize = 16;
 
@@ -739,6 +741,11 @@ impl ClientContext<'_> {
         self.aside.spelling = Some(spelling);
     }
 
+    /// Has people and vehicles be drawn of their colours alone from now on, as on slow machines.
+    pub(crate) fn draw_plainly(&mut self) {
+        self.aside.plainly = true;
+    }
+
     /// Says for this frame which escalators are drawn, and how each carries whoever
     /// stands on it, in metres per second. People who are carried do not walk by it.
     pub(crate) fn carry_on(&mut self, escalators: Vec<(Escalator, DVec3)>) {
@@ -887,6 +894,15 @@ impl ClientContext<'_> {
         if let Some(origin) = self.origin.update(camera.transform.translation) {
             self.ports.render.set_origin(origin);
         }
+        let own = self.status.as_ref().and_then(|status| status.follow);
+        let of_own = own.and_then(|own| {
+            let entities = &self.snapshot.entities;
+            let number = entities.binary_search_by_key(&own, |entity| entity.id);
+            entities.get(number.ok()?)
+        });
+        let eye = camera.transform.translation;
+        self.aside.within =
+            of_own.is_some_and(|own| own.transform.translation.distance(eye) < WITHIN_VEHICLE_M);
         self.ports.render.set_camera(camera);
     }
 
@@ -2168,6 +2184,10 @@ impl Client {
                     .find(|entity| entity.id == own)
             })
             .map(|entity| entity.transform.translation);
+        if self.aside.plainly {
+            self.presenter.draw_plainly();
+        }
+        self.presenter.look_from_within(self.aside.within);
         self.presenter
             .carry_on(std::mem::take(&mut self.aside.carrying));
         let moves_s = if self.aside.dressing {

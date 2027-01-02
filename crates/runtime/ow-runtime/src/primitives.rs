@@ -9,7 +9,9 @@ use crate::body::{
     Cloth, Fineness, Looks, Part, Pose, body_mesh, head_mesh, limb_mesh, torso_mesh,
 };
 use crate::breaker_mesh::breaker_mesh;
-use crate::car_mesh::{push_car, push_open_hood, push_police_car};
+use crate::car_mesh::{
+    Rounds, push_car, push_car_of, push_inside, push_open_hood, push_police_car,
+};
 use crate::chess_mesh::push_chess_table;
 use crate::cleaners_mesh::{push_platform, push_ropes};
 use crate::dents::knock_in;
@@ -392,12 +394,22 @@ pub(crate) fn push_wheel(
     color: [f32; 4],
 ) {
     const SIDES: u32 = 12;
+    push_wheel_of(mesh, SIDES, (center, radius, width), color);
+}
+
+/// The same with so many sides, by its middle, its radius and its width.
+pub(crate) fn push_wheel_of(
+    mesh: &mut MeshData,
+    sides: u32,
+    (center, radius, width): (Vec3, f32, f32),
+    color: [f32; 4],
+) {
     let half = width * 0.5;
     // The tread: one quad per side, with normals pointing outward.
-    for side in 0..SIDES {
+    for side in 0..sides {
         let base = mesh.positions.len() as u32;
         for step in [side, side + 1] {
-            let angle = step as f32 / SIDES as f32 * TAU;
+            let angle = step as f32 / sides as f32 * TAU;
             let (y, z) = (angle.cos(), angle.sin());
             for x in [-half, half] {
                 mesh.positions
@@ -415,8 +427,8 @@ pub(crate) fn push_wheel(
         mesh.positions.push([center.x + x, center.y, center.z]);
         mesh.normals.push([normal, 0.0, 0.0]);
         mesh.colors.push(color);
-        for step in 0..=SIDES {
-            let angle = step as f32 / SIDES as f32 * TAU;
+        for step in 0..=sides {
+            let angle = step as f32 / sides as f32 * TAU;
             mesh.positions.push([
                 center.x + x,
                 center.y + angle.cos() * radius,
@@ -425,7 +437,7 @@ pub(crate) fn push_wheel(
             mesh.normals.push([normal, 0.0, 0.0]);
             mesh.colors.push(color);
         }
-        for step in 0..SIDES {
+        for step in 0..sides {
             let (a, b) = (hub + 1 + step, hub + 2 + step);
             if normal > 0.0 {
                 mesh.indices.extend([hub, a, b]);
@@ -1249,11 +1261,29 @@ pub(crate) fn figure_mesh_of(
             body_mesh(&mut mesh, h, floor, (color, looks), &pose, fineness);
         }
         StandIn::Car => {
-            push_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
+            push_car_of(
+                &mut mesh,
+                (size, floor, ground_drop),
+                color,
+                &mut marks,
+                Rounds::of(fineness == Fineness::Whole),
+            );
+            if fineness == Fineness::Whole {
+                push_inside(&mut mesh, size, floor, color);
+            }
             knock_in(&mut mesh, size, floor, dents);
         }
         StandIn::PoliceCar | StandIn::PoliceCarHurrying | StandIn::PoliceCarThere => {
-            push_police_car(&mut mesh, (size, floor, ground_drop), color, &mut marks);
+            push_police_car(
+                &mut mesh,
+                (size, floor, ground_drop),
+                color,
+                &mut marks,
+                Rounds::of(fineness == Fineness::Whole),
+            );
+            if fineness == Fineness::Whole {
+                push_inside(&mut mesh, size, floor, color);
+            }
             knock_in(&mut mesh, size, floor, dents);
         }
         // Drawn above.
