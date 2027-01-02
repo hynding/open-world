@@ -431,10 +431,6 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
         )
     });
 
-    report.check("shapes that cannot be are refused", || {
-        check_bad_shapes(port)
-    });
-
     report.check("a kinematic body moves by its velocity", || {
         let start = FAR_ORIGIN + DVec3::new(0.0, 100.0, 0.0);
         let mut desc = BodyDesc::new(BodyKind::Kinematic, Transform::from_translation(start));
@@ -840,6 +836,10 @@ pub fn check_physics(port: &mut dyn PhysicsPort) -> Report {
                 || check_both_sides(port, capabilities.shape_casts),
             );
         }
+
+        report.check("shapes that cannot be are refused", || {
+            check_bad_shapes(port)
+        });
 
         report.check("moving the origin leaves bodies where they are", || {
             check_origin(port)
