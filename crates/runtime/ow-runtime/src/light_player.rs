@@ -6,11 +6,14 @@
 //! the same pace and answer the server in the same way as a [`crate::Client`], so the server
 //! does for them what it would do for people.
 
+use ow_built::Grove;
+use ow_destruction::{DamageBook, DamageChanges};
 use ow_math::DVec3;
 use ow_port_net::{Delivery, NetEvent, NetPort};
 use ow_session::{
-    Agreement, Chat, ClientView, Hello, LineReport, MessageKind, PLAY_FORMAT_VERSION, PlayerInput,
-    PlayerStatus, REPORTS_EVERY_S, Refusal, Update, Welcome, message_kind,
+    Agreement, Chat, ClientView, GroupAsk, GroupNews, Growing, Hello, Inspection, LineReport,
+    MessageKind, PLAY_FORMAT_VERSION, PlayerInput, PlayerStatus, REPORTS_EVERY_S, Refusal, Update,
+    Welcome, message_kind,
 };
 use std::collections::BTreeMap;
 
@@ -21,6 +24,28 @@ const LINES_KEPT: usize = 50;
 /// The farthest a player can go between two updates without having been put elsewhere, in
 /// metres. What is farther does not count as way gone.
 const STEP_MOST_M: f64 = 20.0;
+
+/// The messages that hold all there is to know of one matter, the same for everybody who is in
+/// the session: what is broken, who has the shops, which bridges are down, where there is no
+/// power or water, the rules in force, the challenges shared. Of young trees only changes are
+/// sent, as of what is broken once the whole has been, and they are added up before they are
+/// compared.
+const SAME_FOR_ALL: &[MessageKind] = &[
+    MessageKind::Damage,
+    MessageKind::Lets,
+    MessageKind::Bridges,
+    MessageKind::Supply,
+    MessageKind::Growing,
+    MessageKind::Laws,
+];
+
+/// A number for some bytes, the same for the same ones (FNV-1a).
+fn number_of(bytes: &[u8]) -> u64 {
+    let start = 0xcbf2_9ce4_8422_2325;
+    bytes.iter().fold(start, |sum, byte| {
+        (sum ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
 
 /// What a light player has measured since it was made, or since [`LightPlayer::count_anew`].
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -57,6 +82,11 @@ pub struct LightPlayer {
     welcome: Option<Welcome>,
     ended: Option<String>,
     said: Vec<Chat>,
+    answers: Vec<String>,
+    group: GroupNews,
+    grove: Grove,
+    damage: DamageBook,
+    told: BTreeMap<MessageKind, u64>,
     input: PlayerInput,
     input_due_s: f64,
     report_due_s: f64,
@@ -82,6 +112,11 @@ impl LightPlayer {
             welcome: None,
             ended: None,
             said: Vec::new(),
+            answers: Vec::new(),
+            group: GroupNews::default(),
+            grove: Grove::default(),
+            damage: DamageBook::new(),
+            told: BTreeMap::new(),
             input: PlayerInput::default(),
             input_due_s: 0.0,
             report_due_s: 0.0,
@@ -131,6 +166,26 @@ impl LightPlayer {
         &self.said
     }
 
+    /// What the server answered to lines for the console and has not been taken yet.
+    pub fn take_answers(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.answers)
+    }
+
+    /// The group it is in, as it was last told.
+    pub fn group(&self) -> &GroupNews {
+        &self.group
+    }
+
+    /// For each matter that is the same for everybody, a number for what this player was told
+    /// of it. Two players who have been in the session for a while have the same numbers.
+    pub fn told(&self) -> BTreeMap<MessageKind, u64> {
+        let mut told = self.told.clone();
+        if let Some(number) = told.get_mut(&MessageKind::Damage) {
+            *number = number_of(&self.damage.encode());
+        }
+        told
+    }
+
     /// What it has measured.
     pub fn measures(&self) -> &LightMeasures {
         &self.measures
@@ -152,6 +207,18 @@ impl LightPlayer {
             to_group: false,
         };
         let _ = (self.net).broadcast(Delivery::ReliableOrdered, chat.encode());
+    }
+
+    /// Gives the server a line for the console, as somebody does who types one. Only a
+    /// moderator's are taken.
+    pub fn order(&mut self, line: &str) {
+        let line = Inspection::Line(line.to_owned());
+        let _ = (self.net).broadcast(Delivery::ReliableOrdered, line.encode());
+    }
+
+    /// Asks something about its group.
+    pub fn ask_group(&mut self, ask: &GroupAsk) {
+        let _ = (self.net).broadcast(Delivery::ReliableOrdered, ask.encode());
     }
 
     /// Leaves the session.
@@ -218,7 +285,39 @@ impl LightPlayer {
         self.measures.bytes += count;
         let name = kind.map_or_else(|| "unknown".to_owned(), |kind| format!("{kind:?}"));
         *self.measures.bytes_by_kind.entry(name).or_default() += count;
+        if let Some(kind) = kind.filter(|kind| SAME_FOR_ALL.contains(kind)) {
+            self.told.insert(kind, number_of(bytes));
+        }
         match kind {
+            Some(MessageKind::Damage) => {
+                if let Ok(book) = DamageBook::decode(bytes) {
+                    self.damage = book;
+                }
+            }
+            Some(MessageKind::DamageChanges) => {
+                if let Ok(changes) = DamageChanges::decode(bytes) {
+                    self.damage.take_in(&changes);
+                }
+            }
+            Some(MessageKind::Growing) => {
+                if let Ok(news) = Growing::decode(bytes) {
+                    self.grove.take_over(news.0);
+                    let mut all = ow_wire::ByteWriter::new();
+                    self.grove.write(&mut all);
+                    let number = number_of(&all.into_bytes());
+                    self.told.insert(MessageKind::Growing, number);
+                }
+            }
+            Some(MessageKind::Group) => {
+                if let Ok(group) = GroupNews::decode(bytes) {
+                    self.group = group;
+                }
+            }
+            Some(MessageKind::Inspect) => {
+                if let Ok(Inspection::Said(lines)) = Inspection::decode(bytes) {
+                    self.answers.extend(lines);
+                }
+            }
             Some(MessageKind::Update) => {
                 if let Ok(update) = Update::decode(bytes) {
                     self.take_update(&update);

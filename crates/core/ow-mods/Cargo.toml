@@ -15,6 +15,7 @@ ow-inventory.workspace = true
 ow-math.workspace = true
 ow-props.workspace = true
 ow-rules.workspace = true
+ow-scenario.workspace = true
 
 [lints]
 workspace = true

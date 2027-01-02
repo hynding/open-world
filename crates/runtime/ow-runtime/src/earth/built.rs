@@ -25,33 +25,15 @@ use crate::paving::{Flat, is_road_at, laid_at_m};
 use crate::play::sound::{HouseWork, is_heard};
 use crate::play::{inside_footprint, road_marks};
 use crate::steps::{self, Act, Rest, Step};
-use ow_built::{
-    Awning, Awnings, BOARD_M, BUILDING_PARTS, BadChanges, Building, BuiltMesh, BuiltTile, Burials,
-    Changed, Changes, ComingDown, DOOR_HEIGHT_M, DockThing, Door, ENTRANCE_PARTS, Escalator,
-    FLAGPOLE_M, Fitting, FittingKind, Frontages, GeoPoint, HouseDoor, KerbBins, Label, Listed,
-    Machine, PAVED_FROM_U, PavedArea, PavedKind, PavedWay, Place, Pothole, ROOM_HEIGHT_M, Road,
-    RoadMark, Roof, SLAB_M, SiteCrane, SpeedSign, Stocking, StreetLight, StreetLightMeshes,
-    StreetRoom, StreetSign, Tree, TreeLook, TreeSpecies, Wares, WayKind, Wings, add_buildings_part,
-    add_displays, add_entrances, add_entrances_part, add_fitting_models, add_fittings,
-    add_house_numbers, add_next_stand, add_porches, add_shop_names, add_shop_notices,
-    add_speed_signs, add_street_signs, balconies, barriers_mesh_as, begin_sites, clear_of,
-    clear_ruins, coming_down, cornice_shade_mesh, dock_piles, dock_things, door_of, door_steps,
-    escalators, fittings_in, gardens_look_alike, hall_looks, has_wings_down, hedges_mesh,
-    house_doors, is_a_boat, is_a_pile, is_fallen, is_large, is_of_a_line, kerb_bins_in,
-    lay_car_ramps, lay_supplies, lit_billboards, lost_piles, parasols, paved_areas, paved_ways,
-    potholes, room_thing, shop_awnings, shop_door_things, speed_signs_in, standing_cranes,
-    standing_parts, street_lights_in, street_lights_meshes, street_signs_in, street_tables_in,
-    streets_mesh, trees_look_as, trees_mesh_as, trunk_of, trunk_tapers, wings_down,
-};
-use ow_built::{Grove, TREE_LIMBS, trees_with};
-use ow_built::{InnerWall, Stage};
+use ow_built::*;
 use ow_destruction::{Condition, DamageBook, LAMP_GLASS, ObjectKey, ObjectKind};
 use ow_economy::{ShopKind, shop_name};
 use ow_geo::{GeoRect, Geodetic, LocalFrame, MEAN_RADIUS_M, Quarter, TileId};
 use ow_math::{DVec3, Transform, Vec3, hypot};
 use ow_port_render::{
     Grain, InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshHandle, MeshPacker,
-    MeshSender, Relief, RenderError, RenderPort, Slabs, TextureData, TextureFormat, TextureHandle,
+    MeshSender, Relief, RenderError, RenderPort, Rooms, Slabs, TextureData, TextureFormat,
+    TextureHandle,
 };
 use ow_port_task::TaskId;
 use ow_props::Prop;
@@ -109,6 +91,15 @@ const WALL_RELIEF: Relief = Relief {
     level: ow_built::WALL_STANDS,
     moves_m: [22.0, 32.0],
     fades_m: [45.0, 70.0],
+    rooms: Some(Rooms {
+        cells: [
+            ow_built::PICTURE_CELLS[0] as f32,
+            ow_built::PICTURE_CELLS[1] as f32,
+        ],
+        deep_m: 4.2,
+        fades_m: [45.0, 75.0],
+        varies: 0.16,
+    }),
 };
 /// The share of the tier's tile memory the built layer may use; the terrain
 /// has its own full share.
@@ -124,9 +115,9 @@ const LIT_BOARD: [f32; 4] = [0.6, 0.58, 0.52, 1.0];
 /// How brightly a street lamp's glass shines, in candela per square metre,
 /// as red, green and blue: a warm white.
 const LAMP_CD_M2: [f32; 3] = [900.0, 640.0, 330.0];
-/// How brightly the ground under a street lamp shines, in candela per
+/// How brightly the ground under a street lamp would shine if its light were not as thin as it is, in candela per
 /// square metre, as red, green and blue.
-const POOL_CD_M2: [f32; 3] = [2.6, 1.8, 0.95];
+const POOL_CD_M2: [f32; 3] = [9.0, 6.2, 3.2];
 /// How far above the top of its doorway a shop's name is shown, in metres: clear of its awning,
 /// which has the name on it too.
 const SIGN_ABOVE_DOOR_M: f64 = 1.5;
@@ -2477,7 +2468,7 @@ impl Making {
 /// What takes time about a built tile, in the order it is done. Each should
 /// take a few milliseconds at most, since a page cannot stop one halfway. First
 /// what stands in its streets is found, which its meshes are made of.
-const LOOKING: [Act<Making>; 4] = [
+const LOOKING: &[Act<Making>] = &[
     |making| making.room.prepare(&making.tile),
     |making| {
         making.lights = street_lights_in(&making.tile, &making.room);
@@ -2548,7 +2539,7 @@ const DRAWING: [Act<Making>; 6 + BUILDING_PARTS] = [
 ];
 
 /// Last comes what there is about its shops and houses.
-const FINDING: [Act<Making>; 9] = [
+const FINDING: &[Act<Making>] = &[
     |making| {
         let (tile, found) = (&making.tile, &mut making.found);
         found.signs = signs_of(tile);
@@ -2671,7 +2662,7 @@ fn make(
 ) -> Result<Step<Result<MadeBuilt, String>>, String> {
     let making = begin(id, bytes, laid_over, damaged)?;
     let drawn_here = if errand_sent { &DRAWING[..0] } else { &DRAWING };
-    let acts = LOOKING.iter().chain(drawn_here).chain(&FINDING).copied();
+    let acts = LOOKING.iter().chain(drawn_here).chain(FINDING).copied();
     Ok(steps::go_through(making, acts, |making| {
         Ok(made_of(making))
     }))
@@ -3245,6 +3236,9 @@ pub struct BuiltLayer {
     has_new_changes: bool,
     /// How often each tile has been made anew because the changes were others.
     renewals: BTreeMap<TileId, u32>,
+    /// Whether the lamps are lit after dark, and in which quarters they have no power.
+    shines: bool,
+    dark: BTreeSet<Quarter>,
 }
 
 impl BuiltLayer {
@@ -3267,6 +3261,8 @@ impl BuiltLayer {
             falling: Falling::default(),
             has_new_changes: false,
             renewals: BTreeMap::new(),
+            shines: false,
+            dark: BTreeSet::new(),
         }
     }
 
@@ -3730,6 +3726,8 @@ impl BuiltLayer {
         dark: &BTreeSet<Quarter>,
     ) {
         let mut changed = false;
+        self.shines = on;
+        self.dark.clone_from(dark);
         self.tiles.rework_content(|content| {
             changed = content.lit != on || content.dark != *dark;
             content.lit = on;
@@ -3817,6 +3815,11 @@ impl BuiltLayer {
         near.sort_by(|a, b| a.0.total_cmp(&b.0));
         near.truncate(most);
         near.into_iter().map(|(_, at)| at).collect()
+    }
+
+    /// Whether the lamps of a quarter shine now.
+    pub(crate) fn shines_in(&self, quarter: Quarter) -> bool {
+        self.shines && !self.dark.contains(&quarter)
     }
 
     /// The fronts of the houses that are drawn.

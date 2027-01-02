@@ -1675,6 +1675,8 @@ mod tests {
             back_m: 8.0,
             crossing,
             gives_way: false,
+            ways: crate::Ways::default(),
+            left: crate::LeftLane::Shared,
         };
         let signs = |marks: &[RoadMark]| -> Vec<Fitting> {
             let mut found = fittings(&main_road(), marks);
@@ -1701,6 +1703,8 @@ mod tests {
             back_m: 6.0,
             crossing: false,
             gives_way: false,
+            ways: crate::Ways::default(),
+            left: crate::LeftLane::Shared,
         };
         let sign_m = |tile: &BuiltTile| {
             let found = fittings(tile, &[mark]);
@@ -1841,7 +1845,7 @@ mod tests {
             };
             ways.map(along)
         };
-        for kind in ALL_KINDS {
+        for &kind in ALL_KINDS {
             if kind.model().is_none() {
                 continue;
             }
@@ -1857,7 +1861,7 @@ mod tests {
         assert!(back < -0.2 && ahead > 0.2);
     }
 
-    const ALL_KINDS: [FittingKind; 32] = [
+    const ALL_KINDS: &[FittingKind] = &[
         FittingKind::SolarBin,
         FittingKind::TicketMachine,
         FittingKind::PhoneBooth,

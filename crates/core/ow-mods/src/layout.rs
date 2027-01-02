@@ -573,6 +573,7 @@ impl Mod {
             && self.needs.is_empty()
             && self.after.is_empty()
             && self.events.is_empty()
+            && self.missions.is_empty()
             && self.panels.is_empty()
             && self.may.is_empty()
             && self.things.files.is_empty()

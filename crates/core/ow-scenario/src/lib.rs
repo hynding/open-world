@@ -32,7 +32,8 @@
 //! what a player did in free play that one begins with.
 //!
 //! A mission is a scenario with a cast, talks, stages that lead to one
-//! another in more ways than one and several endings: see [`Plot`].
+//! another in more ways than one and several endings: see [`Plot`]. What came of one can matter
+//! in another, so that several make a story: see [`past`].
 //!
 //! An [`experiment`] has no player who follows steps: a town is lived through many times over,
 //! and what is counted there comes out as tables.
@@ -49,12 +50,14 @@ pub mod experiment;
 mod mission_draft;
 mod mission_rules;
 mod parse;
+pub mod past;
 mod plot;
 mod plot_goals;
 mod plot_text;
 mod practice;
 mod runner;
 mod sharing;
+mod story;
 mod timing;
 
 pub use builtin::{BUILT_IN, built_in};
@@ -63,19 +66,22 @@ pub use mission_draft::{MissionDraft, NEAR_M, Part, Refused, Spot, Trace, TraceS
 pub use mission_rules::MissionRules;
 pub use ow_games::StuntKind;
 pub use parse::ScenarioError;
+pub use past::{Past, Went};
 pub use plot::{
-    Answer, Effect, Ending, Failure, Happening, Leaves, MAX_TALK_CHARS, MAX_TALK_LINES, Member,
-    Need, Next, Object, Plot, Pose, Reached, Sight, Talk, Task, Team, Thing, Way, When,
+    Answer, Effect, Ending, Failure, Happening, Leaves, Line, MAX_TALK_CHARS, MAX_TALK_LINES,
+    Member, Need, Next, Object, Plot, Pose, Reached, Sight, Talk, Task, Team, Thing, Way, When,
 };
 pub use practice::Practice;
 pub use runner::{
-    Activity, Checkpoint, Known, KnownMember, Observation, Runner, ScenarioEvent, distance_m,
+    Activity, Checkpoint, Known, KnownMember, Observation, Runner, ScenarioEvent, Spoken,
+    distance_m,
 };
 pub use sharing::{
-    MAX_ALL_EFFECTS, MAX_ANSWERS, MAX_CAST, MAX_ENDINGS, MAX_MISSION_STEPS, MAX_MISSION_VEHICLES,
-    MAX_NEEDS, MAX_OBJECTS, MAX_SHARED_BYTES, MAX_SIGHTS, MAX_TASKS, MAX_TEAMS, MAX_THINGS,
-    MAX_TITLE_CHARS, MAX_WAYS, MAX_WHENS,
+    MAX_ALL_EFFECTS, MAX_ANSWERS, MAX_CAST, MAX_ENDINGS, MAX_FACTS, MAX_MISSION_STEPS,
+    MAX_MISSION_VEHICLES, MAX_NEEDS, MAX_OBJECTS, MAX_SHARED_BYTES, MAX_SIGHTS, MAX_TASKS,
+    MAX_TEAMS, MAX_THINGS, MAX_TITLE_CHARS, MAX_WAYS, MAX_WHENS,
 };
+pub use story::story_problems;
 pub use timing::{Medal, Outcome, Timing, minutes};
 
 use ow_rules::RuleSet;
@@ -319,7 +325,7 @@ pub enum PropKind {
 
 impl PropKind {
     /// Every kind.
-    pub const ALL: [Self; 15] = [
+    pub const ALL: &'static [Self] = &[
         Self::Car,
         Self::Motorcycle,
         Self::Bicycle,
@@ -370,7 +376,7 @@ impl PropKind {
 
     /// The kind a scenario file's word names.
     pub fn from_word(word: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|kind| kind.word() == word)
+        Self::ALL.iter().copied().find(|kind| kind.word() == word)
     }
 }
 

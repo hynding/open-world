@@ -88,3 +88,9 @@ todo = "deny"
 unimplemented = "deny"
 dbg_macro = "deny"
 print_stdout = "deny"
+
+# Tests play the world for minutes at a time. Without this they take five to six times as long,
+# which is far more than the compiler takes for it.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"

@@ -9,6 +9,7 @@
 
 use super::craft::GRIP_HEIGHT_M;
 use super::damage::{PaneKey, StandingKey};
+use super::heard_of;
 use super::offered::Sight;
 use super::town::goods::{Blow, Owed, Which};
 use super::town::{Arrival, GOODS, ICE_CREAM_M, ORDER, PARCEL, Target, ice_cream_color};
@@ -837,10 +838,6 @@ impl PlayServer {
                         }
                         return false;
                     }
-                    if going.length() > HEARD_ABOVE_M_S {
-                        let at = flying.frame.to_world(at);
-                        self.noise.make(NoiseKind::Ball, at, 0.0);
-                    }
                     let world_at = flying.frame.to_world(at);
                     let velocity = flying.frame.direction_to_world(going);
                     if flying.strike.is_some() {
@@ -852,6 +849,12 @@ impl PlayServer {
                     }
                     if self.shatters(flying, (at, normal), going.length(), context) {
                         return false;
+                    }
+                    if going.length() > HEARD_ABOVE_M_S {
+                        let item = self.town.catalogue.get(&flying.item);
+                        let kind = item.map_or(NoiseKind::Ball, heard_of::lands);
+                        let energy_j = 0.5 * flying.mass_kg * going.length_squared();
+                        self.noise.make(kind, world_at, energy_j);
                     }
                     flying.shot.position = at + normal * (flying.radius_m + CLEAR_M);
                     rests = !flying.shot.bounce(normal, flying.bounce);
@@ -952,13 +955,10 @@ impl PlayServer {
         let now = context.clock.simulated_seconds();
         let world_at = flying.frame.to_world(at);
         let energy_j = 0.5 * flying.mass_kg * speed_m_s * speed_m_s;
+        self.noise
+            .make(heard_of::breaks(breaks), world_at, energy_j.max(SHATTERS_J));
         match material {
             Some(material) => {
-                self.noise.make(
-                    NoiseKind::Broke(material),
-                    world_at,
-                    energy_j.max(SHATTERS_J),
-                );
                 let out = flying.frame.direction_to_world(normal).as_vec3();
                 let turned = flying.frame.orientation().as_quat();
                 let wide_m = size.x.max(size.y).max(size.z) * PIECE_SHARE;
@@ -982,7 +982,6 @@ impl PlayServer {
                 }
             }
             None => {
-                self.noise.make(NoiseKind::Crunch, world_at, 0.0);
                 self.leave_mark(flying, at, normal, now, context.world);
             }
         }

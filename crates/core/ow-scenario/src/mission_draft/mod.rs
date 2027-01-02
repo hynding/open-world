@@ -20,12 +20,15 @@ use crate::sharing::{
     MAX_NEEDS, MAX_SHARED_BYTES, MAX_THINGS, MAX_TITLE_CHARS, MAX_WAYS, MAX_WHENS,
 };
 use crate::{
-    Answer, Effect, Ending, Failure, Goal, MAX_TALK_CHARS, MAX_TALK_LINES, Member, Need, Next,
-    Prop, PropKind, Scenario, Start, Step, StuntKind, Subject, Talk, Thing, Way, When,
+    Answer, Effect, Ending, Failure, Goal, Line, MAX_TALK_CHARS, MAX_TALK_LINES, Member, Need,
+    Next, Prop, PropKind, Scenario, Start, Step, StuntKind, Subject, Talk, Thing, Way, When,
 };
 
 /// How many digits a latitude and a longitude are kept with: to the decimetre.
 const PLACE_DIGITS: f64 = 1e6;
+/// The most lines one talk has, and the most answers, of which some are only there by what came
+/// before: as many as a list of them shows.
+const MOST_OF_A_TALK: usize = 7;
 /// How near counts as having come somewhere, in metres, unless its maker says otherwise.
 pub const NEAR_M: f64 = 5.0;
 
@@ -78,9 +81,11 @@ impl Spot {
     }
 }
 
-/// Something of a mission that does things as it comes about.
+/// Something of a mission that does things as it comes about, or asks for something first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Part {
+    /// A line of what is said in a scene's talk.
+    Line(usize, usize),
     /// A scene, as what it asks is done.
     Scene(usize),
     /// An answer in a scene's talk.
@@ -150,6 +155,7 @@ fn member_of(effect: &mut Effect) -> Option<&mut usize> {
         | Effect::Pose(member, _)
         | Effect::Go(member)
         | Effect::Thank(member)
+        | Effect::Message(member, _)
         | Effect::Raid(member, _)
         | Effect::Menace(member, _)
         | Effect::Wrong(member) => Some(member),
@@ -405,6 +411,11 @@ impl MissionDraft {
         talk.answers.get_mut(answer)
     }
 
+    fn line_mut(&mut self, scene: usize, line: usize) -> Option<&mut Line> {
+        let talk = self.it.steps.get_mut(scene)?.talk.as_mut()?;
+        talk.says.get_mut(line)
+    }
+
     fn way_mut(&mut self, scene: usize, way: usize) -> Option<&mut Way> {
         self.it.steps.get_mut(scene)?.ways.get_mut(way)
     }
@@ -421,6 +432,7 @@ impl MissionDraft {
                     .map(|it| &it.effects)
             }
             Part::Task(scene, task) => self.task(scene, task).map(|it| &it.effects),
+            Part::Line(..) => None,
             Part::When(when) => plot.whens.get(when).map(|it| &it.effects),
             Part::Ending(ending) => plot.endings.get(ending).map(|it| &it.effects),
         };
@@ -429,6 +441,7 @@ impl MissionDraft {
 
     fn effects_mut(&mut self, part: Part) -> Option<&mut Vec<Effect>> {
         match part {
+            Part::Line(..) => None,
             Part::Scene(scene) => self.it.steps.get_mut(scene).map(|it| &mut it.effects),
             Part::Answer(scene, answer) => self.answer_mut(scene, answer).map(|it| &mut it.effects),
             Part::Way(scene, way) => self.way_mut(scene, way).map(|it| &mut it.effects),
@@ -448,6 +461,9 @@ impl MissionDraft {
         }
         let effect = match effect {
             Effect::Tell(line) => Effect::Tell(one_line(&line, MAX_TALK_CHARS)),
+            Effect::Message(person, line) => {
+                Effect::Message(person, one_line(&line, MAX_TALK_CHARS))
+            }
             other => other,
         };
         effects.push(effect);
@@ -480,6 +496,12 @@ impl MissionDraft {
     pub fn needs(&self, part: Part) -> &[Need] {
         match part {
             Part::Answer(scene, answer) => self.answer(scene, answer).map(|it| it.needs.as_slice()),
+            Part::Line(scene, line) => (self.it.steps.get(scene))
+                .and_then(|it| it.talk.as_ref()?.says.get(line))
+                .map(|it| it.needs.as_slice()),
+            Part::Way(scene, way) => (self.it.steps.get(scene))
+                .and_then(|it| it.ways.get(way))
+                .map(|it| it.needs.as_slice()),
             Part::When(when) => self.it.plot.whens.get(when).map(|it| it.needs.as_slice()),
             Part::Task(scene, task) => self.task(scene, task).map(|it| it.needs.as_slice()),
             _ => None,
@@ -501,9 +523,18 @@ impl MissionDraft {
                 }
                 self.answer_mut(scene, answer).map(|it| &mut it.needs)
             }
-            Part::When(_) | Part::Task(..) if !need.is_noted() => {
+            Part::When(_) | Part::Task(..) | Part::Way(..) | Part::Line(..) if !need.is_noted() => {
                 return Err("Only what is remembered can be asked for here");
             }
+            Part::Line(scene, line) => {
+                let talk = self.it.steps.get(scene).and_then(|it| it.talk.as_ref());
+                let mut others = talk.iter().flat_map(|talk| talk.says.iter().enumerate());
+                if !others.any(|(number, it)| number != line && it.needs.is_empty()) {
+                    return Err("A talk needs a line that is always said: add one first");
+                }
+                self.line_mut(scene, line).map(|it| &mut it.needs)
+            }
+            Part::Way(scene, way) => self.way_mut(scene, way).map(|it| &mut it.needs),
             Part::When(when) => self.it.plot.whens.get_mut(when).map(|it| &mut it.needs),
             Part::Task(scene, task) => self.task_mut(scene, task).map(|it| &mut it.needs),
             _ => None,
@@ -517,6 +548,8 @@ impl MissionDraft {
     pub fn drop_needs(&mut self, part: Part) {
         let needs = match part {
             Part::Answer(scene, answer) => self.answer_mut(scene, answer).map(|it| &mut it.needs),
+            Part::Line(scene, line) => self.line_mut(scene, line).map(|it| &mut it.needs),
+            Part::Way(scene, way) => self.way_mut(scene, way).map(|it| &mut it.needs),
             Part::When(when) => self.it.plot.whens.get_mut(when).map(|it| &mut it.needs),
             Part::Task(scene, task) => self.task_mut(scene, task).map(|it| &mut it.needs),
             _ => None,
@@ -535,7 +568,7 @@ impl MissionDraft {
             Part::Answer(scene, answer) => self.answer(scene, answer)?.next,
             Part::Way(scene, way) => Some(self.it.steps.get(scene)?.ways.get(way)?.next),
             Part::When(when) => self.it.plot.whens.get(when)?.next,
-            Part::Task(..) | Part::Ending(_) => None,
+            Part::Task(..) | Part::Ending(_) | Part::Line(..) => None,
         }
     }
 
@@ -551,7 +584,7 @@ impl MissionDraft {
                 }
                 None
             }
-            Part::Task(..) | Part::Ending(_) => None,
+            Part::Task(..) | Part::Ending(_) | Part::Line(..) => None,
         };
         if let Some(slot) = slot {
             *slot = to;
@@ -578,7 +611,7 @@ impl MissionDraft {
                 let when = self.it.plot.whens.get(when)?;
                 Some((when.goal, &when.function))
             }
-            Part::Answer(..) | Part::Ending(_) => None,
+            Part::Answer(..) | Part::Ending(_) | Part::Line(..) => None,
         }
     }
 
@@ -633,7 +666,7 @@ impl MissionDraft {
                 let when = self.it.plot.whens.get_mut(when).ok_or(GONE)?;
                 (when.goal, when.function) = (goal, item.to_owned());
             }
-            Part::Answer(..) | Part::Ending(_) => return Err(GONE),
+            Part::Answer(..) | Part::Ending(_) | Part::Line(..) => return Err(GONE),
         }
         self.changed();
         Ok(())
@@ -1098,10 +1131,44 @@ impl MissionDraft {
         self.it.steps.get(scene)?.talk.as_ref()
     }
 
+    /// Has the talk of a scene be held on the phone, or face to face.
+    pub fn by_phone(&mut self, scene: usize, by_phone: bool) {
+        let step = self.it.steps.get_mut(scene);
+        if let Some(talk) = step.and_then(|step| step.talk.as_mut()) {
+            talk.by_phone = by_phone;
+            self.changed();
+        }
+    }
+
+    /// What has to have been done before it.
+    pub fn after(&self) -> &[Vec<String>] {
+        &self.it.plot.after
+    }
+
+    /// Has it be the next part of a story after a fact of an earlier mission, whose `story` it
+    /// then belongs to, or with `None` stand by itself again.
+    pub fn comes_after(&mut self, fact: Option<&str>, story: &str) {
+        let plot = &mut self.it.plot;
+        plot.after = fact.map(|fact| vec![fact.to_owned()]).into_iter().collect();
+        plot.story = if fact.is_some() {
+            id_of(story)
+        } else {
+            String::new()
+        };
+        self.changed();
+    }
+
+    /// The word of the story it is a part of; empty for none.
+    pub fn story(&self) -> &str {
+        &self.it.plot.story
+    }
+
     fn talk_with_room(&mut self, scene: usize) -> Result<&mut Talk, Refused> {
         let talk = self.it.steps.get_mut(scene).and_then(|it| it.talk.as_mut());
         let talk = talk.ok_or(GONE)?;
-        if talk.says.len() + talk.answers.len() >= MAX_TALK_LINES {
+        // Lines that are never said together take the room of one. A new one is always said.
+        let most = talk.says.len().max(talk.answers.len());
+        if talk.lines().1 >= MAX_TALK_LINES || most >= MOST_OF_A_TALK {
             return Err("That is as many lines as a talk has");
         }
         Ok(talk)
@@ -1113,7 +1180,7 @@ impl MissionDraft {
         if line.is_empty() {
             return Ok(());
         }
-        self.talk_with_room(scene)?.says.push(line);
+        self.talk_with_room(scene)?.says.push(Line::always(line));
         self.changed();
         Ok(())
     }
@@ -1126,9 +1193,12 @@ impl MissionDraft {
             && let Some(said) = talk.says.get_mut(number)
         {
             if !line.is_empty() {
-                *said = line;
-            } else if talk.says.len() > 1 {
-                talk.says.remove(number);
+                said.text = line;
+            } else {
+                let mut others = talk.says.iter().enumerate();
+                if others.any(|(index, it)| index != number && it.needs.is_empty()) {
+                    talk.says.remove(number);
+                }
             }
             self.changed();
         }
@@ -1193,6 +1263,7 @@ impl MissionDraft {
             goal,
             function: item.to_owned(),
             next,
+            needs: Vec::new(),
             effects: Vec::new(),
         });
         let number = step.ways.len() - 1;
@@ -1366,7 +1437,8 @@ fn first_talk(asks: bool) -> Talk {
         ("There you are.", vec![answer("Here I am.", None)])
     };
     Talk {
-        says: vec![says.to_owned()],
+        by_phone: false,
+        says: vec![Line::always(says)],
         answers,
     }
 }

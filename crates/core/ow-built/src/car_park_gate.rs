@@ -6,10 +6,12 @@
 //! holds the same tile works out the same arms.
 
 use crate::car_park::{Laid, clear_of, each_area, left_of, point_at};
+use crate::lights::Clear;
 use crate::paint::Plan;
 use crate::tile::{BuiltTile, GeoPoint, PavedKind, Road, RoadKind, RoadPoint};
 use ow_geo::{Geodetic, LocalFrame};
 use ow_math::{SeededRng, hypot};
+use std::cell::OnceCell;
 
 /// The share of the open car parks that have arms, and the least one is large that does, in
 /// square metres. Every garage has them.
@@ -52,6 +54,9 @@ struct WayIn {
     height_m: f64,
     inward: Plan,
 }
+
+/// A lane with its number in the tile, and its line with the height at each corner.
+type Lane<'a> = (usize, &'a Road, Vec<(Plan, f64)>);
 
 /// Whether the car park of an outline has arms.
 fn has_arms(laid: &Laid<'_>) -> bool {
@@ -143,16 +148,25 @@ fn plan_of_point(frame: &LocalFrame, at: GeoPoint) -> Plan {
 /// The arms across the ways into the car parks of a tile.
 pub fn car_park_gates(tile: &BuiltTile) -> Vec<CarParkGate> {
     let mut found: Vec<CarParkGate> = Vec::new();
+    // Every area is told of in the same frame, so both are worked out once, and not at all
+    // where nothing asks for them: what is clear takes the whole tile.
+    let clear: OnceCell<Clear> = OnceCell::new();
+    let lines: OnceCell<Vec<Lane<'_>>> = OnceCell::new();
     each_area(tile, &mut |_, laid, frame| {
         if !laid.area.kind.has_bays() || !has_arms(laid) {
             return;
         }
-        let clear = clear_of(tile, frame);
         let is_garage = laid.area.kind == PavedKind::Garage;
-        for (number, road) in lanes(tile) {
-            let line: Vec<(Plan, f64)> = road.points.iter().map(|at| plan_of(frame, at)).collect();
+        let lines = lines.get_or_init(|| {
+            let planned = |road: &Road| road.points.iter().map(|at| plan_of(frame, at)).collect();
+            lanes(tile)
+                .map(|(number, road)| (number, road, planned(road)))
+                .collect()
+        });
+        for (number, road, line) in lines {
+            let number = *number;
             let wide_m = f64::from(road.width_m);
-            for way in ways_in(laid, &line) {
+            for way in ways_in(laid, line) {
                 let left = left_of(way.inward);
                 let aside_m = wide_m * 0.5 + BESIDE_M;
                 let place = |in_m: f64, left_m: f64| {
@@ -162,16 +176,20 @@ pub fn car_park_gates(tile: &BuiltTile) -> Vec<CarParkGate> {
                     )
                 };
                 let post = place(INSIDE_M, -aside_m);
+                let is_near = |other: &CarParkGate| {
+                    let other = plan_of_point(frame, other.point);
+                    hypot(other.0 - post.0, other.1 - post.1) < APART_M
+                };
+                if found.iter().any(is_near) {
+                    continue;
+                }
+                let clear = clear.get_or_init(|| clear_of(tile, frame));
                 let has_room = if is_garage {
                     clear.is_off_roads(post, Some(number), CLEAR_M.0)
                 } else {
                     clear.with_room(post, Some(number), CLEAR_M.0, CLEAR_M.1)
                 };
-                let is_near = |other: &CarParkGate| {
-                    let other = plan_of_point(frame, other.point);
-                    hypot(other.0 - post.0, other.1 - post.1) < APART_M
-                };
-                if !has_room || found.iter().any(is_near) {
+                if !has_room {
                     continue;
                 }
                 found.push(CarParkGate {

@@ -25,6 +25,7 @@ use crate::pads::PAD_RADIUS_M;
 use crate::paint::{PAINT_FROM_LEVEL, Plan, is_paving_beside, is_street_on_foot};
 use crate::room::{ASIDE_M, DEEP_M};
 use crate::ruin::clear_ruins;
+use crate::shine::{LANTERN_M, LANTERN_SIZE_M};
 use crate::solar_tables::add_solar_tables;
 use crate::tile::{
     Building, BuiltTile, GeoPoint, METRES_PER_DEGREE, Place, Purpose, Road, RoadKind, Roof,
@@ -107,6 +108,10 @@ const GARAGE_COLORS: [[u8; 3]; 3] = [[222, 218, 208], [196, 188, 176], [138, 112
 const FRAME_COLOR: [u8; 3] = [238, 236, 230];
 const DARK_FRAME_COLOR: [u8; 3] = [72, 72, 74];
 const GLASS_COLOR: [u8; 3] = [46, 58, 66];
+/// How much clear wall a lantern has on either side, in metres.
+const LANTERN_CLEAR_M: f64 = 0.03;
+/// The glass of a lantern beside a door by day, as sRGB.
+const LANTERN_GLASS: [u8; 3] = [196, 190, 172];
 const STEP_COLOR: [u8; 3] = [168, 164, 156];
 
 /// A flat roof has machines on it from this area on, in square metres, one
@@ -563,6 +568,9 @@ pub(crate) struct Doors {
     pub(crate) alley: Option<DoorIn>,
     pub(crate) garage: Option<DoorIn>,
     pub(crate) front: Option<DoorIn>,
+    /// How far to the right of the front door of a house, seen from inside, the lantern beside it
+    /// hangs, in metres: less than 0 on the left, and `None` where there is no room.
+    lantern_m: Option<f64>,
     pub(crate) door_color: [u8; 3],
     garage_color: [u8; 3],
 }
@@ -609,6 +617,7 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
         alley: alley.map(|wall| (wall, wall.length_m / 2.0, GARAGE_M)),
         garage: None,
         front: None,
+        lantern_m: None,
         door_color: pick(look.map_or(&DOOR_COLORS[..], |look| look.doors), &mut rng),
         garage_color: pick(
             look.map_or(&GARAGE_COLORS[..], |look| look.garages),
@@ -628,6 +637,7 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
         let share = rng.range(0.35, 0.65);
         let middle_m = (wall.length_m * share).clamp(door_m.0, wall.length_m - door_m.0);
         let middle_m = beside_windows(&windows, (middle_m, door_m), (0.0, wall.length_m));
+        doors.lantern_m = lantern_by(&windows, middle_m, (0.0, wall.length_m));
         doors.front = Some((wall, middle_m, door_m));
         return Some(doors);
     }
@@ -659,6 +669,7 @@ pub(crate) fn doors_of(streets: &Streets, building: &Building, corners: &[Plan])
         (0.0, garage_at - half_m)
     };
     let door_at = beside_windows(&windows, (from_start(door_at), door_m), room);
+    doors.lantern_m = lantern_by(&windows, door_at, room);
     doors.garage = Some((wall, garage_at, garage_m));
     doors.front = Some((wall, door_at, door_m));
     Some(doors)
@@ -681,6 +692,25 @@ fn windows_low_on(building: &Building, corners: &[Plan], wall: &Wall) -> Vec<Hol
     let mut panes: Vec<Hole> = on.panes(wall.length_m).into_iter().map(lifted).collect();
     panes.retain(|(_, _, foot, top)| *foot < DOOR_M.1 && *top > 0.0);
     panes
+}
+
+/// Where the lantern beside a door is whose middle is `at` metres along its wall, as
+/// [`Doors::lantern_m`] has it: on the right, or else on the left, where neither a window nor the
+/// end of the `room`, which goes from where to where along the wall, is in the way.
+fn lantern_by(windows: &[Hole], at: f64, room: (f64, f64)) -> Option<f64> {
+    let half_m = LANTERN_SIZE_M.0 / 2.0 + LANTERN_CLEAR_M;
+    let (low, high) = (
+        LANTERN_M.1 - LANTERN_SIZE_M.1,
+        LANTERN_M.1 + LANTERN_SIZE_M.1,
+    );
+    [LANTERN_M.0, -LANTERN_M.0].into_iter().find(|aside_m| {
+        // The wall runs to the left of whoever looks out.
+        let (from, to) = (at - aside_m - half_m, at - aside_m + half_m);
+        let covers = |(start, end, foot, top): &Hole| {
+            *start < to && *end > from && *foot < high && *top > low
+        };
+        from > room.0 && to < room.1 && !windows.iter().any(covers)
+    })
 }
 
 /// Where the middle of a door is along its wall, for one that would be `at` metres along it: as
@@ -772,6 +802,19 @@ fn add_entrance(
         let taken = taken_by(&doors, building, &corners);
         add_dressing(mesh, &hung, &doors, (&corners, &taken));
     }
+    if let (Some((wall, middle_m, size_m)), Some(aside_m)) = (&doors.front, doors.lantern_m) {
+        let hung = Hung {
+            site: &site,
+            building,
+            wall,
+            middle_m: *middle_m,
+            size_m: *size_m,
+        };
+        if let Some(foot_m) = hung.foot_m(Kind::Single) {
+            let risen_m = open.map_or(0.0, |steps| f64::from(steps) * DOOR_STEP_M);
+            hung.add_lantern(mesh, foot_m + risen_m, aside_m);
+        }
+    }
     let mut hang = |door: &Option<DoorIn>, kind: Kind, color: [u8; 3]| {
         if let Some((wall, middle_m, size_m)) = door {
             Hung {
@@ -820,6 +863,9 @@ pub struct HouseDoor {
     /// How much higher the wall lets the doorway be when it stands open, in
     /// metres.
     pub rises_m: f64,
+    /// How far to the right of the middle of the doorway, seen from inside, the lantern beside it
+    /// hangs, in metres: less than 0 on the left. `None` where there is none.
+    pub lantern_m: Option<f64>,
 }
 
 /// How many steps higher the front door of a house is that stands open, from
@@ -1123,6 +1169,7 @@ fn front_doors(tile: &BuiltTile, wanted: impl Fn(&Doors, &Building) -> bool) -> 
             outward_rad: wall.out.0.atan2(wall.out.1),
             floor_m2: signed_area_m2(&corners) * storeys,
             rises_m: hung.most_foot_m() - foot_m,
+            lantern_m: doors.lantern_m,
         });
     }
     found
@@ -1308,6 +1355,25 @@ impl Hung<'_> {
         // the door is as high as the road before it if the wall allows.
         let ground = door_ground_m(self.building, self.wall, self.size_m.1)?;
         Some(ground + if kind == Kind::Single { STEP_M } else { 0.0 })
+    }
+
+    /// Adds the lantern beside a door whose foot is so high, `aside_m` metres to the right of it
+    /// seen from inside: its glass, dark, between a foot and a lid that are on the wall.
+    fn add_lantern(&self, mesh: &mut BuiltMesh, foot: f64, aside_m: f64) {
+        // The wall runs to the left of whoever looks out.
+        let (middle, up) = (self.middle_m - aside_m, foot + LANTERN_M.1);
+        let (half, high) = (LANTERN_SIZE_M.0 / 2.0, LANTERN_SIZE_M.1 / 2.0);
+        let out = LANTERN_M.2 + half;
+        let metal = linear(DARK_FRAME_COLOR, 1.0);
+        let parts = [
+            (half, -high, high, out, linear(LANTERN_GLASS, 1.0)),
+            (half + 0.025, high, high + 0.05, out + 0.025, metal),
+            (half + 0.01, -high - 0.03, -high, out + 0.01, metal),
+        ];
+        for (half, low, high, out, color) in parts {
+            let place = (middle - half, middle + half, up + low, up + high);
+            self.block(mesh, place, out, true, color);
+        }
     }
 
     fn add(&self, mesh: &mut BuiltMesh, kind: Kind, color: [u8; 3], open: Option<f64>) {
@@ -1719,9 +1785,9 @@ pub(crate) mod tests {
         let plain = buildings_mesh(&tile);
         let looks = buildings_look_as(&tile, &|_| 0);
         let from = plain.positions.len();
-        // A frame and a door, a step of four faces, and a frame and four
-        // boards.
-        assert_eq!(looks.positions.len() - from, (2 + 4 + 5) * 4);
+        // A frame and a door, a step of four faces, a frame and four boards, and a lantern of
+        // three blocks of five faces.
+        assert_eq!(looks.positions.len() - from, (2 + 4 + 5 + 3 * 5) * 4);
         assert_eq!(looks.uvs.len(), looks.positions.len());
         // All of it is on the south side, and none of it looks back in.
         let site = Site::at(tile.buildings[0].footprint[0], 12.5);
@@ -1734,6 +1800,24 @@ pub(crate) mod tests {
         }
         let (low, high) = heights(&looks, from);
         assert!((11.9..12.6).contains(&low) && high < 15.0, "{low} {high}");
+    }
+
+    #[test]
+    fn a_lantern_hangs_where_no_window_and_no_end_of_the_wall_is() {
+        let room = (0.0, 6.0);
+        let before = |from: f64, to: f64| (from, to, 0.9, 2.0);
+        assert_eq!(lantern_by(&[], 3.0, room), Some(LANTERN_M.0));
+        // What is on the right of whoever looks out is nearer the start of the wall.
+        let right = before(1.0, 2.3);
+        assert_eq!(lantern_by(&[right], 3.0, room), Some(-LANTERN_M.0));
+        let left = before(3.7, 5.0);
+        assert_eq!(lantern_by(&[right, left], 3.0, room), None);
+        assert_eq!(lantern_by(&[], 0.8, room), Some(-LANTERN_M.0));
+        // A low one is under it.
+        assert_eq!(
+            lantern_by(&[(1.0, 2.3, 0.2, 1.2)], 3.0, room),
+            Some(LANTERN_M.0)
+        );
     }
 
     #[test]

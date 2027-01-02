@@ -1,6 +1,7 @@
 //! A mail truck: a small van like a box, with a short nose, a wide windscreen, a door to slide
 //! on each side and a shutter at the back.
 
+use crate::car_mesh::{CAB_GLASS, push_face, push_pane};
 use crate::primitives::{push_box, push_wheel, shade};
 use ow_math::Vec3;
 use ow_port_render::MeshData;
@@ -23,7 +24,6 @@ const AXLES_M: [f32; 2] = [0.85, 3.45];
 /// How many slats the shutter at its back shows.
 const SLATS: u8 = 6;
 
-const GLASS: [f32; 4] = [0.05, 0.08, 0.1, 1.0];
 const DARK: [f32; 4] = [0.035, 0.035, 0.04, 1.0];
 const STEEL: [f32; 4] = [0.4, 0.41, 0.43, 1.0];
 const LAMP: [f32; 4] = [0.95, 0.93, 0.8, 1.0];
@@ -36,11 +36,42 @@ const BAND: [f32; 4] = [0.04, 0.1, 0.3, 1.0];
 pub(crate) fn push_mail_truck(mesh: &mut MeshData, size: Vec3, floor: f32, color: [f32; 4]) {
     let first = mesh.positions.len();
     push_as_built(mesh, color);
+    push_windows(mesh);
     let own = MAIL_TRUCK_M;
     for position in mesh.positions.iter_mut().skip(first) {
         position[0] *= size.x / own.x;
         position[1] = floor + position[1] * size.y / own.y;
         position[2] *= size.z / own.z;
+    }
+}
+
+/// Adds its windows. Each is told by how far out, up and back from its front it reaches, in
+/// metres, and the way it faces.
+fn push_windows(mesh: &mut MeshData) {
+    let (out, long) = (MAIL_TRUCK_M.x * 0.5 - 0.06, MAIL_TRUCK_M.z);
+    let (low, high) = (NOSE_TOP_M, ROOF_M - 0.12);
+    // The windscreen leans back, from side to side between its pillars.
+    let at = |x: f32, y: f32, z: f32| Vec3::new(x, y, z - long * 0.5);
+    let wide = out - 0.05;
+    push_face(
+        mesh,
+        [
+            at(wide, low, NOSE_M + 0.03),
+            at(-wide, low, NOSE_M + 0.03),
+            at(-wide, high, SCREEN_M),
+            at(wide, high, SCREEN_M),
+        ],
+        CAB_GLASS,
+    );
+    let along = (SCREEN_M + 0.1, CAB_M - 0.1);
+    let panes = [
+        ((-out, -out), (1.2, high), along, Vec3::X * -1.0),
+        ((out, out), (1.2, high), along, Vec3::X),
+    ];
+    for (x, y, z, toward) in panes {
+        let from = Vec3::new(x.0, y.0, z.0 - long * 0.5);
+        let to = Vec3::new(x.1, y.1, z.1 - long * 0.5);
+        push_pane(mesh, ((from + to) * 0.5, to - from), toward, CAB_GLASS);
     }
 }
 
@@ -67,24 +98,12 @@ fn push_as_built(mesh: &mut MeshData, color: [f32; 4]) {
     for step in 0..SCREEN_STEPS {
         let (up, back) = (f32::from(step) * rise, f32::from(step) * lean);
         let y = (NOSE_TOP_M + up, NOSE_TOP_M + up + rise);
-        part(
-            both(side_w - 0.1),
-            y,
-            (NOSE_M + back, SCREEN_M + 0.1),
-            GLASS,
-        );
         for x in [(-side_w, 0.1 - side_w), (side_w - 0.1, side_w)] {
             part(x, y, (NOSE_M + back, SCREEN_M + 0.1), color);
         }
     }
     // The cab below its windows, the box behind it, and one roof over both.
     part(both(side_w), (FLOOR_M, 1.2), (NOSE_M, CAB_M), color);
-    part(
-        both(side_w - 0.04),
-        (1.2, ROOF_M - 0.12),
-        (SCREEN_M, CAB_M),
-        GLASS,
-    );
     part(both(side_w), (FLOOR_M, ROOF_M), (CAB_M, long - 0.06), color);
     part(
         both(side_w),

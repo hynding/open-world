@@ -378,10 +378,17 @@ pub struct FacadePictures {
     pub light: Vec<u8>,
     /// How rough each place is beside the wall, in its green channel and
     /// linear: glass is smooth. Its red channel says how far out each place stands: 0 is
-    /// [`RELIEF_M`] behind 1, and the wall itself is at [`WALL_STANDS`].
+    /// [`RELIEF_M`] behind 1, and the wall itself is at [`WALL_STANDS`]. Its blue channel says
+    /// where a room is seen and how it is lit: see [`CLEAR`].
     pub rough: Vec<u8>,
 }
 
+/// What the blue channel of the picture of roughness says of a clear pane with a dark room behind
+/// it, of 255. Up to 255 it is the brighter the better the room is lit, and it is 0 where there
+/// is no pane, or a blind or a curtain in it.
+pub const CLEAR: u8 = 64;
+/// How many cells the pictures are wide and high. Each is a bay wide and a storey high.
+pub const PICTURE_CELLS: [u32; 2] = [ALL_CELLS, CELLS_DOWN];
 /// How far what stands out the most in the pictures is before what is set back the most, in
 /// metres.
 pub const RELIEF_M: f32 = 0.16;
@@ -589,6 +596,9 @@ pub(crate) struct Dot {
     keeps: u8,
     /// How far out it stands, of 255: a wall does at [`FLUSH`].
     stands: u8,
+    /// What is seen of the room behind it, of 255: 0 for what nobody looks through, and from
+    /// [`CLEAR`] on how brightly that room is lit at night.
+    clear: u8,
 }
 
 impl Dot {
@@ -607,6 +617,7 @@ impl Dot {
             given: mix_all(self.given, to.given),
             keeps: mix(self.keeps, to.keeps),
             stands: mix(self.stands, to.stands),
+            clear: mix(self.clear, to.clear),
         }
     }
 
@@ -625,7 +636,7 @@ impl Dot {
         color.extend([red, green, blue, 255]);
         let [red, green, blue] = self.given;
         light.extend([red, green, blue, 255]);
-        rough.extend([self.stands, self.keeps, 0, 255]);
+        rough.extend([self.stands, self.keeps, self.clear, 255]);
     }
 }
 
@@ -636,6 +647,7 @@ fn matt(own: [u8; 3]) -> Dot {
         given: [0; 3],
         keeps: 255,
         stands: FLUSH,
+        clear: 0,
     }
 }
 
@@ -712,6 +724,12 @@ fn pane(window: &Window, at: &Within) -> Dot {
         given: ROOM_LIGHT.map(|channel| (channel * shines) as u8),
         keeps: (255.0 * rough) as u8,
         stands: FLUSH,
+        // Shop windows are cut from the first, and have a real room behind them.
+        clear: if covered || window.is_first {
+            0
+        } else {
+            CLEAR + (f64::from(255 - CLEAR) * window.lit) as u8
+        },
     }
 }
 
@@ -1443,6 +1461,7 @@ mod tests {
             assert_eq!(at(&pictures.color, uv), 255);
             assert_eq!(at(&pictures.light, uv), 0);
             assert_eq!(rough_at(uv), 255);
+            assert_eq!(at(&pictures.rough[2..], uv), 0);
         }
         // Every window is darker than the wall, and some are lit.
         let cells = FACADE_CELLS as usize;
@@ -1460,6 +1479,25 @@ mod tests {
             })
             .count();
         assert!((10..40).contains(&lit), "{lit} windows are lit");
+    }
+
+    #[test]
+    fn rooms_are_seen_through_some_windows_but_not_through_those_of_shops() {
+        let pictures = facade_pictures();
+        let wide = pictures.width_px as usize;
+        let cell = wide / PICTURE_CELLS[0] as usize;
+        let clear = |place: usize| pictures.rough[place * 4 + 2];
+        let all = wide * pictures.height_px as usize;
+        let (dark, lit) = (0..all).fold((0, 0), |(dark, lit), place| match clear(place) {
+            CLEAR => (dark + 1, lit),
+            it if it > CLEAR => (dark, lit + 1),
+            _ => (dark, lit),
+        });
+        assert!(dark > all / 50 && lit > all / 50, "{dark} {lit} of {all}");
+        assert!((dark + lit) * 2 < all);
+        // The first window is what those of shops are cut from.
+        let first = (0..cell).flat_map(|down| (0..cell).map(move |along| down * wide + along));
+        assert!(first.into_iter().all(|place| clear(place) == 0));
     }
 
     #[test]

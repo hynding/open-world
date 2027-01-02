@@ -1509,8 +1509,9 @@ impl Town {
         let nearest = |at: DVec3| {
             players
                 .iter()
-                .map(|player| player.distance(at))
+                .map(|player| (*player - at).length_squared())
                 .fold(f64::MAX, f64::min)
+                .sqrt()
         };
         let race = self.race_morning.filter(|race| race.waves_gone > 0);
         let running = self.running;
@@ -1572,13 +1573,15 @@ impl Town {
                 let short_m = stretch.short_m();
                 let on_wide_path = stretch.is_wide_path();
                 for (place, slot) in stretch.slots.iter_mut().enumerate() {
-                    if nearest(slot.home) < APPEAR_WITHIN_M {
+                    // Most are out of sight of everybody, and nothing else is asked of them.
+                    let away_m = nearest(slot.home);
+                    if away_m < APPEAR_WITHIN_M {
                         slot.settle_tour(day, &groups);
                     }
                     if slot.out
+                        || away_m > APPEAR_WITHIN_M
+                        || (slot.has_left && away_m < INDOORS_BEYOND_M)
                         || !is_wanted(slot)
-                        || (slot.has_left && nearest(slot.home) < INDOORS_BEYOND_M)
-                        || nearest(slot.home) > APPEAR_WITHIN_M
                         || PlayServer::is_ceded(ceded, slot.home)
                         || self.people.iter().any(|person| person.id == slot.id)
                         || self.passengers.iter().any(|along| along.is(slot.id))
@@ -2700,7 +2703,8 @@ impl PlayServer {
         let mut talking = self.talked_to();
         // Whoever is with them waits.
         talking.extend(self.town.with_any_of(&talking));
-        let (rules, dark) = self.traffic.lights_rules();
+        let seconds = context.clock.simulated_seconds();
+        let (lights, dark) = self.traffic.lights_now(seconds);
         let mut cars = self.traffic.cars();
         cars.extend(
             self.cars
@@ -2724,9 +2728,8 @@ impl PlayServer {
             &in_the_way,
             &talking,
             &Streets {
-                rules,
+                lights,
                 dark,
-                seconds: context.clock.simulated_seconds(),
                 cars: &cars,
                 turns: &far,
                 large: self.damage.large(),
@@ -3240,6 +3243,8 @@ impl PlayServer {
                 player.fighter.injuries.treat(health);
                 let lasts_s = self.town.street.ice_cream_lasts_s;
                 self.equipment.eats(peer, &id, lasts_s);
+                self.wildlife
+                    .smells_food(player.place.to_ecef(), context.clock.simulated_seconds());
                 format!("{name}: gone, and you feel better for it.")
             }
             Ok(Effect::Fuel { share }) => {

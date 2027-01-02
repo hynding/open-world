@@ -100,6 +100,11 @@ pub(super) struct Occasions {
 }
 
 impl Occasions {
+    /// Lets go of what was kept of a player who has left.
+    pub(super) fn forget(&mut self, peer: PeerId) {
+        self.held.forget(peer);
+    }
+
     pub(super) fn new(
         (holiday, beach, finds, march): (HolidayRules, BeachRules, FindRules, MarchRules),
         seed: u64,

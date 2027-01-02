@@ -2034,7 +2034,9 @@ mod tests {
     #[test]
     fn the_built_in_items_read_and_cover_every_gear() {
         let catalogue = Catalogue::parse(BUILT_IN_ITEMS).unwrap();
-        assert_eq!(catalogue.len(), 134);
+        let written = BUILT_IN_ITEMS.lines();
+        let written = written.filter(|line| line.starts_with("item ")).count();
+        assert_eq!(catalogue.len(), written);
         for gear in GearKind::ALL {
             assert!(
                 catalogue

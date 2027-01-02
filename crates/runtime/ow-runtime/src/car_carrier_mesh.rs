@@ -2,7 +2,7 @@
 //! tracks for the wheels of the car that is winched onto it.
 
 use crate::apart::Marks;
-use crate::car_mesh::{GLASS, TAIL, push_line};
+use crate::car_mesh::{GLASS, TAIL, push_line, push_pane};
 use crate::primitives::push_box;
 use crate::van_mesh::{
     Body, DARK, PLATE, Plan, STEEL, push_fittings, push_rear_bumper, push_shell, push_wheels,
@@ -24,7 +24,8 @@ const TRACK_WIDE_M: f32 = 0.42;
 /// How far the sloping lip behind the bed comes down, in metres.
 const LIP_DOWN_M: f32 = 0.2;
 
-const CARRIER: Plan = Plan {
+/// How its cab is laid out.
+pub(crate) const CAR_CARRIER: Plan = Plan {
     levels: &[
         (0.19, 0.012, 0.88),
         (0.24, 0.0, 0.92),
@@ -51,7 +52,7 @@ pub(crate) fn push_car_carrier(
     color: [f32; 4],
     marks: &mut Marks,
 ) {
-    let plan = &CARRIER;
+    let plan = &CAR_CARRIER;
     let body = Body { plan, size, floor };
     push_shell(mesh, &body, color);
     push_fittings(mesh, &body, color, marks);
@@ -111,7 +112,8 @@ pub(crate) fn push_car_carrier(
     let lip = Vec3::new(0.0, top - LIP_DOWN_M * 0.5 - 0.02, to + 0.02);
     push_box(mesh, lip, Vec3::new(w * 0.9, LIP_DOWN_M, 0.06), STEEL);
     let window = Vec3::new(0.0, body.y(0.72), body.z(plan.back) + 0.004);
-    push_box(mesh, window, Vec3::new(w * 0.55, h * 0.18, 0.012), GLASS);
+    let pane = (window, Vec3::new(w * 0.55, h * 0.18, 0.012));
+    push_pane(mesh, pane, Vec3::Z, GLASS);
     let bumper = Vec3::new(0.0, body.y(0.21), to - 0.08);
     push_rear_bumper(mesh, bumper, (w * 0.8, h * 0.05), marks);
     let plate = Vec3::new(w * 0.2, body.y(0.28), to - 0.02);

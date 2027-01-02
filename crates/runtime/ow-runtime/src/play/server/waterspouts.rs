@@ -100,6 +100,12 @@ pub(super) struct Waterspouts {
 }
 
 impl Waterspouts {
+    /// Lets go of what was kept of a player who has left.
+    pub(in crate::play::server) fn forget(&mut self, peer: PeerId) {
+        self.threw.remove(&peer);
+        self.told.retain(|(of, _), _| *of != peer);
+    }
+
     pub(super) fn new(rules: SpoutRules) -> Self {
         Self {
             rules,

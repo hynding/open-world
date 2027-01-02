@@ -68,6 +68,8 @@ pub fn check_fetch(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<FetchRe
 
     // To the other end of the coast.
     choose(&mut session, 3)?;
+    let line = choice_for(&session.status(), "Farther places")?;
+    choose(&mut session, line)?;
     let line = choice_for(&session.status(), "The far end")?;
     let left = session.run("reading", 0.1)?;
     choose(&mut session, line)?;

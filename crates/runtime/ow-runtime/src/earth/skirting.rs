@@ -1,4 +1,4 @@
-//! The soft shade at the foot of walls.
+//! The soft shade at the foot of walls, and the light of doors and shop windows before them.
 //!
 //! The walls come from the built tiles and the ground from the terrain, as finely as it is drawn.
 //! The land near the camera is cut into patches, each one mesh, and one is made in a frame.
@@ -6,11 +6,11 @@
 use crate::earth::built::BuiltLayer;
 use crate::earth::footing::shade_material;
 use crate::earth::terrain::TerrainLayer;
-use ow_built::{Building, BuiltTile, Place, foot_shade_mesh};
-use ow_geo::{GeoRect, Geodetic, MEAN_RADIUS_M, TileId};
+use ow_built::{Building, BuiltMesh, BuiltTile, LampFront, Place, foot_shade_mesh, shine_mesh};
+use ow_geo::{GeoRect, Geodetic, MEAN_RADIUS_M, Quarter, TileId};
 use ow_math::{DVec3, Transform, hypot};
 use ow_port_render::{
-    InstanceDesc, InstanceHandle, MaterialHandle, MeshData, MeshHandle, RenderPort,
+    InstanceDesc, InstanceHandle, MaterialDesc, MaterialHandle, MeshData, MeshHandle, RenderPort,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -23,14 +23,25 @@ const KEEPS: f64 = 1.25;
 const GROUND_FROM: u8 = 15;
 /// How much nearer the eye it is taken to be than it is: more than a street with its slabs.
 const DEPTH_BIAS_FRACTION: f32 = 0.005;
+/// How brightly the glass of a lantern beside a door shines, in candela per square metre, as red,
+/// green and blue. What it lights is as much weaker as it is less opaque.
+const SHINE_CD_M2: [f32; 3] = [17.0, 11.2, 5.6];
+/// How far from the middle of a patch a door in it may be, in metres.
+const DOORS_WITHIN_M: f64 = 90.0;
 
 /// What a patch was made of: how fine the ground was, and a number that changes with the walls.
 type MadeOf = (u8, u64);
 
 struct Patch {
-    held: Option<(MeshHandle, InstanceHandle)>,
+    shade: Option<Laid>,
+    /// The light there after dark, and whether it is shown.
+    shine: Option<Laid>,
+    shines: bool,
     made_of: MadeOf,
 }
+
+/// A mesh that lies on the walls and the ground.
+type Laid = (MeshHandle, InstanceHandle);
 
 /// The buildings of a built tile by the patch they are in, as places in the tile's list.
 struct Known {
@@ -47,6 +58,7 @@ pub(crate) struct SkirtingLayer {
     known: BTreeMap<TileId, Known>,
     patches: BTreeMap<TileId, Patch>,
     material: Option<MaterialHandle>,
+    shining: Option<MaterialHandle>,
     waiting: usize,
 }
 
@@ -135,9 +147,24 @@ impl SkirtingLayer {
         });
         if let Some((_, id, made_of)) = next {
             self.waiting -= 1;
-            let held = self.make(render, id, terrain, built);
-            if let Some(old) = self.patches.insert(id, Patch { held, made_of }) {
+            let [shade, shine] = self.make(render, id, terrain, built);
+            let patch = Patch {
+                shade,
+                shine,
+                shines: false,
+                made_of,
+            };
+            if let Some(old) = self.patches.insert(id, patch) {
                 release(render, &old);
+            }
+        }
+        for (id, patch) in &mut self.patches {
+            let Some((_, instance)) = patch.shine else {
+                continue;
+            };
+            let shines = built.shines_in(Quarter::of(*id));
+            if shines != patch.shines && render.set_instance_visible(instance, shines).is_ok() {
+                patch.shines = shines;
             }
         }
     }
@@ -178,7 +205,7 @@ impl SkirtingLayer {
         id: TileId,
         terrain: &TerrainLayer,
         built: &BuiltLayer,
-    ) -> Option<(MeshHandle, InstanceHandle)> {
+    ) -> [Option<Laid>; 2] {
         let mut tile = BuiltTile::empty(id);
         let mut lost: Vec<u64> = Vec::new();
         for (on, known) in &self.known {
@@ -202,37 +229,81 @@ impl SkirtingLayer {
             }
         }
         let lost_of = |index: u32| lost.get(index as usize).copied().unwrap_or(0);
-        let mesh = foot_shade_mesh(&tile, &lost_of, &terrain.drawn_height_m());
-        if mesh.is_empty() {
-            return None;
-        }
-        if self.material.is_none() {
-            let shade = shade_material(DEPTH_BIAS_FRACTION);
-            self.material = render.create_material(shade).ok();
-        }
-        let material = self.material?;
-        let center = mesh.center;
-        let mesh = MeshData {
-            positions: mesh.positions,
-            normals: mesh.normals,
-            colors: mesh.colors,
-            indices: mesh.indices,
-            ..MeshData::default()
-        };
-        let mesh = render.create_mesh(mesh).ok()?;
-        let instance = render.spawn_instance(InstanceDesc {
-            casts_shadows: false,
-            ..InstanceDesc::new(mesh, material, Transform::from_translation(center))
+        let ground = terrain.drawn_height_m();
+        let shade = foot_shade_mesh(&tile, &lost_of, &ground);
+        let shade = lay(render, shade, &mut self.material, true, &|| {
+            shade_material(DEPTH_BIAS_FRACTION)
         });
-        if instance.is_err() {
-            let _ = render.destroy_mesh(mesh);
-        }
-        Some((mesh, instance.ok()?))
+        // What has been knocked about has no light.
+        let middle = id.bounds().center();
+        let base_m = tile
+            .buildings
+            .first()
+            .map_or(0.0, |it| f64::from(it.base_m));
+        let middle = Geodetic::new(middle.latitude_rad, middle.longitude_rad, base_m).to_ecef();
+        let stands = |number: u64| {
+            let mut buildings = (0_u32..).zip(&tile.buildings);
+            buildings.any(|(index, it)| it.number() == number && lost_of(index) == 0)
+        };
+        let facades = built.facades_near(middle, DOORS_WITHIN_M);
+        let fronts: Vec<LampFront> = facades
+            .iter()
+            .filter(|facade| stands(facade.house))
+            .filter_map(|facade| facade.lamp_front())
+            .collect();
+        let is_whole = |place: &Place| lost.get(place.building as usize) == Some(&0);
+        tile.places.retain(is_whole);
+        let shine = shine_mesh(&tile, &fronts, &ground);
+        let shine = lay(render, shine, &mut self.shining, false, &|| MaterialDesc {
+            base_color: [0.0, 0.0, 0.0, 1.0],
+            emissive: SHINE_CD_M2,
+            roughness: 1.0,
+            alpha_blend: true,
+            depth_bias_fraction: DEPTH_BIAS_FRACTION,
+            ..MaterialDesc::default()
+        });
+        [shade, shine]
     }
 }
 
+/// Hands the renderer a mesh that lies on walls and the ground, of a material that is made the
+/// first time. An empty one is not there.
+fn lay(
+    render: &mut dyn RenderPort,
+    mesh: BuiltMesh,
+    material: &mut Option<MaterialHandle>,
+    visible: bool,
+    desc: &dyn Fn() -> MaterialDesc,
+) -> Option<Laid> {
+    if mesh.is_empty() {
+        return None;
+    }
+    if material.is_none() {
+        *material = render.create_material(desc()).ok();
+    }
+    let material = (*material)?;
+    let center = mesh.center;
+    let mesh = MeshData {
+        positions: mesh.positions,
+        normals: mesh.normals,
+        colors: mesh.colors,
+        indices: mesh.indices,
+        ..MeshData::default()
+    };
+    let mesh = render.create_mesh(mesh).ok()?;
+    let instance = render.spawn_instance(InstanceDesc {
+        casts_shadows: false,
+        visible,
+        ..InstanceDesc::new(mesh, material, Transform::from_translation(center))
+    });
+    if instance.is_err() {
+        let _ = render.destroy_mesh(mesh);
+    }
+    Some((mesh, instance.ok()?))
+}
+
 fn release(render: &mut dyn RenderPort, patch: &Patch) {
-    if let Some((mesh, instance)) = patch.held {
+    for (mesh, instance) in patch.shade.into_iter().chain(patch.shine) {
         let _ = render.despawn_instance(instance);
         let _ = render.destroy_mesh(mesh);
     }

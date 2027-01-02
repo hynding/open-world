@@ -6,6 +6,7 @@ use super::{Coast, Session};
 use crate::play::WildlifeWatch;
 use ow_null::NullPhysics;
 use ow_session::PlayerActivity::OnFoot;
+use ow_sky::WorldTime;
 use ow_sound::NoiseKind;
 use ow_wildlife::Species;
 
@@ -99,4 +100,92 @@ fn cats_run_off_a_cat_that_strays() {
         &[("territory.enabled", 0.0)],
     );
     assert_eq!(resource::<WildlifeWatch>(&session).driven_off, 0);
+}
+
+/// The same with more birds than usual, by the water of a coast, at an hour.
+fn by_the_water(hour: f64, rules: &[(&str, f64)]) -> Session {
+    let all: Vec<(&str, f64)> = [("time.fixed_hour", hour)]
+        .into_iter()
+        .chain(rules.iter().copied())
+        .collect();
+    morning(Coast::new().unwrap(), (0.0, -45.0), &all)
+}
+
+#[test]
+fn gulls_sit_out_the_rain_on_the_sand_and_get_up_when_somebody_comes() {
+    let mut session = by_the_water(12.0, &[("weather.fixed", 6.0)]);
+    wait_for(&mut session, "gull on the sand", |watch| {
+        watch.standing >= 5
+    });
+    // How far off each gull is, toward where, and how high over the player's feet.
+    let gulls = |session: &Session, (east_m, north_m): (f64, f64)| -> Vec<(f64, f64, f64)> {
+        let watch: WildlifeWatch = resource(session);
+        let feet_m = session.coast.place(east_m, north_m).height_m;
+        let all = watch.animals.iter();
+        all.filter(|(species, ..)| *species == Species::Gull)
+            .map(|(_, place, ..)| {
+                let at = session.frame.to_local(place.to_ecef());
+                let (east, north) = (at.x - east_m, -at.z - north_m);
+                let over_m = place.height_m - feet_m;
+                (east.hypot(north), east.atan2(north), over_m)
+            })
+            .collect()
+    };
+    // They run at the nearest that stands.
+    let mut came_near = false;
+    for _ in 0..900 {
+        let here = session.run("running at them", 0.1).unwrap();
+        let all = gulls(&session, (here.east_m, here.north_m));
+        let stands = all
+            .iter()
+            .filter(|(away_m, _, over_m)| *over_m < 0.3 * away_m + 1.0);
+        let nearest = stands.min_by(|a, b| a.0.total_cmp(&b.0)).copied();
+        came_near |= nearest.is_some_and(|(away_m, ..)| away_m < 14.0);
+        if came_near
+            && all
+                .iter()
+                .any(|(away_m, _, over_m)| *away_m < 40.0 && *over_m > 4.0)
+        {
+            return;
+        }
+        session.set(|input| {
+            input.heading_rad = nearest.map_or(0.0, |(_, toward, _)| toward) as f32;
+            input.forward = 1.0;
+            input.sprint = true;
+        });
+    }
+    panic!("they do not mind, {came_near}");
+}
+
+#[test]
+fn birds_come_to_a_shoal_of_fish() {
+    let mut session = by_the_water(12.0, &[("weather.fixed", 0.0)]);
+    wait_for(&mut session, "shoal with birds", |watch| watch.feeding >= 5);
+    let before = resource::<WildlifeWatch>(&session).plunges;
+    session.run("the feast", 30.0).unwrap();
+    assert!(resource::<WildlifeWatch>(&session).plunges >= before + 3);
+}
+
+#[test]
+fn animals_go_off_when_their_time_is_over_and_do_not_vanish() {
+    let coast = Coast::new().unwrap();
+    let start = coast.place(0.0, -45.0);
+    let mut session = Session::start(Box::new(NullPhysics::new()), coast, |config| {
+        config.start = start;
+        // A little before the sun sets.
+        config.start_time = WorldTime::from_utc(2024, 6, 11, 2, 40, 0.0);
+        for (rule, value) in [
+            ("time.speed", 20.0),
+            ("wildlife.density", 50.0),
+            ("wildlife.most_animals", 150.0),
+            ("weather.fixed", 0.0),
+            ("traffic.density", 0.0),
+        ] {
+            config.rules.set(rule, value).unwrap();
+        }
+    })
+    .unwrap();
+    wait_for(&mut session, "gull on its way home", |watch| {
+        watch.leaving > 0
+    });
 }

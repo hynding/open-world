@@ -2,9 +2,10 @@
 
 use crate::plot_goals::{mission_goal, mission_goal_words};
 use crate::plot_text::PlotReader;
-use crate::{Goal, Medal, Plot, Prop, PropKind, Scenario, Start, Step, Timing};
+use crate::{Goal, Medal, Plot, Prop, PropKind, Scenario, Start, Step, Talk, Timing};
 use ow_games::StuntKind;
 use ow_rules::RuleSet;
+use std::borrow::Cow;
 use std::fmt;
 
 /// Why a scenario could not be read.
@@ -200,6 +201,14 @@ fn medal(rest: &str, timing: &mut Timing) -> Result<(), String> {
     Ok(())
 }
 
+/// The goal of a talk that is a call as the same talk face to face, and whether it was one.
+fn by_phone(words: &str) -> (Cow<'_, str>, bool) {
+    match words.trim_start().strip_prefix("call ") {
+        Some(whom) => (Cow::Owned(format!("talk {whom}")), true),
+        None => (Cow::Borrowed(words), false),
+    }
+}
+
 /// A goal as the words [`Scenario::parse`] reads.
 pub(crate) fn goal_words(goal: Goal, function: &str, plot: &Plot) -> String {
     match goal {
@@ -352,8 +361,13 @@ impl Scenario {
                     if text.is_empty() {
                         return Err(fail("the step has no text".to_owned()));
                     }
-                    let (goal, function) = goal(goal_words, plot.plot()).map_err(fail)?;
-                    let step = Step::new(text.to_owned(), goal, function);
+                    let (goal_words, by_phone) = by_phone(goal_words);
+                    let (goal, function) = goal(&goal_words, plot.plot()).map_err(fail)?;
+                    let mut step = Step::new(text.to_owned(), goal, function);
+                    step.talk = by_phone.then(|| Talk {
+                        by_phone,
+                        ..Talk::default()
+                    });
                     plot.step(&mut steps, step);
                 }
                 "practice" => practice = Some(crate::Practice::read(rest).map_err(fail)?),

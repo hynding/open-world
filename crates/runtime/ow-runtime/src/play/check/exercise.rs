@@ -32,9 +32,11 @@ pub struct ExerciseReport {
     pub frames: u32,
 }
 
-fn by_a_lawn(physics: Box<dyn PhysicsPort>, hour: f64) -> Result<Session, String> {
+/// A session by a lawn `north_m` to the north of the start, in metres, at so many o'clock.
+fn by_a_lawn(physics: Box<dyn PhysicsPort>, hour: f64, north_m: f64) -> Result<Session, String> {
     let mut coast = Coast::new()?;
-    coast.grounds.push((PavedKind::Mown, LAWN_M.0, LAWN_M.1));
+    let lawn = (PavedKind::Mown, (LAWN_M.0.0, north_m), LAWN_M.1);
+    coast.grounds.push(lawn);
     let mut session = Session::start(physics, coast, |config| {
         for (rule, value) in [
             ("exercise.meets_share", 1.0),
@@ -58,7 +60,7 @@ fn by_a_lawn(physics: Box<dyn PhysicsPort>, hour: f64) -> Result<Session, String
 /// Has a player join people who do yoga on `physics` and reports how it went, or says what went
 /// wrong.
 pub fn check_exercise(physics: Box<dyn PhysicsPort>) -> Result<ExerciseReport, String> {
-    let mut session = by_a_lawn(physics, 8.0)?;
+    let mut session = by_a_lawn(physics, 8.0, LAWN_M.0.1)?;
     let watch: ExerciseWatch = resource(&session);
     let group = watch.groups.first().copied();
     let (_, meeting, people, free) = group.ok_or("nobody meets on the lawn")?;
@@ -103,7 +105,10 @@ pub fn check_exercise(physics: Box<dyn PhysicsPort>) -> Result<ExerciseReport, S
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ow_built::MEETS_IN_M;
+    use ow_math::{DVec3, Transform};
     use ow_null::NullPhysics;
+    use ow_session::Appearance;
 
     #[test]
     fn a_player_joins_in_the_yoga_in_the_park() {
@@ -111,10 +116,45 @@ mod tests {
         assert!(report.people >= 4, "{report:?}");
     }
 
+    /// How far the nearest car, which is the one of the start, is from the middle of the class on a lawn
+    /// so far to the north of the start, both in metres.
+    fn nearest_to_the_class_m(hour: f64, north_m: f64) -> (usize, f64) {
+        let session = by_a_lawn(Box::new(NullPhysics::new()), hour, north_m).unwrap();
+        let watch: ExerciseWatch = resource(&session);
+        let lawn = LocalFrame::at(session.coast.start).to_world(DVec3::new(0.0, 0.0, -north_m));
+        let middle = (watch.groups.first()).map_or(lawn, |(at, ..)| at.to_ecef());
+        let world = session.simulation.server().unwrap().world();
+        let things = world.iter::<Appearance>().filter(|(_, look)| {
+            matches!(
+                look,
+                Appearance::Figure {
+                    kind: StandIn::Car,
+                    ..
+                }
+            )
+        });
+        let away_m = things
+            .filter_map(|(thing, _)| world.get::<Transform>(thing))
+            .map(|stands| stands.translation.distance(middle));
+        (watch.groups.len(), away_m.fold(f64::MAX, f64::min))
+    }
+
+    #[test]
+    fn what_a_player_starts_with_does_not_stand_in_the_class() {
+        for north_m in [6.0, 9.0, 12.0] {
+            let (groups, nearest_m) = nearest_to_the_class_m(8.0, north_m);
+            assert!(
+                groups == 1 && nearest_m > MEETS_IN_M,
+                "{groups}, {nearest_m} m"
+            );
+            assert!(nearest_m < 60.0, "{nearest_m} m: it is not there at all");
+        }
+    }
+
     #[test]
     fn nobody_is_there_at_noon_and_others_exercise_in_the_afternoon() {
         let at = |hour| {
-            let session = by_a_lawn(Box::new(NullPhysics::new()), hour).unwrap();
+            let session = by_a_lawn(Box::new(NullPhysics::new()), hour, LAWN_M.0.1).unwrap();
             resource::<ExerciseWatch>(&session).groups
         };
         assert!(at(12.5).is_empty());
@@ -125,7 +165,7 @@ mod tests {
 
     #[test]
     fn somebody_counts_for_those_who_exercise() {
-        let mut session = by_a_lawn(Box::new(NullPhysics::new()), 17.0).unwrap();
+        let mut session = by_a_lawn(Box::new(NullPhysics::new()), 17.0, LAWN_M.0.1).unwrap();
         session.run("listening to them", 20.0).unwrap();
         heard_in(&session, &[NoiseKind::Coaches]).unwrap();
     }

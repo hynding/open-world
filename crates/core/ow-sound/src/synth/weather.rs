@@ -24,6 +24,28 @@ pub(super) fn rain() -> Tape {
     out
 }
 
+pub(super) fn hail() -> Tape {
+    let seconds = 6.0;
+    let mut out = Tape::noise(seconds + 0.5, 305)
+        .band(4_200.0, 0.5)
+        .seamless(0.5)
+        .shaped(|t| 0.2 + 0.07 * wander(t, seconds, 4.0, 306));
+    // Hard lumps that click on stone, and each bounces once or twice.
+    let clicks: Vec<Tape> = (0..6)
+        .map(|at| {
+            Tape::noise(0.02, 307 + at)
+                .band(2_300.0 + 620.0 * at as f32, 3.5)
+                .struck(0.0003, 0.0038)
+        })
+        .collect();
+    for (at, size) in scattered(seconds, 120.0, 308) {
+        let click = &clicks[(size * 5.99) as usize];
+        out = out.round(click, at, 0.7 + size * size * 2.6);
+        out = out.round(click, at + 0.07 + 0.05 * size, 0.3 + size * 0.5);
+    }
+    out
+}
+
 pub(super) fn rain_on_roof() -> Tape {
     let seconds = 6.0;
     let mut out = Tape::noise(seconds + 0.5, 311)

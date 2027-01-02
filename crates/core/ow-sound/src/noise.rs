@@ -2,7 +2,7 @@
 
 use crate::Recipe;
 use ow_destruction::Material;
-use ow_math::DVec3;
+use ow_math::{DVec3, SeededRng};
 use ow_wire::{ByteReader, ByteWriter, WireError};
 
 /// What marks a message of noises.
@@ -34,6 +34,19 @@ const WHOLE_FROM_J: f32 = 3.0e5;
 /// half of six storeys. What comes down whole with more than the second number is one.
 const GREAT_FALL_J: f32 = 4.0e8;
 const GREAT_FROM_J: f32 = 5.0e7;
+/// The same for a foot on a ball that goes off at 15 m/s, a ball that comes down on grass from a
+/// metre and a half, a bat on a ball that flies 35 m/s, and furniture of 50 kg and a metre and a
+/// half that goes over, in joules.
+const KICK_J: f32 = 50.0;
+const BOUNCE_J: f32 = 6.0;
+const BAT_J: f32 = 90.0;
+const TOPPLE_J: f32 = 370.0;
+/// How high the voices of people are, of the one their sounds were made for: low ones and high
+/// ones. None is lower or higher than the first and the last.
+const LOW: (f64, f64) = (0.7, 0.9);
+const HIGH: (f64, f64) = (1.12, 1.38);
+/// Mixed into who somebody is to say what their voice is like.
+const VOICE_SALT: u64 = 0x766f_6963;
 /// How far from its usual loudness a noise can go, down and up, in decibels.
 const SOFTER_DB: f32 = 30.0;
 const LOUDER_DB: f32 = 15.0;
@@ -45,6 +58,14 @@ const DEEPER: f32 = 0.93;
 const LESSER_DB: f32 = 5.0;
 /// The bytes of one noise on the wire.
 const NOISE_BYTES: usize = 1 + 1 + 1 + 4 + 3 * 4;
+
+/// How high the voice of somebody with a number is, as a share of the one that the sounds were
+/// made for: the same whenever they speak, and for everyone who hears them.
+pub fn voice_of(number: u64) -> f32 {
+    let mut rng = SeededRng::new(VOICE_SALT).fork(number);
+    let (least, most) = if rng.next_f64() < 0.5 { LOW } else { HIGH };
+    rng.range(least, most) as f32
+}
 
 /// What made a noise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -259,10 +280,127 @@ pub enum NoiseKind {
     Washes,
     /// Somebody played a few bars on a piano or the like.
     PianoBars,
+    /// Somebody took a bottle or a glass off a shelf.
+    GlassUp,
+    /// Somebody took a packet off a shelf.
+    PacketUp,
+    /// A bottle or a glass broke on a floor.
+    BottleBreaks,
+    /// A pot, a plate or the like broke on a floor.
+    CrockeryBreaks,
+    /// Food burst on a floor.
+    FoodSplats,
+    /// Furniture goes over. Its energy says how hard it comes down.
+    GoesOver,
+    /// Somebody paid at a counter.
+    TillRings,
+    /// Somebody who keeps a shop shouted after another.
+    HeyThere,
+    /// Somebody drank from a cooler or a fountain.
+    CoolerGlugs,
+    /// Somebody poured coffee or tea.
+    CupFills,
+    /// A machine sold something.
+    VendingDrops,
+    /// Somebody played a few bars on an organ.
+    OrganBars,
+    /// Somebody drew a hand over the strings of a harp.
+    HarpRuns,
+    /// Somebody played a few bars on a cello.
+    CelloBars,
+    /// Somebody played the instruments of a one-man band.
+    BandBars,
+    /// Somebody rang a bell by its rope.
+    RopeBell,
+    /// Somebody rang a row of handbells.
+    HandBells,
+    /// Somebody ran on a belt.
+    BeltRuns,
+    /// Somebody pedalled or rowed on a machine.
+    FlywheelSpins,
+    /// Somebody lifted weights.
+    WeightsClank,
+    /// Somebody hit a punching bag.
+    BagThuds,
+    /// Somebody whipped heavy ropes along a floor.
+    RopesSlap,
+    /// Somebody trained on a bar or a mat.
+    BarCreaks,
+    /// Somebody jumped on a trampoline.
+    Trampoline,
+    /// Somebody jumped on a bouncy castle.
+    SoftBounce,
+    /// Somebody turned the pages of a book or a paper.
+    PagesTurn,
+    /// Somebody washed their hands.
+    HandsWashed,
+    /// Somebody took a shower.
+    ShowerRuns,
+    /// Somebody poured water over hot stones.
+    SaunaHisses,
+    /// A gas heater was lit.
+    HeaterLights,
+    /// Somebody warmed their hands.
+    HandsRubbed,
+    /// Somebody stepped onto a scale.
+    ScaleSettles,
+    /// Somebody used a cash machine.
+    CashKeys,
+    /// A copier copied a sheet.
+    Photocopies,
+    /// A shredder took a sheet.
+    Shreds,
+    /// A printer printed a sheet.
+    Prints,
+    /// A machine counted coins.
+    CoinsCounted,
+    /// A projector ran some film.
+    ProjectorWhirrs,
+    /// Somebody set an old computer to work.
+    OldComputer,
+    /// Somebody turned a wheel with their foot.
+    Treadle,
+    /// Ice fell into a bin.
+    IceTumbles,
+    /// Somebody played a record on a gramophone.
+    GreatHorn,
+    /// Somebody turned the wind machine of a theatre.
+    StageWind,
+    /// Somebody kicked a ball. Its energy says how hard.
+    FootKick,
+    /// A goalkeeper held a ball.
+    GlovesHold,
+    /// A ball went into the net of a goal.
+    NetCatches,
+    /// A ball came down on grass. Its energy says how hard.
+    BallOnGrass,
+    /// Somebody called for the ball.
+    WantsBall,
+    /// A bat hit a ball. Its energy says how hard.
+    BatCracks,
+    /// A ball was caught in a leather glove.
+    MittPops,
+    /// An umpire called what it was.
+    UmpireCalls,
+    /// Somebody calls a player's phone.
+    PhoneRings,
+    /// Somebody said something to a player on the phone.
+    PhoneTalk,
+    /// Somebody asked a player something on the phone.
+    PhoneAsks,
+    /// A player called somebody back.
+    PhoneDials,
+    /// A call came to its end.
+    CallEnds,
+    /// A hull fills and goes down. It is said anew each second that it does.
+    HullSinks,
+    /// The bell in a cockpit warns of fire. It is said anew as long as it burns.
+    FireWarning,
 }
 
 impl NoiseKind {
-    /// Whether somebody says it, each in the voice they have.
+    /// Whether somebody says it, each in the voice they have. A voice on a phone is not
+    /// among them: nobody stands there who has it.
     pub fn is_spoken(self) -> bool {
         matches!(
             self,
@@ -273,12 +411,15 @@ impl NoiseKind {
                 | Self::Argues
                 | Self::Coaches
                 | Self::Guides
+                | Self::HeyThere
+                | Self::WantsBall
+                | Self::UmpireCalls
         )
     }
 
     /// The kinds that carry no material, in the order of their numbers,
     /// which begin after the two that do.
-    const PLAIN: [(Self, Recipe); 103] = [
+    const PLAIN: &'static [(Self, Recipe)] = &[
         (Self::Punch, Recipe::Punch),
         (Self::Ball, Recipe::Ball),
         (Self::Whistle, Recipe::Whistle),
@@ -382,7 +523,73 @@ impl NoiseKind {
         (Self::TriesOn, Recipe::TriesOn),
         (Self::Washes, Recipe::Washes),
         (Self::PianoBars, Recipe::PianoBars),
+        (Self::GlassUp, Recipe::GlassUp),
+        (Self::PacketUp, Recipe::PacketUp),
+        (Self::BottleBreaks, Recipe::BottleBreaks),
+        (Self::CrockeryBreaks, Recipe::CrockeryBreaks),
+        (Self::FoodSplats, Recipe::FoodSplats),
+        (Self::GoesOver, Recipe::GoesOver),
+        (Self::TillRings, Recipe::TillRings),
+        (Self::HeyThere, Recipe::HeyThere),
+        (Self::CoolerGlugs, Recipe::CoolerGlugs),
+        (Self::CupFills, Recipe::CupFills),
+        (Self::VendingDrops, Recipe::VendingDrops),
+        (Self::OrganBars, Recipe::OrganBars),
+        (Self::HarpRuns, Recipe::HarpRuns),
+        (Self::CelloBars, Recipe::CelloBars),
+        (Self::BandBars, Recipe::BandBars),
+        (Self::RopeBell, Recipe::RopeBell),
+        (Self::HandBells, Recipe::HandBells),
+        (Self::BeltRuns, Recipe::BeltRuns),
+        (Self::FlywheelSpins, Recipe::FlywheelSpins),
+        (Self::WeightsClank, Recipe::WeightsClank),
+        (Self::BagThuds, Recipe::BagThuds),
+        (Self::RopesSlap, Recipe::RopesSlap),
+        (Self::BarCreaks, Recipe::BarCreaks),
+        (Self::Trampoline, Recipe::Trampoline),
+        (Self::SoftBounce, Recipe::SoftBounce),
+        (Self::PagesTurn, Recipe::PagesTurn),
+        (Self::HandsWashed, Recipe::HandsWashed),
+        (Self::ShowerRuns, Recipe::ShowerRuns),
+        (Self::SaunaHisses, Recipe::SaunaHisses),
+        (Self::HeaterLights, Recipe::HeaterLights),
+        (Self::HandsRubbed, Recipe::HandsRubbed),
+        (Self::ScaleSettles, Recipe::ScaleSettles),
+        (Self::CashKeys, Recipe::CashKeys),
+        (Self::Photocopies, Recipe::Photocopies),
+        (Self::Shreds, Recipe::Shreds),
+        (Self::Prints, Recipe::Prints),
+        (Self::CoinsCounted, Recipe::CoinsCounted),
+        (Self::ProjectorWhirrs, Recipe::ProjectorWhirrs),
+        (Self::OldComputer, Recipe::OldComputer),
+        (Self::Treadle, Recipe::Treadle),
+        (Self::IceTumbles, Recipe::IceTumbles),
+        (Self::GreatHorn, Recipe::GreatHorn),
+        (Self::StageWind, Recipe::StageWind),
+        (Self::FootKick, Recipe::FootKick),
+        (Self::GlovesHold, Recipe::GlovesHold),
+        (Self::NetCatches, Recipe::NetCatches),
+        (Self::BallOnGrass, Recipe::BallOnGrass),
+        (Self::WantsBall, Recipe::WantsBall),
+        (Self::BatCracks, Recipe::BatCracks),
+        (Self::MittPops, Recipe::MittPops),
+        (Self::UmpireCalls, Recipe::UmpireCalls),
+        (Self::PhoneRings, Recipe::PhoneRings),
+        (Self::PhoneTalk, Recipe::PhoneTalk),
+        (Self::PhoneAsks, Recipe::PhoneAsks),
+        (Self::PhoneDials, Recipe::PhoneDials),
+        (Self::CallEnds, Recipe::CallEnds),
+        (Self::HullSinks, Recipe::HullSinks),
+        (Self::FireWarning, Recipe::FireWarning),
     ];
+
+    /// The sound of a kind that carries no material.
+    fn plain_recipe(self) -> Recipe {
+        Self::PLAIN
+            .iter()
+            .find(|(kind, _)| *kind == self)
+            .map_or(Recipe::Tick, |(_, recipe)| *recipe)
+    }
 
     fn numbers(self) -> [u8; 3] {
         match self {
@@ -418,7 +625,8 @@ pub struct Noise {
     pub at: DVec3,
     /// How hard, in joules, of what knocks, what breaks, what goes off, what goes into the
     /// water, a bike that lands, a part of a bridge that comes down and whoever a diving board
-    /// throws up. Of a building that creaks, with how much it would come down.
+    /// throws up, a foot or a bat on a ball, a ball that bounces and furniture that goes over. Of a
+    /// voice on a phone, how high it is, as a share of the middle one. Of a building that creaks, with how much it would come down.
     /// Of anything else it says nothing.
     pub energy_j: f32,
 }
@@ -525,11 +733,31 @@ impl Noise {
                 let springs = Voicing::with_energy(Recipe::BoardSprings, energy_j, BOARD_J);
                 (springs, None)
             }
+            kind @ (NoiseKind::FootKick | NoiseKind::BallOnGrass | NoiseKind::BatCracks)
+                if energy_j > 0.0 =>
+            {
+                let usual_j = match kind {
+                    NoiseKind::FootKick => KICK_J,
+                    NoiseKind::BallOnGrass => BOUNCE_J,
+                    _ => BAT_J,
+                };
+                let hit = Voicing::with_energy(kind.plain_recipe(), energy_j, usual_j);
+                (hit, None)
+            }
+            NoiseKind::GoesOver if energy_j > 0.0 => {
+                let goes = Voicing::with_energy(Recipe::GoesOver, energy_j, TOPPLE_J);
+                (goes, None)
+            }
+            // A caller's voice comes as high as the caller's own.
+            kind @ (NoiseKind::PhoneTalk | NoiseKind::PhoneAsks) if energy_j > 0.0 => {
+                let voice = Voicing {
+                    pitch: energy_j.clamp(LOW.0 as f32, HIGH.1 as f32),
+                    ..Voicing::plain(kind.plain_recipe())
+                };
+                (voice, None)
+            }
             plain => {
-                let recipe = NoiseKind::PLAIN
-                    .iter()
-                    .find(|(kind, _)| *kind == plain)
-                    .map_or(Recipe::Tick, |(_, recipe)| *recipe);
+                let recipe = plain.plain_recipe();
                 (Voicing::plain(recipe), None)
             }
         };
@@ -641,7 +869,11 @@ mod tests {
                 energy_j: 40.0,
             },
         ];
-        let plain = NoiseKind::PLAIN.map(|(kind, _)| Noise { kind, ..noises[0] });
+        let plain = NoiseKind::PLAIN.iter().map(|(kind, _)| Noise {
+            kind: *kind,
+            ..noises[0]
+        });
+        let plain: Vec<Noise> = plain.collect();
         // More kinds than one message holds.
         for noises in plain.chunks(MOST_NOISES).map(<[Noise]>::to_vec) {
             let message = Noises { noises };
@@ -655,7 +887,7 @@ mod tests {
             assert!(Noises::decode(&bytes[..end]).is_err());
         }
         let mut odd = bytes.clone();
-        odd[29] = 200;
+        odd[29] = 250;
         assert!(Noises::decode(&odd).is_err());
         let full = Noises {
             noises: vec![message.noises[0]; MOST_NOISES + 9],
@@ -732,6 +964,35 @@ mod tests {
         let wheel = first(NoiseKind::SpringsLand, 300.0);
         let leap = first(NoiseKind::SpringsLand, 4_000.0);
         assert!(leap.level_db > wheel.level_db + 8.0);
+    }
+
+    #[test]
+    fn a_shot_is_no_tap_and_every_caller_has_a_voice() {
+        let first = |kind: NoiseKind, energy_j: f32| {
+            let noise = Noise {
+                kind,
+                ..struck(Material::Wood, Material::Wood, energy_j)
+            };
+            noise.voicings().next().unwrap()
+        };
+        for kind in [
+            NoiseKind::FootKick,
+            NoiseKind::BallOnGrass,
+            NoiseKind::BatCracks,
+            NoiseKind::GoesOver,
+        ] {
+            let (soft, hard) = (first(kind, 2.0), first(kind, 100.0));
+            assert!(hard.level_db > soft.level_db + 8.0, "{kind:?}");
+            assert_eq!(first(kind, 0.0), Voicing::plain(hard.recipe));
+        }
+        let callers: Vec<f32> = (0..40).map(voice_of).collect();
+        assert!(callers.iter().any(|it| *it < 0.9) && callers.iter().any(|it| *it > 1.1));
+        for voice in callers {
+            let heard = first(NoiseKind::PhoneTalk, voice);
+            assert_eq!((heard.recipe, heard.pitch), (Recipe::PhoneTalk, voice));
+            assert!((heard.level_db - Recipe::PhoneTalk.level_db()).abs() < 1e-3);
+        }
+        assert_eq!(first(NoiseKind::PhoneAsks, 900.0).pitch, HIGH.1 as f32);
     }
 
     #[test]

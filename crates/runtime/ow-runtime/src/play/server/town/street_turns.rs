@@ -12,24 +12,38 @@ use ow_math::DVec3;
 pub(super) struct StreetTurns {
     /// Where each is, in Earth-centred metres, and what goes on there.
     each: Vec<(DVec3, Turn)>,
+    /// Whether the same goes on round all of them, as it mostly does.
+    is_same: bool,
     /// What goes on where nobody is.
     otherwise: Turn,
 }
 
 impl StreetTurns {
+    fn of(each: Vec<(DVec3, Turn)>, otherwise: Turn) -> Self {
+        let first = each.first().map(|(_, turn)| *turn);
+        Self {
+            is_same: each.iter().all(|(_, turn)| Some(*turn) == first),
+            each,
+            otherwise,
+        }
+    }
+
     /// What goes on at a place, in Earth-centred metres.
     pub(super) fn at(&self, place: DVec3) -> &Turn {
-        // Mostly it is the same for all.
         let Some((_, first)) = self.each.first() else {
             return &self.otherwise;
         };
-        if self.each.iter().all(|(_, turn)| turn == first) {
+        if self.is_same {
             return first;
         }
-        let away_m = |at: &DVec3| at.distance(place);
-        (self.each.iter())
-            .min_by(|(a, _), (b, _)| away_m(a).total_cmp(&away_m(b)))
-            .map_or(first, |(_, turn)| turn)
+        let (mut nearest, mut least) = (first, f64::INFINITY);
+        for (at, turn) in &self.each {
+            let away = (*at - place).length_squared();
+            if away < least {
+                (nearest, least) = (turn, away);
+            }
+        }
+        nearest
     }
 
     /// What goes on round each, or what would if anybody were there: nothing is over because
@@ -63,10 +77,8 @@ impl PlayServer {
             let turn = self.street_turn(simulated_seconds, outdoors(at));
             (at, turn)
         });
-        StreetTurns {
-            each: each.collect(),
-            otherwise: self.street_turn(simulated_seconds, self.weather.outdoor_share()),
-        }
+        let otherwise = self.street_turn(simulated_seconds, self.weather.outdoor_share());
+        StreetTurns::of(each.collect(), otherwise)
     }
 }
 
@@ -82,18 +94,12 @@ mod tests {
             ..Turn::default()
         };
         let east = DVec3::new(4_000.0, 0.0, 0.0);
-        let turns = StreetTurns {
-            each: vec![(DVec3::ZERO, wet), (east, fair)],
-            otherwise: wet,
-        };
+        let turns = StreetTurns::of(vec![(DVec3::ZERO, wet), (east, fair)], wet);
         assert!(!turns.at(DVec3::new(300.0, 0.0, 0.0)).has_market);
         assert!(turns.at(DVec3::new(3_700.0, 0.0, 0.0)).has_market);
         assert!(turns.any(|turn| turn.has_market));
         assert_eq!(turns.find(|turn| turn.yard_sales), None);
-        let unseen = StreetTurns {
-            each: Vec::new(),
-            otherwise: fair,
-        };
+        let unseen = StreetTurns::of(Vec::new(), fair);
         assert!(unseen.any(|turn| turn.has_market));
     }
 }

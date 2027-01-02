@@ -273,7 +273,10 @@ impl Run {
         for _ in 0..r.count(34)? {
             let who = r.varint()?;
             let kind = r.string()?;
-            let kind = StandIn::ALL.into_iter().find(|held| name_of(held) == kind);
+            let kind = StandIn::ALL
+                .iter()
+                .copied()
+                .find(|held| name_of(held) == kind);
             looks.push(Look {
                 who,
                 kind: kind.unwrap_or(StandIn::Person),
@@ -286,7 +289,8 @@ impl Run {
         for _ in 0..r.count(1)? {
             let name = r.string()?;
             let known = PlayerActivity::ALL
-                .into_iter()
+                .iter()
+                .copied()
                 .find(|held| name_of(held) == name);
             activities.push(known.unwrap_or(PlayerActivity::OnFoot));
         }

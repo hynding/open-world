@@ -644,7 +644,7 @@ impl PlayServer {
             .iter()
             .enumerate()
             .filter(|(_, unit)| unit.rider.is_none() && !unit.craft.is_from_a_bag())
-            .filter(|(_, unit)| !player.behind_walls.has(unit.net_id))
+            .filter(|(_, unit)| !player.behind_walls.has(unit.net_id) && unit.sunk_m.is_none())
             .map(|(index, unit)| (index, unit, unit.place.to_ecef()))
             // One climbs down to a boat from a dock, and to nothing else.
             .filter(|(_, unit, at)| unit.craft.is_of_water() || is_on_a_level(here, *at))
@@ -1189,6 +1189,9 @@ impl PlayServer {
             ground: Ground::default(),
             solid,
             used_s: None,
+            painted: None,
+            sunk_m: None,
+            moored: (place, heading_rad),
         });
         self.crafts.len() - 1
     }

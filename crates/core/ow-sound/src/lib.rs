@@ -38,7 +38,7 @@ mod wave;
 pub use ear::{Ear, EarRules};
 pub use head::Head;
 pub use measure::{BANDS_HZ, Measured};
-pub use noise::{MOST_NOISES, NOISES_MAGIC, Noise, NoiseKind, Noises, Voicing};
+pub use noise::{MOST_NOISES, NOISES_MAGIC, Noise, NoiseKind, Noises, Voicing, voice_of};
 pub use radio::{OnAir, RADIO_HZ, Radio, Station};
 pub use recipe::{Nature, Recipe};
 pub use score::{Follows, Mood, SCORE_HZ, Score, Turn};

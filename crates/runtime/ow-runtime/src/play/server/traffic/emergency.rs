@@ -481,11 +481,20 @@ impl Traffic {
             .and_then(|list| list.get(from.1))
             .filter(|_| (car.tile, car.lane) == from && car.turn.is_none())
             .map_or(0.0, |lane| lane.gone_m(car.driver.along_m) + car.half_m.1);
+        let is_beside = |goal: LaneKey| {
+            let lane = |number: usize| self.lanes.get(&from.0)?.get(number);
+            goal.0 == from.0
+                && lane(goal.1)
+                    .zip(lane(from.1))
+                    .is_some_and(|(goal, from)| goal.is_beside(from))
+        };
         let mut soonest: Option<(f64, LaneKey, f64)> = None;
         self.lane_beside((to, beside_m), |goal, ways| {
             // Every one is looked at, and none taken yet.
             let gone_m = ways.get(&goal).copied().unwrap_or(0.0);
-            let is_behind = goal == from && gone_m < front_m;
+            // It gets over from a lane beside that one, but does not back up.
+            let is_same_way = goal == from || is_beside(goal);
+            let is_behind = is_same_way && gone_m < front_m;
             if let Some(way_m) = ways.get(&from).filter(|_| !is_behind)
                 && soonest.is_none_or(|(least_m, ..)| *way_m < least_m)
             {
@@ -555,6 +564,25 @@ impl Traffic {
     /// away.
     pub(in crate::play::server) fn can_come_near(&self, to: Geodetic, beside_m: f64) -> bool {
         self.lane_from_afar((to.to_ecef(), beside_m)).is_some()
+    }
+
+    /// Whether a place lies in a lane or within `beside_m` metres of the middle of one, also
+    /// where the lane ends at a junction.
+    pub(in crate::play::server) fn is_beside_lane(&self, place: Geodetic, beside_m: f64) -> bool {
+        let at = place.to_ecef();
+        self.lanes.values().flatten().any(|lane| {
+            let local = lane.frame.to_local(at);
+            let reach_m = beside_m + lane.side_m.abs();
+            lane.line.windows(2).any(|pair| {
+                let &[a, b] = pair else { return false };
+                let way = (b.0 - a.0, b.1 - a.1);
+                let from = (local.x - a.0, -local.z - a.1);
+                let long = way.0 * way.0 + way.1 * way.1;
+                let share = (from.0 * way.0 + from.1 * way.1) / long.max(f64::MIN_POSITIVE);
+                let share = share.clamp(0.0, 1.0);
+                (from.0 - way.0 * share).hypot(from.1 - way.1 * share) < reach_m
+            })
+        })
     }
 
     /// Gives ambulances and fire engines their stations.
