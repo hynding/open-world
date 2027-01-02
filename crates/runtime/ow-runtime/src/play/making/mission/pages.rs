@@ -162,6 +162,7 @@ fn deeds(target: Target, person: usize) -> Vec<Offer> {
             "Goes after somebody",
             Sheet::Who(Asks::Menace(target, person), 0),
         ),
+        act("Writes to them", Act::Type(Typed::Message(target, person))),
         does("Dances", Effect::Pose(person, Pose::Dances)),
         does("Stands still", Effect::Pose(person, Pose::Stands)),
         does("Is grateful", Effect::Thank(person)),
@@ -205,6 +206,10 @@ impl Desk {
             Sheet::Passing => vec![
                 act(format!("Name: {}", draft.title()), Act::Type(Typed::Title)),
                 act("Begin it where you are now", Act::Here(Placed::Start)),
+                go(
+                    format!("Comes after: {}", self.after_words()),
+                    Sheet::After(0),
+                ),
                 act("Share it", Act::Share),
             ],
             Sheet::Scenes(from) => {
@@ -230,12 +235,13 @@ impl Desk {
                 let says = draft.talk(scene).map_or(&[][..], |talk| &talk.says);
                 let lines = (0..)
                     .zip(says)
-                    .map(|(line, words)| go(words.clone(), Sheet::Line(scene, line)));
+                    .map(|(line, it)| go(it.text.clone(), Sheet::Line(scene, line)));
                 let add = act("Add a line", Act::Type(Typed::NewLine(scene)));
                 lines.chain([add]).take(MOST).collect()
             }
             Sheet::Line(scene, line) => vec![
                 act("Say it otherwise", Act::Type(Typed::Line(scene, line))),
+                self.needs_offer(Part::Line(scene, line)),
                 act("Take it out", Act::Out(Gone::Line(scene, line))),
             ],
             Sheet::Answers(scene) => {
@@ -313,6 +319,7 @@ impl Desk {
                 vec![
                     self.goal_offer(part),
                     self.effects_offer(part),
+                    self.needs_offer(part),
                     self.leads_offer(part),
                     act("Take it out", Act::Out(Gone::Way(scene, way))),
                 ]
@@ -709,12 +716,39 @@ impl Desk {
                     "It was not noted",
                     Sheet::Notes(NoteFor::IsNot(part), 0),
                 ));
+                offers.push(go(
+                    "An earlier mission went so",
+                    Sheet::Before(part, true, 0),
+                ));
+                offers.push(go(
+                    "No earlier mission went so",
+                    Sheet::Before(part, false, 0),
+                ));
                 offers
+            }
+            Sheet::Before(part, is_so, from) => {
+                let all = self.earlier.iter().map(|it| {
+                    let fact = it.fact.clone();
+                    let need = if is_so {
+                        Need::Done(fact)
+                    } else {
+                        Need::NotDone(fact)
+                    };
+                    act(it.words.clone(), Act::Need(part, need))
+                });
+                let again = |from| Sheet::Before(part, is_so, from);
+                listed(all.collect(), from, Vec::new(), again)
+            }
+            Sheet::After(from) => {
+                let all = (0..).zip(&self.earlier);
+                let all = all.map(|(number, it)| act(it.words.clone(), Act::After(Some(number))));
+                let none = act("Nothing", Act::After(None));
+                listed(all.collect(), from, vec![none], Sheet::After)
             }
             Sheet::Sums(part) => (SUMS.iter())
                 .map(|cents| {
                     let need = Need::Money(*cents);
-                    act(need_words(&need), Act::Need(part, need))
+                    act(need_words(&need, &[]), Act::Need(part, need))
                 })
                 .collect(),
             Sheet::Leads(part, from) => {
@@ -795,6 +829,14 @@ impl Desk {
             let here = Act::Here(Placed::Goal(part));
             offers.push(act("Where you are now", here));
         }
+        if let (Goal::Talk(_), Part::Scene(scene)) = (goal, part) {
+            let words = if self.is_by_phone(scene) {
+                "On the phone: yes"
+            } else {
+                "On the phone: no"
+            };
+            offers.push(act(words, Act::ByPhone(scene)));
+        }
         if let Goal::Reach { on_foot, .. } = goal {
             let words = if on_foot {
                 "Only on foot: yes"
@@ -805,6 +847,16 @@ impl Desk {
         }
         offers.push(go("Something else", Sheet::GoalKinds(Target::On(part), 0)));
         offers
+    }
+
+    /// What the mission comes after.
+    fn after_words(&self) -> String {
+        let fact = self.draft.after().first().and_then(|any| any.first());
+        let Some(fact) = fact else {
+            return "nothing".to_owned();
+        };
+        let known = self.earlier.iter().find(|it| it.fact == *fact);
+        known.map_or_else(|| fact.clone(), |it| it.words.clone())
     }
 
     fn goal_offer(&self, part: Part) -> Offer {
@@ -829,7 +881,8 @@ impl Desk {
 
     fn needs_offer(&self, part: Part) -> Offer {
         let needs = self.draft.needs(part);
-        let words = needs.first().map_or("in any case".to_owned(), need_words);
+        let words = |it| need_words(it, &self.earlier);
+        let words = needs.first().map_or("in any case".to_owned(), words);
         go(format!("Only: {words}"), Sheet::Needs(part))
     }
 
@@ -883,7 +936,10 @@ impl Desk {
             Sheet::Line(number, line) => {
                 let talk = draft.talk(number);
                 let words = talk.and_then(|talk| talk.says.get(line));
-                (words.cloned().unwrap_or_default(), String::new())
+                (
+                    words.map_or(String::new(), |it| it.text.clone()),
+                    String::new(),
+                )
             }
             Sheet::Answers(_) => heading("Answers", "What the player can say to that"),
             Sheet::Answer(number, answer) => {
@@ -899,7 +955,8 @@ impl Desk {
                 (words, String::new())
             }
             Sheet::Needs(part) => {
-                let all: Vec<String> = draft.needs(part).iter().map(need_words).collect();
+                let words = |it| need_words(it, &self.earlier);
+                let all: Vec<String> = draft.needs(part).iter().map(words).collect();
                 let hint = if all.is_empty() {
                     "in any case".to_owned()
                 } else {
@@ -1008,6 +1065,15 @@ impl Desk {
                 "There is none yet. Have something be noted for later first",
             ),
             Sheet::Notes(..) => heading("Notes", "What later scenes can go by"),
+            Sheet::Before(..) | Sheet::After(_) if self.earlier.is_empty() => heading(
+                "Earlier missions",
+                "There is none yet. Make the one that comes before first",
+            ),
+            Sheet::Before(..) => heading("Earlier missions", "Which one, and how did it go?"),
+            Sheet::After(_) => heading(
+                "Earlier missions",
+                "Who has the same name in both is the same person",
+            ),
             Sheet::NeedKinds(_) => heading("Only if what?", "Choose one"),
             Sheet::Sums(_) => heading("How much?", "Choose one"),
             Sheet::Leads(..) => heading("What comes then?", "Choose one"),

@@ -26,9 +26,9 @@ use crate::{
 
 /// How many digits a latitude and a longitude are kept with: to the decimetre.
 const PLACE_DIGITS: f64 = 1e6;
-/// The most lines and answers one talk has in all, of which some are only there by what came
-/// before.
-const MOST_LINES: usize = 12;
+/// The most lines one talk has, and the most answers, of which some are only there by what came
+/// before: as many as a list of them shows.
+const MOST_OF_A_TALK: usize = 7;
 /// How near counts as having come somewhere, in metres, unless its maker says otherwise.
 pub const NEAR_M: f64 = 5.0;
 
@@ -1140,18 +1140,16 @@ impl MissionDraft {
         }
     }
 
-    /// What has to have been done before it, and what is taken to have been as it is tried.
+    /// What has to have been done before it.
     pub fn after(&self) -> &[Vec<String>] {
         &self.it.plot.after
     }
 
     /// Has it be the next part of a story after a fact of an earlier mission, whose `story` it
-    /// then belongs to, or with `None` stand by itself again. While it is tried that fact is
-    /// taken to hold.
+    /// then belongs to, or with `None` stand by itself again.
     pub fn comes_after(&mut self, fact: Option<&str>, story: &str) {
         let plot = &mut self.it.plot;
         plot.after = fact.map(|fact| vec![fact.to_owned()]).into_iter().collect();
-        plot.supposing = fact.map(str::to_owned).into_iter().collect();
         plot.story = if fact.is_some() {
             id_of(story)
         } else {
@@ -1169,7 +1167,8 @@ impl MissionDraft {
         let talk = self.it.steps.get_mut(scene).and_then(|it| it.talk.as_mut());
         let talk = talk.ok_or(GONE)?;
         // Lines that are never said together take the room of one. A new one is always said.
-        if talk.lines().1 >= MAX_TALK_LINES || talk.says.len() + talk.answers.len() >= MOST_LINES {
+        let most = talk.says.len().max(talk.answers.len());
+        if talk.lines().1 >= MAX_TALK_LINES || most >= MOST_OF_A_TALK {
             return Err("That is as many lines as a talk has");
         }
         Ok(talk)

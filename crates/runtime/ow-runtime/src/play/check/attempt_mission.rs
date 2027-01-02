@@ -292,6 +292,15 @@ impl MissionPilot {
         }
     }
 
+    /// Whether its way goes on once it has answered its phone.
+    fn awaits_call(&self) -> bool {
+        let Some((step, Leaves::Answer(_))) = self.route.get(self.at) else {
+            return false;
+        };
+        let talk = self.mission.steps.get(*step).map(|step| &step.talk);
+        talk.and_then(Option::as_ref).is_some_and(|it| it.by_phone)
+    }
+
     /// Finds where on its way it is. A step it went back to is behind it.
     fn follow(&mut self, step: usize) {
         let is_it = |at: usize| self.route.get(at).is_some_and(|(it, _)| *it == step);
@@ -370,6 +379,14 @@ impl MissionPilot {
             return;
         }
         self.heard = 0;
+        if self.awaits_call() {
+            // Whoever rings is nowhere to go to.
+            (input.forward, input.right) = (0.0, 0.0);
+            let is_first = self.stood.is_multiple_of(LISTENS_FRAMES);
+            self.stood = if state.rings { self.stood + 1 } else { 1 };
+            input.phone_presses += u32::from(state.rings && is_first);
+            return;
+        }
         let place = |member: usize| {
             let place = state.cast.get(member).copied().flatten();
             let home = self.mission.plot.cast.get(member);
@@ -640,6 +657,9 @@ pub fn attempt_mission(
     let route = mission.routes().remove(&number);
     let route = route.ok_or("nothing leads to that ending")?;
     config.lockstep = true;
+    // What came before went as this way needs it to have gone.
+    let supposed = mission.supposed_on(&route);
+    config.scenario.plot.supposing = supposed;
     let mut pilot = MissionPilot::new(mission, 0, route, config.heading_rad);
     let mut simulation = Simulation::single_player(server_ports, ClientPorts::null(), RATE_HZ);
     let shared = Arc::new(Mutex::new(Shared::default()));

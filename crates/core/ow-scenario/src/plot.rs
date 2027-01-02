@@ -673,10 +673,37 @@ impl Scenario {
         self.offered_by().is_some() && talk.is_some_and(|talk| talk.by_phone)
     }
 
-    /// Whether the mission can be offered to somebody with this past.
+    /// Whether the mission can be offered to somebody with this past, given what it supposes.
     pub fn may_follow(&self, past: &Past) -> bool {
+        let supposed = Past::supposing(&self.plot.supposing);
         let mut after = self.plot.after.iter();
-        after.all(|any| any.iter().any(|fact| past.holds(fact)))
+        after.all(|any| {
+            any.iter()
+                .any(|fact| past.holds(fact) || supposed.holds(fact))
+        })
+    }
+
+    /// Has the mission suppose what it comes after, for somebody with this past to be on it
+    /// whatever that is: where nothing of an `after` line holds, the first fact of it.
+    pub fn suppose_what_it_follows(&mut self, past: &Past) {
+        let mut all = past.clone().with(Past::supposing(&self.plot.supposing));
+        for any in &self.plot.after {
+            if !any.iter().any(|fact| all.holds(fact)) {
+                all = all.with(Past::supposing(any.first()));
+                self.plot.supposing.extend(any.first().cloned());
+            }
+        }
+    }
+
+    /// Has the mission suppose everything it asks about that holds of a past, so that it goes
+    /// the same wherever it is taken up again.
+    pub fn suppose_all_of(&mut self, past: &Past) {
+        let asked = self.asked_of_before().into_iter();
+        let held: Vec<String> = asked
+            .filter(|fact| past.holds(fact) && !self.plot.supposing.iter().any(|it| it == fact))
+            .map(str::to_owned)
+            .collect();
+        self.plot.supposing.extend(held);
     }
 
     /// What has to be so of earlier missions for a way through this one: facts that hold.
@@ -936,7 +963,7 @@ impl Scenario {
             return Some("a mission has no rules and no script of its own".to_owned());
         }
         let offers = self.offered_by().and_then(|at| self.plot.cast.get(at));
-        if offers.is_some_and(|member| member.later) {
+        if offers.is_some_and(|member| member.later) && !self.is_offered_by_phone() {
             return Some("whoever offers a mission has to be there from the start".to_owned());
         }
         for when in &self.plot.whens {

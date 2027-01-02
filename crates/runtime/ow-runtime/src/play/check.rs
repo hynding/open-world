@@ -50,6 +50,7 @@ mod built;
 mod bus;
 mod buskers;
 mod cab;
+mod calls;
 mod camp;
 mod car_fire;
 mod car_ramps;
@@ -296,6 +297,7 @@ pub use built::{BuiltReport, check_built, check_built_together, check_map_change
 pub use bus::{BusLineReport, BusReport, check_bus, check_bus_line};
 pub use buskers::{BuskerReport, check_buskers};
 pub use cab::{CabReport, check_cab};
+pub use calls::{CallsReport, check_calls};
 pub use camp::{CampReport, check_camp};
 pub use car_fire::{CarFireReport, check_car_fire};
 pub use car_ramps::{CarRampsReport, check_car_ramps};

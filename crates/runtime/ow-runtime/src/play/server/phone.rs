@@ -96,6 +96,8 @@ pub(super) enum Page {
     WhatsOn,
     /// The people they know, and which page of them.
     People(usize),
+    /// How the missions they have been through went, and which page of them.
+    WhatCame(usize),
 }
 
 /// Where a cab goes.
@@ -193,8 +195,11 @@ impl PlayServer {
         }
     }
 
-    /// Takes the phone out or puts it away.
+    /// Takes the phone out or puts it away. While it rings it is answered.
     pub(super) fn phone_pressed(&mut self, peer: PeerId) {
+        if self.answer_call(peer) {
+            return;
+        }
         if let Some(player) = self.players.get_mut(&peer) {
             player.panel = match player.panel {
                 Panel::Phone { .. } => Panel::Closed,
@@ -417,6 +422,7 @@ impl PlayServer {
                 lines.extend(self.whats_on_lines(seconds));
                 lines.push("People in the street tell you the way once it is on.".to_owned());
             }
+            Page::WhatCame(page) => lines.extend(self.what_came_lines(player, page)),
             Page::People(page) => lines.extend(self.people_lines(peer, player, page)),
             Page::Messages => {
                 lines.push("1 What I was told".to_owned());
@@ -459,6 +465,18 @@ impl PlayServer {
             .get(line)
             .map(|(name, to, cents)| ((*name).to_owned(), *to, *cents));
         let has_signal = (self.players.get(&peer)).is_some_and(|player| self.has_signal(player));
+        if let Page::WhatCame(was) = page
+            && line != 8
+        {
+            let next = Page::WhatCame(self.turn_what_came(peer, was, line));
+            if let Some(player) = self.players.get_mut(&peer) {
+                player.panel = Panel::Phone {
+                    page: next,
+                    said: String::new(),
+                };
+            }
+            return;
+        }
         let Some(player) = self.players.get_mut(&peer) else {
             return;
         };
@@ -510,6 +528,7 @@ impl PlayServer {
                 self.choose_person(peer, page, line);
                 return;
             }
+            (Page::WhatCame(_), 8) => (Page::Jobs, String::new()),
             (Page::Told | Page::WhatsOn | Page::People(_), 8) => (Page::Messages, String::new()),
             (_, 8) => (Page::Home, String::new()),
             (Page::Jobs, _) => {
