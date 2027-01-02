@@ -76,8 +76,6 @@ const WITH_THE_WIND: f64 = 0.2;
 const LEAVES_KG_M3: f32 = 14.0;
 const LEAVES: [f32; 4] = [0.09, 0.2, 0.05, 1.0];
 const BARK: [f32; 4] = [0.2, 0.13, 0.08, 1.0];
-/// How hard a limb hits the ground, in joules, to be heard.
-const CRACK_J: f64 = 700.0;
 /// Mixed into the session's number for what comes up where, and for what gales do.
 const SEED_SALT: u64 = 0x7365_6564_6c69;
 const GALE_SALT: u64 = 0x6761_6c65_7361;
@@ -609,8 +607,7 @@ impl PlayServer {
             Vec3::ZERO,
         );
         let at = frame.to_world(from);
-        self.noise
-            .make(NoiseKind::Broke(Material::Wood), at, CRACK_J);
+        self.noise.make(NoiseKind::LimbFalls, at, 0.0);
         let told = format!("the wind tore a limb off a {}", of.species.name());
         context.ports.telemetry.log(Severity::Info, "play", &told);
     }

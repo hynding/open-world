@@ -106,6 +106,12 @@ const GALLOPS_FROM_M_S: f32 = 5.7;
 /// heard at all.
 const STRIDE_M: f64 = 0.76;
 const STEPS_WITHIN_M: f64 = 25.0;
+/// How far off a generator that stands about is heard, in metres, and how straight it stands
+/// that runs: the cosine of how far it leans.
+const SET_WITHIN_M: f64 = 90.0;
+const UPRIGHT_FROM: f64 = 0.995;
+/// A balloon is taut from this share of its full height on.
+const TAUT_FROM: f32 = 0.85;
 /// How far off running water and the alarm of a building are heard, in metres.
 const WATER_WITHIN_M: f64 = 25.0;
 const ALARM_WITHIN_M: f64 = 500.0;
@@ -824,7 +830,13 @@ fn calls_people(scene: &SoundScene<'_>, before_s: Option<f64>, id: NetId) -> boo
 /// Multiples of it are spread evenly over what lies between whole numbers.
 const GOLDEN: f64 = 0.618_033_988_75;
 
-/// The water that runs in a house, and the alarm of a building that rings.
+/// Whether something stands straight up where it is.
+fn stands_upright(entity: &ReplicatedEntity) -> bool {
+    let up = entity.transform.rotation.rotate(Vec3::Y).as_dvec3();
+    up.dot(entity.transform.translation.normalize_or(DVec3::Y)) > UPRIGHT_FROM
+}
+
+/// The water that runs in a house, the alarm of a building that rings, and a generator.
 fn fitting(entity: &ReplicatedEntity, around: &Around, ear: DVec3, mixer: &mut Mixer) {
     let Appearance::Primitive {
         shape: PrimitiveShape::Prop(prop),
@@ -838,6 +850,8 @@ fn fitting(entity: &ReplicatedEntity, around: &Around, ear: DVec3, mixer: &mut M
         Prop::RunningWater => (Recipe::RunningTap, WATER_WITHIN_M),
         Prop::AlarmBox if is_fire_alarm(color) => (Recipe::FireHorn, ALARM_WITHIN_M),
         Prop::AlarmBox => (Recipe::AlarmBell, ALARM_WITHIN_M),
+        // That of a mission leans over while it is broken.
+        Prop::StandbyGenerator if stands_upright(entity) => (Recipe::Generator, SET_WITHIN_M),
         _ => return,
     };
     let at = entity.transform.translation;
@@ -1064,6 +1078,10 @@ fn vehicle(
             if let Some(tyres) = tyres(speed, wetness, Ground::Paved) {
                 hold("tyres", tyres);
             }
+        }
+        // It strains once it is full, and is drawn small until then.
+        StandIn::LiftBalloon if entity.transform.scale.y > TAUT_FROM => {
+            hold("skin", Sounding::here(Recipe::SkinStrains))
         }
         StandIn::MailTruck if runs => {
             for (sounding, _) in engine(CarKind::Saloon, turns_at(speed * 1.3), from) {

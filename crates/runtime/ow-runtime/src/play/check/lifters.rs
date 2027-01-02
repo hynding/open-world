@@ -8,9 +8,11 @@
 //! nothing of his is left. An adapter without collisions has nothing to hang them on.
 
 use super::sharing::{ADA, BO, Two};
+use super::sound::were_heard;
 use super::{Coast, expect, lock};
 use crate::play::LifterWatch;
 use ow_port_physics::PhysicsPort;
+use ow_sound::NoiseKind;
 
 /// Where the parked car is, in metres east and north of the start, and how far apart along it
 /// the balloons are hung.
@@ -133,6 +135,7 @@ pub fn check_lifters(physics: Box<dyn PhysicsPort>) -> Result<Option<LiftersRepo
     })?;
     let seen = lock(&two.table.seats[BO].shared).lift_balloons;
     expect(seen == 3, || format!("Bo sees {seen} balloons"))?;
+    were_heard(two.table.server.world(), &[NoiseKind::GasFills])?;
 
     pushes(&mut two, ADA, false);
     two.run(FALLS_S);
