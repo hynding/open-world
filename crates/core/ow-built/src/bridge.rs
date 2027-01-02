@@ -388,7 +388,11 @@ pub fn deck_height_m(tile: &BuiltTile, at: GeoPoint, below_m: f64) -> Option<f64
             return 0.0;
         }
         let share = -(from.0 * along.0 + from.1 * along.1) / (length_m * length_m);
-        let share = share.clamp(0.0, (most_m / length_m).min(1.0));
+        if most_m < length_m && share * length_m > most_m {
+            // Beyond the far end of a slab.
+            return length_m;
+        }
+        let share = share.clamp(0.0, 1.0);
         let away_m = length_2d(from.0 + along.0 * share, from.1 + along.1 * share);
         let height_m = f64::from(a.1) + f64::from(b.1 - a.1) * share;
         if away_m <= half_m
