@@ -159,8 +159,8 @@ pub use facade::{
     facade_pictures,
 };
 pub use fittings::{
-    FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fitting_models,
-    add_fittings, fittings, fittings_in,
+    FLAGPOLE_M, Fitting, FittingKind, FittingPart, TABLE_SEAT_OUT_M, add_fitting_lights,
+    add_fitting_models, add_fittings, fittings, fittings_in,
 };
 pub use flats::{
     FLATS_ON_A_STOREY, Flat, FlatsInside, FlatsStorey, MOST_OPEN_FLATS, OPEN_HALL, flats_inside,
