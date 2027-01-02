@@ -12,7 +12,7 @@ use ow_traffic::{BusLine, corner_name};
 const ROUND_CORNERS: f64 = 1.25;
 const WALKS_M_S: f64 = 1.4;
 /// The farthest somebody walks to a stop or from one, in metres.
-const WALKS_TO_STOP_M: f64 = 900.0;
+const WALKS_TO_STOP_M: f64 = 1_200.0;
 /// How fast a bus and a tram get on, stops and all, in metres per second, and how long
 /// somebody waits for either, in seconds.
 const BUS: (f64, f64) = (5.5, 90.0);
@@ -180,7 +180,7 @@ impl Lines {
                 // comes nearest to the place.
                 let (to, to_m, to_called) = match off {
                     Some(stop) => (stop.0, stop.1, called(line, stop.1)),
-                    None if off_m <= WALKS_TO_STOP_M * 0.5 => {
+                    None if off_m <= WALKS_TO_STOP_M => {
                         let Some((at, _)) = line.at(there_m) else {
                             continue;
                         };
@@ -304,7 +304,7 @@ impl Ride {
                 format!("Or {what} to {towards} from {name}, {far_m:.0} m {way}")
             }
         };
-        format!("{at}. {}: about {minutes:.0} min", self.gets_off(target))
+        format!("{at}\n{}: about {minutes:.0} min", self.gets_off(target))
     }
 
     /// Where to get off, for somebody on board who goes to a place.
