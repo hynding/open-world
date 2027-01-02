@@ -5440,7 +5440,10 @@ impl ServerModule for PlayServer {
         // The ground around every player, and around where the car waits.
         let mut places: Vec<Geodetic> = self.players.values().map(|player| player.place).collect();
         places.extend(self.car_spots());
-        places.extend(self.crafts.iter().map(|unit| unit.place));
+        let (rooted, others): (Vec<_>, Vec<_>) =
+            (self.crafts.iter()).partition(|unit| unit.craft.is_rooted());
+        places.extend(others.into_iter().map(|unit| unit.place));
+        (self.ground).stand_at(rooted.into_iter().map(|unit| unit.place).collect());
         places.extend(self.stage.awaited());
         places.extend(self.golf.awaited());
         // And around the neighbours' players who can see over the edge:

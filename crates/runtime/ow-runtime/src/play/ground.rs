@@ -43,6 +43,9 @@ const TIDE_STEP_M: f64 = 0.03;
 const BASE_STATE: &str = "base";
 /// How many ticks a tile is kept after the last player needed it.
 const KEEP_TICKS: u64 = 600;
+/// How far what stands in one place for good reaches from its foot, in metres: the arm of the
+/// largest crane, and what swings from it.
+const ROOTED_REACHES_M: f64 = 60.0;
 /// How many problems one layer may write to the log.
 const MAX_LOGGED: u32 = 6;
 /// How often an index that cannot be read is asked for before the world does
@@ -485,6 +488,21 @@ pub enum MakeTiles {
     AsTheyCome,
 }
 
+/// Whether the tile so many rows north and columns east of `tile` begins within so many metres of
+/// a place in `tile`.
+fn reaches(at: Geodetic, tile: &TileId, (north, east): (i32, i32), within_m: f64) -> bool {
+    let bounds = tile.bounds();
+    let off_rad = |steps: i32, here: f64, (least, most): (f64, f64)| match steps {
+        0 => 0.0,
+        ..0 => here - least,
+        _ => most - here,
+    };
+    let up_rad = off_rad(north, at.latitude_rad, (bounds.south_rad, bounds.north_rad));
+    let along_rad = off_rad(east, at.longitude_rad, (bounds.west_rad, bounds.east_rad));
+    let along_rad = along_rad * at.latitude_rad.cos();
+    up_rad.hypot(along_rad) * EARTH_RADIUS_M < within_m
+}
+
 enum Slot<T: Collidable> {
     Requested,
     /// The source has no such tile or it could not be read. It is asked for
@@ -624,13 +642,22 @@ impl<T: Collidable> Layer<T> {
 
     /// Marks the tiles around a place as needed now and asks for the ones
     /// not held.
-    fn need(&mut self, at: Geodetic, tick: u64, geodata: &mut dyn GeodataPort) {
+    fn need(
+        &mut self,
+        at: Geodetic,
+        within_m: Option<f64>,
+        tick: u64,
+        geodata: &mut dyn GeodataPort,
+    ) {
         let Some(center) = self.finest(at.latitude_rad, at.longitude_rad) else {
             return;
         };
         let size = TileId::size_rad(center.level);
         for row in -1..=1 {
             for column in -1..=1 {
+                if within_m.is_some_and(|m| !reaches(at, &center, (row, column), m)) {
+                    continue;
+                }
                 let latitude = at.latitude_rad + f64::from(row) * size;
                 let longitude = at.longitude_rad + f64::from(column) * size;
                 let Some(id) = self.finest(latitude, longitude) else {
@@ -940,6 +967,8 @@ pub struct GroundTiles {
     boats_gone: BTreeMap<TileId, Vec<u32>>,
     /// Where the tide has the sea, in metres above the ellipsoid.
     sea_m: f64,
+    /// Where something stands for good that needs the ground under it.
+    standing: Vec<Geodetic>,
     openings: Openings,
     tick: u64,
 }
@@ -1046,8 +1075,15 @@ impl GroundTiles {
             boats_gone: BTreeMap::new(),
             sea_m: 0.0,
             openings: Openings::default(),
+            standing: Vec::new(),
             tick: 0,
         }
+    }
+
+    /// Has the ground be there from now on under what stands at these places for good, and as
+    /// far round each as it reaches. It asks for less than somebody who goes about does.
+    pub fn stand_at(&mut self, places: Vec<Geodetic>) {
+        self.standing = places;
     }
 
     /// Leaves these blocks out of the tiles still to come.
@@ -1463,8 +1499,14 @@ impl GroundTiles {
         self.built
             .load_index(ports.geodata, &indexes, ports.telemetry, step_s);
         for place in places {
-            self.terrain.need(*place, self.tick, ports.geodata);
-            self.built.need(*place, self.tick, ports.geodata);
+            self.terrain.need(*place, None, self.tick, ports.geodata);
+            self.built.need(*place, None, self.tick, ports.geodata);
+        }
+        for place in &self.standing {
+            let within_m = Some(ROOTED_REACHES_M);
+            self.terrain
+                .need(*place, within_m, self.tick, ports.geodata);
+            self.built.need(*place, within_m, self.tick, ports.geodata);
         }
         self.terrain.try_again(step_s, ports.geodata);
         self.built.try_again(step_s, ports.geodata);
@@ -2032,6 +2074,42 @@ mod tests {
         let all: Vec<[f32; 3]> = indices.iter().map(|n| vertices[*n as usize]).collect();
         assert_eq!(found, all);
         assert!(piece_of(&[], &[], 0).is_none());
+    }
+
+    #[test]
+    fn what_stands_for_good_asks_for_no_more_than_it_reaches() {
+        let coast = Coast::with_town().unwrap();
+        let mut geodata = coast.geodata();
+        let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+        let place = coast.place(0.0, 0.0);
+        pass(&mut ground, &mut geodata, place, 0.5);
+        let tile = ground.built.finest(place.latitude_rad, place.longitude_rad);
+        let bounds = tile.unwrap().bounds();
+        let middle = Geodetic::new(
+            (bounds.south_rad + bounds.north_rad) * 0.5,
+            (bounds.west_rad + bounds.east_rad) * 0.5,
+            0.0,
+        );
+        // By the east side, its neighbour there is within reach as well.
+        let aside_rad = ROOTED_REACHES_M * 0.5 / EARTH_RADIUS_M / middle.latitude_rad.cos();
+        let by_the_side = Geodetic::new(middle.latitude_rad, bounds.east_rad - aside_rad, 0.0);
+        let mut asked = |places: &[Geodetic], standing: &[Geodetic]| {
+            let mut ground = GroundTiles::new("terrain", "built", BASE_STATE);
+            ground.stand_at(standing.to_vec());
+            for _ in 0..30 {
+                let ports = GroundPorts {
+                    geodata: &mut geodata,
+                    physics: &mut NullPhysics::new(),
+                    task: &mut InlineTasks::new(),
+                    telemetry: &mut NullTelemetry::new(),
+                };
+                ground.update(places, MakeTiles::AtOnce, STEP_S, ports);
+            }
+            ground.built.tiles.len()
+        };
+        assert!(asked(&[middle], &[]) > 2);
+        assert_eq!(asked(&[], &[middle]), 1);
+        assert_eq!(asked(&[], &[by_the_side]), 2);
     }
 
     #[test]

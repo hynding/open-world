@@ -2,16 +2,19 @@
 //!
 //! A player sits on the paddleboard when one comes down a way off. They are told, the sea
 //! draws the board toward it, and its middle throws them off and then up out of the sea. They
-//! come down alive. Another goes toward the beach and comes apart on the land.
+//! come down alive. Another goes toward the beach and comes apart on the land. In a second
+//! session a helicopter flies into one, is thrown about and flies out again.
 
+use super::helicopter::aboard;
 use super::strike::resource;
 use super::traversal::walk_to;
 use super::{Coast, Session, expect};
+use crate::play::server::weather::whirl_of;
 use crate::play::server::{RaiseSpout, SpoutWatch};
 use ow_geo::Geodetic;
 use ow_math::DVec3;
 use ow_port_physics::PhysicsPort;
-use ow_session::PlayerActivity::{OnFoot, Paddling};
+use ow_session::PlayerActivity::{Helicopter, OnFoot, Paddling};
 
 /// Where the paddleboard is moored, and where the waterspout comes down, in metres east and
 /// north of the start.
@@ -27,6 +30,16 @@ const ASHORE_M_S: f64 = 7.0;
 /// The longest that may take, and how long one lasts on land, in seconds.
 const LANDS_S: f64 = 60.0;
 const GONE_S: f64 = 20.0;
+
+/// How far out to sea from the helicopter one comes down, in metres, and the longest it may take
+/// to fly into it and out again, in seconds.
+const OFF_M: f64 = 140.0;
+const REACHES_S: f64 = 40.0;
+const LEAVES_S: f64 = 60.0;
+/// How fast the air whirls where it throws a helicopter about, and where it no longer does, in
+/// metres per second.
+const HARD_M_S: f64 = 20.0;
+const CALM_M_S: f64 = 6.0;
 
 /// What the check of waterspouts measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -134,10 +147,69 @@ pub fn check_waterspouts(physics: Box<dyn PhysicsPort>) -> Result<WaterspoutRepo
     })
 }
 
+/// What the check of a helicopter in a waterspout measured.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpoutFlightReport {
+    /// The fastest it was carried along, in metres per second.
+    pub fastest_m_s: f64,
+    /// The health of the pilot once out of it, 0 to 1.
+    pub health: f64,
+}
+
+/// Has a player fly a helicopter into a waterspout on `physics`, be thrown about by it and fly
+/// out again, and reports how it went, or says what went wrong.
+pub fn check_waterspout_helicopter(
+    physics: Box<dyn PhysicsPort>,
+) -> Result<SpoutFlightReport, String> {
+    let mut session = aboard(physics, Coast::new()?, |_| {})?;
+    session.until("leaving the ground", 30.0, |m| m.above_m > 1.0)?;
+    let up = session.run("climbing", 4.0)?;
+    session.set(|input| {
+        input.jump = false;
+        input.heading_rad = std::f32::consts::PI;
+    });
+    raise(&mut session, (up.east_m, up.north_m - OFF_M), (0.0, 0.0));
+    session.run("the waterspout forming", 25.0)?;
+    let before = session.run("hovering well away from it", 0.1)?;
+    expect(before.speed_m_s < 1.0, || {
+        format!("it should hang still so far away: {before:?}")
+    })?;
+    // Toward the sea, tail first.
+    session.set(|input| input.forward = -1.0);
+    let mut fastest_m_s: f64 = 0.0;
+    until(&mut session, "flying into it", REACHES_S, |s| {
+        whirl_of(&s.status().weather).length() > HARD_M_S
+    })?;
+    for _ in 0..120 {
+        if let Some(now) = session.step()? {
+            fastest_m_s = fastest_m_s.max(now.speed_m_s);
+        }
+    }
+    // And away from it, back to the land.
+    session.set(|input| input.forward = 1.0);
+    until(&mut session, "flying out of it", LEAVES_S, |s| {
+        whirl_of(&s.status().weather).length() < CALM_M_S
+    })?;
+    let after = session.run("flying on", 3.0)?;
+    expect(after.activity == Helicopter && after.health > 0.8, || {
+        format!("whoever flies out should be well: {after:?}")
+    })?;
+    Ok(SpoutFlightReport {
+        fastest_m_s,
+        health: after.health,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use ow_null::NullPhysics;
+
+    #[test]
+    fn a_waterspout_throws_a_helicopter_about() {
+        let thrown = check_waterspout_helicopter(Box::new(NullPhysics::new())).unwrap();
+        assert!(thrown.fastest_m_s > 11.0, "{thrown:?}");
+    }
 
     #[test]
     fn a_waterspout_draws_throws_and_dies_on_land() {

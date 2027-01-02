@@ -728,6 +728,8 @@ core crate, and any exception to the engineering standards.
 | [1800](1800-what-lies-below-follows-from-a-geologic-map.md) | What lies below the ground follows from a geologic map and from how the ground lies |
 | [1801](1801-digging-meets-what-lies-below.md) | Digging meets what lies below |
 | [1802](1802-slides-and-roots-depend-on-soil-and-rock.md) | Landslides and roots depend on soil and rock |
+| [1810](1810-a-waterspout-throws-a-helicopter-about.md) | A waterspout throws a helicopter about |
+| [1811](1811-what-stands-for-good-asks-for-little-ground.md) | What stands for good asks for little ground |
 | [1820](1820-ramps-join-the-floors-of-a-garage.md) | Ramps join the floors of a garage |
 | [1821](1821-swimmers-are-drawn-and-not-sent.md) | Swimmers and surfers are worked out by each viewer |
 | [1822](1822-cars-burn-by-a-case-each.md) | Cars that lose fuel and burn |

@@ -1387,6 +1387,7 @@ tyres screeching = صرير إطارات
 whistle = صافرة
 wood splintering = خشب يتشقق
 Radio: {} ({} and {} turn the dial) = المذياع: {} ({} و{} لتغيير المحطة)
+Radio: {} ({} turns the dial) = المذياع: {} ({} لتغيير المحطة)
 
 ## Tasks
 Free play = لعب حر
@@ -2566,7 +2567,9 @@ A line is {} = طول الحبل {}
 ## Balloons and thrusters
 R hooks a line where you look = R يعلق حبلا حيث تنظر
 Q with C: balloons and thrusters = Q مع C: البالونات والدافعات
+{}: {} balloon out = {}: البالونات المعلقة {}
 {}: {} balloons out = {}: البالونات المعلقة {}
+{}: {} thruster out = {}: الدافعات المعلقة {}
 {}: {} thrusters out = {}: الدافعات المعلقة {}
 R hangs one = R يعلق واحدا
 C with Q for more = C مع Q للمزيد

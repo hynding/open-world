@@ -4630,10 +4630,7 @@ impl ClientModule for EarthViewer {
                 }
             }
             let session = context.session;
-            let _ = built.show_grove(
-                context.ports.render.as_mut(),
-                (&session.grove, session.grove_count),
-            );
+            let _ = built.show_grove((&session.grove, session.grove_count));
             context.ports.timed("client.built", |ports| {
                 built.update(ports, &mut self.inbox, &view, error_scale);
             });
@@ -4819,6 +4816,12 @@ impl ClientModule for EarthViewer {
                     .is_some_and(|status| !status.panel.is_empty());
             self.credits_aside =
                 list_open && Hud::is_crowded(!context.on_screen.is_empty(), context.viewport);
+            if let Some(play) = &mut self.play
+                && (context.status).is_some_and(|told| told.activity == PlayerActivity::Driving)
+            {
+                let names = context.names_that_differ([Key::Comma, Key::Period]);
+                play.sound.call_dial_keys(names);
+            }
             let (mut widgets, mut own) = self.interface(
                 &view,
                 context.viewport,
@@ -4873,6 +4876,11 @@ impl ClientModule for EarthViewer {
             }
             Hud::clear_talk(&mut own, wide_px);
             Hud::clear_task(&mut own, wide_px);
+            if !context.on_screen.is_empty() {
+                let mirrored = context.settings.touch.left_handed.then_some(wide_px);
+                let buttons = taken_by(context.on_screen, mirrored);
+                Hud::clear_top_buttons(&mut own, &buttons, wide_px);
+            }
             // On a touch screen it goes by the hand, for the buttons are in the way.
             let turned_round = if context.on_screen.is_empty() {
                 context.settings.language.is_from_the_right()
@@ -5458,6 +5466,7 @@ impl ClientModule for EarthViewer {
             context.ports.telemetry.gauge("built.falling", falling);
             built.stock_near(context.ports, &mut self.inbox, eye);
             built.models_near(context.ports, &mut self.inbox, eye);
+            built.plant_again(context.ports, &mut self.inbox, eye);
             let speed_m_s = context.session.escalators.goes_m_s(power);
             self.escalators
                 .update(context.ports, eye, built.escalators(), (elapsed, speed_m_s));

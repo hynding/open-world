@@ -37,6 +37,17 @@ const MOST_LOAD: f64 = 2.0;
 const TURNED_BY_AIR_M_S: f64 = 4.0;
 /// How well the skids hold on the ground, as a share of the weight on them.
 const SKID_GRIP: f64 = 0.6;
+/// Air that whirls faster than this throws it about, and as hard as it can when it is faster by
+/// so much more, in metres per second.
+const WHIRLS_FROM_M_S: f64 = 11.0;
+const WHIRLS_OVER_M_S: f64 = 22.0;
+/// The most it is carried along with such air, as a share of the way to its speed each second,
+/// and turned round and tipped over, in radians per second. It is never tipped further than
+/// this, in radians.
+const WHIRLED_PER_S: f64 = 0.42;
+const SPUN_RAD_S: f64 = 1.5;
+const TIPPED_RAD_S: f64 = 1.6;
+const TIPPED_MOST_RAD: f64 = 1.1;
 /// How many times the thrust that the power allows is halved in on.
 const THRUST_TRIES: u32 = 14;
 
@@ -433,6 +444,30 @@ impl Helicopter {
         report
     }
 
+    /// Has air that whirls round in a column, as in a waterspout, throw it about for
+    /// `dt_seconds`. The wind of steady air it leans against and holds its place in; this takes
+    /// hold of one side of the rotor and not of the other. From 11 m/s it is
+    /// carried along, turned round against the clock, as such columns turn, and tipped over,
+    /// more than its pilot can hold against, though they can still fly out of it.
+    pub fn whirled(&mut self, dt_seconds: f64, whirl: DVec3) {
+        let share = ((whirl.length() - WHIRLS_FROM_M_S) / WHIRLS_OVER_M_S).clamp(0.0, 1.0);
+        // Anything that is not a number, or too weak, leaves it alone.
+        if !(share > 0.0 && dt_seconds > 0.0) {
+            return;
+        }
+        let flyer = &mut self.flyer;
+        let past = whirl - flyer.velocity;
+        flyer.velocity += past * (share * WHIRLED_PER_S * dt_seconds).min(1.0);
+        let tips = share * TIPPED_RAD_S * dt_seconds;
+        let way = past.normalize_or(DVec3::ZERO);
+        let heading_rad = flyer.heading_rad;
+        flyer.pitch_rad = (flyer.pitch_rad - way.dot(ahead(heading_rad)) * tips)
+            .clamp(-TIPPED_MOST_RAD, TIPPED_MOST_RAD);
+        flyer.bank_rad = (flyer.bank_rad + way.dot(right_of(heading_rad)) * tips)
+            .clamp(-TIPPED_MOST_RAD, TIPPED_MOST_RAD);
+        flyer.heading_rad = wrap_angle(heading_rad - share * SPUN_RAD_S * dt_seconds);
+    }
+
     /// Brings the rotor up to speed or lets it run down. In a fall the air
     /// keeps it turning.
     fn turn_rotor(
@@ -571,6 +606,41 @@ mod tests {
         let report = fly(&mut craft, &rules, STILL, 20.0, ground);
         assert!(craft.flyer.position.distance(before) < 0.5, "{craft:?}");
         assert!((0.5..0.95).contains(&report.power_share), "{report:?}");
+    }
+
+    #[test]
+    fn a_whirl_throws_it_about_and_lets_it_fly_out() {
+        let rules = HelicopterRules::realistic();
+        let whirled = |whirl: DVec3, controls: HelicopterControls| {
+            let mut craft = aloft(80.0);
+            for _ in 0..120 {
+                let air = NatureRules::default().aloft(whirl, craft.flyer.position.y);
+                craft.step(DT, &rules, &controls, &air, None);
+                craft.whirled(DT, whirl);
+            }
+            craft
+        };
+        // What any gust does it holds its place in.
+        let breeze = whirled(DVec3::new(8.0, 2.0, 0.0), STILL);
+        assert!(breeze.flyer.heading_rad.abs() < 0.01, "{breeze:?}");
+        let blown = whirled(DVec3::new(30.0, 15.0, 0.0), STILL);
+        let flyer = blown.flyer;
+        assert!(
+            flyer.velocity.x > 8.0 && flyer.velocity.y > 1.0,
+            "{flyer:?}"
+        );
+        assert!(
+            flyer.bank_rad.abs() > 0.15 || flyer.pitch_rad.abs() > 0.15,
+            "{flyer:?}"
+        );
+        assert!(flyer.heading_rad.abs() > 1.0, "{flyer:?}");
+        // Out of it, it is steady again.
+        let mut craft = blown;
+        fly(&mut craft, &rules, STILL, 25.0, None);
+        assert!(craft.flyer.velocity.length() < 1.0, "{craft:?}");
+        assert!(craft.flyer.bank_rad.abs() < 0.05, "{craft:?}");
+        craft.whirled(DT, DVec3::new(f64::NAN, 0.0, 0.0));
+        assert!(craft.flyer.velocity.length() < 1.0, "{craft:?}");
     }
 
     #[test]
