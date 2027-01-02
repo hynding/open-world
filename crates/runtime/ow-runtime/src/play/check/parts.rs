@@ -69,6 +69,8 @@ fn crash_and_mend(physics: Box<dyn PhysicsPort>) -> Result<(usize, i64, u32), St
             ("traffic.density", 4.0),
             ("conflict.enabled", 0.0),
             ("law.enabled", 0.0),
+            // A car on fire is not mended; `car_fire.rs` tries that.
+            ("car_fire.lights_a_blow", 0.0),
             ("parts.strength", HELD_BADLY),
             ("economy.starting_money", 2_000.0),
         ] {
