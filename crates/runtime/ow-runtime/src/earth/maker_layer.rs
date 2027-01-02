@@ -8,7 +8,7 @@ use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::Delivery;
 use ow_port_platform::{InputEvent, Key};
 use ow_port_telemetry::Severity;
-use ow_scenario::{Activity, DraftPlace, PropKind};
+use ow_scenario::{Activity, DraftPlace, PropKind, Scenario};
 use ow_session::{
     Appearance, ChallengeNews, Dents, NetId, PlayerActivity, PlayerStatus, PrimitiveShape,
     ReplicatedEntity, Snapshot, StandIn,
@@ -54,10 +54,13 @@ pub(super) struct MakerLayer {
     /// Whom the player was last beside, and whether a list is open since, which is then a talk
     /// with them.
     beside: Option<(String, bool)>,
+    /// The challenges the world has of its own.
+    courses: Vec<Scenario>,
 }
 
-impl Default for MakerLayer {
-    fn default() -> Self {
+impl MakerLayer {
+    /// The layer of a world with challenges of its own.
+    pub(super) fn new(courses: Vec<Scenario>) -> Self {
         Self {
             workshop: Workshop::default(),
             marks: Presenter::new(),
@@ -65,6 +68,7 @@ impl Default for MakerLayer {
             here: None,
             played_s: 0.0,
             beside: None,
+            courses,
         }
     }
 }
@@ -188,9 +192,9 @@ fn seen<'a>(
 
 fn around<'a>(
     context: &'a ClientContext<'_>,
-    here: Option<Here>,
-    at_s: f64,
+    (here, at_s): (Option<Here>, f64),
     beside: Option<&'a (String, bool)>,
+    courses: &'a [Scenario],
 ) -> Around<'a> {
     let talks_to = beside.filter(|(_, talks)| *talks);
     let is_shared = context.ports.net.capabilities().remote;
@@ -201,6 +205,7 @@ fn around<'a>(
         is_shared,
         has_files: context.has_files(),
         shared: &context.session.challenges,
+        courses,
         attempt: context.status.and_then(|status| status.attempt.as_ref()),
         name: welcome
             .filter(|_| is_shared)
@@ -292,7 +297,12 @@ impl MakerLayer {
         // The store is lent out for as long as something is kept in it.
         let mut store = context.take_runs_store();
         let mut tell = self.workshop.follow(
-            &around(context, self.here, self.played_s, self.beside.as_ref()),
+            &around(
+                context,
+                (self.here, self.played_s),
+                self.beside.as_ref(),
+                &self.courses,
+            ),
             store.as_deref_mut(),
         );
         let mut texts = Vec::new();
@@ -325,7 +335,12 @@ impl MakerLayer {
                 let InputEvent::Key { key, pressed: true } = event else {
                     continue;
                 };
-                let around = around(context, self.here, self.played_s, self.beside.as_ref());
+                let around = around(
+                    context,
+                    (self.here, self.played_s),
+                    self.beside.as_ref(),
+                    &self.courses,
+                );
                 deeds.extend(self.workshop.press(*key, &around, store.as_deref_mut()));
                 if !self.workshop.is_open() {
                     break;
@@ -358,9 +373,9 @@ impl MakerLayer {
         if self.workshop.is_open() {
             context.show_list(&self.workshop.lines(&around(
                 context,
-                self.here,
-                self.played_s,
+                (self.here, self.played_s),
                 self.beside.as_ref(),
+                &self.courses,
             )));
         }
         if self.workshop.is_making() {
@@ -418,9 +433,9 @@ impl MakerLayer {
         self.workshop.is_open().then(|| {
             self.workshop.lines(&around(
                 context,
-                self.here,
-                self.played_s,
+                (self.here, self.played_s),
                 self.beside.as_ref(),
+                &self.courses,
             ))
         })
     }

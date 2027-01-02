@@ -31,6 +31,8 @@ const SMOOTH_TO: f64 = 0.02;
 const GETS_OUT_ASIDE_M: f64 = 1.7;
 /// How long a player is told what somebody said, in seconds.
 const TOLD_FOR_S: f64 = 6.0;
+/// Mixed into the number of a ride for whether it is a far one.
+const FAR_SALT: u64 = 0x0066_6172;
 
 /// A player's work as a driver.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -251,7 +253,7 @@ impl PlayServer {
     }
 
     /// Where somebody wants to go from a place: what it is called, where it is and how far
-    /// that is, in metres.
+    /// that is, in metres. Now and then it is in another part of the world, if there is one.
     fn ride_from(&self, from: Geodetic, seed: u64) -> Option<(String, Geodetic, f64)> {
         let rules = &self.town.fares;
         let area = self.config.area;
@@ -264,13 +266,19 @@ impl PlayServer {
                 area.is_none_or(|area| area.contains(place.latitude_rad, place.longitude_rad))
             })
             .map(|(name, place)| (name, place, apart(from, place).0))
-            .filter(|(.., far_m)| (rules.least_ride_m..rules.most_ride_m).contains(far_m))
+            .filter(|(.., far_m)| (rules.least_ride_m..rules.longest_ride_m()).contains(far_m))
             .collect();
+        places.sort_by(|a, b| a.2.total_cmp(&b.2));
+        let farther = places.split_off(places.partition_point(|it| it.2 < rules.most_ride_m));
+        let mut rng = SeededRng::new(seed);
+        let goes_far = rng.fork(FAR_SALT).next_f64() < rules.far_share;
+        if (goes_far || places.is_empty()) && !farther.is_empty() && rules.far_share > 0.0 {
+            places = farther;
+        }
         if places.is_empty() {
             return None;
         }
-        places.sort_by(|a, b| a.2.total_cmp(&b.2));
-        let which = SeededRng::new(seed).index(places.len());
+        let which = rng.index(places.len());
         Some(places.swap_remove(which))
     }
 

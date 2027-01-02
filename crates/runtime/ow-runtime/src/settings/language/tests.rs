@@ -677,6 +677,7 @@ fn the_first_hour_is_in_every_book() {
                     practice: None,
                     steps,
                     outings: vec!["Free play: 210 m".to_owned(); 9],
+                    elsewhere: Vec::new(),
                 },
                 ..Whereabouts::default()
             };
@@ -692,6 +693,11 @@ fn the_first_hour_is_in_every_book() {
         known("You are in the world. Menu: Escape");
         known("1 Go on: 14 May, 15:20, Venice");
         known("You know your way now. The menu has things to do");
+        known("Venice. Things to do here: 7");
+        known("In other parts of the city");
+        known("Choose where to go");
+        known("Things to do there");
+        known("Farther parts");
     }
 }
 

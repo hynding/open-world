@@ -18,6 +18,11 @@ rule_struct! {
         least_ride_m: 300.0,
         /// The longest ride, in metres as the crow flies.
         most_ride_m: 3000.0,
+        /// The share of those picked up who want to go farther than that, to another part of the
+        /// world, 0 to 1.
+        far_share: 0.12,
+        /// The longest of those rides, in metres as the crow flies.
+        most_far_ride_m: 16000.0,
         /// The speed a quick ride is timed at, as the crow flies, in metres per second.
         timed_at_m_s: 6.0,
         /// The time to spare on top of that, in seconds.
@@ -28,6 +33,15 @@ rule_struct! {
 }
 
 impl FareRules {
+    /// The longest ride anybody takes, in metres as the crow flies.
+    pub fn longest_ride_m(&self) -> f64 {
+        if self.far_share > 0.0 {
+            self.most_ride_m.max(self.most_far_ride_m)
+        } else {
+            self.most_ride_m
+        }
+    }
+
     /// How long a ride over `distance_m` metres may take to be a quick one, in seconds.
     pub fn allows_s(&self, distance_m: f64) -> f64 {
         distance_m.max(0.0) / self.timed_at_m_s.max(0.1) + self.spare_s.max(0.0)

@@ -9,6 +9,7 @@ struct Player {
     store: MemoryStorage,
     here: Here,
     shared: Vec<SharedChallenge>,
+    courses: Vec<Scenario>,
     attempt: Option<AttemptStatus>,
     is_shared: bool,
     at_s: f64,
@@ -60,6 +61,7 @@ impl Player {
             store: MemoryStorage::new(),
             here: on_foot(0.0),
             shared: Vec::new(),
+            courses: Vec::new(),
             attempt: None,
             is_shared: false,
             at_s: 0.0,
@@ -82,6 +84,7 @@ impl Player {
             is_shared: self.is_shared,
             has_files: true,
             shared: &self.shared,
+            courses: &self.courses,
             attempt: self.attempt.as_ref(),
             name: "Ann",
         };
@@ -702,4 +705,51 @@ fn a_mission_follows_from_another_and_begins_on_the_phone() {
     assert!(!first.is_empty() && first == scenario.plot.story);
     let says = &scenario.steps[0].talk.as_ref().unwrap().says;
     assert_eq!(says[1].needs, [ow_scenario::Need::Done(fact.clone())]);
+}
+
+#[test]
+fn the_challenges_of_the_world_are_offered_the_nearest_first() {
+    let course = |id: &str, title: &str, latitude_deg: f64| {
+        let text = format!(
+            "scenario {id}\ntitle {title}\nstart {latitude_deg} -118.5 0\nlimit 300\n\
+             medal gold 62\nplace car {latitude_deg} -118.5 0\n\
+             step reach {latitude_deg} -118.5 5 | Go.\nstep enter | Get in.\n\
+             step reach {} -118.5 8 | Go.\n",
+            latitude_deg + 0.001
+        );
+        Scenario::parse(&text).unwrap()
+    };
+    let mut player = Player::new();
+    player.workshop.open();
+    let lines = player.lines();
+    assert!(
+        lines.iter().all(|line| !line.contains("all over")),
+        "{lines:?}"
+    );
+    player.courses = vec![
+        course("far", "The parcel", 34.19),
+        course("near", "Dash", 34.02),
+    ];
+    player
+        .courses
+        .extend((0..6).map(|n| course("other", "Dash", 34.3 + f64::from(n))));
+    player.choose("Against the clock");
+    let lines = player.lines();
+    assert_eq!(lines[2], "1 Dash: 1.1 km");
+    assert_eq!(lines[3], "2 The parcel: 20.0 km");
+    player.choose("The parcel");
+    let lines = player.lines();
+    assert_eq!(lines[0], "The parcel");
+    assert!(lines[1].ends_with("Gold: 1:02"), "{lines:?}");
+    let text = player.courses[0].to_text();
+    let deeds = player.choose("Go there and begin");
+    assert_eq!(deeds, [Deed::Ask(ChallengeAsk::Begin(text))]);
+    // While they are at it, they are offered to leave it instead.
+    let _ = player.finish("far", 60.0);
+    player.workshop.open();
+    let lines = player.lines();
+    assert!(
+        lines.iter().all(|line| !line.contains("all over")),
+        "{lines:?}"
+    );
 }

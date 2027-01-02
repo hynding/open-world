@@ -54,7 +54,7 @@ pub use holidays::{BeachRules, FindRules, Holiday, HolidayRules};
 pub use identity::{Identity, Occupation, Traits, identity};
 pub use law::{Attention, LawRules, Offence, Search, SearchEnd, Standing, looks_at};
 pub use life::{Change, LifeRules};
-pub use lore::{Lore, QuizQuestion};
+pub use lore::{LocalLore, Lore, QuizQuestion};
 pub use night::NightRules;
 pub use quarrel::{Quarrel, QuarrelRules};
 pub use regard::{Deed, Regard, RegardRules, Stance};

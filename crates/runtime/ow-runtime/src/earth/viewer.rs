@@ -145,6 +145,7 @@ use ow_port_render::{
 };
 use ow_port_telemetry::Severity;
 use ow_port_ui::{Anchor, PlacedWidget, UiFrame, Widget};
+use ow_scenario::Scenario;
 use ow_session::{
     Appearance, Dents, NetId, PlayerActivity, PlayerStatus, ReplicatedEntity, Snapshot, StandIn,
 };
@@ -388,10 +389,16 @@ pub struct EarthViewerConfig {
     pub beach_kept_clear: Vec<(Geodetic, f64)>,
     /// How somebody is received who has just come.
     pub newcomers: Newcomers,
-    /// Where fireworks are let off from on the nights that have them, such as a barge.
-    pub fireworks_from: Option<Geodetic>,
-    /// Where aeroplanes show figures over the sea on the days that have an air show.
-    pub air_show_at: Option<ShowSite>,
+    /// The challenges against the clock that the world has of its own, for players to choose
+    /// from. A server takes them as it takes those of players: with a time limit, and without a
+    /// script or rules.
+    pub courses: Vec<Scenario>,
+    /// Where fireworks are let off from on the nights that have them, such as a barge. Of several
+    /// places the one nearest to whoever looks is seen and heard.
+    pub fireworks_from: Vec<Geodetic>,
+    /// Where aeroplanes show figures over the sea on the days that have an air show, in the same
+    /// way.
+    pub air_shows_at: Vec<ShowSite>,
     /// The ways airliners take over the world.
     pub air_routes: Vec<AirRoute>,
     /// The ways boats take over the sea. When playing, the server must be given the same ones.
@@ -426,8 +433,9 @@ impl EarthViewerConfig {
             landmarks: Vec::new(),
             beach_kept_clear: Vec::new(),
             newcomers: Newcomers::default(),
-            fireworks_from: None,
-            air_show_at: None,
+            courses: Vec::new(),
+            fireworks_from: Vec::new(),
+            air_shows_at: Vec::new(),
             air_routes: Vec::new(),
             sea_routes: Vec::new(),
         }
@@ -1030,7 +1038,7 @@ impl EarthViewer {
             ring: Ring::default(),
             survey: Survey::default(),
             studio: Studio::default(),
-            maker: MakerLayer::default(),
+            maker: MakerLayer::new(config.courses.clone()),
             inspector: InspectLayer::default(),
             builder: BuilderLayer::default(),
             friends: FriendLayer::default(),
@@ -2621,7 +2629,7 @@ impl EarthViewer {
             around,
             rides: &rides,
             fixed: &self.config.fixed_sounds,
-            fireworks_from: self.config.fireworks_from,
+            fireworks_from: nearest(&self.config.fireworks_from, ear.translation, |at| *at),
             airliners: self.airliners.heard(),
             show_planes: self.air_show.heard(),
             flocks_up: self.pigeons.rose(),
@@ -3310,9 +3318,7 @@ impl EarthViewer {
             (weather.wind_east_m_s, weather.wind_north_m_s)
         });
         let is_on = context.status.is_some_and(|status| status.has_air_show);
-        let site = self
-            .config
-            .air_show_at
+        let site = nearest(&self.config.air_shows_at, eye, |site| site.middle)
             .filter(|_| is_on && self.under_sea_m.is_none());
         self.air_show
             .update(context.ports, site, eye, seconds, (trails, wind));
@@ -3745,6 +3751,16 @@ impl EarthViewer {
         let seen = (looks_rad, menu_open, self.map_on, play.photo.is_some());
         if self.welcome.step(context, seen) {
             play.notice = (KNOWS_THE_WAY.to_owned(), NOTICE_S);
+        }
+        if let Some(here) = play.followed
+            && let Some(told) = self.welcome.arrives(&self.config.newcomers, here)
+        {
+            context.ports.telemetry.log(
+                Severity::Info,
+                "earth_viewer",
+                &format!("play: came to {told}"),
+            );
+            play.notice = (told, NOTICE_S);
         }
         if let Some(guide) = &play.guide
             && self.welcome.is_past(&guide.name, context)
@@ -4305,6 +4321,13 @@ impl Brought {
     }
 }
 
+/// The one of several places that is nearest to an eye, in Earth-centred metres.
+fn nearest<T: Copy>(all: &[T], eye: DVec3, place: impl Fn(&T) -> Geodetic) -> Option<T> {
+    let away = |one: &T| place(one).to_ecef().distance(eye);
+    let nearest = all.iter().min_by(|a, b| away(a).total_cmp(&away(b)));
+    nearest.copied()
+}
+
 /// How much of its tile memory the terrain can lend, in steps, when it needs `in_use_bytes`
 /// of `tier_bytes` and lends `lent` steps now. It takes back at once what it needs, and lends
 /// more only once that is two steps, so that it does not go to and fro.
@@ -4620,7 +4643,7 @@ impl ClientModule for EarthViewer {
         self.signals.update(context.ports, context.snapshot, eye);
         self.show_shore(context, eye, &sea, elapsed);
         context.ports.next_span(&mut part, "view.effects");
-        if let Some(from) = self.config.fireworks_from {
+        if let Some(from) = nearest(&self.config.fireworks_from, eye, |at| *at) {
             let is_seen = self.under_sea_m.is_none() && !context.settings.calm_lights;
             let on = context
                 .status
