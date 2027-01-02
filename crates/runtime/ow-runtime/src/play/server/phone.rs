@@ -40,8 +40,12 @@ const LOOKS_EVERY_S: f64 = 300.0;
 /// Where the sun is as it rises and sets, in radians: its upper edge, seen through
 /// the air.
 const RISES_AT_RAD: f64 = -0.014_5;
-/// The most places a cab offers.
+/// The most places a cab offers on one page, and how many there are on each when there are more
+/// of them than that, with what the line that turns the page says.
 const MOST_STOPS: usize = 8;
+const STOPS_A_PAGE: usize = 7;
+const FARTHER_LINE: &str = "8 Farther places";
+const NEARER_LINE: &str = "8 Nearer places again";
 /// How much room someone who gets out needs, in metres, and how far from where they
 /// asked for they are set down at most.
 const ROOM_M: f64 = 1.0;
@@ -86,7 +90,8 @@ pub(super) enum Page {
     Home,
     Weather,
     Sky,
-    Cab,
+    /// Where a cab goes: the nearest places, or so many pages on.
+    Cab(usize),
     Messages,
     Jobs,
     Stunts,
@@ -229,12 +234,27 @@ impl PlayServer {
         offers.sort_by(|a, b| a.0.total_cmp(&b.0));
         offers
             .into_iter()
-            .take(MOST_STOPS)
             .map(|(away_m, stop, index)| {
                 let cents = self.cab_rules.fare_cents(away_m);
                 (stop.name.as_str(), index, cents)
             })
             .collect()
+    }
+
+    /// Those of so many offers that are on a page, from and up to, and the line that leads to the
+    /// others, if there are any.
+    fn cab_page(count: usize, turned: usize) -> (usize, usize, Option<&'static str>) {
+        if count <= MOST_STOPS {
+            return (0, count, None);
+        }
+        let from = turned * STOPS_A_PAGE;
+        let to = (from + STOPS_A_PAGE).min(count);
+        let leads = if to < count {
+            FARTHER_LINE
+        } else {
+            NEARER_LINE
+        };
+        (from.min(to), to, Some(leads))
     }
 
     /// When the sea is next highest and lowest after a moment.
@@ -347,7 +367,7 @@ impl PlayServer {
                 }
                 lines.push(PHONE_CAMERA_LINE.to_owned());
             }
-            Page::Weather | Page::Cab if !has_signal => lines.push(NO_SIGNAL.to_owned()),
+            Page::Weather | Page::Cab(_) if !has_signal => lines.push(NO_SIGNAL.to_owned()),
             Page::Weather => {
                 lines.extend(self.warning_lines(player, now));
                 lines.push(format!("Now: {}", player.weather.kind.words()));
@@ -391,14 +411,17 @@ impl PlayServer {
                 }
                 lines.extend(self.current_lines().map(str::to_owned));
             }
-            Page::Cab => {
+            Page::Cab(turned) => {
                 let offers = self.cab_offers(player.place);
+                let (from, to, others) = Self::cab_page(offers.len(), turned);
+                let offers = offers.get(from..to).unwrap_or_default();
                 if offers.is_empty() {
                     lines.push("No cabs go from here.".to_owned());
                 }
                 lines.extend(offers.iter().enumerate().map(|(line, (name, _, cents))| {
                     format!("{} {name}, {}", line + 1, money_text(*cents))
                 }));
+                lines.extend(others.map(str::to_owned));
             }
             Page::Jobs => {
                 lines.extend(self.jobs_lines(player));
@@ -454,10 +477,21 @@ impl PlayServer {
         let Some(place) = self.players.get(&peer).map(|player| player.place) else {
             return;
         };
-        let offer = self
-            .cab_offers(place)
-            .get(line)
+        let turned = match page {
+            Page::Cab(turned) => turned,
+            _ => 0,
+        };
+        let offers = self.cab_offers(place);
+        let (from, to, others) = Self::cab_page(offers.len(), turned);
+        let farther = match others {
+            Some(FARTHER_LINE) => turned + 1,
+            _ => 0,
+        };
+        let offer = offers
+            .get(from..to)
+            .and_then(|offers| offers.get(line))
             .map(|(name, to, cents)| ((*name).to_owned(), *to, *cents));
+        let leads_on = others.is_some() && line == STOPS_A_PAGE;
         let has_signal = (self.players.get(&peer)).is_some_and(|player| self.has_signal(player));
         let Some(player) = self.players.get_mut(&peer) else {
             return;
@@ -465,10 +499,10 @@ impl PlayServer {
         let (page, said) = match (page, line) {
             (Page::Home, 0) => (Page::Weather, String::new()),
             (Page::Home, 1) => (Page::Sky, String::new()),
-            (Page::Home, 2) => (Page::Cab, String::new()),
+            (Page::Home, 2) => (Page::Cab(0), String::new()),
             (Page::Home, 3) => (Page::Messages, String::new()),
             (Page::Home, 4) if !has_signal => (page, NO_SIGNAL.to_owned()),
-            (Page::Cab, _) if !has_signal && line != 8 => (page, String::new()),
+            (Page::Cab(_), _) if !has_signal && line != 8 => (page, String::new()),
             (Page::Home, 4) => {
                 let seconds = context.clock.simulated_seconds();
                 let Err(why) = self.send_for_car(peer, seconds) else {
@@ -516,7 +550,8 @@ impl PlayServer {
                 self.choose_job(peer, line, context);
                 return;
             }
-            (Page::Cab, _) => match offer {
+            (Page::Cab(_), _) if leads_on => (Page::Cab(farther), String::new()),
+            (Page::Cab(_), _) => match offer {
                 None => (page, String::new()),
                 Some((_, _, cents)) if player.inventory.money_cents < cents => (
                     page,
