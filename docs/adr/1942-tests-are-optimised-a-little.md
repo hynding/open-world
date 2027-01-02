@@ -29,7 +29,8 @@ Its WebAssembly build, which nobody runs, is not optimised.
 
 - All 1,563 take about six and a half minutes instead of over thirty.
 - The whole check, begun with an empty `target` and with another build on the same four cores,
-  took 28 minutes, and `target` then held 8 GB.
+  took 28 minutes, and `target` then held 10 GB. Of those 6 GB are what makes the next build
+  quicker; where room is short, `CARGO_INCREMENTAL=0` leaves them out.
 - A build from nothing takes two minutes longer, and so does one after a change in a crate that
   all others need. To see whether code compiles, `cargo check` is as quick as before.
 - Results do not depend on it: a recording of play made by either build is the same to the byte.
