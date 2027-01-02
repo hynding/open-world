@@ -468,6 +468,15 @@ impl Runner {
         self.sides = sides;
     }
 
+    /// Those on the mission are counted anew, for one of them has come or gone: `was` has, for
+    /// the player and then for each friend, the number they had before, if they had one. Each
+    /// goes on with the task that was theirs.
+    pub fn count_anew(&mut self, was: &[Option<usize>]) {
+        let before = std::mem::take(&mut self.given);
+        let theirs = was.iter().map(|was| before.get((*was)?).copied().flatten());
+        self.given = theirs.collect();
+    }
+
     /// Whether what an answer asks for is there.
     fn has(&self, need: &Need, known: &Known) -> bool {
         match need {

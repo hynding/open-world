@@ -267,6 +267,30 @@ pub(crate) fn frame_under(place: Geodetic) -> LocalFrame {
     LocalFrame::at(Geodetic::new(place.latitude_rad, place.longitude_rad, 0.0))
 }
 
+/// Where somebody stands who gets off a working machine: beside its seat, or where they stood at
+/// its controls.
+fn beside_machine(place: Geodetic, machine: &ow_vehicles::Machine) -> Geodetic {
+    let heading_rad = machine.heading_rad;
+    let (seat, sits) = crate::seats::machine_seat(machine.kind, &machine.joints);
+    let beside = if sits {
+        let right = heading_vector(heading_rad + std::f64::consts::FRAC_PI_2);
+        right * -machine.kind.body_m()[0]
+    } else {
+        heading_vector(heading_rad) * -seat.translation.z
+    };
+    let at = DVec3::new(beside.x, place.height_m, beside.z);
+    place_of(&frame_under(place), at)
+}
+
+/// The same, for whoever goes out of the world from any vehicle of these: none but a working
+/// machine, which stays where it is, would have them come back inside it.
+pub(super) fn beside_what_works(unit: &CraftUnit) -> Option<Geodetic> {
+    match &unit.craft {
+        Craft::Machine(worked) => Some(beside_machine(unit.place, &worked.machine)),
+        _ => None,
+    }
+}
+
 /// The place a local position is at, keeping its Y as the height.
 fn place_of(frame: &LocalFrame, position: DVec3) -> Geodetic {
     let moved = Geodetic::from_ecef(frame.to_world(position));
@@ -1421,17 +1445,9 @@ impl PlayServer {
                 if velocity.length() > DISMOUNT_SPEED_M_S {
                     return;
                 }
-                let machine = &worked.machine;
-                let (seat, sits) = crate::seats::machine_seat(machine.kind, &machine.joints);
-                let right = heading_vector(heading_rad + std::f64::consts::FRAC_PI_2);
-                let beside = if sits {
-                    right * -machine.kind.body_m()[0]
-                } else {
-                    heading_vector(heading_rad) * -seat.translation.z
-                };
-                let at = DVec3::new(beside.x, unit.place.height_m, beside.z);
+                let place = beside_machine(unit.place, &worked.machine);
                 fresh(player, &self.character_rules);
-                player.place = place_of(&frame, at);
+                player.place = place;
             }
             Craft::Boat(_)
             | Craft::Dinghy(_)

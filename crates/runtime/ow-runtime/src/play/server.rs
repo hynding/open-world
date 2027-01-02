@@ -3009,6 +3009,7 @@ impl PlayServer {
             ragdoll.end(context.ports.physics.as_mut(), context.world);
         }
         self.leave_props(peer);
+        self.leaves_goods(&mut player, context.world);
         let place = self.kept_place(&player);
         context.world.despawn(player.entity);
         if let Some(eyes) = context.world.resource_mut::<crate::Eyes>() {

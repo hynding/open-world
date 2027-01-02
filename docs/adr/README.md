@@ -720,3 +720,4 @@ core crate, and any exception to the engineering standards.
 | [1753](1753-car-washes-stand-where-a-car-can-drive-through.md) | Car washes stand where a car can drive through |
 | [1754](1754-traffic-follows-the-day-of-the-week.md) | Traffic follows the day of the week, and mended lanes stay dark |
 | [1755](1755-the-air-is-worked-out-from-traffic-sun-and-smoke.md) | The air is worked out from traffic, sun and smoke |
+| [1790](1790-what-somebody-leaves-in-the-middle-of-goes-back-to-the-others.md) | What somebody leaves in the middle of goes back to the others |
