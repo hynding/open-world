@@ -56,6 +56,9 @@ const LOOK_EVERY_TICKS: u64 = 60;
 const SOLID_WITHIN_M: f64 = 120.0;
 /// A vehicle slower than this frightens no animal, in metres per second.
 const FAST_M_S: f64 = 4.0;
+/// How near somebody is when what swims makes way for them instead of being solid, in metres
+/// from its nose or its tail.
+const SWIMMERS_GIVE_WAY_M: f64 = 2.5;
 /// How far ahead a bird or a dolphin looks, in seconds of its way.
 const LOOKS_AHEAD_S: f64 = 1.2;
 /// How far ahead an animal on foot looks, in metres.
@@ -1177,7 +1180,12 @@ impl PlayServer {
                     animal.pitch_rad()
                 };
                 let transform = beast_transform(place, animal.heading_rad(), pitch_rad);
-                if solid && near && !species.flies() {
+                // The back of what swims is no floor for whoever goes over the side above it.
+                let gives_way = species.swims() && {
+                    let room_m = f64::from(size.z) * 0.5 + SWIMMERS_GIVE_WAY_M;
+                    (players.iter()).any(|who| who.at.distance(place.to_ecef()) < room_m)
+                };
+                if solid && near && !gives_way && !species.flies() {
                     match beast.body {
                         Some(body) => {
                             let _ = physics.set_body_transform(body, transform);
