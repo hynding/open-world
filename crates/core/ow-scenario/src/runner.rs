@@ -127,6 +127,8 @@ pub struct KnownMember {
     pub lost: bool,
     /// Whether they have the player or a friend who is on it as well in sight.
     pub sees: bool,
+    /// Whether they go along with the player and do not sit in anything with them.
+    pub outside: bool,
 }
 
 /// A talk as it is held: what is said and can be answered by somebody with their past.
@@ -661,7 +663,9 @@ impl Runner {
     }
 
     /// Where the step in progress puts a marker for everybody to see: its
-    /// place, but not somebody who is followed.
+    /// place, or whoever it is about, also while they are on their way, as
+    /// nobody could tell them from others in the street. What is to be found
+    /// has none.
     pub fn marker(&self) -> Option<(f64, f64)> {
         self.marker_for(0)
     }
@@ -669,14 +673,8 @@ impl Runner {
     /// The same for one of those who are on a mission: 0 for whoever took it on, and their
     /// friends from 1. Each is shown the way to their own task.
     pub fn marker_for(&self, who: usize) -> Option<(f64, f64)> {
-        let is_followed = match self.goal_for(who)? {
-            Goal::Arrive { member, .. } | Goal::Near { member, .. } | Goal::Talk(member) => {
-                self.known.cast.get(member).is_some_and(|known| known.goes)
-            }
-            Goal::Take(_) => true,
-            _ => false,
-        };
-        let (latitude_deg, longitude_deg, _) = self.target_for(who).filter(|_| !is_followed)?;
+        let is_sought = matches!(self.goal_for(who)?, Goal::Take(_));
+        let (latitude_deg, longitude_deg, _) = self.target_for(who).filter(|_| !is_sought)?;
         Some((latitude_deg, longitude_deg))
     }
 
@@ -1207,7 +1205,11 @@ impl Runner {
                 .filter_map(|one| one.stunt)
                 .any(|(did, how_much)| did == kind && how_much >= amount),
             Goal::Script => seen.script_done,
-            Goal::Enter => all().any(|one| one.activity == Activity::Driving),
+            // Nobody drives off before whoever comes along has sat down.
+            Goal::Enter => {
+                let all_in = self.known.cast.iter().all(|member| !member.outside);
+                all().any(|one| one.activity == Activity::Driving) && all_in
+            }
             // Whichever of them it is.
             Goal::Exit => self.count_aboard(seen) < was,
             Goal::Reach {

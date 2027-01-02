@@ -175,6 +175,17 @@ fn prop(rest: &str) -> Result<Prop, String> {
     let kind = PropKind::from_word(word)
         .ok_or_else(|| format!("{word:?} is not a vehicle a scenario can put out"))?;
     let (latitude_deg, longitude_deg, heading_deg) = spot(&mut words)?;
+    let state = words.clone().next();
+    let (lies_low, is_towed) = (state == Some("low"), state == Some("tow"));
+    if lies_low && kind != PropKind::Boat {
+        return Err(format!("only a boat can lie low, not a {word}"));
+    }
+    if is_towed && !matches!(kind, PropKind::Boat | PropKind::Dinghy) {
+        return Err(format!("only a boat or a dinghy is towed, not a {word}"));
+    }
+    if lies_low || is_towed {
+        words.next();
+    }
     let deck_m = deck(&mut words)?;
     Ok(Prop {
         kind,
@@ -182,6 +193,8 @@ fn prop(rest: &str) -> Result<Prop, String> {
         longitude_deg,
         heading_deg,
         deck_m,
+        lies_low,
+        is_towed,
     })
 }
 
@@ -467,11 +480,16 @@ impl Scenario {
         }
         for prop in &self.props {
             text.push_str(&format!(
-                "place {} {} {} {}{}\n",
+                "place {} {} {} {}{}{}\n",
                 prop.kind.word(),
                 prop.latitude_deg,
                 prop.longitude_deg,
                 prop.heading_deg,
+                match (prop.lies_low, prop.is_towed) {
+                    (true, _) => " low",
+                    (false, true) => " tow",
+                    (false, false) => "",
+                },
                 deck_words(prop.deck_m)
             ));
         }

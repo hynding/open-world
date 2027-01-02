@@ -385,6 +385,8 @@ impl Draft {
             longitude_deg: rounded(first.longitude_deg, PLACE_DIGITS),
             heading_deg: rounded(first.heading_deg, 10.0),
             deck_m: first.height_m.map(|height_m| rounded(height_m, 100.0)),
+            lies_low: false,
+            is_towed: false,
         });
         Ok(Scenario {
             id: id_of(&title),

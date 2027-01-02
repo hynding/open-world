@@ -372,6 +372,10 @@ fn ray(around: &Around<'_>, from: DVec3, direction: DVec3, reach_m: f64) -> Opti
 const TRACKS_FROM_M_S: f64 = 8.0;
 /// Whoever is in an aircraft lower than this is not offered to jump out of it, in metres.
 const JUMPS_FROM_M: f32 = 60.0;
+/// Lower than this, in metres, and slower up than that, in metres per second, a helicopter is about
+/// to land: its pilot is told how to set it down, not what they could let down from it.
+const LANDS_BELOW_M: f32 = 3.0;
+const LANDS_BELOW_M_S: f64 = 0.5;
 /// How fast a rider goes who is told how to lift the front wheel until they have done it, in
 /// metres per second: only while they get going, so that nobody is told for the whole way.
 const TELLS_WHEELIE_M_S: std::ops::Range<f64> = 4.0..11.0;
@@ -469,6 +473,11 @@ impl PlayServer {
                         words.to_owned()
                     } else if let Some(words) = rigging::lever_prompt(&unit.craft, player.above_m) {
                         words.to_owned()
+                    } else if matches!(unit.craft, Craft::Helicopter { .. })
+                        && player.above_m < LANDS_BELOW_M
+                        && unit.craft.velocity().dot(player.place.up()) < LANDS_BELOW_M_S
+                    {
+                        "Hold C to set it down".to_owned()
                     } else if let Some(words) = self.sling_prompt(physics, player) {
                         words
                     } else if let Craft::Helicopter { .. } = unit.craft
@@ -1191,6 +1200,7 @@ impl PlayServer {
             used_s: None,
             painted: None,
             sunk_m: None,
+            lies_low: false,
             moored: (place, heading_rad),
         });
         self.crafts.len() - 1

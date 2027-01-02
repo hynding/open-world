@@ -2,6 +2,7 @@
 //! show where to go, and what is told and undone as attempts end.
 
 use super::craft::{Craft, frame_under};
+use super::town::apart;
 use super::{CAR_COLOR, DECK_WAIT_TICKS, PlayConfig, PlayServer, Player, deck_under};
 use crate::play::Digest;
 use crate::{ServerContext, spawn_replicated};
@@ -16,8 +17,12 @@ use ow_scenario::{Prop, PropKind, Scenario, ScenarioEvent};
 use ow_session::{Appearance, AttemptStatus, Finish, NetId, PrimitiveShape};
 use ow_vehicles::{Bike, Boat, Dinghy, JetSki, Paddleboard, Windsurfer};
 
-/// How often the markers are looked over, in ticks.
-const MARKERS_EVERY_TICKS: u64 = 30;
+/// How often the markers are looked over, in ticks: often enough to go along with somebody
+/// who walks.
+const MARKERS_EVERY_TICKS: u64 = 6;
+/// A marker goes along with what it marks where that has moved no farther than this since, in
+/// metres. Farther off it is another one.
+const MARKER_GOES_M: f64 = 6.0;
 /// How tall a marker stands and how wide it is, in metres. It is a slim
 /// spindle, to be seen over roofs and not to hide what is behind it.
 const MARKER_SIZE_M: (f32, f32) = (40.0, 0.9);
@@ -39,9 +44,10 @@ const BOAT_NEEDS_M: f64 = 0.8;
 /// How far from its place a vehicle may be found and still be left there
 /// as the scenario begins again, in metres.
 const IN_PLACE_M: f64 = 1.0;
-/// How much room a player's own vehicle needs to any other, in metres, and how many places
-/// beside its own are tried for it.
-const VEHICLE_ROOM_M: f64 = 3.5;
+/// How much room a player's own vehicle needs to any other, to the side and ahead, in metres,
+/// and that one with wings or a rotor needs. How many places beside its own are tried for it.
+const VEHICLE_ROOM_M: (f64, f64) = (3.5, 6.5);
+const WINGS_ROOM_M: f64 = 14.0;
 const VEHICLE_PLACES: u32 = 9;
 
 /// The vehicle that was made for a prop.
@@ -161,6 +167,17 @@ impl Stage {
             placed.owner.is_some()
                 && matches!(placed.made, Some(Made::Craft(it) | Made::Car(it)) if it == id)
         })
+    }
+
+    /// The boats that are out to be towed, and the player each is for, where it is for one.
+    pub(super) fn towed(&self) -> Vec<(Option<PeerId>, NetId)> {
+        let out = self.props.iter();
+        out.filter(|placed| placed.prop.is_towed && !placed.going)
+            .filter_map(|placed| match placed.made {
+                Some(Made::Craft(id)) => Some((placed.owner, id)),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Has a vehicle that is gone be put out once more.
@@ -318,16 +335,32 @@ impl PlayServer {
             .collect();
         let ahead = ow_character::heading_vector(prop.heading_deg.to_radians());
         let right = DVec3::new(-ahead.z, 0.0, ahead.x);
-        let beside = (0..VEHICLE_PLACES).map(|number| {
-            let out_m = f64::from(number.div_ceil(2)) * VEHICLE_ROOM_M;
-            right * if number % 2 == 0 { -out_m } else { out_m }
+        let has_wings = matches!(
+            prop.kind,
+            PropKind::Aeroplane | PropKind::Seaplane | PropKind::Helicopter
+        );
+        let (side_m, ahead_m) = if has_wings {
+            (WINGS_ROOM_M, WINGS_ROOM_M)
+        } else {
+            VEHICLE_ROOM_M
+        };
+        // Along the kerb first, where a street goes on and a pavement would not.
+        let places = (0..VEHICLE_PLACES).map(|number| {
+            let out = f64::from(number.div_ceil(4));
+            match number % 4 {
+                1 => -ahead * (out * ahead_m),
+                2 => ahead * (out * ahead_m),
+                3 => right * (out * side_m),
+                _ => -right * (out * side_m),
+            }
         });
         let is_clear = |at: &DVec3| {
-            others
-                .iter()
-                .all(|other| other.distance(*at) >= VEHICLE_ROOM_M * 0.9)
+            others.iter().all(|other| {
+                let off = *other - *at;
+                off.dot(right).abs() >= side_m * 0.9 || off.dot(ahead).abs() >= ahead_m * 0.9
+            })
         };
-        match beside.into_iter().find(is_clear) {
+        match places.into_iter().find(is_clear) {
             Some(shift) if shift != DVec3::ZERO => {
                 let place = Geodetic::from_ecef(frame.to_world(shift));
                 Prop {
@@ -437,6 +470,11 @@ impl PlayServer {
             } else {
                 self.craft_for(&prop, ground_m, sea_m)
                     .map(|(craft, place)| self.add_craft(context, craft, place, heading))
+                    .inspect(|craft| {
+                        if prop.lies_low {
+                            self.swamp_craft(*craft);
+                        }
+                    })
                     .and_then(|craft| self.crafts.get(craft))
                     .map(|unit| Made::Craft(unit.net_id))
             };
@@ -481,6 +519,10 @@ impl PlayServer {
             .filter_map(|placed| Some((placed.prop, placed.made?)))
             .collect();
         for (prop, made) in placed {
+            // What is broken is not put back: another one comes.
+            if self.takes_harmed(made, context) {
+                continue;
+            }
             let at = place_of(&prop);
             let Some(ground_m) =
                 self.ground
@@ -548,6 +590,39 @@ impl PlayServer {
         }
     }
 
+    /// Takes away a vehicle that was harmed and that nobody is in, for the same to be put out
+    /// anew. Whether it did.
+    fn takes_harmed(&mut self, made: Made, context: &mut ServerContext<'_>) -> bool {
+        match made {
+            Made::Craft(id) => {
+                let is_harmed = |unit: &super::craft::CraftUnit| {
+                    unit.net_id == id
+                        && unit.rider.is_none()
+                        && self.craft_mending_cents(unit).is_some()
+                };
+                let Some(index) = self.crafts.iter().position(is_harmed) else {
+                    return false;
+                };
+                self.send_off_craft(index, context);
+                self.stage.put_out_anew(id);
+            }
+            Made::Car(id) => {
+                let is_harmed = |unit: &super::CarUnit| {
+                    unit.net_id == id
+                        && !unit.gone
+                        && unit.driver.is_none()
+                        && self.mending_cents(unit) > 0
+                };
+                let Some(index) = self.cars.iter().position(is_harmed) else {
+                    return false;
+                };
+                self.send_off_car(index, context);
+                self.stage.put_out_anew(id);
+            }
+        }
+        true
+    }
+
     /// Stands a marker at every place a player is asked to go to, and
     /// takes away those nobody is.
     fn mark_targets(&mut self, sea_m: f64, context: &mut ServerContext<'_>) {
@@ -560,6 +635,15 @@ impl PlayServer {
                 && !wanted.iter().any(|(at, _)| *at == (latitude, longitude))
             {
                 wanted.push(((latitude, longitude), player.place.height_m));
+            }
+        }
+        for marker in &mut self.stage.markers {
+            let was = Geodetic::from_degrees(marker.at_deg.0, marker.at_deg.1, 0.0);
+            let is_near = |(at, _): &&((f64, f64), f64)| {
+                apart(was, Geodetic::from_degrees(at.0, at.1, 0.0)).0 <= MARKER_GOES_M
+            };
+            if let Some((at, _)) = wanted.iter().find(is_near) {
+                marker.at_deg = *at;
             }
         }
         self.stage.markers.retain(|marker| {

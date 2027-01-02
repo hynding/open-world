@@ -215,7 +215,12 @@ impl PlayServer {
                             player.character.exert(dt, hard, &self.character_rules)
                         });
                 }
-                _ => {}
+                // Whoever sits has their breath back in a while.
+                _ => {
+                    if let Some(player) = rider.and_then(|peer| self.players.get_mut(&peer)) {
+                        player.character.exert(dt, false, &self.character_rules);
+                    }
+                }
             }
             let look = context.world.get_mut::<Appearance>(unit.entity);
             let placed = match &mut unit.craft {

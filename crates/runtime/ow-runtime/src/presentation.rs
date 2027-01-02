@@ -10,6 +10,7 @@ use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
 use crate::helicopter_mesh::{hub, rotor_mesh};
 use crate::horse_mesh::{LegPart, horse_legs, horse_stride_m};
 use crate::machine_mesh::{self, machine_of, standing_part};
+use crate::play::is_marker;
 use crate::primitives::figure_mesh_of;
 use crate::rigging_mesh::{self, Out, RigPart, rig_parts};
 use crate::sail_mesh::{mast_foot, rig_mesh};
@@ -1239,7 +1240,10 @@ impl Presenter {
             self.remove(entity.id, render)?;
             let mesh = self.mesh(shape, &entity.appearance, render)?;
             let material = self.material(color, render)?;
-            let instance = render.spawn_instance(self.instance(mesh, material, transform))?;
+            let mut desc = self.instance(mesh, material, transform);
+            // What shows the way is not there for the sun.
+            desc.casts_shadows &= !is_marker(&entity.appearance);
+            let instance = render.spawn_instance(desc)?;
             if shape.is_worn() {
                 *self.worn.entry(shape).or_default() += 1;
             }

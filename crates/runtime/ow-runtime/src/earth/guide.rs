@@ -127,7 +127,7 @@ impl By {
 /// The way to a place the player asked for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Guide {
-    /// What the place is called.
+    /// What the place is called; nothing where the player's task is, which is told already.
     pub name: String,
     /// Where it is.
     pub target: Geodetic,
@@ -202,6 +202,24 @@ pub fn find<'a>(
     best.first()
         .and_then(|index| places.get(*index))
         .map(|(name, at, _)| ((*name).to_owned(), *at))
+}
+
+/// The places along the way for a car from one place to another: every corner of it, or nothing
+/// where no street leads any nearer.
+pub(crate) fn streets_to<'a>(
+    roads: impl Iterator<Item = &'a Road>,
+    from: Geodetic,
+    target: Geodetic,
+) -> Vec<Geodetic> {
+    let mut line = plan("", roads, from, target, By::Road).line;
+    // The first is where they are, and the last is the target itself. Between just these two no
+    // street leads.
+    if line.len() < 4 {
+        return Vec::new();
+    }
+    line.remove(0);
+    line.pop();
+    line
 }
 
 fn class_of(kind: RoadKind) -> Option<WayClass> {
@@ -294,7 +312,7 @@ pub fn plan<'a>(
         ((0.0, 0.0), known(from.height_m)),
         (end, known(target.height_m)),
     );
-    let found = graph.route_at(ends.0, ends.1, travel).filter(|route| {
+    let found = graph.route_towards(ends.0, ends.1, travel).filter(|route| {
         // A way that starts further off than the place itself is no help.
         route
             .points
@@ -352,9 +370,17 @@ impl Guide {
         is_level && flat_distance_m(here, self.target) <= within_m
     }
 
+    /// Whether it leads to where the player's task is.
+    pub fn is_to_task(&self) -> bool {
+        self.name.is_empty()
+    }
+
     /// What to tell the player: the name, how far and how long, and which way where there is no
-    /// road to keep to.
+    /// road to keep to. Nothing of a task, which says so itself.
     pub fn words(&self) -> String {
+        if self.is_to_task() {
+            return String::new();
+        }
         let far = if self.length_m < 950.0 {
             format!("{:.0} m", (self.length_m / 10.0).round() * 10.0)
         } else {
@@ -596,6 +622,8 @@ mod tests {
         let guide = plan("Corner Shop", roads.iter(), here(), target, By::Foot);
         assert!((guide.length_m - 700.0).abs() < 2.0, "{}", guide.length_m);
         assert_eq!(guide.words(), "Corner Shop: 700 m, about 9 min on foot");
+        let task = plan("", roads.iter(), here(), target, By::Road);
+        assert!(task.is_to_task() && task.words().is_empty());
         let driven = plan("Corner Shop", roads.iter(), here(), target, By::Road);
         assert!(driven.seconds < guide.seconds / 3.0);
         assert!(driven.words().ends_with("by car"));
