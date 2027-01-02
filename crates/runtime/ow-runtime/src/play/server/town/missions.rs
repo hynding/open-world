@@ -1059,6 +1059,14 @@ impl PlayServer {
         Some((role.spot?.at, last))
     }
 
+    /// The number of whoever a player speaks with on the phone in a mission, if they do.
+    pub(in crate::play::server) fn on_call(&self, player: &Player) -> Option<u64> {
+        let on = (self.on_job(player)).filter(|_| player.panel == Panel::Job)?;
+        let spoken = on.runner.talk().filter(|spoken| spoken.talk.by_phone)?;
+        let cast = &self.missions.offers.get(on.index)?.cast;
+        Some(cast.get(spoken.member)?.own)
+    }
+
     /// Whether the talk that a player has open in a mission goes on.
     pub(super) fn is_in_talk(&self, player: &Player) -> bool {
         let Some(on) = self.on_job(player) else {

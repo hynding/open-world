@@ -14,7 +14,7 @@ use ow_geo::Geodetic;
 use ow_math::{DVec3, Vec3};
 use ow_port_net::{Delivery, PeerId};
 use ow_port_physics::{BodyId, ContactEvent};
-use ow_sound::{MOST_NOISES, Noise, NoiseKind, Noises, level_at_db};
+use ow_sound::{MOST_NOISES, Noise, NoiseKind, Noises, level_at_db, voice_of};
 use ow_time::SimClock;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
@@ -41,6 +41,11 @@ const WINCH_EVERY_TICKS: u64 = 60;
 /// same tones.
 const SAME_CALL_S: f64 = 30.0;
 const SAME_STATION_M: f64 = 120.0;
+/// How many ticks it takes until somebody who is rung up answers: as long as the sound of it is.
+const TAKEN_UP_TICKS: u64 = 126;
+/// What was to be heard on a phone this near to one that is put away was to be heard on that one,
+/// in metres.
+const SAME_PHONE_M: f64 = 3.0;
 /// Of this many drivers, one never sounds it.
 const PATIENT_ONE_IN: u64 = 3;
 
@@ -69,6 +74,8 @@ pub(super) struct HeardCar {
 struct Stood {
     /// What somebody last said to them, and whether it was a question.
     told: Option<String>,
+    /// Who speaks with them on the phone.
+    on_call: Option<u64>,
     in_car: bool,
     under_canopy: bool,
     on_line: bool,
@@ -112,6 +119,8 @@ pub(super) struct Hearsay {
 struct GoingOn {
     kind: NoiseKind,
     at: DVec3,
+    /// What is said with it: see [`Noise::energy_j`].
+    energy_j: f64,
     /// How many ticks it is until it is said, and how often it still is.
     in_ticks: u64,
     left: u32,
@@ -124,8 +133,20 @@ impl Hearsay {
         self.going_on.push(GoingOn {
             kind,
             at,
+            energy_j: 0.0,
             in_ticks: u64::from(after_s) * WINCH_EVERY_TICKS,
             left: for_s,
+        });
+    }
+
+    /// Something is heard once, so many ticks from now: see [`Self::make`].
+    fn make_later(&mut self, noise: Noise, in_ticks: u64) {
+        self.going_on.push(GoingOn {
+            kind: noise.kind,
+            at: noise.at,
+            energy_j: f64::from(noise.energy_j),
+            in_ticks,
+            left: 1,
         });
     }
 
@@ -138,7 +159,7 @@ impl Hearsay {
             } else if one.left > 0 {
                 one.left -= 1;
                 one.in_ticks = WINCH_EVERY_TICKS - 1;
-                self.make(one.kind, one.at, 0.0);
+                self.make(one.kind, one.at, one.energy_j);
             }
         }
         going_on.retain(|one| one.left > 0);
@@ -335,6 +356,7 @@ impl PlayServer {
             let told = (self.town.told(&player.panel)).or_else(|| self.told_in_job(player));
             let now = Stood {
                 told: told.map(|(_, said)| said.to_owned()),
+                on_call: self.on_call(player),
                 in_car: player.driving.is_some(),
                 under_canopy: matches!(player.air, Some(Air::Parachute(_))),
                 on_line: matches!(player.air, Some(Air::Swinging { .. })),
@@ -347,15 +369,43 @@ impl PlayServer {
             let Some(before) = before else {
                 continue;
             };
-            if let Some((by, said)) = told.filter(|_| now.told != before.told) {
-                let kind = if said.trim_end().ends_with('?') {
-                    NoiseKind::Asks
-                } else {
-                    NoiseKind::Says
-                };
-                self.noise.make(kind, by.to_ecef(), 0.0);
-            }
             let at = player.place.to_ecef();
+            if let Some((by, said)) = told.filter(|_| now.told != before.told) {
+                let is_question = said.trim_end().ends_with('?');
+                match now.on_call {
+                    None => {
+                        let kind = if is_question {
+                            NoiseKind::Asks
+                        } else {
+                            NoiseKind::Says
+                        };
+                        self.noise.make(kind, by.to_ecef(), 0.0);
+                    }
+                    Some(caller) => {
+                        let kind = if is_question {
+                            NoiseKind::PhoneAsks
+                        } else {
+                            NoiseKind::PhoneTalk
+                        };
+                        let energy_j = voice_of(caller);
+                        let noise = Noise { kind, at, energy_j };
+                        if before.on_call.is_none() && player.jobs.has_dialled() {
+                            // It has to ring at the other end first.
+                            self.noise.make(NoiseKind::PhoneDials, at, 0.0);
+                            self.noise.make_later(noise, TAKEN_UP_TICKS);
+                        } else {
+                            self.noise.make(kind, at, f64::from(energy_j));
+                        }
+                    }
+                }
+            }
+            if before.on_call.is_some() && now.on_call.is_none() {
+                self.noise.going_on.retain(|one| {
+                    !(matches!(one.kind, NoiseKind::PhoneTalk | NoiseKind::PhoneAsks)
+                        && one.at.distance(at) < SAME_PHONE_M)
+                });
+                self.noise.make(NoiseKind::CallEnds, at, 0.0);
+            }
             let car = player.driving.and_then(|index| self.cars.get(index));
             let is_electric = car.is_some_and(|unit| unit.electric);
             let kinds = [

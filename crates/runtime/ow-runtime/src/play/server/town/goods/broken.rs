@@ -8,6 +8,7 @@ use super::{Goods, TOLD_FOR_S, Which, place_of};
 use crate::ServerContext;
 use crate::play::server::PlayServer;
 use crate::play::server::carpentry::from_box_m;
+use crate::play::server::heard_of;
 use crate::play::server::machines::linear;
 use crate::play::server::town::halls::HallKey;
 use crate::play::server::town::{REACH_HEIGHT_M, apart, given};
@@ -63,6 +64,8 @@ const DRIVES_WITHIN_M: f64 = 1.1;
 const ROOM_WITHIN_M: f64 = 45.0;
 /// How near a seat is to the foot of what it is on, in metres.
 const SEAT_WITHIN_M: f64 = 0.7;
+/// How fast what falls gets faster, in metres per second squared.
+const G_M_S2: f64 = 9.81;
 /// What furniture weighs for the room it takes when it lies about, in kilograms for each cubic
 /// metre.
 const LOOSE_KG_M3: f32 = 60.0;
@@ -304,8 +307,9 @@ impl PlayServer {
         }
         self.damage.book.set(key.0, object, condition);
         let middle = stood.middle.translation;
+        let of = heard_of::made_of(stood.prop);
         if !is_down {
-            let kind = NoiseKind::Struck(Material::Wood, Material::Wood);
+            let kind = NoiseKind::Struck(Material::Wood, of);
             self.noise.make(kind, middle, blow.energy_j.min(SLEDGE_J));
             return false;
         }
@@ -324,14 +328,11 @@ impl PlayServer {
             half_extents_m: size * 0.47,
         };
         let spin = up.cross(push) * TURNS_RAD_M;
-        let of = (Material::Wood, LOOSE_KG_M3);
         self.damage
-            .throw_look(context, lies, shape, look, of, push, spin);
-        self.noise.make(
-            NoiseKind::Broke(Material::Wood),
-            middle,
-            blow.energy_j.min(SLEDGE_J),
-        );
+            .throw_look(context, lies, shape, look, (of, LOOSE_KG_M3), push, spin);
+        // What lifted its middle is what it comes down with.
+        let falls_j = mass_kg * G_M_S2 * f64::from(size.y) * 0.5;
+        self.noise.make(NoiseKind::GoesOver, middle, falls_j);
         if let Standing::Furniture(index) = which
             && let Some(room) = self.town.goods.rooms.get_mut(&key)
         {
@@ -391,11 +392,14 @@ impl PlayServer {
             return;
         }
         let who = match shop {
-            Some((_, unit)) => unit.at_work.map(|_| given(&unit.keeper).to_owned()),
-            None => (self.town.halls.desk_of(key)).map(|(who, ..)| given(who).to_owned()),
+            Some((_, unit)) => {
+                (unit.at_work).map(|_| (given(&unit.keeper).to_owned(), unit.counter))
+            }
+            None => (self.town.halls.desk_of(key)).map(|(who, .., at)| (given(who).to_owned(), at)),
         };
         let words = match who {
-            Some(who) => {
+            Some((who, at)) => {
+                self.noise.make(NoiseKind::HeyThere, at.to_ecef(), 0.0);
                 let law = self.offend(peer, Offence::Damage, context);
                 format!("{who}: Hey! Stop that!{law}")
             }
