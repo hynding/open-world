@@ -5,6 +5,7 @@
 //! the save of that world has the car as dirty as it was.
 
 use super::sharing::befriend;
+use super::sound::were_heard;
 use super::together::{Table, press, table_on, walks};
 use super::{Coast, expect, lock};
 use crate::play::WashWatch;
@@ -12,6 +13,7 @@ use ow_port_physics::PhysicsPort;
 use ow_session::{
     Appearance, CarFit, CarLook, PlayerActivity, PlayerStatus, SaveGame, SavedCar, StandIn,
 };
+use ow_sound::NoiseKind;
 use ow_vehicles::dirt_of_paint;
 use ow_weather::WeatherKind;
 
@@ -186,6 +188,7 @@ pub fn check_car_wash(physics: impl Fn() -> Box<dyn PhysicsPort>) -> Result<Wash
     let took_s = table.until("the car being clean", 20.0, |table| {
         watch(table).washed == 1
     })?;
+    were_heard(table.server.world(), &[NoiseKind::Washes])?;
     let cost_cents = before.money_cents - status(&table).money_cents;
     table.until("both seeing it clean", SEEN_IN_S, |table| {
         (0..2).all(|seat| seen_dirt(table, seat) == Some(0.0))

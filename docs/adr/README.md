@@ -760,4 +760,5 @@ core crate, and any exception to the engineering standards.
 | [1901](1901-a-fight-brings-up-the-button-to-guard.md) | A fight brings up the button to guard |
 | [1902](1902-a-phone-held-upright-has-room-for-its-words.md) | A phone held upright has room for its words |
 | [1910](1910-who-sits-beside-fares-like-who-drives.md) | Who sits beside fares like who drives |
+| [1920](1920-troubles-lawns-and-garages-are-heard.md) | Bridges, sewers, lawns, garages and burning cars have sounds of their own |
 | [1950](1950-what-is-drawn-in-beds-is-planted-by-the-plot.md) | What is drawn in beds is planted by the plot |

@@ -6,6 +6,7 @@
 //! one is paid for and kept.
 
 use super::halls::NORTH_M;
+use super::sound::were_heard;
 use super::together::{Table, press, table_on, walks};
 use super::town::choice_for;
 use super::{Coast, HOUSE_HALF_DEPTH_M, SHOP_EAST_M, SHOP_NORTH_M, expect, lock};
@@ -14,6 +15,7 @@ use ow_built::Hall;
 use ow_economy::ShopKind;
 use ow_port_physics::PhysicsPort;
 use ow_session::{Feature, Guise, PlayerActivity, PlayerStatus};
+use ow_sound::NoiseKind;
 
 /// How long a choice may take to be seen by somebody else, in seconds.
 const SEEN_IN_S: f64 = 3.0;
@@ -161,6 +163,8 @@ fn has_hair_cut(physics: Box<dyn PhysicsPort>) -> Result<(i64, u32), String> {
             && status(&table).fitting.is_none(),
         || format!("the cut was not kept: {kept:?} for {tried:?}"),
     )?;
+    let heard = [NoiseKind::Scissors, NoiseKind::HairDryer];
+    were_heard(table.server.world(), &heard)?;
     Ok((cut_cents, table.frames))
 }
 
@@ -206,6 +210,7 @@ fn tries_a_top(physics: Box<dyn PhysicsPort>) -> Result<(i64, u32), String> {
         top_cents > 1_000 && kept == Some(tried) && seen(&table, 0, 1) == Some(tried),
         || format!("the top was not kept for {top_cents} cents: {kept:?}"),
     )?;
+    were_heard(table.server.world(), &[NoiseKind::TriesOn])?;
     Ok((top_cents, table.frames))
 }
 

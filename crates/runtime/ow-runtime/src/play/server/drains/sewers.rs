@@ -17,6 +17,7 @@ use ow_math::{DVec3, SeededRng, Transform, Vec3, hypot};
 use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_session::{Appearance, Dents, PrimitiveShape, StandIn};
+use ow_sound::NoiseKind;
 use std::collections::BTreeMap;
 
 /// How far off a player a cover is that runs over, in metres, and how near at the least.
@@ -474,6 +475,7 @@ impl PlayServer {
         let Some(player) = self.players.get(&peer) else {
             return false;
         };
+        let below_at = player.place;
         let net = self.underground.out.get(&below.net);
         let is_by = below.phase == Phase::Walks
             && net.is_some_and(|net| net.inside.is_by_plug(player.place));
@@ -490,7 +492,10 @@ impl PlayServer {
         if !is_clear && let Some(player) = self.players.get_mut(&peer) {
             player.said = Some(("A piece of it comes away.".to_owned(), until_s));
         }
+        let here = below_at.to_ecef();
+        self.noise.make(NoiseKind::ClogGives, here, 0.0);
         if is_clear {
+            self.noise.make(NoiseKind::MainRuns, here, 0.0);
             // Each who went at it has a share by how much they broke away, wherever they are now.
             let mut broke = std::mem::take(&mut sewers.broke);
             broke.retain(|one, _| self.players.contains_key(one));

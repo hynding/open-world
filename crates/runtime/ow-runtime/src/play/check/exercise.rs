@@ -5,6 +5,7 @@
 //! and in the afternoon people exercise.
 
 use super::playground::goes_to;
+use super::sound::heard_in;
 use super::strike::resource;
 use super::{Coast, Session, expect};
 use crate::play::ExerciseWatch;
@@ -13,6 +14,7 @@ use ow_games::Meeting;
 use ow_geo::LocalFrame;
 use ow_port_physics::PhysicsPort;
 use ow_session::{PlayerActivity, StandIn};
+use ow_sound::NoiseKind;
 use std::collections::BTreeSet;
 
 /// Where the middle of the lawn is, east and north of the start, and how large it is, in
@@ -90,6 +92,7 @@ pub fn check_exercise(physics: Box<dyn PhysicsPort>) -> Result<ExerciseReport, S
     expect(up.figure == Some(StandIn::Person), || {
         format!("not on their feet: {up:?}")
     })?;
+    heard_in(&session, &[NoiseKind::Guides, NoiseKind::SingingBowl])?;
     Ok(ExerciseReport {
         people,
         moves: moves.len(),
@@ -118,5 +121,12 @@ mod tests {
         let groups = at(17.0);
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].1, Meeting::Fitness);
+    }
+
+    #[test]
+    fn somebody_counts_for_those_who_exercise() {
+        let mut session = by_a_lawn(Box::new(NullPhysics::new()), 17.0).unwrap();
+        session.run("listening to them", 20.0).unwrap();
+        heard_in(&session, &[NoiseKind::Coaches]).unwrap();
     }
 }
