@@ -20,4 +20,5 @@ of all corners of trees seen close up.
 
 - A tree is seen to have grown, or to have changed its leaves, some frames later than before. One
   that is felled falls at once: that goes another way, as it did.
-- Trees close up take an eighth less graphics memory, and look the same.
+- Trees close up take up to a tenth less graphics memory where a tile has few, and look the same.
+  The mesh of a tile with very many was cut in pieces already, which dropped such corners too.
