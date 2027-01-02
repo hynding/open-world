@@ -664,9 +664,7 @@ impl PlayServer {
         let conflict = self.town.conflict;
         let ground = &self.ground;
         for (who, player) in (0_u64..).zip(self.players.values_mut()) {
-            let is_aboard =
-                player.driving.is_some() || player.riding.is_some() || player.air.is_some();
-            if is_aboard {
+            if !player.is_in_the_open() || player.air.is_some() {
                 continue;
             }
             if is_on(player.place) {

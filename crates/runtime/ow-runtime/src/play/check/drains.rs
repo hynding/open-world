@@ -192,7 +192,7 @@ pub struct SewerReport {
 
 /// How far from the chamber somebody stands who clears the main, in metres: what blocks it lies
 /// seven from there.
-const CLEARS_FROM_M: f64 = 5.2;
+pub(super) const CLEARS_FROM_M: f64 = 5.2;
 
 /// Has a sewer be blocked on `physics`, so that it runs over in the street, and a player climb
 /// down under the next cover, walk to what blocks it and clear it. Reports how it went, or says

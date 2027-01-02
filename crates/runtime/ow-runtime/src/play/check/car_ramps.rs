@@ -243,6 +243,13 @@ pub fn check_car_ramps(physics: Box<dyn PhysicsPort>) -> Result<CarRampsReport, 
         held_m > BEYOND_M && (stopped.height_m - last.2).abs() < ON_IT_M,
         || format!("the wall did not hold the car: {report:?}, {stopped:?}"),
     )?;
+    // Whoever gets out up there stands on that floor, not on the ground under the garage.
+    session.set(|input| (input.forward, input.use_presses) = (0.0, input.use_presses + 1));
+    let out = session.run("getting out on the highest floor", 2.0)?;
+    expect(
+        out.activity == PlayerActivity::OnFoot && (out.height_m - last.2).abs() < ON_IT_M,
+        || format!("whoever got out is not on the floor of their car: {out:?}"),
+    )?;
     Ok(report)
 }
 

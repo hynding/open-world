@@ -73,6 +73,8 @@ pub(in crate::play::server) struct Sewers {
     is_asked: bool,
     hour: Option<i64>,
     pub(super) block: Option<Block>,
+    /// How many pieces of what blocks it each player has broken away.
+    broke: BTreeMap<PeerId, u32>,
     /// How long each player has been in foul air, and when they are told of it again, in
     /// seconds.
     breathes: BTreeMap<PeerId, (f64, f64)>,
@@ -87,6 +89,7 @@ impl Sewers {
             is_asked: false,
             hour: None,
             block: None,
+            broke: BTreeMap::new(),
             breathes: BTreeMap::new(),
             blocks: (0, 0),
         }
@@ -416,6 +419,7 @@ impl PlayServer {
         let jet = Jet::new(vec![water, patch], block.place, high_m, runs_s);
         self.hydrants.run(jet.in_the_road());
         self.underground.sewers.block = Some(block);
+        self.underground.sewers.broke.clear();
         self.underground.sewers.blocks.0 += 1;
         self.show_blocks(context);
         self.tell_everyone(
@@ -480,22 +484,28 @@ impl PlayServer {
         };
         block.left -= blow;
         let is_clear = block.left < blow * 0.5;
+        *sewers.broke.entry(peer).or_default() += 1;
         let until_s = context.clock.simulated_seconds() + TOLD_FOR_S;
         let cents = (sewers.rules.pays_dollars.max(0.0) * 100.0) as i64;
-        if let Some(player) = self.players.get_mut(&peer) {
-            let said = if is_clear {
-                let money = &mut player.inventory.money_cents;
-                *money = money.saturating_add(cents);
-                format!(
-                    "It gives, and the water runs. The city pays you {}.",
-                    money_text(cents)
-                )
-            } else {
-                "A piece of it comes away.".to_owned()
-            };
-            player.said = Some((said, until_s));
+        if !is_clear && let Some(player) = self.players.get_mut(&peer) {
+            player.said = Some(("A piece of it comes away.".to_owned(), until_s));
         }
         if is_clear {
+            // Each who went at it has a share by how much they broke away, wherever they are now.
+            let mut broke = std::mem::take(&mut sewers.broke);
+            broke.retain(|one, _| self.players.contains_key(one));
+            let pieces: u32 = broke.values().sum();
+            for (one, count) in broke {
+                let Some(player) = self.players.get_mut(&one) else {
+                    continue;
+                };
+                let share = cents * i64::from(count) / i64::from(pieces.max(1));
+                let money = &mut player.inventory.money_cents;
+                *money = money.saturating_add(share);
+                let paid = money_text(share);
+                let said = format!("It gives, and the water runs. The city pays you {paid}.");
+                player.said = Some((said, until_s));
+            }
             self.underground.sewers.blocks.1 += 1;
             self.unblock(context);
         }

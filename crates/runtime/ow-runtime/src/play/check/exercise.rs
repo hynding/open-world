@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 
 /// Where the middle of the lawn is, east and north of the start, and how large it is, in
 /// metres.
-const LAWN_M: ((f64, f64), (f64, f64)) = ((0.0, 34.0), (44.0, 30.0));
+pub(super) const LAWN_M: ((f64, f64), (f64, f64)) = ((0.0, 34.0), (44.0, 30.0));
 
 /// What the check of those who meet on a lawn measured.
 #[derive(Debug, Clone, Copy, PartialEq)]
