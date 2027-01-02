@@ -166,8 +166,6 @@ pub enum BaseballEvent {
         /// How fast it came down, in metres per second.
         m_s: f64,
     },
-    /// Somebody swung the bat and hit nothing.
-    Swung,
     /// Somebody hit it.
     Hit {
         /// Who, 0 to 3 of those who bat.
@@ -531,7 +529,6 @@ impl Baseball {
                 self.hit(off_s / MEETS_WITHIN_S, events);
                 return;
             }
-            events.push(BaseballEvent::Swung);
         }
         if along >= 1.25 {
             events.push(BaseballEvent::Caught);
@@ -878,7 +875,7 @@ mod tests {
             let mut game = Baseball::new(BaseballRules::default(), scale, seed);
             let (mut hits, mut strikes, mut caught, mut outs) = (0, 0, 0, 0);
             let (mut runs, mut innings, mut home_runs) = (0, 0, 0);
-            let (mut thrown, mut held, mut swung, mut bounces) = (0, 0, 0, 0);
+            let (mut thrown, mut held, mut bounces) = (0, 0, 0);
             let mut since_pitch_s = 0.0_f64;
             let mut up = [0; BATTERS];
             for _ in 0..(60 * 60 * 60) {
@@ -901,7 +898,6 @@ mod tests {
                         BaseballEvent::HomeRun { .. } => home_runs += 1,
                         BaseballEvent::Thrown => thrown += 1,
                         BaseballEvent::Caught => held += 1,
-                        BaseballEvent::Swung => swung += 1,
                         BaseballEvent::Bounced { m_s } => {
                             assert!((1.0..40.0).contains(&m_s), "{m_s}");
                             bounces += 1;
@@ -930,9 +926,9 @@ mod tests {
                  {runs} runs, {home_runs} home, {innings} innings, {up:?}"
             );
             assert!(hits > 60 && strikes > 60 && innings > 10, "{told}");
-            // Who throws to a glove is heard there, and each swing is a hit or a miss.
+            // What is thrown is held or hit.
             assert!(held > 100 && bounces > 20, "{held}, {bounces}");
-            assert!(swung > 10 && swung < thrown, "{swung} of {thrown}");
+            assert!(held + hits >= thrown - 1, "{held}, {hits} of {thrown}");
             assert!(caught > 5 && outs > caught + 20 && runs > 10, "{told}");
             assert!(home_runs * 4 < hits, "{told}");
             assert!(up.iter().all(|count| *count > 8), "{told}");

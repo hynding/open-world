@@ -360,7 +360,6 @@ pub(crate) fn make(recipe: Recipe) -> Tape {
         WantsBall => fields::wants_ball(),
         BatCracks => fields::bat_cracks(),
         MittPops => fields::mitt_pops(),
-        BatSwings => fields::bat_swings(),
         UmpireCalls => fields::umpire_calls(),
         PhoneRings => calls::phone_rings(),
         PhoneTalk => calls::phone_talk(),

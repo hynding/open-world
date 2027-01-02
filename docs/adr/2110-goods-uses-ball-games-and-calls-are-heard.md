@@ -22,8 +22,8 @@ goes on is worked out by each client from what it is shown.
 - **Who only looks at something makes no sound**: a map on a wall, a globe, a model of a town. A
   machine that sells nothing only beeps, and who is out of breath lifts nothing.
 - **Furniture goes over with the energy of its fall**, and lands as what it is made of.
-- **Games tell more of what happens**: a touch of the ball, a bounce, a swing at nothing, and who
-  wants the ball. None of it draws a random number, so that games go as they did.
+- **Games tell more of what happens**: a touch of the ball, a bounce, a catch, and who wants the
+  ball. None of it draws a random number, so that games go as they did.
 - **Voices on a field come from who calls.** There is no umpire to be seen, so the call comes from
   behind the plate.
 - **A phone that rings has a tune, and a message a buzz.** Somebody on the phone has the voice that
@@ -35,7 +35,7 @@ goes on is worked out by each client from what it is shown.
 
 ## Consequences
 
-- Fifty-seven kinds of noise are new at the end of the list, so play messages change their version.
+- Fifty-six kinds of noise are new at the end of the list, so play messages change their version.
   There is room for some ninety more in the byte that they are numbered with.
 - A new item without `breaks` is taken for cardboard or plastic, unless a word in its name says more.
 - A new thing to use is heard as the most usual thing of its use until it is given a line of its own.

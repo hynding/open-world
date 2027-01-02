@@ -718,8 +718,6 @@ pub enum Recipe {
     BatCracks,
     /// A ball in a leather glove.
     MittPops,
-    /// A bat that hits nothing.
-    BatSwings,
     /// An umpire who calls what it was.
     UmpireCalls,
     /// A phone that rings for its owner.
@@ -1116,7 +1114,6 @@ impl Recipe {
             WantsBall,
             BatCracks,
             MittPops,
-            BatSwings,
             UmpireCalls,
             PhoneRings,
             PhoneTalk,
@@ -1621,7 +1618,6 @@ impl Recipe {
             WantsBall => 84.0,
             BatCracks => 100.0,
             MittPops => 84.0,
-            BatSwings => 64.0,
             UmpireCalls => 90.0,
             PhoneRings => 70.0,
             PhoneTalk => 66.0,
@@ -1629,7 +1625,7 @@ impl Recipe {
             PhoneDials => 62.0,
             CallEnds => 62.0,
             HullSinks => 80.0,
-            FireWarning => 78.0,
+            FireWarning => 88.0,
 
             Tick | Open => 56.0,
             Coins | Notice => 62.0,
@@ -2096,7 +2092,7 @@ impl Recipe {
             BottleBreaks => like((1.0, 1.7), (2_200.0, 7_300.0), (0.0, 0.3)),
             CrockeryBreaks => like((0.8, 1.4), (1_000.0, 3_500.0), (0.0, 0.3)),
             FoodSplats => like((0.4, 0.8), (810.0, 2_700.0), (0.0, 0.4)),
-            GoesOver => like((0.7, 1.2), (330.0, 1_100.0), (0.0, 0.4)),
+            GoesOver => like((1.0, 1.8), (110.0, 380.0), (0.0, 0.3)),
             TillRings => like((1.3, 2.3), (1_000.0, 3_500.0), (0.0, 0.3)),
             HeyThere => like((0.7, 1.1), (160.0, 530.0), (0.0, 0.3)),
             CoolerGlugs => like((1.4, 2.5), (160.0, 550.0), (0.0, 0.3)),
@@ -2141,7 +2137,6 @@ impl Recipe {
             WantsBall => like((0.6, 1.1), (180.0, 620.0), (0.0, 0.3)),
             BatCracks => like((0.4, 0.7), (640.0, 2_200.0), (0.0, 0.3)),
             MittPops => like((0.2, 0.3), (960.0, 3_200.0), (0.0, 0.5)),
-            BatSwings => like((0.3, 0.5), (1_000.0, 3_400.0), (0.1, 0.6)),
             UmpireCalls => like((0.8, 1.4), (190.0, 640.0), (0.0, 0.3)),
             PhoneRings => like((1.5, 2.5), (640.0, 2_200.0), (0.0, 0.3)),
             PhoneTalk => like((1.1, 1.9), (310.0, 1_000.0), (0.0, 0.3)),

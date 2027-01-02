@@ -136,9 +136,9 @@ pub(super) fn food_splats() -> Tape {
 }
 
 pub(super) fn goes_over() -> Tape {
-    // Two feet of a piece of furniture scrape, its joints crack, and what is in it slides.
-    // How it lands is heard by itself.
-    let seconds = 0.95;
+    // Two feet of a piece of furniture scrape, its joints crack, what is in it slides, and it
+    // comes down on its side and rocks once.
+    let seconds = 1.35;
     let scrape = Tape::noise(seconds, 11_051)
         .sweeping(|t| 420.0 + 900.0 * t, 3.5)
         .shaped(|t| {
@@ -151,6 +151,21 @@ pub(super) fn goes_over() -> Tape {
             .struck(0.0006, 0.007),
         0.9,
     );
+    let lands = Tape::ring(
+        0.4,
+        &[
+            (96.0, 0.05, 1.0),
+            (214.0, 0.04, 0.9),
+            (467.0, 0.025, 0.6),
+            (980.0, 0.012, 0.35),
+        ],
+    )
+    .with(
+        &Tape::noise(0.4, 11_054)
+            .band(640.0, 0.5)
+            .struck(0.001, 0.03),
+        1.6,
+    );
     let slides = Tape::noise(0.4, 11_053)
         .band(1_250.0, 0.6)
         .shaped(|t| (t / 0.3).min(1.0).powi(2) * ((0.4 - t) / 0.06).clamp(0.0, 1.0));
@@ -160,6 +175,8 @@ pub(super) fn goes_over() -> Tape {
         .with_at(&joint, 0.21, 0.6)
         .with_at(&joint, 0.38, 0.8)
         .with_at(&slides, 0.34, 0.5)
+        .with_at(&lands, 0.7, 2.2)
+        .with_at(&lands, 0.93, 0.5)
 }
 
 pub(super) fn till() -> Tape {

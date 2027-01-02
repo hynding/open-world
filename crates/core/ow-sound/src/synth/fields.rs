@@ -121,13 +121,6 @@ pub(super) fn mitt_pops() -> Tape {
     )
 }
 
-pub(super) fn bat_swings() -> Tape {
-    // Nothing but air: it rises as the bat comes round and is gone.
-    Tape::noise(0.36, 11_571)
-        .sweeping(|t| 420.0 + 1_250.0 * (PI * t / 0.36).sin().powi(2), 1.8)
-        .shaped(|t| (PI * t / 0.36).sin().powi(3))
-}
-
 pub(super) fn umpire_calls() -> Tape {
     // One word from deep in the chest, held, and a short one after it.
     let (long_s, short_s) = (0.55, 0.26);

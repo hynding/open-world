@@ -140,7 +140,7 @@ impl Hearsay {
     }
 
     /// Something is heard once, so many ticks from now: see [`Self::make`].
-    fn make_later(&mut self, noise: Noise, in_ticks: u64) {
+    pub(super) fn make_later(&mut self, noise: Noise, in_ticks: u64) {
         self.going_on.push(GoingOn {
             kind: noise.kind,
             at: noise.at,

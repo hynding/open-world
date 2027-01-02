@@ -25,7 +25,7 @@ use ow_port_net::PeerId;
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, StandIn};
-use ow_sound::NoiseKind;
+use ow_sound::{Noise, NoiseKind};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// People come to a court when a player is this near, in metres, and go when the last player has
@@ -491,6 +491,8 @@ const PUSHED_ON_M_S: f64 = 4.0;
 const BATTED_M_S: f64 = 36.0;
 /// Who crouches behind the plate, and so calls what a pitch was, as there is no umpire to be seen.
 const CATCHER: usize = 1;
+/// How long it takes until what a pitch was is called, in ticks.
+const JUDGES_TICKS: u64 = 36;
 /// How high over the ground people call from, in metres.
 const MOUTH_M: f64 = 1.6;
 
@@ -644,7 +646,6 @@ fn news_of_baseball(events: &[BaseballEvent], game: &Baseball, watch: &mut Sport
             BaseballEvent::Bounced { m_s } => {
                 news.heard_hit(NoiseKind::BallOnGrass, BASEBALL_KG, m_s);
             }
-            BaseballEvent::Swung => news.heard(NoiseKind::BatSwings),
             BaseballEvent::Hit { by } => {
                 watch.hits.0 += 1;
                 watch.hits.1 += taken(by);
@@ -1245,7 +1246,17 @@ impl PlayServer {
         for (seat, kind) in news.calls {
             let at = one.game.at_seat(seat);
             let mouth = stands(one.lie.place(at.0, at.1, MOUTH_M), MOUTH_M);
-            self.noise.make(kind, mouth, 0.0);
+            if kind == NoiseKind::UmpireCalls {
+                // Whoever judges has to see it first.
+                let call = Noise {
+                    kind,
+                    at: mouth,
+                    energy_j: 0.0,
+                };
+                self.noise.make_later(call, JUDGES_TICKS);
+            } else {
+                self.noise.make(kind, mouth, 0.0);
+            }
         }
         for (seat, said) in news.told {
             let peer = one.taken.get(seat).copied().flatten();

@@ -380,8 +380,6 @@ pub enum NoiseKind {
     BatCracks,
     /// A ball was caught in a leather glove.
     MittPops,
-    /// A bat was swung and hit nothing.
-    BatSwings,
     /// An umpire called what it was.
     UmpireCalls,
     /// Somebody calls a player's phone.
@@ -575,7 +573,6 @@ impl NoiseKind {
         (Self::WantsBall, Recipe::WantsBall),
         (Self::BatCracks, Recipe::BatCracks),
         (Self::MittPops, Recipe::MittPops),
-        (Self::BatSwings, Recipe::BatSwings),
         (Self::UmpireCalls, Recipe::UmpireCalls),
         (Self::PhoneRings, Recipe::PhoneRings),
         (Self::PhoneTalk, Recipe::PhoneTalk),
