@@ -17,7 +17,7 @@ Whoever struck somebody bold, or drew an officer, could only fight or walk off.
 The second, for there is no time to read while somebody comes at the player. Whoever comes at a
 player can be talked down: how bold they are, what they think of the player, what the player
 holds and how often they were asked settle it (`calm.*`). An officer on foot who is after a
-player can be talked to: one who did nothing grave may be let off with a warning, and everybody
+player can be talked to by who stands still, once no lift, door or car is at hand: one who did nothing grave may be let off with a warning, and everybody
 else pays less than when they are caught. Pepper spray (`Strike::Sting`) stops somebody for some
 seconds, and handcuffs hold whoever the player has hold of until they are taken off or they
 have calmed down. None of it harms anybody, and it is no offence against a thief or whoever came
