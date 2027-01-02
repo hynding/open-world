@@ -69,9 +69,9 @@ impl Ride {
             let way = compass_words(way.x.atan2(-way.z));
             let far_m = (far_m / 10.0).round() * 10.0;
             if name.is_empty() {
-                format!("Or {what} to {towards} from the stop {far_m:.0} m {way}")
+                format!("Or {what} to {towards}\nFrom the stop {far_m:.0} m {way}")
             } else {
-                format!("Or {what} to {towards} from {name}, {far_m:.0} m {way}")
+                format!("Or {what} to {towards}\nFrom {name}, {far_m:.0} m {way}")
             }
         };
         let (change, last) = match &self.then {
@@ -163,7 +163,7 @@ mod tests {
         assert!(flat_distance_m(ride.from.1, at(200.0, -8.0)) < 1.0);
         let words = ride.words(from, "The library");
         assert!(
-            words.starts_with("Or bus 2 to Hills from Main & 2nd, 120 m north"),
+            words.starts_with("Or bus 2 to Hills\nFrom Main & 2nd, 120 m north"),
             "{words}"
         );
         assert!(words.contains("Get off at Main & 30th: about 1"), "{words}");

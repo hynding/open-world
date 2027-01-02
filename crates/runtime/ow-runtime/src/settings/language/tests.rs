@@ -163,9 +163,9 @@ fn ladders_games_on_fields_and_buses_to_a_place_are_told() {
             "Seguidas: 6. Ve por la pelota",
         ),
         (
-            "City Hall: 2.3 km, about 28 min on foot\nOr bus 2 to Westwood from Main & 2nd, \
+            "City Hall: 2.3 km, about 28 min on foot\nOr bus 2 to Westwood\nFrom Main & 2nd, \
              120 m north\nGet off at Main & 30th: about 14 min",
-            "City Hall: 2.3 km, unos 28 min a pie\nO toma el autobús 2 a Westwood desde Main & \
+            "City Hall: 2.3 km, unos 28 min a pie\nO toma el autobús 2 a Westwood\nDesde Main & \
              2nd, a 120 m hacia el norte\nBaja en Main & 30th: unos 14 min",
         ),
         (

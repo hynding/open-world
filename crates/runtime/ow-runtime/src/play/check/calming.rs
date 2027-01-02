@@ -25,6 +25,11 @@ const SPRAYS_FROM_M: f64 = 2.5;
 /// How far north of the start the fence is, and from how near it is shot at, in metres.
 const FENCE_NORTH_M: f64 = 30.0;
 const SHOOTS_FROM_M: f64 = 6.0;
+/// From how near the car is shot at from above, in metres, so that there is ground behind it on
+/// the way of the shot, and how far up or down each shot goes, in radians.
+const STEEP_FROM_M: f64 = 3.0;
+const STEEP_RAD: f32 = -0.3;
+const LEVEL_RAD: f32 = -0.03;
 /// Where the first car stands, in metres east and north of the start.
 const CAR_AT_M: (f64, f64) = (3.5, 7.0);
 
@@ -98,13 +103,13 @@ fn spray_someone(session: &mut Session) -> Result<(), String> {
     ))
 }
 
-/// Shoots to a compass direction, in radians, and returns how many shots went through
-/// something.
-fn shoots(session: &mut Session, heading_rad: f64) -> Result<u32, String> {
+/// Shoots to a compass direction and so far up, both in radians, and returns how many shots went
+/// through something.
+fn shoots(session: &mut Session, heading_rad: f64, pitch_rad: f32) -> Result<u32, String> {
     let before = resource::<EquipmentWatch>(session).went_through;
     session.set(|input| {
         input.heading_rad = heading_rad as f32;
-        input.pitch_rad = -0.03;
+        input.pitch_rad = pitch_rad;
         input.strike_presses += 1;
     });
     session.run("shooting", 2.0)?;
@@ -143,17 +148,20 @@ fn shots_go_through(physics: Box<dyn PhysicsPort>, save: SaveGame) -> Result<(u3
     for (weapon, count) in ["Bow", "Slingshot"].into_iter().zip(&mut went) {
         from_bag(&mut session, weapon, false)?;
         walk_to(&mut session, "to the car", before_car, 0.4, 60.0)?;
-        *count += shoots(&mut session, std::f64::consts::FRAC_PI_2)?;
+        *count += shoots(&mut session, std::f64::consts::FRAC_PI_2, LEVEL_RAD)?;
+        let near_car = (CAR_AT_M.0 - STEEP_FROM_M, CAR_AT_M.1);
+        walk_to(&mut session, "close to the car", near_car, 0.4, 60.0)?;
+        *count += shoots(&mut session, std::f64::consts::FRAC_PI_2, STEEP_RAD)?;
         let before_fence = (SAPLINGS_EAST_M, FENCE_NORTH_M - SHOOTS_FROM_M);
         walk_to(&mut session, "to the fence", before_fence, 0.4, 60.0)?;
-        *count += shoots(&mut session, 0.0)?;
+        *count += shoots(&mut session, 0.0, LEVEL_RAD)?;
     }
-    expect(went[0] >= 2 && went[1] == 0, || {
+    expect(went[0] >= 3 && went[1] == 0, || {
         format!("so many shots of a bow and a slingshot went through: {went:?}")
     })?;
     // Each left a hole where it went in and one where it came out.
     let holes = resource::<EquipmentWatch>(&session).holes;
-    expect(holes >= 4, || format!("{holes} holes are seen"))?;
+    expect(holes >= 6, || format!("{holes} holes are seen"))?;
     Ok((went[0], went[1]))
 }
 

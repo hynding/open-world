@@ -127,14 +127,6 @@ pub(crate) fn placed_on(
     else {
         return None;
     };
-    if let CarriedAt::Hull(place) = at {
-        let held = holder.transform;
-        return Some(Transform {
-            translation: held.translation + held.rotation.rotate(place.at_m()).as_dvec3(),
-            rotation: held.rotation * facing_out(place.out()),
-            scale: thing,
-        });
-    }
     let (offset, turned) = on_figure(*kind, *size, at, (thing, hangs))?;
     let offset = offset - Vec3::new(0.0, *ground_drop, 0.0);
     let rotation = holder.transform.rotation;

@@ -24,7 +24,7 @@ use ow_geo::{Geodetic, LocalFrame};
 use ow_inventory::{Brittle, Catalogue, Effect, Inventory, Item, Look, LookShape, Strike, WornAt};
 use ow_math::{DVec3, Quat, Transform, Vec3};
 use ow_port_net::PeerId;
-use ow_port_physics::{BodyId, Shape};
+use ow_port_physics::{BodyId, PhysicsPort, Shape};
 use ow_port_telemetry::Severity;
 use ow_props::Prop;
 use ow_session::{Appearance, CarriedAt, NetId, PlayerInput, PrimitiveShape, Replicated, Throws};
@@ -69,6 +69,10 @@ const PANEL_REACHES_M: f64 = 1.6;
 const PANEL_MOST_M: f64 = 1.4;
 const VEHICLE_REACHES_M: f64 = 3.4;
 const VEHICLE_MOST_M: f64 = 3.0;
+/// How many other things may stand behind what a shot goes through, and how far past one of them
+/// the search for the far side goes on, in metres.
+const BEHIND_AT_MOST: usize = 6;
+const PAST_M: f64 = 0.02;
 const BOARDS_M: f64 = 0.018;
 const DOOR_STEEL_M: f64 = 0.0008;
 /// How near the side of a vehicle a place is on it, and how high over its wheels, in metres.
@@ -256,6 +260,34 @@ pub(super) struct Equipment {
     pub(super) holes: ShotHoles,
     painted: Vec<Painted>,
     wrapped: Vec<Wrapped>,
+}
+
+/// Where a way through a body comes out of it: how far it is inside, in metres, and which way is
+/// out there. The way goes in at the first of two world places, along the second, and is looked
+/// at for `reaches_m`.
+///
+/// It is found by looking back from beyond. The ground, or another thing behind the body, may be
+/// met first, and the search goes on past it.
+fn far_side(
+    physics: &dyn PhysicsPort,
+    body: BodyId,
+    (into, way): (DVec3, DVec3),
+    reaches_m: f64,
+) -> Option<(f64, Vec3)> {
+    let back = (-way).as_vec3();
+    let mut from_m = reaches_m;
+    for _ in 0..BEHIND_AT_MOST {
+        let hit = physics.raycast(into + way * from_m, back, from_m, None)?;
+        from_m -= hit.distance_m;
+        if hit.body == body {
+            return Some((from_m, hit.normal));
+        }
+        from_m -= PAST_M;
+        if from_m <= 0.0 {
+            return None;
+        }
+    }
+    None
 }
 
 fn color_of_look(look: &Look) -> [f32; 4] {
@@ -945,13 +977,8 @@ impl PlayServer {
             None if self.is_side_of_vehicle(place) => (VEHICLE_REACHES_M, VEHICLE_MOST_M, true),
             None => return false,
         };
-        // Back from beyond it, to find where its far side is.
         let physics = context.ports.physics.as_ref();
-        let back = (-way_out).as_vec3();
-        let far = physics.raycast(here + way_out * reaches_m, back, reaches_m, None);
-        let Some((thick_m, out_of)) = far
-            .filter(|hit| hit.body == body)
-            .map(|hit| (reaches_m - hit.distance_m, hit.normal))
+        let Some((thick_m, out_of)) = far_side(physics, body, (here, way_out), reaches_m)
             .filter(|(thick_m, _)| (0.0..=most_m).contains(thick_m))
         else {
             return false;

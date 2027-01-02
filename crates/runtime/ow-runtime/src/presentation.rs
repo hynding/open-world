@@ -9,6 +9,7 @@ use crate::carried::{placed_on, torch_light};
 use crate::heavy_helicopter_mesh::heavy_rotor_mesh;
 use crate::helicopter_mesh::{hub, rotor_mesh};
 use crate::horse_mesh::{LegPart, horse_legs, horse_stride_m};
+use crate::in_skin::InSkins;
 use crate::machine_mesh::{self, machine_of, standing_part};
 use crate::primitives::figure_mesh_of;
 use crate::rigging_mesh::{self, Out, RigPart, rig_parts};
@@ -333,6 +334,8 @@ pub struct Presenter {
     /// The people near enough to be drawn limb by limb.
     people: People,
     umbrellas: Umbrellas,
+    /// Where the holes in vehicles are on them.
+    in_skins: InSkins,
     /// How long it is since the scene was drawn before, in seconds.
     since_s: f64,
     /// Where the scene is looked at from.
@@ -716,8 +719,16 @@ impl Presenter {
 
     /// Where to draw an entity. What someone holds or wears goes where
     /// they are, and nowhere while they are not drawn on their feet.
-    fn placed(entity: &ReplicatedEntity, size: Vec3, snapshot: &Snapshot) -> Option<Transform> {
+    fn placed(
+        &mut self,
+        entity: &ReplicatedEntity,
+        size: Vec3,
+        snapshot: &Snapshot,
+    ) -> Option<Transform> {
         if let Appearance::Carried { by, at, shape, .. } = &entity.appearance {
+            if matches!(at, CarriedAt::Hull(_)) {
+                return self.in_skins.placed(entity, size, snapshot);
+            }
             let hangs = matches!(shape, PrimitiveShape::Prop(prop) if prop.hangs());
             return placed_on(snapshot, *by, *at, (size, hangs));
         }
@@ -1156,6 +1167,7 @@ impl Presenter {
         for id in gone {
             self.remove(id, render)?;
             self.umbrellas.seen.remove(&id);
+            self.in_skins.forget(id);
         }
         // Whoever has something in their hand holds that arm still.
         let holders: BTreeMap<NetId, bool> = snapshot
@@ -1193,7 +1205,7 @@ impl Presenter {
                 self.remove(entity.id, render)?;
                 continue;
             };
-            let Some(transform) = Self::placed(entity, size, snapshot) else {
+            let Some(transform) = self.placed(entity, size, snapshot) else {
                 self.remove(entity.id, render)?;
                 continue;
             };
