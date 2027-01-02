@@ -361,10 +361,14 @@ impl<'a> Moment<'a> {
         }
     }
 
-    /// The number a prompt offers outside a list, as in "Press 3 to".
+    /// What a prompt offers outside a list that a gamepad has no button of its own for: a
+    /// number, as in "Press 3 to", or the phone while it rings.
     fn offered(&self) -> Option<Key> {
         let (_, after) = self.prompt.split_once("Press ")?;
-        digit_key(after.split_whitespace().next()?)
+        match after.split_whitespace().next()? {
+            "N" => Some(Key::N),
+            word => digit_key(word),
+        }
     }
 }
 
@@ -2158,5 +2162,29 @@ mod tests {
         // What has no button of its own is in there.
         assert_eq!(name(Key::Y).as_deref(), Some("Menu"));
         assert_eq!(name(Key::E).as_deref(), Some("Use"));
+    }
+
+    #[test]
+    fn a_call_is_answered_on_anything() {
+        let ringing = "Ada is calling. Press N to answer.";
+        let (told, size) = (Settings::default(), Viewport::default());
+        let walking = status(PlayerActivity::OnFoot, ringing, &[]);
+        let driving = status(PlayerActivity::Driving, ringing, &[]);
+        for status in [&walking, &driving] {
+            let mut pad = Devices::default();
+            let (keys, _) = read(&mut pad, status, &[button(GamepadButton::DpadRight, true)]);
+            assert_eq!(keys, [key(Key::N, true)]);
+            let asked = pad.reword(status, size, &told).unwrap().prompt;
+            assert_eq!(asked, "Ada is calling. Press D-pad right to answer.");
+            let asked = Devices::new(true).reword(status, size, &told);
+            assert_eq!(
+                asked.unwrap().prompt,
+                "Ada is calling. Tap Phone to answer."
+            );
+        }
+        let quiet = status(PlayerActivity::OnFoot, "", &[]);
+        let mut pad = Devices::default();
+        let (keys, _) = read(&mut pad, &quiet, &[button(GamepadButton::DpadRight, true)]);
+        assert_ne!(keys, [key(Key::N, true)]);
     }
 }
