@@ -658,7 +658,8 @@ impl Soccer {
     fn pass(&mut self, by: usize, to: usize, lifts: f64, events: &mut Vec<SoccerEvent>) {
         let goes_to = self.players[to];
         let (toward, long) = way(self.players[by].at, goes_to.at);
-        if long >= CALLS_FROM_M {
+        // Whoever is played for from outside speaks for themselves.
+        if long >= CALLS_FROM_M && !goes_to.taken {
             events.push(SoccerEvent::Wanted { by: to });
         }
         let miss = self.rng.range(-0.11, 0.11);
